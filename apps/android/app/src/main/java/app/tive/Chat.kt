@@ -4,7 +4,6 @@ import android.content.ClipData
 import android.content.Intent
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.Crossfade
-import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.horizontalScroll
@@ -85,13 +84,18 @@ fun ChatPage(store: Store, nav: Navigator, shared: Intent?, onShared: () -> Unit
     val open = remember(store.open) { mutableStateMapOf<String, Boolean>() }
 
     // Newest first and upside down, so that the end stays put while it grows.
-    val atEnd by remember { derivedStateOf { list.firstVisibleItemIndex == 0 && list.firstVisibleItemScrollOffset < 80 } }
-    var following by remember(store.open) { mutableStateOf(true) }
-    LaunchedEffect(list.isScrollInProgress) { if (!list.isScrollInProgress) following = atEnd }
-    LaunchedEffect(items.size, store.open) { if (following) list.scrollToItem(0) }
+    val steady = remember(store.open) { Steady(list, scope) }
+    val atEnd by remember(steady) { derivedStateOf { steady.atEnd } }
+    LaunchedEffect(list.isScrollInProgress) { if (!list.isScrollInProgress) steady.following = atEnd }
+    LaunchedEffect(items.size, store.open) { if (steady.following) list.scrollToItem(0) }
     // Saying something is a reason to look at the end again.
     val last = items.firstOrNull()
-    LaunchedEffect(last?.key) { if (last is Item.Said && last.message.role == "user") list.animateScrollToItem(0) }
+    LaunchedEffect(last?.key) { 
+        if (last is Item.Said && last.message.role == "user") {
+            steady.following = true
+            list.animateScrollToItem(0)
+        }
+    }
     val nearTop by remember {
         derivedStateOf { (list.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0) > items.size - 12 }
     }
@@ -114,8 +118,8 @@ fun ChatPage(store: Store, nav: Navigator, shared: Intent?, onShared: () -> Unit
                 item("tail") { Tail(store) }
                 items(items, { it.key }) { item ->
                     when (item) {
-                        is Item.Said -> Said(store, nav, item.message)
-                        is Item.Work -> Work(item, open) { path ->
+                        is Item.Said -> Grows(item.key, steady, smooth = false) { Said(store, nav, item.message) }
+                        is Item.Work -> Work(item, open, steady) { path ->
                             store.readFile(path.removePrefix(store.meta.cwd.orEmpty()).removePrefix("/"))
                             nav.show(Tool.Files)
                         }
@@ -128,16 +132,17 @@ fun ChatPage(store: Store, nav: Navigator, shared: Intent?, onShared: () -> Unit
         }
         Header(store, nav, isNew, items, list, onSidebar)
         CompositionLocalProvider(LocalBeneath provides beneath) {
-            Column(Modifier.align(Alignment.BottomCenter).onSizeChanged { below = it.height }) {
+            Column(Modifier.align(Alignment.BottomCenter)) {
                 if (!atEnd && !isNew) {
                     Box(Modifier.fillMaxWidth().padding(bottom = 4.dp), Alignment.Center) {
                         RoundButton("arrow-down", "To the end", Modifier.glass(CircleShape)) {
-                            following = true
+                            steady.following = true
                             scope.launch { list.animateScrollToItem(0) }
                         }
                     }
                 }
-                Composer(store, nav, shared, onShared)
+                // Only this makes room below the chat: the button comes and goes.
+                Box(Modifier.onSizeChanged { below = it.height }) { Composer(store, nav, shared, onShared) }
             }
         }
     }
@@ -407,13 +412,19 @@ private fun summary(steps: List<Message>): String {
 }
 
 @Composable
-private fun Work(item: Item.Work, open: MutableMap<String, Boolean>, onFile: (String) -> Unit) {
+private fun Work(
+    item: Item.Work, open: MutableMap<String, Boolean>, steady: Steady, onFile: (String) -> Unit,
+) = Grows(item.key, steady, smooth = true, Modifier.fillMaxWidth()) {
+    fun toggle(key: String) {
+        steady.hold()
+        open[key] = open[key] != true
+    }
     val folds = item.steps.size > FOLD
     val isOpen = open[item.key] == true
-    Column(Modifier.fillMaxWidth().animateContentSize(glide()).padding(vertical = 4.dp)) {
+    Column(Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
         if (folds) {
             Row(
-                Modifier.tap(shrink = 0.99f) { open[item.key] = !isOpen }.padding(vertical = 7.dp),
+                Modifier.tap(shrink = 0.99f) { toggle(item.key) }.padding(vertical = 7.dp),
                 Arrangement.spacedBy(6.dp), Alignment.CenterVertically,
             ) {
                 Txt(summary(item.steps), Modifier.weight(1f, false), size = 14.5.sp, color = colors.muted, lines = 1)
@@ -421,13 +432,12 @@ private fun Work(item: Item.Work, open: MutableMap<String, Boolean>, onFile: (St
             }
         }
         val shown = if (!folds || isOpen) item.steps else if (item.live) item.steps.takeLast(2) else emptyList()
-        shown.forEach { Step(it, open, onFile) }
+        shown.forEach { Step(it, open[it.id] == true, { toggle(it.id) }, onFile) }
     }
 }
 
 @Composable
-private fun Step(step: Message, open: MutableMap<String, Boolean>, onFile: (String) -> Unit) {
-    val isOpen = open[step.id] == true
+private fun Step(step: Message, isOpen: Boolean, onToggle: () -> Unit, onFile: (String) -> Unit) {
     val (icon, name) = when (kindOf(step)) {
         "thought" -> "thought" to if (step.streaming) "Thinking" else "Thought"
         "ran" -> "terminal" to "Shell"
@@ -444,7 +454,7 @@ private fun Step(step: Message, open: MutableMap<String, Boolean>, onFile: (Stri
     val family = if (step.tool == null) FontFamily.Default else Mono
     Column {
         Row(
-            Modifier.fillMaxWidth().tap(shrink = 0.99f) { open[step.id] = !isOpen }.padding(vertical = 7.dp),
+            Modifier.fillMaxWidth().tap(shrink = 0.99f) { onToggle() }.padding(vertical = 7.dp),
             Arrangement.spacedBy(9.dp), Alignment.CenterVertically,
         ) {
             Icon(icon, size = 16.dp, color = colors.faint)

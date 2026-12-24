@@ -677,7 +677,54 @@ impl Transcript {
             .into_any_element()
     }
 
+    /// Keeps what is on screen where it is. At its end the list knows no other
+    /// place than the end, and would go along with whatever opens.
+    fn hold(&self) {
+        let count = self.list.item_count();
+        if count == 0 || self.list.logical_scroll_top().item_ix < count {
+            return self.list.pause_following_tail();
+        }
+        let room = self.list.viewport_bounds();
+        self.list.scroll_by(-room.size.height);
+        // A short chat sits at the bottom, with nothing above it.
+        let above = self.list.bounds_for_item(count - 1).map_or(px(0.), |last| room.bottom() - last.bottom());
+        let top = self.list.logical_scroll_top();
+        if top.item_ix == 0 && above > px(0.) {
+            self.list.scroll_to(gpui::ListOffset { item_ix: 0, offset_in_item: -above });
+        }
+    }
+
+    /// The room that `hold` leaves above a short chat is not known to the list,
+    /// which would skip all of it at the first scroll. This goes through it.
+    fn render_lead(&self) -> impl IntoElement {
+        let list = self.list.clone();
+        gpui::canvas(
+            |bounds, window, _| window.insert_hitbox(bounds, gpui::HitboxBehavior::Normal),
+            move |_, hitbox, window, _| {
+                let view = window.current_view();
+                window.on_mouse_event(move |event: &gpui::ScrollWheelEvent, phase, window, cx| {
+                    let mut top = list.logical_scroll_top();
+                    let is_ours = phase.capture() && top.item_ix == 0 && top.offset_in_item < px(0.);
+                    if !is_ours || !hitbox.should_handle_scroll(window) {
+                        return;
+                    }
+                    let by = event.delta.pixel_delta(px(20.)).y;
+                    if by < px(0.) {
+                        top.offset_in_item -= by;
+                        list.scroll_to(top);
+                        cx.notify(view);
+                    }
+                    cx.stop_propagation();
+                });
+            },
+        )
+        .absolute()
+        .size_full()
+    }
+
+    /// Opens or closes something, below the line that was clicked.
     fn toggle(&mut self, id: &str, ix: usize, cx: &mut Context<Self>) {
+        self.hold();
         if !self.expanded.remove(id) {
             self.expanded.insert(id.to_owned());
         }
@@ -1163,6 +1210,7 @@ impl Render for Transcript {
             .text_size(px(size))
             .line_height(px((size * 1.57).round()))
             .text_color(theme.text)
+            .child(self.render_lead())
             .child(list(self.list.clone(), row).size_full())
     }
 }
