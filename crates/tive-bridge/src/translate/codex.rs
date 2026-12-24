@@ -1,10 +1,12 @@
 //! `codex app-server`.
 
 use std::collections::HashMap;
+use std::path::Path;
 
 use serde_json::{Value, json};
 
-use super::{Access, Launch, Out, Tool, Translate, data_url, diff_lines, explain, images, unwrap_shell};
+use super::{Access, Launch, Out, Tool, Translate, data_url, diff_lines, explain, images, pictures, unwrap_shell};
+use crate::files::picture_part;
 use crate::transcript::string;
 
 enum Waiting {
@@ -211,6 +213,7 @@ impl Codex {
                 tool.name = text("tool").into();
                 let parts = [&item["result"]["content"], &item["contentItems"]];
                 let parts = parts.into_iter().filter_map(Value::as_array).flatten();
+                tool.pictures = pictures(parts.clone());
                 tool.result = parts.filter_map(|part| string(part, "text")).collect::<Vec<_>>().join("\n");
             }
             "collabAgentToolCall" => {
@@ -220,6 +223,19 @@ impl Codex {
             "imageView" => {
                 tool.name = "read".into();
                 tool.args = json!({"path": text("path")});
+                if done {
+                    tool.pictures.extend(picture_part(Path::new(text("path"))));
+                }
+            }
+            "imageGeneration" => {
+                tool.name = "generate image".into();
+                tool.result = text("revisedPrompt").into();
+                let saved = || picture_part(Path::new(string(item, "savedPath")?));
+                let inline = Some(text("result")).filter(|data| !data.is_empty());
+                let inline = inline.map(|data| json!({"type": "image", "mimeType": "image/png", "data": data}));
+                if done {
+                    tool.pictures.extend(inline.or_else(saved));
+                }
             }
             _ => return,
         }

@@ -9,12 +9,45 @@ use crate::highlight::{Token, highlight};
 #[derive(Clone, Debug, PartialEq)]
 pub enum Block {
     Paragraph(Rich),
-    Heading { level: u8, text: Rich },
-    Item { depth: u8, marker: Marker, text: Rich },
+    Heading {
+        level: u8,
+        text: Rich,
+    },
+    Item {
+        depth: u8,
+        marker: Marker,
+        text: Rich,
+    },
     Quote(Rich),
-    Code { language: String, text: String, tokens: Vec<(Range<usize>, Token)> },
-    Table { rows: Vec<Vec<Rich>> },
+    Code {
+        language: String,
+        text: String,
+        tokens: Vec<(Range<usize>, Token)>,
+    },
+    Table {
+        rows: Vec<Vec<Rich>>,
+    },
+    /// A picture on the bridge's computer. Those of the web stay links: just
+    /// asking for one can tell its server what a page made the agent write.
+    Picture {
+        path: String,
+        about: String,
+    },
     Rule,
+}
+
+/// The attachment id of a picture that a message only names.
+pub fn picture_id(message: &str, path: &str) -> String {
+    format!("picture/{message}/{path}")
+}
+
+/// The path of a picture we can show, if the address is one.
+fn local_picture(address: &str) -> Option<String> {
+    let path = address.strip_prefix("file://").unwrap_or(address);
+    let extension = path.rsplit_once('.')?.1.to_lowercase();
+    let shown = ["png", "jpg", "jpeg", "gif", "webp"].contains(&&*extension);
+    let is_local = !path.contains("://") && !path.starts_with("//") && !path.starts_with("data:");
+    (shown && is_local).then(|| percent_encoding::percent_decode_str(path).decode_utf8_lossy().into_owned())
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -60,6 +93,7 @@ impl Block {
                 let row = |r: &Vec<Rich>| r.iter().map(|c| c.text.as_str()).collect::<Vec<_>>().join("\t");
                 rows.iter().map(row).collect::<Vec<_>>().join("\n")
             }
+            Block::Picture { about, .. } => about.clone(),
             Block::Rule => String::new(),
         }
     }
@@ -83,6 +117,8 @@ struct Builder {
     heading: Option<u8>,
     code: Option<(String, String)>,
     table: Option<Vec<Vec<Rich>>>,
+    /// Path and description of the picture we are in.
+    picture: Option<(String, String)>,
 }
 
 pub fn parse(source: &str) -> Vec<Block> {
@@ -166,6 +202,10 @@ impl Builder {
             Tag::Strong => self.bold += 1,
             Tag::Emphasis => self.italic += 1,
             Tag::Strikethrough => self.strike += 1,
+            Tag::Image { dest_url, .. } if self.table.is_none() && local_picture(&dest_url).is_some() => {
+                self.flush();
+                self.picture = local_picture(&dest_url).map(|path| (path, String::new()));
+            }
             Tag::Link { dest_url, .. } | Tag::Image { dest_url, .. } => self.link = Some(dest_url.into_string()),
             _ => {}
         }
@@ -202,12 +242,19 @@ impl Builder {
             TagEnd::Strong => self.bold -= 1,
             TagEnd::Emphasis => self.italic -= 1,
             TagEnd::Strikethrough => self.strike -= 1,
+            TagEnd::Image if self.picture.is_some() => {
+                let picture = self.picture.take();
+                self.blocks.extend(picture.map(|(path, about)| Block::Picture { path, about }));
+            }
             TagEnd::Link | TagEnd::Image => self.link = None,
             _ => {}
         }
     }
 
     fn push(&mut self, text: &str, code: bool) {
+        if let Some((_, about)) = &mut self.picture {
+            return about.push_str(text);
+        }
         let start = self.rich.text.len();
         self.rich.text.push_str(text);
         let style = Style { bold: self.bold > 0, italic: self.italic > 0, strike: self.strike > 0, code };
@@ -218,6 +265,12 @@ impl Builder {
 
     fn flush(&mut self) {
         let mut text = std::mem::take(&mut self.rich);
+        // What follows a picture starts with the end of its line.
+        let skipped = text.text.len() - text.text.trim_start_matches('\n').len();
+        text.text.drain(..skipped);
+        for span in &mut text.spans {
+            span.range = span.range.start.saturating_sub(skipped)..span.range.end.saturating_sub(skipped);
+        }
         text.text.truncate(text.text.trim_end().len());
         text.spans.retain_mut(|span| {
             span.range.end = span.range.end.min(text.text.len());
@@ -289,6 +342,20 @@ mod tests {
         assert!(
             matches!(&blocks[..], [Block::Code { language, text, .. }] if language == "rust" && text == "let a = 1;")
         );
+    }
+
+    #[test]
+    fn pictures_of_this_computer_are_shown_and_others_linked() {
+        let blocks = parse("Look:\n![A *fine* chart](out/my%20chart.png)\nand **more**");
+        let [Block::Paragraph(before), Block::Picture { path, about }, Block::Paragraph(after)] = &blocks[..] else {
+            panic!("{blocks:?}")
+        };
+        assert_eq!((&*before.text, &**path, &**about), ("Look:", "out/my chart.png", "A fine chart"));
+        assert_eq!((&*after.text, &after.text[after.spans[0].range.clone()]), ("and more", "more"));
+        for source in ["![a](https://x.com/a.png)", "![a](//x.com/a.png)", "![a](notes.md)"] {
+            assert!(matches!(&parse(source)[..], [Block::Paragraph(_)]), "{source}");
+        }
+        assert!(matches!(&parse("|a|\n|-|\n|![a](b.png)|")[..], [Block::Table { .. }]));
     }
 
     #[test]

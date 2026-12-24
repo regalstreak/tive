@@ -26,6 +26,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.ClipEntry
 import androidx.compose.ui.platform.LocalClipboard
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -357,6 +358,12 @@ private fun Said(store: Store, nav: Navigator, message: Message) {
         }
         return
     }
+    if (message.made) {
+        Column(Modifier.fillMaxWidth().padding(vertical = 8.dp), Arrangement.spacedBy(8.dp)) {
+            message.files.forEach { Picture(store, it, message.result) }
+        }
+        return
+    }
     Column(Modifier.fillMaxWidth().padding(vertical = 6.dp)) {
         SelectionContainer {
             Column {
@@ -464,7 +471,10 @@ private fun Step(step: Message, isOpen: Boolean, onToggle: () -> Unit, onFile: (
             if (isOpen && step.path != null) Txt("Open", Modifier.tap { onFile(step.path) }, size = 14.sp, color = colors.accent)
             Counts(step.added, step.removed)
         }
-        if (!isOpen || body.isBlank()) return@Column
+        if (!isOpen) return@Column
+        val store = (LocalContext.current.applicationContext as TiveApp).store
+        step.files.forEach { Box(Modifier.padding(vertical = 4.dp)) { Picture(store, it) } }
+        if (body.isBlank()) return@Column
         Card(Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
             if (step.tool == "bash" && step.command != null) {
                 val edge = Modifier.padding(start = 14.dp, end = 14.dp, top = 12.dp)

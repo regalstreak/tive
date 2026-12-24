@@ -8,8 +8,8 @@ use tive_proto::{ChatMessage, Role};
 
 use crate::now_ms;
 use crate::transcript::{
-    TOOL_DIFF_CAP, TOOL_RESULT_CAP, cap, extract_diff, extract_text, from_agent_message, string, tool_calls,
-    tool_message,
+    TOOL_DIFF_CAP, TOOL_RESULT_CAP, cap, extract_diff, extract_text, from_agent_message, held_pictures, string,
+    tool_calls, tool_message,
 };
 
 /// A long-running command can report output many times a second.
@@ -68,6 +68,23 @@ impl Messages {
             }
         }
         Op::Upsert(id)
+    }
+
+    /// Lets go of the bytes of all but the newest pictures of tools: an agent
+    /// that uses a browser takes hundreds. `drops` takes away their traces too,
+    /// where no file has them.
+    pub fn forget_pictures(&mut self, keep: usize, drops: bool) {
+        let tools = self.list.iter_mut().rev().filter(|m| m.role == Role::Tool);
+        let mut held = 0;
+        for message in tools.filter(|m| m.attachments.iter().any(|a| !a.data.is_empty())) {
+            held += message.attachments.len();
+            if held > keep {
+                message.attachments.iter_mut().for_each(|picture| picture.data = String::new());
+                if drops {
+                    message.attachments.clear();
+                }
+            }
+        }
     }
 
     fn remove(&mut self, id: &str) {
@@ -211,6 +228,7 @@ impl Messages {
         let mut message = tool_message(id, name, args, true);
         if let Some(existing) = self.get(id) {
             message.tool_result = existing.tool_result.clone();
+            message.attachments = existing.attachments.clone();
             if message.tool_diff.is_empty() {
                 message.tool_diff = existing.tool_diff.clone();
             }
@@ -280,6 +298,9 @@ impl Messages {
         if let Some(diff) = extract_diff(result).filter(|d| ended && !d.is_empty()) {
             message.tool_diff = cap(diff, TOOL_DIFF_CAP);
         }
+        if ended {
+            message.attachments = held_pictures(result, id);
+        }
         if event["isError"] == true && message.tool_result.is_empty() {
             message.tool_result = "(tool error)".into();
         }
@@ -321,6 +342,21 @@ mod tests {
         assert_eq!((card.tool_command.as_deref(), card.tool_result.as_str()), (Some("ls"), "a.txt"));
         assert!(!card.is_streaming);
         assert_eq!(m.get("t"), Some(card));
+    }
+
+    #[test]
+    fn only_the_newest_pictures_are_held() {
+        let mut m = Messages::default();
+        for id in ["a", "b", "c"] {
+            m.apply(&json!({"type": "tool_execution_end", "toolCallId": id, "toolName": "read",
+                "result": {"content": [{"type": "image", "data": "AAAA", "mimeType": "image/png"}]}}));
+        }
+        let held = |m: &Messages| m.all().iter().map(|m| m.attachments[0].data.len()).collect::<Vec<_>>();
+        assert_eq!(held(&m), [4, 4, 4]);
+        m.forget_pictures(2, false);
+        assert_eq!(held(&m), [0, 4, 4]);
+        m.forget_pictures(1, true);
+        assert_eq!(m.all().iter().map(|m| m.attachments.len()).collect::<Vec<_>>(), [1, 0, 1]);
     }
 
     #[test]

@@ -6,7 +6,7 @@ use std::path::PathBuf;
 
 use serde_json::{Value, json};
 
-use super::{Access, Launch, Out, Tool, Translate, explain, images, tool_args};
+use super::{Access, Launch, Out, Tool, Translate, explain, images, pictures, tool_args};
 use crate::transcript::string;
 
 const ONCE: &str = "Allow once";
@@ -171,6 +171,7 @@ impl Claude {
                 Value::Array(parts) => parts.iter().filter_map(|p| string(p, "text")).collect::<Vec<_>>().join("\n"),
                 _ => String::new(),
             };
+            tool.pictures = pictures(part["content"].as_array().into_iter().flatten());
             let hunks = line["tool_use_result"]["structuredPatch"].as_array().into_iter().flatten();
             let lines = hunks.flat_map(|hunk| hunk["lines"].as_array()).flatten().filter_map(Value::as_str);
             tool.diff = lines.collect::<Vec<_>>().join("\n");

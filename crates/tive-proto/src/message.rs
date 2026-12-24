@@ -51,6 +51,13 @@ impl ChatMessage {
             is_streaming: false,
         }
     }
+
+    /// A tool that made a picture, which is an answer rather than work on the way to one.
+    pub fn is_picture(&self) -> bool {
+        let name = self.tool_name.as_deref().unwrap_or_default().to_lowercase();
+        let makes = name.contains("image") && ["gen", "create", "edit", "draw"].iter().any(|verb| name.contains(verb));
+        self.role == Role::Tool && makes && !self.attachments.is_empty()
+    }
 }
 
 /// An attachment by reference. The bytes stay in the session file and are

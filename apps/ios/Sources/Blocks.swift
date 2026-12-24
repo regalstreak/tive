@@ -118,6 +118,7 @@ struct BlockView: View {
                 }
             }
         case "table": Card { ScrollView(.horizontal, showsIndicators: false) { table } }
+        case "picture": Picture(file: block.file, about: block.text)
         case "rule": Rule().padding(.vertical, 6)
         default: EmptyView()
         }
@@ -141,35 +142,40 @@ struct BlockView: View {
 
 struct Picture: View {
     @Environment(Store.self) private var store
-    let file: Attached
+    let file: Attached, about: String
     @State private var image: UIImage?
+    /// Gone, or damaged.
+    @State private var isMissing = false
     /// Or a row that comes back would first be as high as without it.
     nonisolated(unsafe) private static let known = NSCache<NSString, UIImage>()
 
-    init(file: Attached) {
+    init(file: Attached, about: String = "") {
         self.file = file
+        self.about = about
         _image = State(initialValue: Self.known.object(forKey: file.blob as NSString))
     }
 
     var body: some View {
-        if file.isText || !file.mime.hasPrefix("image") {
+        if isMissing || file.isText || !file.mime.hasPrefix("image") {
             HStack(spacing: 8) {
                 Icon("file", 16)
                 Text(file.name).type(14, .soft).lineLimit(1)
             }.padding(.horizontal, 12).padding(.vertical, 9).background(Color.raised, in: RoundedRectangle(cornerRadius: 14))
         } else {
-            let data = file.data.isEmpty ? store.pictures[file.blob] ?? "" : file.data
+            let data = file.data.isEmpty ? store.pictures[file.blob] : file.data
             Group {
                 if let image {
-                    Image(uiImage: image).resizable().scaledToFit().frame(maxWidth: min(280, image.size.width), maxHeight: 340)
-                        .clipShape(RoundedRectangle(cornerRadius: 18)).accessibilityLabel("Picture")
+                    let scale = min(280 / image.size.width, 340 / image.size.height, 1)
+                    Image(uiImage: image).resizable().frame(width: image.size.width * scale, height: image.size.height * scale)
+                        .clipShape(RoundedRectangle(cornerRadius: 18)).accessibilityLabel(about.isEmpty ? "Picture" : about)
                 } else {
                     RoundedRectangle(cornerRadius: 18).fill(Color.raised).frame(width: 200, height: 140)
                 }
-            }.task(id: data.count) {
+            }.task(id: data?.count) {
                 if image != nil { return }
-                if data.isEmpty { return store.picture(file.blob) }
+                guard let data else { return store.picture(file.blob) }
                 image = await decode(data)
+                isMissing = image == nil && !Task.isCancelled
                 if let image, !file.blob.isEmpty { Self.known.setObject(image, forKey: file.blob as NSString) }
             }
         }

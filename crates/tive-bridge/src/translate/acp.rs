@@ -4,7 +4,7 @@ use std::collections::{HashMap, VecDeque};
 
 use serde_json::{Value, json};
 
-use super::{Access, Launch, Out, Tool, Translate, diff_lines, explain, images, tool_args};
+use super::{Access, Launch, Out, Tool, Translate, diff_lines, explain, images, pictures, tool_args};
 use crate::transcript::string;
 
 enum Waiting {
@@ -352,10 +352,13 @@ impl Acp {
         }
         tool.args = args;
         let parts = update["content"].as_array().into_iter().flatten();
-        let mut texts = Vec::new();
+        let (mut texts, mut shown) = (Vec::new(), Vec::new());
         for part in parts {
             match string(part, "type") {
-                Some("content") => texts.extend(string(&part["content"], "text")),
+                Some("content") => {
+                    texts.extend(string(&part["content"], "text"));
+                    shown.extend(pictures([&part["content"]]));
+                }
                 Some("diff") => {
                     let side = |key: &str, sign: &str| {
                         let text = string(part, key).unwrap_or_default();
@@ -366,6 +369,9 @@ impl Acp {
                 }
                 _ => {}
             }
+        }
+        if !shown.is_empty() {
+            tool.pictures = shown;
         }
         // OpenCode has the real patch, with its context.
         let patch = [&update["rawOutput"]["metadata"]["diff"], &update["rawOutput"]["diff"]];

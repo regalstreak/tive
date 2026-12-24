@@ -343,9 +343,11 @@ impl Out {
     }
 
     fn end_tool(&mut self, tool: &Tool, failed: bool) {
+        let mut content = vec![json!({"type": "text", "text": tool.result})];
+        content.extend(tool.pictures.iter().cloned());
         self.event(json!({"type": "tool_execution_end", "toolCallId": tool.id, "toolName": tool.name,
             "args": tool.args, "isError": failed,
-            "result": {"content": [{"type": "text", "text": tool.result}], "details": {"diff": tool.diff}}}));
+            "result": {"content": content, "details": {"diff": tool.diff}}}));
     }
 
     /// A question with a few answers. The hub answers with the text of one.
@@ -369,6 +371,25 @@ struct Tool {
     args: Value,
     result: String,
     diff: String,
+    /// As pi has them: `{type: "image", mimeType, data}`.
+    pictures: Vec<Value>,
+}
+
+/// The pictures among the parts of a result, however the agent writes them.
+fn pictures<'a>(parts: impl IntoIterator<Item = &'a Value>) -> Vec<Value> {
+    let picture = |part: &'a Value| {
+        let (source, url) = (&part["source"], string(part, "imageUrl"));
+        let (mime, data) = match url.and_then(|url| url.strip_prefix("data:")?.split_once(";base64,")) {
+            Some((mime, data)) => (Some(mime), data),
+            None if string(part, "type") != Some("image") => return None,
+            None => match string(source, "data") {
+                Some(data) => (string(source, "media_type"), data),
+                None => (string(part, "mimeType"), string(part, "data")?),
+            },
+        };
+        Some(json!({"type": "image", "mimeType": mime.unwrap_or("image/png"), "data": data}))
+    };
+    parts.into_iter().filter_map(picture).collect()
 }
 
 /// Arguments under the names pi uses for them.

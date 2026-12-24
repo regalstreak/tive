@@ -122,6 +122,8 @@ data class Block(
     /** `[start, end, letter]` */
     val tokens: List<List<JsonElement>> = emptyList(),
     val rows: List<List<Block>> = emptyList(),
+    /** A picture on the Mac that the reply shows. */
+    val file: Attached? = null,
 )
 
 @Immutable
@@ -151,9 +153,11 @@ data class Message(
     val result: String = "",
     val added: Int = 0,
     val removed: Int = 0,
+    /** A tool that made a picture: an answer of its own. */
+    val made: Boolean = false,
 ) {
     /** Work on the way to an answer, rather than something said. */
-    val isActivity get() = role == "tool" || (role == "assistant" && text.isBlank())
+    val isActivity get() = (role == "tool" && !made) || (role == "assistant" && text.isBlank())
 }
 
 @Immutable

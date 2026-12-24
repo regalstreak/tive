@@ -197,7 +197,7 @@ fn flatten<'a>(entries: impl Iterator<Item = &'a Entry<'a>>, file: &[u8]) -> Vec
             Some("user" | "bashExecution") => {
                 let mut row = from_agent_message(&message, &id);
                 if let Some((row, raw)) = row.as_mut().zip(entry.message).filter(|(r, _)| !r.attachments.is_empty()) {
-                    locate_images(row, raw, file);
+                    locate_images(&mut row.attachments, raw, file);
                 }
                 out.extend(row);
             }
@@ -215,8 +215,13 @@ fn flatten<'a>(entries: impl Iterator<Item = &'a Entry<'a>>, file: &[u8]) -> Vec
                 };
                 let text = extract_text(&message).unwrap_or_default();
                 let diff = extract_diff(&message);
+                let mut attachments = pictures(&message, call_id);
+                if let Some(raw) = entry.message.filter(|_| !attachments.is_empty()) {
+                    locate_images(&mut attachments, raw, file);
+                }
                 if let Some(&ix) = tool_at.get(call_id) {
                     let row = &mut out[ix];
+                    row.attachments = attachments;
                     if !text.is_empty() {
                         row.tool_result = cap(&text, TOOL_RESULT_CAP);
                     }
@@ -226,6 +231,7 @@ fn flatten<'a>(entries: impl Iterator<Item = &'a Entry<'a>>, file: &[u8]) -> Vec
                 } else {
                     let mut row = ChatMessage::new(call_id, Role::Tool);
                     row.tool_name = Some(tool_name(string(&message, "toolName")));
+                    row.attachments = attachments;
                     row.tool_result = cap(&text, TOOL_RESULT_CAP);
                     row.tool_diff = cap(diff.unwrap_or_default(), TOOL_DIFF_CAP);
                     out.push(row);
@@ -239,7 +245,7 @@ fn flatten<'a>(entries: impl Iterator<Item = &'a Entry<'a>>, file: &[u8]) -> Vec
 
 /// Records where each image's base64 sits in the file, so it can be read on its
 /// own later. Base64 never needs JSON escapes, so the raw bytes are the payload.
-fn locate_images(row: &mut ChatMessage, message: &RawValue, file: &[u8]) {
+fn locate_images(attachments: &mut [Attachment], message: &RawValue, file: &[u8]) {
     #[derive(Deserialize)]
     struct Message<'a> {
         #[serde(borrow)]
@@ -254,7 +260,7 @@ fn locate_images(row: &mut ChatMessage, message: &RawValue, file: &[u8]) {
     }
     let Ok(message) = serde_json::from_str::<Message>(message.get()) else { return };
     let images = message.content.iter().filter(|p| p.kind == "image").filter_map(|p| p.data);
-    for (image, data) in row.attachments.iter_mut().zip(images) {
+    for (image, data) in attachments.iter_mut().zip(images) {
         // Without the surrounding quotes.
         let start = data.get().as_ptr() as usize + 1 - file.as_ptr() as usize;
         image.file_range = Some((start as u64, (start + image.size) as u64));
@@ -293,7 +299,7 @@ pub fn from_agent_message(message: &Value, id: &str) -> Option<ChatMessage> {
     match message.get("content") {
         Some(Value::String(content)) => text.push_str(content),
         Some(Value::Array(parts)) => {
-            for (ix, part) in parts.iter().enumerate() {
+            for part in parts {
                 match string(part, "type") {
                     Some("text") => {
                         if let Some(t) = string(part, "text") {
@@ -304,25 +310,13 @@ pub fn from_agent_message(message: &Value, id: &str) -> Option<ChatMessage> {
                     Some("thinking") => {
                         thinking.push_str(string(part, "thinking").or_else(|| string(part, "text")).unwrap_or_default())
                     }
-                    Some("image") => {
-                        if let Some(data) = string(part, "data") {
-                            row.attachments.push(Attachment {
-                                name: "image".into(),
-                                mime_type: non_empty(string(part, "mimeType")).unwrap_or("image/png").into(),
-                                blob: format!("{id}/{ix}"),
-                                size: data.len(),
-                                is_text: false,
-                                data: String::new(),
-                                file_range: None,
-                            });
-                        }
-                    }
                     _ => {}
                 }
             }
         }
         _ => {}
     }
+    row.attachments = pictures(message, id);
     row.text = trim(&text).to_owned();
     row.thinking = trim(&thinking).to_owned();
     if role == Role::Tool {
@@ -331,6 +325,33 @@ pub fn from_agent_message(message: &Value, id: &str) -> Option<ChatMessage> {
         row.tool_diff = cap(extract_diff(message).unwrap_or_default(), TOOL_DIFF_CAP);
     }
     Some(row)
+}
+
+/// The pictures in what someone said or a tool returned, by reference.
+fn pictures(container: &Value, id: &str) -> Vec<Attachment> {
+    let parts = container.get("content").and_then(Value::as_array).into_iter().flatten().enumerate();
+    let pictures = parts.filter(|(_, part)| string(part, "type") == Some("image")).filter_map(|(ix, part)| {
+        Some(Attachment {
+            name: "image".into(),
+            mime_type: non_empty(string(part, "mimeType")).unwrap_or("image/png").into(),
+            blob: format!("{id}/{ix}"),
+            size: string(part, "data")?.len(),
+            is_text: false,
+            data: String::new(),
+            file_range: None,
+        })
+    });
+    pictures.collect()
+}
+
+/// The same with their bytes, for as long as no file has them.
+pub fn held_pictures(container: &Value, id: &str) -> Vec<Attachment> {
+    let mut pictures = pictures(container, id);
+    for picture in &mut pictures {
+        let ix = picture.blob.rsplit_once('/').and_then(|(_, ix)| ix.parse::<usize>().ok());
+        picture.data = ix.and_then(|ix| string(&container["content"][ix], "data")).unwrap_or_default().to_owned();
+    }
+    pictures
 }
 
 /// `(call id, tool name, arguments)` for every tool call in an assistant message.
@@ -550,6 +571,19 @@ mod tests {
         let (start, end) = image.file_range.unwrap();
         assert_eq!(&file[start as usize..end as usize], "AAAA");
         assert_eq!((image.blob.as_str(), image.size, image.mime_type.as_str()), ("a/1", 4, "image/jpeg"));
+    }
+
+    #[test]
+    fn pictures_of_tools_are_found_in_the_file() {
+        let call = json!({"role": "assistant", "content": [
+            {"type": "toolCall", "id": "t1", "name": "read", "arguments": {"path": "a.png"}}]});
+        let result = json!({"role": "toolResult", "toolCallId": "t1", "content": [
+            {"type": "text", "text": "Read image"}, {"type": "image", "data": "AAAA", "mimeType": "image/png"}]});
+        let t = session(&[entry("a", None, call), entry("b", Some("a"), result)]);
+        let [tool] = &t.messages[..] else { panic!("{:?}", t.messages) };
+        let [picture] = &tool.attachments[..] else { panic!("{tool:?}") };
+        assert_eq!((&*picture.blob, &*picture.data, &*tool.tool_result), ("t1/1", "", "Read image"));
+        assert!(picture.file_range.is_some());
     }
 
     #[test]

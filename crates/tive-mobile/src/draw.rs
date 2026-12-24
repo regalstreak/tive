@@ -3,7 +3,7 @@
 use serde_json::{Value, json};
 use tive_core::diff::{self, Kind};
 use tive_core::highlight::{self, Token, highlight};
-use tive_core::markdown::{Block, Marker, Rich, parse};
+use tive_core::markdown::{Block, Marker, Rich, parse, picture_id};
 use tive_core::replica::{Change, Replica};
 use tive_proto::{ChatMessage, Role};
 
@@ -90,7 +90,7 @@ fn list(messages: &[ChatMessage]) -> Vec<Value> {
 
 fn message(message: &ChatMessage) -> Value {
     let blocks: Vec<_> = match message.role {
-        Role::Assistant => parse(&message.text).iter().map(block).collect(),
+        Role::Assistant => parse(&message.text).iter().map(|part| block(part, &message.id)).collect(),
         _ => Vec::new(),
     };
     let files = message.attachments.iter().map(|file| {
@@ -101,11 +101,11 @@ fn message(message: &ChatMessage) -> Value {
         "id": message.id, "role": message.role, "text": message.text, "thinking": message.thinking,
         "streaming": message.is_streaming, "blocks": blocks, "files": files.collect::<Vec<_>>(),
         "tool": message.tool_name, "path": message.tool_path, "command": message.tool_command,
-        "diff": message.tool_diff, "result": message.tool_result, "added": count('+'), "removed": count('-'),
+        "made": message.is_picture(), "diff": message.tool_diff, "result": message.tool_result, "added": count('+'), "removed": count('-'),
     })
 }
 
-fn block(block: &Block) -> Value {
+fn block(block: &Block, message: &str) -> Value {
     match block {
         Block::Paragraph(text) => rich("p", text),
         Block::Quote(text) => rich("quote", text),
@@ -132,6 +132,11 @@ fn block(block: &Block) -> Value {
         Block::Table { rows } => {
             let rows = rows.iter().map(|row| row.iter().map(|cell| rich("p", cell)).collect::<Vec<_>>());
             json!({"k": "table", "rows": rows.collect::<Vec<_>>()})
+        }
+        Block::Picture { path, about } => {
+            let name = path.rsplit('/').next().unwrap_or(path);
+            let file = json!({"name": name, "mime": "image/*", "blob": picture_id(message, path)});
+            json!({"k": "picture", "text": about, "file": file})
         }
         Block::Rule => json!({"k": "rule"}),
     }

@@ -397,6 +397,10 @@ private struct Said: View, Equatable {
                         .accessibilityAction(named: "Copy or edit") { nav.sheet = .said(message) }
                 }
             }.padding(.leading, 44).frame(maxWidth: .infinity, alignment: .trailing).padding(.top, 22).padding(.bottom, 14)
+        } else if message.made {
+            VStack(alignment: .leading, spacing: 8) {
+                ForEach(message.files.indices, id: \.self) { Picture(file: message.files[$0], about: message.result) }
+            }.frame(maxWidth: .infinity, alignment: .leading).padding(.vertical, 8)
         } else {
             VStack(alignment: .leading, spacing: 0) {
                 ForEach(message.blocks.indices, id: \.self) { ix in
@@ -489,6 +493,7 @@ private struct Step: View {
                 }
                 Counts(added: step.added, removed: step.removed)
             }
+            if isOpen { ForEach(step.files.indices, id: \.self) { Picture(file: step.files[$0]).padding(.vertical, 4) } }
             if isOpen && !text.allSatisfy(\.isWhitespace) { shown.padding(.vertical, 4).transition(.opacity) }
         }.clipped()
     }

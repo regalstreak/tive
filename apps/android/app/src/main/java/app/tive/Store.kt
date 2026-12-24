@@ -494,7 +494,7 @@ class Store(private val context: Context) {
     }
 
     fun picture(blob: String) {
-        if (blob.isNotEmpty() && asked.add(blob)) command("blob", "blob" to text(blob))
+        if (blob.isNotEmpty() && asked.add(blob)) command("blob", "blob" to text(blob), "most" to JsonPrimitive(1100))
     }
 
     // --- next to the chat ---

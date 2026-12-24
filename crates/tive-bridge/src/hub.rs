@@ -936,7 +936,7 @@ impl State {
         if limit.is_some() {
             snapshot["start"] = start.into();
             snapshot["total"] = all.len().into();
-            snapshot["messages"] = json!(&all[start..]);
+            snapshot["messages"] = all[start..].iter().map(light).collect();
         } else {
             snapshot["messages"] = inline_images(all, session.path.as_deref());
         }
@@ -961,7 +961,7 @@ impl State {
             Op::Toast(text) => self.toast(sid, &text),
             Op::Remove(id) => self.sequenced(sid, json!({"type": "d", "id": id})),
             Op::Upsert(id) => {
-                let message = self.sessions.get(sid).and_then(|s| s.messages.get(&id)).map(|m| json!(m));
+                let message = self.sessions.get(sid).and_then(|s| s.messages.get(&id)).map(light);
                 if let Some(message) = message {
                     self.sequenced(sid, json!({"type": "m", "msg": message}));
                 }
@@ -1601,6 +1601,10 @@ impl State {
 
     /// Writes down a chat that its agent keeps where we cannot read it.
     fn save_chat(&mut self, sid: &str) {
+        if let Some(session) = self.sessions.get_mut(sid) {
+            let is_pi = session.is_pi();
+            session.messages.forget_pictures(if is_pi { 6 } else { 40 }, !is_pi);
+        }
         let Some(session) = self.sessions.get_mut(sid).filter(|s| !s.is_pi()) else { return };
         if session.messages.all().is_empty() {
             return;
@@ -2485,19 +2489,37 @@ impl State {
                 let end = command["before"].as_u64().map_or(all.len(), |b| all.len().min(b as usize));
                 let start = end.saturating_sub(command["limit"].as_u64().map_or(DEFAULT_PAGE, |l| l as usize));
                 let page = json!({"type": "history", "id": id, "sid": sid, "start": start, "total": all.len(),
-                    "messages": &all[start..end]});
+                    "messages": all[start..end].iter().map(light).collect::<Value>()});
                 self.send(conn, &page);
             }
             "blob" => {
-                let blob = text_of(&command, "blob");
-                let session = self.sessions.get(&sid);
-                let image = session.and_then(|s| {
-                    let message = s.messages.get(blob.rsplit_once('/')?.0)?;
-                    let image = message.attachments.iter().find(|a| a.blob == blob)?;
-                    let data = if image.data.is_empty() { read_range(s.path.as_deref()?, image)? } else { image.data.clone() };
-                    Some(json!({"type": "blob", "id": id, "sid": sid, "blob": blob, "mimeType": image.mime_type, "data": data}))
+                let blob = text_of(&command, "blob").to_owned();
+                let Some(session) = self.sessions.get(&sid) else { return self.send(conn, &error("no such session")) };
+                let known = blob.rsplit_once('/').and_then(|(message, _)| session.messages.get(message));
+                let known = known.and_then(|message| message.attachments.iter().find(|a| a.blob == blob)).cloned();
+                let (hub, cwd, path) = (self.hub.clone(), session.cwd.clone(), session.path.clone());
+                let is_pi = session.is_pi();
+                let most = command["most"].as_u64().map(|most| most.clamp(64, 8000) as u32);
+                tokio::task::spawn_blocking(move || {
+                    let found = match blob.strip_prefix("picture/").and_then(|rest| rest.split_once('/')) {
+                        Some((_, named)) => {
+                            let home = named.strip_prefix("~/").zip(std::env::home_dir());
+                            let at = home.map_or_else(|| cwd.join(named), |(rest, home)| home.join(rest));
+                            crate::files::any_picture(&at).map(|(mime, data)| (mime.to_owned(), data))
+                        }
+                        None => known.and_then(|known| {
+                            let data = Some(known.data.clone()).filter(|data| !data.is_empty());
+                            let data = data.or_else(|| read_picture(path.as_deref()?, &known, is_pi))?;
+                            Some((known.mime_type, data))
+                        }),
+                    };
+                    // Without data, it is not there any more.
+                    let (mime, data) = found.unwrap_or_default();
+                    let small = most.and_then(|most| crate::files::shrunk(&mime, &data, most));
+                    let (mime, data) = small.unwrap_or((mime, data));
+                    let frame = json!({"type": "blob", "id": id, "sid": sid, "blob": blob, "mimeType": mime, "data": data});
+                    hub.send(Msg::Reply { conn, frame });
                 });
-                self.send(conn, &image.unwrap_or_else(|| error("no such attachment")));
             }
             "new" => {
                 let requested = PathBuf::from(text_of(&command, "cwd"));
@@ -3353,6 +3375,29 @@ fn inline_images(messages: &[ChatMessage], path: Option<&Path>) -> Value {
         wire
     });
     filled.collect()
+}
+
+/// A message as it goes to clients: they ask for the pictures of tools once
+/// they show them.
+fn light(message: &ChatMessage) -> Value {
+    let mut wire = json!(message);
+    if message.role == Role::Tool {
+        for file in wire["attachments"].as_array_mut().into_iter().flatten() {
+            file["data"] = "".into();
+        }
+    }
+    wire
+}
+
+/// The bytes of a picture that we do not hold.
+fn read_picture(path: &Path, picture: &Attachment, is_pi: bool) -> Option<String> {
+    if picture.file_range.is_some() || !is_pi {
+        return read_range(path, picture);
+    }
+    // It came while we were listening, and pi has written it down since.
+    let messages = read_session(path).ok()?.messages;
+    let found = messages.iter().flat_map(|m| &m.attachments).find(|a| a.blob == picture.blob)?;
+    read_range(path, found)
 }
 
 fn read_range(path: &Path, image: &Attachment) -> Option<String> {

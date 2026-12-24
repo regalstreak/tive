@@ -95,6 +95,54 @@ fn picture(path: &Path) -> Option<&'static str> {
     })
 }
 
+/// A picture anywhere on this computer: agents keep theirs in `/tmp` and such.
+/// Its type and base64.
+pub fn any_picture(path: &Path) -> Option<(&'static str, String)> {
+    let mime = picture(path)?;
+    let about = path.metadata().ok()?;
+    // Opening a pipe would wait for ever.
+    let fits = about.is_file() && about.len() <= LARGEST_PICTURE;
+    fits.then(|| std::fs::read(path).ok())?.map(|bytes| (mime, BASE64_STANDARD.encode(bytes)))
+}
+
+/// A smaller copy of a picture, if it is large to send to a phone, with sides
+/// of at most so many pixels. Type and base64, as given.
+pub fn shrunk(mime: &str, data: &str, most: u32) -> Option<(String, String)> {
+    use image::ImageDecoder as _;
+    const FINE: usize = 400 << 10;
+    // What moves would stop doing so.
+    if data.len() <= FINE || mime == "image/gif" {
+        return None;
+    }
+    let bytes = std::io::Cursor::new(BASE64_STANDARD.decode(data).ok()?);
+    let mut decoder = image::ImageReader::new(bytes).with_guessed_format().ok()?.into_decoder().ok()?;
+    // Cameras note which way is up instead of turning the picture.
+    let turned = decoder.orientation().ok()?;
+    let mut picture = image::DynamicImage::from_decoder(decoder).ok()?;
+    picture.apply_orientation(turned);
+    if picture.width().max(picture.height()) > most {
+        picture = picture.resize(most, most, image::imageops::FilterType::Triangle);
+    }
+    let is_clear = picture.color().has_alpha() && picture.to_rgba8().pixels().any(|pixel| pixel[3] < 255);
+    let mut out = std::io::Cursor::new(Vec::new());
+    let mime = if is_clear {
+        picture.write_to(&mut out, image::ImageFormat::Png).ok()?;
+        "image/png"
+    } else {
+        let encoder = image::codecs::jpeg::JpegEncoder::new_with_quality(&mut out, 85);
+        picture.to_rgb8().write_with_encoder(encoder).ok()?;
+        "image/jpeg"
+    };
+    let smaller = BASE64_STANDARD.encode(out.into_inner());
+    (smaller.len() < data.len()).then(|| (mime.to_owned(), smaller))
+}
+
+/// The same as part of a message.
+pub fn picture_part(path: &Path) -> Option<Value> {
+    let (mime, data) = any_picture(path)?;
+    Some(json!({"type": "image", "mimeType": mime, "data": data}))
+}
+
 /// A file to look at: `text`, or `data` and `mime` of a picture, or neither.
 pub fn read(folder: &Path, path: &str) -> Result<Value> {
     let at = inside(folder, path)?;
@@ -194,6 +242,26 @@ fn rank(path: &str, query: &str) -> Option<(u8, usize)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn large_pictures_get_small_for_phones() {
+        let picture = |alpha: u8| {
+            let mut seed = 1u32;
+            let noise = image::RgbaImage::from_fn(900, 600, |_, _| {
+                seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+                let [a, b, c, _] = seed.to_be_bytes();
+                image::Rgba([a, b, c, alpha])
+            });
+            let mut out = std::io::Cursor::new(Vec::new());
+            noise.write_to(&mut out, image::ImageFormat::Png).unwrap();
+            BASE64_STANDARD.encode(out.into_inner())
+        };
+        let (mime, small) = shrunk("image/png", &picture(255), 300).unwrap();
+        let shown = image::load_from_memory(&BASE64_STANDARD.decode(small).unwrap()).unwrap();
+        assert_eq!((&*mime, shown.width(), shown.height()), ("image/jpeg", 300, 200));
+        assert_eq!(shrunk("image/png", &picture(100), 300).unwrap().0, "image/png");
+        assert_eq!(shrunk("image/png", "AAAA", 300), None);
+    }
 
     #[test]
     fn files_are_read_and_saved_only_within_the_project() {

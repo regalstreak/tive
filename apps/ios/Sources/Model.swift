@@ -115,11 +115,13 @@ private func spans(_ j: J) -> [Span] {
 }
 
 struct Block: Equatable {
+    /// A picture on the Mac that the reply shows.
+    let file: Attached
     let kind: String, text: String, spans: [Span], level: Int, depth: Int, marker: String, language: String
     let tokens: [Span], rows: [[Block]]
 
     init(_ j: J) {
-        kind = j["k"].str; text = j["text"].str; spans = Tive.spans(j["spans"]); level = j["level"].int; depth = j["depth"].int
+        file = Attached(j["file"]); kind = j["k"].str; text = j["text"].str; spans = Tive.spans(j["spans"]); level = j["level"].int; depth = j["depth"].int
         marker = j["marker"].str; language = j["language"].str; tokens = Tive.spans(j["tokens"])
         rows = j["rows"].list.map { $0.list.map(Block.init) }
     }
@@ -137,6 +139,8 @@ struct Message: Equatable, Identifiable {
     let id: String, role: String, text: String, thinking: String, streaming: Bool, blocks: [Block], files: [Attached]
     let tool: String?, path: String?, command: String?, diff: String, result: String, added: Int, removed: Int
 
+    /// A tool that made a picture: an answer of its own.
+    let made: Bool
     /// Work on the way to an answer, rather than something said.
     let isActivity: Bool
 
@@ -145,7 +149,8 @@ struct Message: Equatable, Identifiable {
         blocks = j["blocks"].list.map(Block.init); files = j["files"].list.map(Attached.init); tool = j["tool"].text
         path = j["path"].text; command = j["command"].text; diff = j["diff"].str; result = j["result"].str
         added = j["added"].int; removed = j["removed"].int
-        isActivity = role == "tool" || (role == "assistant" && text.allSatisfy(\.isWhitespace))
+        made = j["made"].flag
+        isActivity = (role == "tool" && !made) || (role == "assistant" && text.allSatisfy(\.isWhitespace))
     }
 }
 

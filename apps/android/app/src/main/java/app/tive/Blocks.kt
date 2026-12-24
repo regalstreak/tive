@@ -104,6 +104,7 @@ fun BlockView(block: Block) {
         }
         "code" -> Code(block)
         "table" -> Table(block)
+        "picture" -> block.file?.let { Picture((LocalContext.current.applicationContext as TiveApp).store, it, block.text) }
         "rule" -> Box(Modifier.padding(vertical = 6.dp)) { Rule() }
     }
 }
@@ -172,8 +173,11 @@ private fun Table(block: Block) = Card {
 }
 
 @Composable
-fun Picture(store: Store, file: Attached) {
-    if (file.isText || !file.mime.startsWith("image")) {
+fun Picture(store: Store, file: Attached, about: String = "") {
+    val data = file.data.ifEmpty { store.pictures[file.blob] }
+    // Gone, or damaged.
+    var isMissing by remember(file.blob) { mutableStateOf(false) }
+    if (isMissing || data == "" || file.isText || !file.mime.startsWith("image")) {
         Row(
             Modifier.clip(RoundedCornerShape(14.dp)).background(colors.raised).padding(horizontal = 12.dp, vertical = 9.dp),
             Arrangement.spacedBy(8.dp), Alignment.CenterVertically,
@@ -183,15 +187,19 @@ fun Picture(store: Store, file: Attached) {
         }
         return
     }
-    val data = file.data.ifEmpty { store.pictures[file.blob].orEmpty() }
-    LaunchedEffect(file.blob, data.isEmpty()) { if (data.isEmpty()) store.picture(file.blob) }
-    val image by produceState<ImageBitmap?>(null, data) { if (data.isNotEmpty()) value = decode(data) }
+    LaunchedEffect(file.blob, data == null) { if (data == null) store.picture(file.blob) }
+    val image by produceState<ImageBitmap?>(null, data) {
+        if (data != null) {
+            value = decode(data)
+            isMissing = value == null
+        }
+    }
     val shape = RoundedCornerShape(18.dp)
     val shown = image
     if (shown == null) {
         Box(Modifier.width(200.dp).height(140.dp).clip(shape).background(colors.raised))
     } else {
-        Image(shown, "Picture", Modifier.widthIn(max = 280.dp).heightIn(max = 340.dp).clip(shape))
+        Image(shown, about.ifBlank { "Picture" }, Modifier.widthIn(max = 280.dp).heightIn(max = 340.dp).clip(shape))
     }
 }
 

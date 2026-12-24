@@ -7292,6 +7292,7 @@ dependencies = [
  "futures-util",
  "gethostname",
  "iana-time-zone",
+ "image",
  "iroh",
  "libc",
  "memmap2",

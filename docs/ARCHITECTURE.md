@@ -58,6 +58,14 @@ Env: `PORT`, `PI_TOKEN` (comma-separated allowlist), `PI_CWD`, `PI_BIN`,
 - **Turn watchdog.** A prompt with no `agent_start` in 30 s restarts pi and is
   retried once. A slash command pi reports as `handled` ends its turn instead.
 - **Steering.** A prompt sent during a turn is written as a steer.
+- **Pictures** go by reference; an app asks with `blob` once it shows one. A tool's
+  result keeps its pictures (`attachments` of the tool message), shown when the step is
+  opened, or in the chat itself if the tool made them (`ChatMessage::is_picture`). A
+  reply may name one of this computer (`Block::Picture`), asked for as
+  `picture/<message>/<path>`: any picture file, as agents keep theirs in `/tmp`. Those of
+  the web stay links, since asking for one tells its server what the address says. The
+  bridge holds the newest 6 of a pi chat and finds others in its file; other agents'
+  chats keep their newest 40.
 - **One bridge per state directory**, not per port: `bridge.lock` holds a
   heartbeat. A second bridge stands by, answers `/health` with 409, and takes
   over when the owner dies.
@@ -97,7 +105,7 @@ Transport: WS text frames, one JSON object each. Auth via `?token=`.
 |---|---|
 | `open {sid, limit?}` | View this chat: replies with a `session` snapshot. Also the recovery path. With `limit`, only the last messages plus `start` and `total`. |
 | `warm {sid}` | Someone is typing in this chat: start its agent, so the reply comes sooner. Nothing else starts one before a prompt. |
-| `history {before, limit}` / `blob {blob}` | Earlier messages; an attachment, which paged clients get by reference. |
+| `history {before, limit}` / `blob {blob, most?}` | Earlier messages; a picture, which paged clients get by reference. `most` asks for a copy with sides of at most so many pixels, for phones. The answer has no `data` if the picture is gone. |
 | `compact {sid}` | Compact the context. |
 | `new {localId, cwd?, agent?, model?, thinking?, access?}` | Create a chat; replies `created {localId, sid}`. `agent` is an id from `agents`, `pi` if left out. |
 | `hand_over {sid, agent, model?}` | Go on in a new chat with another agent, which is told what was said with its first prompt. Replies `created`. |

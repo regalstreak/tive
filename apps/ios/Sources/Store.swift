@@ -355,7 +355,7 @@ enum Mark: Int { case blocked, working, unseen }
         ])
     }
 
-    func picture(_ blob: String) { if !blob.isEmpty && asked.insert(blob).inserted { command("blob", ["blob": blob]) } }
+    func picture(_ blob: String) { if !blob.isEmpty && asked.insert(blob).inserted { command("blob", ["blob": blob, "most": 1100]) } }
 
     func find(_ query: String) {
         let query = query.trimmingCharacters(in: .whitespaces)

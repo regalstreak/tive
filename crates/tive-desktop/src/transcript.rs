@@ -16,7 +16,7 @@ use gpui::{
     UnderlineStyle, Window, combine_highlights, div, img, list, prelude::*, px,
 };
 use serde_json::json;
-use tive_core::markdown::{self, Block, Marker, Rich};
+use tive_core::markdown::{self, Block, Marker, Rich, picture_id};
 use tive_core::replica::{Change, Replica};
 use tive_proto::Role;
 
@@ -42,6 +42,13 @@ struct Selection {
     head: Caret,
 }
 
+enum Picture {
+    OnTheWay,
+    Here(Arc<RenderImage>),
+    /// Its file is gone, or damaged.
+    Missing,
+}
+
 struct Painted {
     fragment: Fragment,
     layout: TextLayout,
@@ -60,8 +67,8 @@ pub struct Transcript {
     painted: Rc<RefCell<Vec<Painted>>>,
     focus: FocusHandle,
     pub bottom_inset: Pixels,
-    /// Pictures in the open chat by attachment id; `None` while on the way.
-    images: HashMap<String, Option<Arc<RenderImage>>>,
+    /// Pictures in the open chat by attachment id.
+    images: HashMap<String, Picture>,
     /// Where to type when the agent asks for text, with the question's id.
     answer: Option<(String, Entity<TextInput>, Subscription)>,
     /// The stretch of activity looked at last; drawing asks for every row of it.
@@ -124,8 +131,10 @@ impl Transcript {
                     self.blocks.clear();
                     self.expanded.clear();
                     // Nothing else would ever free them.
-                    for image in self.images.drain().filter_map(|(_, image)| image) {
-                        cx.drop_image(image, None);
+                    for (_, picture) in self.images.drain() {
+                        if let Picture::Here(image) = picture {
+                            cx.drop_image(image, None);
+                        }
                     }
                     self.working_since = None;
                     self.selection = None;
@@ -168,12 +177,18 @@ impl Transcript {
     fn load_image(&self, blob: String, data: String, cx: &mut Context<Self>) {
         let decoded = cx.background_spawn(async move { decode_picture(&data, PICTURE) });
         cx.spawn(async move |this, cx| {
-            let Some(image) = decoded.await else { return };
+            let picture = decoded.await.map_or(Picture::Missing, Picture::Here);
             this.update(cx, |this, cx| {
                 // Another chat may be open by now.
-                let holds = |m: &tive_proto::ChatMessage| m.attachments.iter().any(|a| a.blob == blob);
+                if !this.images.contains_key(&blob) {
+                    return;
+                }
+                let holds = |m: &tive_proto::ChatMessage| {
+                    let named = blob.strip_prefix("picture/").and_then(|rest| rest.strip_prefix(&*m.id));
+                    named.is_some_and(|rest| rest.starts_with('/')) || m.attachments.iter().any(|a| a.blob == blob)
+                };
                 if let Some(at) = this.replica.messages.iter().position(holds) {
-                    this.images.insert(blob, Some(image));
+                    this.images.insert(blob, picture);
                     this.list.remeasure_items(at..at + 1);
                     cx.notify();
                 }
@@ -188,7 +203,7 @@ impl Transcript {
         self.replica.messages.get(ix).is_some_and(|m| match m.role {
             Role::User => false,
             Role::Assistant => m.text.trim().is_empty(),
-            Role::Tool => true,
+            Role::Tool => !m.is_picture(),
         })
     }
 
@@ -302,41 +317,51 @@ impl Transcript {
         });
     }
 
-    fn render_attachments(&mut self, ix: usize, theme: &Theme, cx: &mut Context<Self>) -> Vec<AnyElement> {
+    fn render_attachments(
+        &mut self,
+        ix: usize,
+        most: (f32, f32),
+        theme: &Theme,
+        cx: &mut Context<Self>,
+    ) -> Vec<AnyElement> {
         let attachments = self.replica.messages[ix].attachments.clone();
         let mut rows = Vec::new();
         for attachment in attachments {
-            if attachment.is_text || !attachment.mime_type.starts_with("image/") {
-                rows.push(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap_2()
-                        .text_size(px(12.))
-                        .text_color(theme.muted)
-                        .child(ui::icon("file", theme))
-                        .child(attachment.name)
-                        .into_any_element(),
-                );
-                continue;
-            }
-            if !self.images.contains_key(&attachment.blob) {
-                self.images.insert(attachment.blob.clone(), None);
-                self.replica.command("blob", json!({"blob": attachment.blob}));
-                self.send_soon(cx);
-            }
-            let frame = div().rounded(px(12.)).overflow_hidden().bg(theme.code);
-            rows.push(match self.images.get(&attachment.blob).cloned().flatten() {
-                Some(image) => {
-                    let size = image.size(0);
-                    let (width, height) = (size.width.0 as f32, size.height.0 as f32);
-                    let scale = (PICTURE.0 / width).min(PICTURE.1 / height).min(1.);
-                    frame.child(img(image).w(px(width * scale)).h(px(height * scale))).into_any_element()
-                }
-                None => frame.w(px(200.)).h(px(120.)).into_any_element(),
+            rows.push(if attachment.is_text || !attachment.mime_type.starts_with("image/") {
+                file_label(attachment.name, theme)
+            } else {
+                self.render_picture(attachment.blob, attachment.name, most, theme, cx)
             });
         }
         rows
+    }
+
+    /// A picture, asked for the first time it is drawn.
+    fn render_picture(
+        &mut self,
+        blob: String,
+        name: String,
+        most: (f32, f32),
+        theme: &Theme,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        if !self.images.contains_key(&blob) {
+            self.replica.command("blob", json!({"blob": blob}));
+            self.images.insert(blob.clone(), Picture::OnTheWay);
+            self.send_soon(cx);
+        }
+        let frame = div().rounded(px(12.)).overflow_hidden().bg(theme.code);
+        match self.images.get(&blob) {
+            Some(Picture::Here(image)) => {
+                let size = image.size(0);
+                let (width, height) = (size.width.0 as f32, size.height.0 as f32);
+                let scale = (most.0 / width).min(most.1 / height).min(1.);
+                let (width, height) = (px(width * scale), px(height * scale));
+                frame.w(width).child(img(image.clone()).w(width).h(height).rounded(px(12.))).into_any_element()
+            }
+            Some(Picture::Missing) => file_label(name, theme),
+            _ => frame.w(px(200.)).h(px(120.)).into_any_element(),
+        }
     }
 
     fn blocks(&mut self, ix: usize) -> Rc<Vec<Block>> {
@@ -608,14 +633,17 @@ impl Transcript {
                         }))
                 }))
                 .into_any_element(),
+            // Drawn by `render_picture`, which may have to ask for it.
+            Block::Picture { .. } => div().into_any_element(),
             Block::Rule => div().my_2().h(px(1.)).bg(theme.hairline).into_any_element(),
         }
     }
 
-    fn render_tool(&self, ix: usize, theme: &Theme, cx: &mut Context<Self>) -> AnyElement {
-        let message = &self.replica.messages[ix];
-        let id = message.id.clone();
+    fn render_tool(&mut self, ix: usize, theme: &Theme, cx: &mut Context<Self>) -> AnyElement {
+        let id = self.replica.messages[ix].id.clone();
         let open = self.expanded.contains(&id);
+        let pictures = if open { self.render_attachments(ix, PICTURE, theme, cx) } else { Vec::new() };
+        let message = &self.replica.messages[ix];
         let (icon, name) = tool_label(message.tool_name.as_deref().unwrap_or("tool"));
         let detail = message.tool_command.as_deref().or(message.tool_path.as_deref()).unwrap_or_default();
         let detail = detail.lines().next().unwrap_or_default();
@@ -674,6 +702,7 @@ impl Transcript {
                         .children(lines),
                 )
             })
+            .children(pictures.into_iter().map(|picture| div().mt_1().child(picture)))
             .into_any_element()
     }
 
@@ -905,7 +934,7 @@ impl Transcript {
         let content = match self.replica.messages[ix].role {
             Role::User => {
                 let text = Rich { text: self.replica.messages[ix].text.clone(), spans: Vec::new() };
-                let attachments = self.render_attachments(ix, theme, cx);
+                let attachments = self.render_attachments(ix, ATTACHED, theme, cx);
                 div()
                     .group("prompt")
                     .pt_5()
@@ -960,15 +989,24 @@ impl Transcript {
                     before.is_some_and(|run| run.len() > FOLD && !self.expanded.contains(&self.run_key(&run)));
                 let thinking = if covered { None } else { self.render_thinking(ix, theme, cx) };
                 let is_item = |part: usize| matches!(blocks.get(part), Some(Block::Item { .. }));
-                let rows = blocks.iter().enumerate().map(|(part, block)| {
+                let id = self.replica.messages[ix].id.clone();
+                let mut rows = Vec::new();
+                for (part, block) in blocks.iter().enumerate() {
                     // The items of a list stay together.
                     let gap = match part {
                         0 => 0.,
                         _ if is_item(part) && is_item(part - 1) => 5.,
                         _ => 12.,
                     };
-                    div().pt(px(gap)).child(self.render_block((ix, part), block, theme))
-                });
+                    let content = match block {
+                        Block::Picture { path, .. } => {
+                            let name = path.rsplit('/').next().unwrap_or(path).to_owned();
+                            self.render_picture(picture_id(&id, path), name, PICTURE, theme, cx)
+                        }
+                        _ => self.render_block((ix, part), block, theme),
+                    };
+                    rows.push(div().pt(px(gap)).child(content));
+                }
                 let message = &self.replica.messages[ix];
                 let answered = match self.replica.messages.get(ix + 1) {
                     Some(next) => next.role == Role::User,
@@ -1000,7 +1038,11 @@ impl Transcript {
                     .children(copy)
                     .into_any_element()
             }
-            Role::Tool => self.render_tool(ix, theme, cx),
+            // A picture it made; any other tool is activity.
+            Role::Tool => {
+                let pictures = self.render_attachments(ix, PICTURE, theme, cx);
+                div().flex().flex_col().gap_2().children(pictures).into_any_element()
+            }
         };
         row(px(8.), content)
     }
@@ -1108,7 +1150,14 @@ fn within_project(text: &str, project: &str) -> String {
 }
 
 /// The most room a picture takes, in points.
-const PICTURE: (f32, f32) = (360., 280.);
+const PICTURE: (f32, f32) = (620., 460.);
+/// And one that the user sent.
+const ATTACHED: (f32, f32) = (360., 280.);
+
+fn file_label(name: String, theme: &Theme) -> AnyElement {
+    let row = div().flex().items_center().gap_2().text_size(px(12.)).text_color(theme.muted);
+    row.child(ui::icon("file", theme)).child(name).into_any_element()
+}
 
 /// A picture no larger than it is shown: a screenshot takes 9 MB as it is.
 pub fn decode_picture(data: &str, most: (f32, f32)) -> Option<Arc<RenderImage>> {
