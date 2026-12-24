@@ -149,6 +149,21 @@ fn here(keys: &str) -> String {
     Keystroke::parse_with_os(&keys, HERE).map_or(keys, |keystroke| keystroke.unparse(HERE))
 }
 
+/// `⇧⌘K` on a Mac, `Ctrl+Shift+K` elsewhere.
+fn printed(keystroke: &Keystroke) -> String {
+    if cfg!(target_os = "macos") {
+        return keystroke.display(HERE).to_string();
+    }
+    let m = keystroke.modifiers;
+    let held = [(m.control, "Ctrl"), (m.alt, "Alt"), (m.shift, "Shift"), (m.platform, "Super")];
+    let held = held.into_iter().filter(|(is_held, _)| *is_held).map(|(_, name)| name.to_owned());
+    let mut key = keystroke.key.clone();
+    if let Some(first) = key.get_mut(..1) {
+        first.make_ascii_uppercase();
+    }
+    held.chain([key]).collect::<Vec<_>>().join("+")
+}
+
 fn bind(keys: &str, action: impl Action, place: Option<&str>, cx: &App) -> KeyBinding {
     let place = place.map(|place| KeyBindingContextPredicate::parse(place).expect("places are written right").into());
     KeyBinding::load(&here(keys), Box::new(action), place, false, None, cx).expect("keys are written right")
@@ -218,7 +233,7 @@ impl Shortcut {
     pub fn display(&self, prefs: &Prefs) -> String {
         let keys = self.keys(prefs);
         let parsed = Keystroke::parse_with_os(&keys, HERE);
-        parsed.map(|k| k.display(HERE).to_string()).unwrap_or_default()
+        parsed.map(|keystroke| printed(&keystroke)).unwrap_or_default()
     }
 }
 
@@ -236,7 +251,7 @@ pub fn assign(id: &'static str, keystroke: &Keystroke, cx: &mut App) -> Result<O
     }
     let keys = keystroke.unparse(HERE);
     if FIXED.iter().any(|fixed| here(fixed) == keys) {
-        return Err(format!("{} belongs to the system", keystroke.display(HERE)));
+        return Err(format!("{} belongs to the system", printed(keystroke)));
     }
     let prefs = cx.global::<Prefs>();
     let taken = SHORTCUTS.iter().find(|s| s.id != id && s.keys(prefs) == keys);

@@ -26,4 +26,5 @@ Keys 'first'; Keys '+{ENTER}'; Keys 'second'; Look 4; Keys '^a'; Keys '{BACKSPAC
 Keys '^`'; Start-Sleep 5; Keys 'echo hi{ENTER}'; Start-Sleep 2; Look 5
 Keys '^+e'; Start-Sleep 2; Look 6; Keys '^,'; Start-Sleep 2; Look 7
 "still running: $(-not $app.HasExited)"
+Stop-Process -Id $app.Id; Get-Process tive-bridge -ErrorAction SilentlyContinue | Stop-Process
 Get-Content "$looks\bridge.log", "$looks\app-errors.log" | Select-Object -Last 20

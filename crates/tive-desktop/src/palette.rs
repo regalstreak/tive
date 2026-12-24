@@ -890,7 +890,9 @@ pub fn short_model(label: &str) -> String {
 }
 
 pub fn folder_name(path: &str) -> &str {
-    path.trim_end_matches('/').rsplit('/').next().unwrap_or(path)
+    // Also as Windows writes them.
+    let ends = ['/', '\\'];
+    path.trim_end_matches(ends).rsplit(ends).next().unwrap_or(path)
 }
 
 pub fn short_path(path: &str) -> String {

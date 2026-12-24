@@ -569,7 +569,13 @@ impl Workspace {
             // Down with the finger, and back with a jump.
             let press = since.map_or(0., |since| (1. - rise(since, 0., 0.45)) * 7.);
             let keys = keys::find(id).map(|shortcut| shortcut.display(prefs)).unwrap_or_default();
-            let caps = keys.chars().map(|key| {
+            // On a Mac each is a sign; elsewhere they have names.
+            let caps = match cfg!(target_os = "macos") {
+                true => keys.chars().map(String::from).collect::<Vec<_>>(),
+                false => keys.split('+').map(str::to_owned).collect(),
+            };
+            let caps = caps.into_iter().map(|key| {
+                let is_name = key.chars().count() > 1;
                 let lit = since.is_some();
                 div()
                     .min_w(px(62.))
@@ -579,7 +585,8 @@ impl Workspace {
                     .items_center()
                     .justify_center()
                     .rounded(px(15.))
-                    .text_size(px(25.))
+                    .when(is_name, |d| d.px(px(14.)))
+                    .text_size(px(if is_name { 18. } else { 25. }))
                     .font_weight(FontWeight::MEDIUM)
                     .text_color(if lit { gpui::white() } else { theme.text })
                     .bg(if lit { theme.accent } else { theme.popover })
@@ -587,7 +594,7 @@ impl Workspace {
                     .border_b_4()
                     .border_color(if lit { theme.accent.opacity(0.6) } else { theme.hairline })
                     .when(lit, |d| d.shadow(halo(theme.accent, 30., 0.6)))
-                    .child(key.to_string())
+                    .child(key)
             });
             div()
                 .w(px(210.))

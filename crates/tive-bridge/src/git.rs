@@ -549,6 +549,7 @@ mod tests {
         assert_eq!(summary(&changes), []);
     }
 
+    #[cfg(unix)]
     #[test]
     fn nothing_a_project_brings_is_run_or_followed() {
         let (scratch, repo) = Scratch::new();

@@ -271,7 +271,7 @@ fun tidyTitle(title: String): String {
 
 /** Folders that tools make for one-off chats belong together. */
 fun projectName(path: String) =
-    if (path.isEmpty() || "/." in path) "Scratch" else path.trimEnd('/').substringAfterLast('/')
+    if (path.isEmpty() || "/." in path || "\\." in path) "Scratch" else path.trimEnd('/', '\\').substringAfterLast('/').substringAfterLast('\\')
 
 fun ago(mtime: Double): String {
     val minutes = (System.currentTimeMillis() - mtime.toLong()) / 60_000

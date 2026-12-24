@@ -568,7 +568,8 @@ impl Workspace {
     pub fn chat_start(&self, cwd: Option<String>, cx: &Context<Self>) -> Start {
         let prefs = cx.global::<Prefs>();
         let agents = &self.transcript.read(cx).replica.agents;
-        let agent = agents.iter().find(|a| a.id == prefs.agent && a.problem.is_none()).map_or("pi", |a| &a.id);
+        let usable = || agents.iter().filter(|a| a.problem.is_none());
+        let agent = usable().find(|a| a.id == prefs.agent).or_else(|| usable().next()).map_or("pi", |a| &a.id);
         let choices = prefs.choices.get(agent).cloned().unwrap_or_default();
         let model = choices.model.map(|(provider, model_id, label)| Model {
             agent: agent.to_owned(),

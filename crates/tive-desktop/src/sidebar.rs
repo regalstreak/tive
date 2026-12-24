@@ -150,7 +150,7 @@ pub fn ago(mtime: f64) -> String {
 
 /// Folders that tools make for one-off chats belong together.
 pub fn project(path: &str) -> &str {
-    if path.contains("/.") || path.is_empty() { "Scratch" } else { folder_name(path) }
+    if path.contains("/.") || path.contains("\\.") || path.is_empty() { "Scratch" } else { folder_name(path) }
 }
 
 /// The folder of the project, also for a chat that works in a copy of it.

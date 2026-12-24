@@ -21,9 +21,6 @@ jobs:
         shell: pwsh
         run: ./scripts/look-windows.ps1
         continue-on-error: true
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with: { name: looks-windows, path: looks }
       - name: Pack
         shell: pwsh
         run: |
@@ -31,6 +28,13 @@ jobs:
           if (-not (Test-Path "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe")) { choco install innosetup -y --no-progress }
           & "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" /Q packaging\tive.iss
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
+      - name: Install it and start it for the first time
+        shell: pwsh
+        run: ./scripts/try-windows.ps1
+        continue-on-error: true
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: looks-windows, path: looks }
       - uses: actions/upload-artifact@v4
         with: { name: tive-windows-x64, path: dist/*.exe }
 

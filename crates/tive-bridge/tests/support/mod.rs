@@ -89,7 +89,14 @@ impl Bridge {
 
     #[track_caller]
     pub fn launch(&mut self) {
-        assert!(self.try_launch(), "the bridge did not start:\n{}", self.log());
+        // What a killed bridge was just starting can hold on to its port for a moment.
+        let is_up = (0..10).any(|_| {
+            self.try_launch() || {
+                std::thread::sleep(Duration::from_millis(200));
+                false
+            }
+        });
+        assert!(is_up, "the bridge did not start:\n{}", self.log());
     }
 
     /// Returns whether the bridge is running; it is not when the port is taken.

@@ -26,7 +26,8 @@ func tidyTitle(_ title: String) -> String {
 /// Folders that tools make for one-off chats belong together.
 func projectName(_ path: String) -> String {
     if path.isEmpty || path.contains("/.") { return "Scratch" }
-    return path.split(separator: "/").last.map(String.init) ?? path
+    // Also as Windows writes them.
+    return path.split { $0 == "/" || $0 == "\\" }.last.map(String.init) ?? path
 }
 
 func shortPath(_ path: String) -> String {

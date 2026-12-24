@@ -1355,6 +1355,7 @@ impl State {
         let kind = session.kind;
         let Some(program) = self.programs.get(kind.id).cloned() else {
             log!("{} is not installed", kind.name);
+            self.toast(sid, &format!("{} is not installed on this computer", kind.name));
             return false;
         };
         self.runs += 1;
@@ -2526,7 +2527,9 @@ impl State {
                 let cwd = if requested.is_dir() { requested } else { self.config.cwd.clone() };
                 let sid = uuid::Uuid::new_v4().to_string();
                 let mut session = Session::new(cwd);
-                let agent = string(&command, "agent").filter(|id| self.programs.contains_key(id)).unwrap_or("pi");
+                let agent = string(&command, "agent").filter(|id| self.programs.contains_key(id));
+                let first = || KINDS.iter().map(|kind| kind.id).find(|id| self.programs.contains_key(id));
+                let agent = agent.or_else(first).unwrap_or("pi");
                 session.kind = translate::kind(agent);
                 let model = command.get("model").filter(|m| m["modelId"].is_string()).cloned();
                 session.model = model.unwrap_or_else(|| self.default_model(agent));
@@ -3255,9 +3258,8 @@ const RETOLD: usize = 24_000;
 /// Where an agent is, or where the test or the owner says it is.
 fn program(config: &Config, kind: &Kind) -> Option<PathBuf> {
     if kind.protocol == Protocol::Pi {
-        // Only Windows needs to be told which file it is.
-        let found = config.agent.to_str().filter(|_| cfg!(windows)).and_then(find_program);
-        return Some(found.unwrap_or_else(|| config.agent.clone()));
+        let named = config.agent.to_str().and_then(find_program);
+        return named.or_else(|| Some(config.agent.clone()).filter(|path| path.is_file()));
     }
     match std::env::var_os(format!("TIVE_{}_BIN", kind.id.to_uppercase())) {
         Some(path) => Some(PathBuf::from(path)).filter(|path| path.is_file()),

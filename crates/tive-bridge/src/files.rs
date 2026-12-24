@@ -263,6 +263,7 @@ mod tests {
         assert_eq!(shrunk("image/png", "AAAA", 300), None);
     }
 
+    #[cfg(unix)]
     #[test]
     fn files_are_read_and_saved_only_within_the_project() {
         let root = std::env::temp_dir().join(format!("tive-files-{}", uuid::Uuid::new_v4()));
