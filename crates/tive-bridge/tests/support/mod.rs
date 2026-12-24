@@ -1,8 +1,8 @@
 //! Runs a real bridge in a folder of its own and talks to it like the app does.
-//! Unix only, like the bridge's terminal socket.
 #![allow(dead_code)] // Each suite is its own crate and uses a different part.
 
 use std::net::{Ipv4Addr, TcpStream};
+#[cfg(unix)]
 use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
@@ -130,7 +130,12 @@ impl Bridge {
         // It has to be this one that answers: a process that a killed bridge was
         // just starting can hold on to its ports for a moment.
         let is_up = |pid: u32| {
-            answers_as(self.port, pid).unwrap_or(false) && UnixStream::connect(self.dir.join("live.sock")).is_ok()
+            #[cfg(unix)]
+            let listens = UnixStream::connect(self.dir.join("live.sock")).is_ok();
+            // Chats in terminals only attach on Unix.
+            #[cfg(not(unix))]
+            let listens = true;
+            answers_as(self.port, pid).unwrap_or(false) && listens
         };
         while !is_up(child.id()) {
             if child.try_wait().unwrap().is_some() {

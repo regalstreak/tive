@@ -5,8 +5,8 @@ anything it describes. `RUST_REWRITE.md` holds the decisions and the roadmap.
 
 ## 1. What it is
 
-A Mac app and apps for Android and iPhone for coding agents (`pi`, Claude Code, Codex and
-others). A background **bridge** on the Mac runs the agents and owns every chat;
+An app for Mac, Windows and Linux, and apps for Android and iPhone, for coding agents (`pi`, Claude Code, Codex and
+others). A background **bridge** on the computer runs the agents and owns every chat;
 the apps hold a copy and draw it.
 
 ```
@@ -27,13 +27,13 @@ No server of ours sees a chat. See §5a for how a phone gets through.
 | `crates/tive-bridge/src/translate/` | Agents other than pi, one file per protocol, turned into what `hub.rs` knows from pi. No I/O; tested against recordings of the real programs. |
 | `crates/tive-core/` | Client logic: connection, replica, markdown, highlighting. |
 | `crates/tive-proto/` | Message types shared by both ends. |
-| `crates/tive-desktop/` | The Mac app (GPUI, with AppKit parts in `mac.rs`). |
+| `crates/tive-desktop/` | The app for computers (GPUI). On a Mac the composer, the editor and the browser are views of the system (`mac.rs`, `panes.rs`); elsewhere `portable.rs` and `portable_panes.rs` take their place under the same names. See §3a. |
 | `crates/tive-push/` | Wakes phones through Google. The only part that runs on a server. |
 | `crates/tive-mobile/` | The core for phones: `tive-core` behind two functions, JSON in and out. `android.rs` and `apple.rs` are the doors to Kotlin and Swift, `tools.rs` terminals and tunnels. |
 | `apps/android/` | The Android app, Kotlin and Compose. Draws what the core tells and holds no logic about chats. |
 | `apps/ios/` | The iPhone and iPad app, SwiftUI, for iOS 18 and later. The same as the Android app, file by file. `project.yml` makes the Xcode project; `Drive/` plays taps from a file, for testing. |
 | `apps/pi-extension/tivecode-live/` | pi extension that attaches a terminal session to the bridge. See §4. |
-| `scripts/` | `install-bridge.sh` (launchd service), `build-mac-app.sh` (`/Applications/Tive.app`), `build-android.sh` (core and APK), `build-ios.sh` (core and app), `share-icons.py` (the Mac app's icons for the phones). |
+| `scripts/` | `install-bridge.sh` (launchd service), `build-mac-app.sh` (`/Applications/Tive.app`), `build-linux.sh` (`.deb` and `.tar.gz`), `look-windows.ps1` and `try-windows.ps1` (use the app on a Windows machine and take pictures), `build-android.sh` (core and APK), `build-ios.sh` (core and app), `share-icons.py` (the Mac app's icons for the phones). |
 | `crates/tive-bridge/tests/` | Drive a real bridge over its socket against `support/fakepi.rs`, a stand-in for pi. |
 | `docs/LIVE_PI_SESSION_ATTACH_PLAN.md`, `docs/PI_SESSION_IMPORT_PLAN.md` | Older design notes. They mention the removed Node bridge and phone app. |
 
@@ -69,6 +69,21 @@ Env: `PORT`, `PI_TOKEN` (comma-separated allowlist), `PI_CWD`, `PI_BIN`,
 - **One bridge per state directory**, not per port: `bridge.lock` holds a
   heartbeat. A second bridge stands by, answers `/health` with 409, and takes
   over when the owner dies.
+
+## 3a. Windows and Linux
+
+- **Builds** come from `.github/workflows/desktop.yml`, started by hand or by a tag `v…`.
+  `packaging/tive.iss` describes the Windows installer, which needs no administrator.
+- **The service** (`service.rs` in the app) is a user unit of systemd on Linux. On Windows
+  it is a script in the Startup folder, as only those start a program without a window.
+- **Keys** are written as on a Mac; `keys::here` makes Ctrl of ⌘. In a terminal, Ctrl and a
+  letter belong to the program there, and copying takes Shift as well.
+- **The window** is not see-through. Where the system draws no buttons (Windows, GNOME),
+  `frame.rs` does. Linux gets our font, as none is always there.
+- **Agents** that npm installs on Windows are scripts that cannot be given text of several
+  lines, so `agent.rs` starts what they would start.
+- **Missing there:** the browser in the panel (pages open in that of the system, so agents
+  have none), dictation, and on Windows chats in a terminal and the list of local servers.
 
 ## 4. Terminal sessions (`attach.rs`, `apps/pi-extension/tivecode-live/`)
 

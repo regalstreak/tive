@@ -9,6 +9,7 @@ wire protocol, and keep it current in the same commit.
 cargo test                    # everything
 scripts/install-bridge.sh     # build and restart the bridge service on this Mac
 scripts/build-mac-app.sh      # build and install /Applications/Tive.app
+gh workflow run desktop.yml -R regalstreak/tivecode   # apps for Windows and Linux, tested there
 scripts/build-android.sh      # a debug APK, or with `release` a signed one
 scripts/build-ios.sh          # for the simulator, or with `device` for an iPhone (TIVE_TEAM)
 ```

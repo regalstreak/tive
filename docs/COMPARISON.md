@@ -9,8 +9,8 @@ audited at `e1742a7`. **?** means that nobody could confirm it, not that it is m
 - **Tive is good where it matters to one person with a phone:** native apps, private
   connections, terminals shared by all devices, a browser on the phone that reaches the
   computer's ports, and going on with a chat in another agent.
-- **It lacks four things that most rivals have:** Windows and Linux apps, comments on
-  lines of a diff, CI checks, and live progress on the lock screen.
+- **It lacks three things that most rivals have:** comments on lines of a diff, CI
+  checks, and live progress on the lock screen. (Windows and Linux came on 25 December.)
 - **Answering from a notification is open ground.** Neither Paseo nor T3 Code does it.
   Moshi does, on the Apple Watch, and makes it a headline.
 - **Agents that start other agents** is where the big ones put their work now.
@@ -23,7 +23,7 @@ audited at `e1742a7`. **?** means that nobody could confirm it, not that it is m
 |---|---|---|---|
 | **Runs on** | | | |
 | Mac | native | Electron | Electron |
-| Windows, Linux | **no, in the works** | yes | yes |
+| Windows, Linux | yes, new; no browser in the app | yes | yes |
 | Android, iPhone | native; iPhone not on a real phone yet | yes | yes |
 | In a web browser | no | yes, also self-hosted | yes |
 | Server without a screen | bridge only, no installer | yes, and Docker | yes |
@@ -109,7 +109,7 @@ So speed, calm and not losing anything are worth more than one more feature.
 ## What to build next
 
 **First: be there for everyone**
-1. Windows and Linux apps.
+1. Windows and Linux: done, but for a browser inside the app and real use.
 2. iPhone on real phones, with real notifications.
 3. Updates that install themselves.
 
