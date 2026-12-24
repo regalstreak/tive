@@ -9,7 +9,7 @@ wire protocol, and keep it current in the same commit.
 cargo test                    # everything
 scripts/install-bridge.sh     # build and restart the bridge service on this Mac
 scripts/build-mac-app.sh      # build and install /Applications/Tive.app
-gh workflow run desktop.yml -R regalstreak/tivecode   # apps for Windows and Linux, tested there
+gh workflow run desktop.yml -R regalstreak/tive   # apps for Windows and Linux, tested there
 scripts/build-android.sh      # a debug APK, or with `release` a signed one
 scripts/build-ios.sh          # for the simulator, or with `device` for an iPhone (TIVE_TEAM)
 ```
@@ -20,9 +20,9 @@ Restarting the bridge stops chats and terminals it is running; check that none a
 `docs/RUST_REWRITE.md` lists the variables for running the app against another
 bridge, or in the background, while testing.
 
-For a signed APK, set `TIVE_KEYSTORE` to the key in the table below and
-`TIVE_KEYSTORE_PASSWORD` to `KS_PASS` from `~/.tivecode-keys/signing.env`.
-Set `TIVE_FIREBASE` to `google-services.json`, or it has no push.
+A signed APK needs `TIVE_KEYSTORE`, `TIVE_KEYSTORE_PASSWORD` and `TIVE_FIREBASE`
+(`google-services.json`; without it there is no push). On the maintainer's Mac
+`~/.tivecode-keys/README.md` says where they are.
 
 Leave the version alone, in `Cargo.toml` and in `apps/android/app/build.gradle.kts`
 (`versionName` and `versionCode`), until the user says to raise it. Android installs a
@@ -30,13 +30,5 @@ build over another with the same `versionCode`.
 
 ## Secrets
 
-Nothing secret belongs in this repo.
-
-| Thing | Where it lives |
-|---|---|
-| Bridge token | `~/.tivecode/config.json` and the launchd plist, mode 600 |
-| Android signing key, its password, `google-services.json` | `~/.tivecode-keys/android-build-files/` |
-| FCM service account | neil: `/etc/tive-push/account.json`; a copy in `~/.tivecode-keys/neil-backup-*/` |
-
-Keep `~/.tivecode-keys/`. Without that signing key the Android app cannot update
-installed copies. An older, dead key and its password are in git history.
+This repo is public. Nothing secret belongs in it, nor in the logs of its builds.
+The bridge's token is in `~/.tivecode/config.json` and the service file, mode 600.

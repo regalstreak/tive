@@ -22,7 +22,7 @@ decided together with the above.
 ## A name
 
 Tive is taken by a company that tracks shipments. Siskin was turned down. Needed before
-the release, as is a new repository: GitHub keeps old commits of this one reachable.
+the release.
 
 ## An app icon
 

@@ -1,7 +1,7 @@
 # Tive
 
-Native Mac and Android apps for your **coding agents**: pi, Claude Code, Codex,
-OpenCode and more. A small background service on the Mac runs the agents and owns
+Native apps for Mac, Windows, Linux, Android and iPhone for your **coding agents**: pi, Claude Code, Codex,
+OpenCode and more. A small background service on the computer runs the agents and owns
 the chats, so they keep going when the apps are closed.
 
 ## Install
@@ -26,3 +26,7 @@ cargo test
 
 `docs/ARCHITECTURE.md` explains how it works and `docs/RUST_REWRITE.md` what is
 planned.
+
+## Licence
+
+MIT, see `LICENSE`. The font Inter has its own, in `crates/tive-desktop/assets/fonts`.

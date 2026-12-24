@@ -173,7 +173,7 @@ goes to everyone, and content ops go to that session's viewers.
   or a public one of n0, whichever answers the bridge fastest. `TIVE_RELAYS` names
   others to add, or with `only ` before them to use alone. The bridge does not listen
   for phones until one is paired.
-- **Our relay** is `iroh-relay`, unchanged, on neil: `tive-relay.service` with
+- **Our relay** is `iroh-relay`, unchanged, on our server: `tive-relay.service` with
   `/etc/tive-relay.toml` behind the nginx of `tive-push` (`deploy/`). It is open to
   anyone, with a limit of 2 MB/s for each. `curl 127.0.0.1:9012/metrics` there says how
   much it is used. UDP 7842, for finding direct ways, is closed by the host of the
@@ -223,7 +223,7 @@ goes to everyone, and content ops go to that session's viewers.
   in `tive-push`, and an extension that opens the seal. Until then it tells of what
   happens in the half minute that iOS leaves it.
 - **`tive-push`** holds the key of the service account, so that nobody else needs one.
-  It runs on neil as `tive-push.service` behind nginx at `https://tive.310898.xyz`
+  It runs on our server as `tive-push.service` behind nginx at `https://tive.310898.xyz`
   (`deploy/`), keeps nothing, and allows a phone 60 notifications in ten minutes.
   `TIVE_PUSH_URL` points a bridge elsewhere.
 
@@ -359,10 +359,6 @@ A failing bridge test prints that bridge's log.
 
 ## 9. Removed on 2026-12-23
 
-In git history before that date (`main` still has them): the Node bridge with
+Not in this repository: the Node bridge with
 Whisper dictation, the relay with FCM and APNs push, the `tivecode` CLI with QR
 pairing, the first Android app, and the Swift and Compose desktop apps.
-
-The Android signing files are in `~/.tivecode-keys/android-build-files/` and must
-be reused for `com.tivecode.app` to update installed copies. The old server's settings and FCM
-service account are in `~/.tivecode-keys/neil-backup-*/`.
