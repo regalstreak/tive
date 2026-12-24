@@ -17,8 +17,7 @@ function Look($name) {
   $pen = [System.Drawing.Graphics]::FromImage($picture); $pen.CopyFromScreen($all.Location, [System.Drawing.Point]::Empty, $all.Size)
   $picture.Save("$looks\$name.png")
 }
-Look first-1; $shell.SendKeys('{ENTER}'); Start-Sleep 5; $shell.SendKeys('{ENTER}'); Start-Sleep 9; Look first-2
-$shell.SendKeys('{ENTER}'); Start-Sleep 5; Look first-3
+Look first-1; Start-Sleep 9; Look first-2
 $bridge = Get-Process tive-bridge -ErrorAction SilentlyContinue
 "bridge runs: $($null -ne $bridge) from $($bridge.Path)"
 Get-ChildItem "$env:USERPROFILE\.tivecode" | Select-Object -ExpandProperty Name

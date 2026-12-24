@@ -62,8 +62,6 @@ pub fn sidebar_glass(_: &mut Window, _: &mut App) -> Option<NativeView> {
 
 pub fn tick() {}
 
-pub fn play(_: &str) {}
-
 pub fn set_appearance(dark: Option<bool>) {
     crate::theme::choose(dark);
 }

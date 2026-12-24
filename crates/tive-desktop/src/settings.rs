@@ -261,7 +261,7 @@ impl Workspace {
             SettingsTab::Phone => self.render_phone(theme, cx),
             SettingsTab::Shortcuts => self.render_shortcuts(theme, cx),
             SettingsTab::Bridge => self.render_bridge(theme, cx),
-            SettingsTab::About => self.render_about(theme, cx),
+            SettingsTab::About => self.render_about(theme),
         };
         div().id("settings-page").size_full().overflow_y_scroll().child(page)
     }
@@ -540,7 +540,7 @@ impl Workspace {
                 .cursor_pointer()
                 .tooltip(ui::tip_of(*name))
                 .child(div().size_full().rounded_full().bg(color))
-                .on_click(cx.listener(move |this, _, _, cx| this.choose_accent(ix, cx)))
+                .on_click(cx.listener(move |_, _, _, cx| Self::choose_accent(ix, cx)))
         }))
     }
 
@@ -609,7 +609,13 @@ impl Workspace {
             .child(ui::card(rows, &theme))
     }
 
-    fn render_about(&self, theme: Theme, cx: &mut Context<Self>) -> gpui::Div {
+    fn choose_accent(accent: usize, cx: &mut Context<Self>) {
+        Prefs::change(cx, |prefs| prefs.accent = accent);
+        crate::theme::set_accent(accent);
+        cx.refresh_windows();
+    }
+
+    fn render_about(&self, theme: Theme) -> gpui::Div {
         let head = div()
             .pt_4()
             .pb_6()
@@ -630,14 +636,7 @@ impl Workspace {
                         .on_click(move |_, _, cx| cx.open_url(&address)),
                 )
             }));
-        let again = ui::setting(
-            "Welcome",
-            Some("The first minutes with Tive, once more".into()),
-            ui::button("welcome-again", "Show", &theme)
-                .on_click(cx.listener(|this, _, _, cx| this.start_onboarding(cx))),
-            &theme,
-        );
-        ui::column(&theme).child(head).child(ui::card([again.into_any_element()], &theme))
+        ui::column(&theme).child(head)
     }
 
     fn render_shortcut(

@@ -16,7 +16,6 @@ mod keys;
 #[cfg_attr(not(target_os = "macos"), path = "portable.rs")]
 mod mac;
 mod motion;
-mod onboarding;
 mod palette;
 mod panel;
 #[cfg_attr(not(target_os = "macos"), path = "portable_panes.rs")]

@@ -18,7 +18,7 @@ use objc2_app_kit::{
     NSAppearance, NSApplication, NSApplicationActivationPolicy, NSAutoresizingMaskOptions, NSButton,
     NSCellImagePosition, NSColor, NSEvent, NSEventModifierFlags, NSEventType, NSFont, NSGlassEffectView,
     NSHapticFeedbackManager, NSHapticFeedbackPattern, NSHapticFeedbackPerformanceTime, NSHapticFeedbackPerformer,
-    NSImage, NSPasteboard, NSScrollView, NSSound, NSTextDelegate, NSTextField, NSTextInputClient, NSTextView,
+    NSImage, NSPasteboard, NSScrollView, NSTextDelegate, NSTextField, NSTextInputClient, NSTextView,
     NSTextViewDelegate, NSView, NSVisualEffectBlendingMode, NSVisualEffectMaterial, NSVisualEffectState,
     NSVisualEffectView, NSWindowOrderingMode,
 };
@@ -781,17 +781,6 @@ pub fn tick() {
         NSHapticFeedbackPattern::Alignment,
         NSHapticFeedbackPerformanceTime::Now,
     );
-}
-
-/// One of the sounds of the system, softly.
-pub fn play(name: &str) {
-    if std::env::var_os("TIVE_BACKGROUND").is_some() {
-        return;
-    }
-    if let Some(sound) = NSSound::soundNamed(&NSString::from_str(name)) {
-        sound.setVolume(0.35);
-        sound.play();
-    }
 }
 
 /// Makes the app follow the system, or stay dark or light.

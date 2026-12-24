@@ -2,11 +2,12 @@
 
 use std::time::{Duration, Instant};
 
-use gpui::{AnimationExt as _, AnyElement, Context, FontWeight, div, prelude::*, px};
+use gpui::{AnimationExt as _, AnyElement, Context, FontWeight, Window, div, prelude::*, px};
 
 use crate::motion;
 use crate::service::{self, Service};
 use crate::theme::Theme;
+use crate::transcript::Transcript;
 use crate::ui;
 use crate::workspace::{Page, Workspace};
 
@@ -25,10 +26,45 @@ pub enum Progress {
 impl Workspace {
     /// Nothing is set up on this Mac, and the app can do it.
     pub fn is_first_start(&self) -> bool {
-        std::env::var_os("TIVE_WELCOME").is_some()
-            || (std::env::var_os("TIVE_URL").is_none()
-                && !Service::of_this_mac().is_set_up()
-                && service::bundled().is_some())
+        std::env::var_os("TIVE_URL").is_none() && !Service::of_this_mac().is_set_up() && service::bundled().is_some()
+    }
+
+    /// Puts the bridge in place, and connects to it.
+    pub fn install_bridge(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.progress = Progress::Working;
+        let installing = cx.background_executor().spawn(async move {
+            let bundled = service::bundled().ok_or("the app is incomplete; download it again")?;
+            Service::of_this_mac().install(&bundled)
+        });
+        cx.spawn_in(window, async move |this, cx| {
+            let installed = installing.await;
+            this.update_in(cx, |this, window, cx| {
+                match installed {
+                    Ok(()) => this.connect_anew(window, cx),
+                    Err(error) => {
+                        this.progress = Progress::Failed(error);
+                        this.lost_since.get_or_insert_with(Instant::now);
+                    }
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+        cx.notify();
+    }
+
+    /// The connection of this window was made before there was a bridge.
+    fn connect_anew(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.progress = Progress::Idle;
+        self.lost_since = None;
+        let transcript = cx.new(Transcript::new);
+        self.columns_made += 1;
+        let id = self.columns_made;
+        let client = crate::connect(crate::endpoint());
+        let column = Self::new_column(id, transcript.clone(), client, window, cx);
+        (self.active, self.home, self.transcript) = (id, id, transcript);
+        self.columns = vec![column];
     }
 
     /// Brings the bridge up to the version in the app, once nobody needs it.
@@ -154,7 +190,15 @@ impl Workspace {
                             },
                             &theme,
                         )
-                        .when(!working, |d| d.on_click(cx.listener(|this, _, _, cx| this.restart_bridge(cx)))),
+                        .when(!working, |d| {
+                            d.on_click(cx.listener(|this, _, window, cx| {
+                                // There is nothing to restart if it never got in place.
+                                match this.is_first_start() {
+                                    true => this.install_bridge(window, cx),
+                                    false => this.restart_bridge(cx),
+                                }
+                            }))
+                        }),
                     )
                 }),
         );

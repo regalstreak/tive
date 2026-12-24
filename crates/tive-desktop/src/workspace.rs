@@ -26,7 +26,6 @@ use crate::input::{InputEvent, TextInput};
 use crate::keys::{self, *};
 use crate::mac::{self, ComposerEvent, Control, MenuKey};
 use crate::motion::{self, Glide, between};
-use crate::onboarding::Onboarding;
 use crate::palette::{
     Kind, Palette, SlashMenu, access_label, capitalized, folder_name, own_command, short_model, tidy_title,
 };
@@ -101,7 +100,6 @@ pub struct Workspace {
     /// The bridge was compared with the one in the app.
     pub checked_bridge: bool,
     /// While the first start is on screen.
-    pub onboarding: Option<Onboarding>,
     /// A newer version of the app, and where to get it.
     pub newer: Option<(String, String)>,
     pub terminals: Terminals,
@@ -217,11 +215,7 @@ impl Workspace {
             if window.window_handle() != ours {
                 return;
             }
-            this.update(cx, |this, cx| match this.onboarding_key(&event.keystroke, window, cx) {
-                true => cx.stop_propagation(),
-                false => this.record(&event.keystroke, cx),
-            })
-            .ok();
+            this.update(cx, |this, cx| this.record(&event.keystroke, cx)).ok();
         });
         let search = cx.new(|cx| TextInput::new("Search chats", "", cx));
         let searches = cx.subscribe_in(&search, window, |this, _, event: &InputEvent, window, cx| {
@@ -249,7 +243,6 @@ impl Workspace {
             lost_since: None,
             bridge_stopped: false,
             checked_bridge: false,
-            onboarding: None,
             newer: None,
             terminals: Terminals::default(),
             resizing_terminal: None,
@@ -301,7 +294,9 @@ impl Workspace {
             _recorder: recorder,
             _search: searches,
         };
-        this.onboarding = this.is_first_start().then(|| Onboarding::new(cx));
+        if this.is_first_start() {
+            this.install_bridge(window, cx);
+        }
         let looking = cx.background_executor().spawn(async { crate::service::newer_version() });
         cx.spawn(async move |this, cx| {
             let newer = looking.await;
@@ -1364,7 +1359,6 @@ impl Render for Workspace {
             || self.row_menu.is_some()
             || self.icon_panel.is_some()
             || self.usage_open
-            || self.is_onboarding()
             || panel_shown < 1.;
         let shows = |tool| shows_panel && !covered && self.panel == Some(tool);
         if let Some(browser) = &self.browser {
@@ -1591,15 +1585,6 @@ impl Render for Workspace {
             .track_focus(&self.focus)
             .on_key_down(cx.listener(Self::key_down))
             .on_drop(cx.listener(|this, paths: &ExternalPaths, _, cx| this.attach(paths.paths(), cx)));
-        let onboarding = self.render_onboarding(theme, window, cx);
-        if self.is_onboarding() {
-            if let Some(composer) = &self.composer {
-                composer.set_visible(false);
-                composer.blur();
-            }
-            let strip = has_strip.then(|| crate::frame::strip(0., &theme));
-            return root.children(onboarding).children(strip).children(crate::frame::edges(window));
-        }
         // On a Mac it is a view of the system, above the window.
         #[cfg(target_os = "macos")]
         let composer = None::<gpui::AnyElement>;
@@ -1622,7 +1607,6 @@ impl Render for Workspace {
             .children(self.render_icon_panel(theme, window, cx))
             .children(has_strip.then(|| crate::frame::strip(card_left, &theme)))
             .children(toast)
-            .children(onboarding)
             .children(crate::frame::edges(window))
     }
 }
