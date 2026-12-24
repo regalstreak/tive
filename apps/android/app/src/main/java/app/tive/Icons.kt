@@ -21,6 +21,7 @@ val ICONS: Map<String, String> = mapOf(
     "close" to "M6 6l12 12M18 6L6 18",
     "check" to "M5 12.5l4.5 4.5L19 7.5",
     "file" to "M7 3h7l5 5v11a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2zM14 3v5h5",
+    "download" to "M12 4v11M7 10.5l5 5 5-5M5 20h14",
     "arrow-down" to "M12 5v14M6 13l6 6 6-6",
     "compose" to "M11 5H7a3 3 0 0 0-3 3v9a3 3 0 0 0 3 3h9a3 3 0 0 0 3-3v-4M18 3.6a1.7 1.7 0 0 1 2.4 2.4L12.5 14 9 15l1-3.5z",
     "terminal" to "M5 7l5 5-5 5M12 18h7",

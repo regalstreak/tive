@@ -23,6 +23,7 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -203,7 +204,13 @@ fun Shell(store: Store, shared: Intent?, onShared: () -> Unit, askToNotify: () -
                     .background(colors.canvas)
                     .then(if (open.value > 0f) Modifier.border(1.dp, colors.hairline, corner) else Modifier),
             ) {
-                ChatPage(store, nav, shared, onShared) { show(true) }
+                val openFile = { path: String ->
+                    store.readFile(path)
+                    nav.show(Tool.Files)
+                }
+                CompositionLocalProvider(LocalOpenFile provides openFile) {
+                    ChatPage(store, nav, shared, onShared) { show(true) }
+                }
                 // Beside the open sidebar, the chat only brings itself back.
                 if (open.value > 0f) {
                     Box(

@@ -619,6 +619,8 @@ impl Replica {
             "terminal_started" | "terminal_output" | "terminal_size" => vec![Change::Terminal(frame)],
             "browser_ask" => vec![Change::BrowserAsk(frame)],
             "servers" if ours => vec![Change::Servers(frame)],
+            // Goes on while another chat is open.
+            "file_part" => vec![Change::File(frame)],
             "folder" | "file" | "file_saved" if ours => vec![Change::File(frame)],
             "schedule_saved" => vec![Change::ScheduleSaved],
             "schedule_ran" => {

@@ -235,6 +235,7 @@ data class Opened(
     /** `[text, tokens]` */
     val lines: List<JsonElement> = emptyList(),
     val data: String? = null,
+    val size: Long = 0,
 )
 
 @Serializable

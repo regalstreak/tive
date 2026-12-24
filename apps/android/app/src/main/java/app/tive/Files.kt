@@ -21,6 +21,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardCapitalization
@@ -110,6 +111,15 @@ private fun FilePage(store: Store, nav: Navigator, file: Opened) {
     var chosen by remember(file.path) { mutableStateOf<Pair<Int, Int>?>(null) }
     // As it was when the writing began: what is on disk may move on.
     var before by remember(file.path) { mutableStateOf(file) }
+    val context = LocalContext.current
+    val save = store.saves.all[store.open.orEmpty() to file.path]
+    val act = {
+        when {
+            save == null -> store.saves.start(file.path)
+            save.saved == null -> store.saves.cancel(save)
+            else -> store.saves.show(context, save)
+        }
+    }
     BackHandler { if (writing != null) writing = null else store.file = null }
     Column(Modifier.fillMaxSize().imePadding()) {
         Row(
@@ -121,7 +131,13 @@ private fun FilePage(store: Store, nav: Navigator, file: Opened) {
             Column(Modifier.weight(1f)) {
                 Txt(file.path.substringAfterLast('/'), weight = FontWeight.Medium, lines = 1)
                 val folder = file.path.substringBeforeLast('/', "")
-                if (folder.isNotEmpty()) Txt(folder, size = 12.5.sp, color = colors.faint, lines = 1)
+                val under = when {
+                    save == null -> folder
+                    save.saved != null -> "In Downloads"
+                    save.size == 0L -> "Saving…"
+                    else -> "Saving ${save.got * 100 / save.size}% of ${megabytes(save.size)}"
+                }
+                if (under.isNotEmpty()) Txt(under, size = 12.5.sp, color = if (save == null) colors.faint else colors.accent, lines = 1)
             }
             val text = file.text
             val written = writing
@@ -134,6 +150,14 @@ private fun FilePage(store: Store, nav: Navigator, file: Opened) {
                     writing = null
                 }
             } else {
+                if (file.modified != 0L) {
+                    val (icon, label) = when {
+                        save == null -> "download" to "Save to Downloads"
+                        save.saved == null -> "close" to "Stop saving"
+                        else -> "open" to "Open"
+                    }
+                    RoundButton(icon, label) { act() }
+                }
                 if (text != null && text.length < EDITABLE) {
                     Pill("Edit", height = 36.dp) {
                         before = file
@@ -171,7 +195,12 @@ private fun FilePage(store: Store, nav: Navigator, file: Opened) {
                 chosen = if (extends && now != null) now.first to line else if (now == line to line) null else line to line
             }
             file.modified == 0L -> Box(Modifier.fillMaxSize(), Alignment.Center) { Working() }
-            else -> Note("Not text, or too large to show here")
+            else -> Column(Modifier.fillMaxSize().padding(32.dp), Arrangement.spacedBy(14.dp, Alignment.CenterVertically), Alignment.CenterHorizontally) {
+                Icon("file", size = 40.dp, color = colors.faint)
+                Txt("Cannot be shown here · ${megabytes(file.size)}", color = colors.muted, align = TextAlign.Center)
+                val label = if (save == null) "Save to Downloads" else if (save.saved == null) "Stop" else "Open"
+                Pill(label, primary = save == null || save.saved != null) { act() }
+            }
         }
         SideEffect { Chosen.value = chosen }
     }

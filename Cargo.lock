@@ -7282,7 +7282,7 @@ checksum = "fd3ca314f692efd6c868f8408f53fe444634a845f96c028b97d35f6a1f79f0ee"
 
 [[package]]
 name = "tive-bridge"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "alacritty_terminal",
  "anyhow",
@@ -7312,7 +7312,7 @@ dependencies = [
 
 [[package]]
 name = "tive-core"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "alacritty_terminal",
  "base64 0.22.1",
@@ -7330,7 +7330,7 @@ dependencies = [
 
 [[package]]
 name = "tive-desktop"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "alacritty_terminal",
  "base64 0.22.1",
@@ -7358,7 +7358,7 @@ dependencies = [
 
 [[package]]
 name = "tive-mobile"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "alacritty_terminal",
  "iroh-dns",
@@ -7372,7 +7372,7 @@ dependencies = [
 
 [[package]]
 name = "tive-proto"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "base64 0.22.1",
  "flate2",
@@ -7382,7 +7382,7 @@ dependencies = [
 
 [[package]]
 name = "tive-push"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "anyhow",
  "base64 0.22.1",

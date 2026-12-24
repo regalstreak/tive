@@ -21,8 +21,8 @@ android {
         applicationId = "com.tivecode.app"
         minSdk = 28
         targetSdk = 36
-        versionCode = 107
-        versionName = "0.1.0"
+        versionCode = 108
+        versionName = "0.1.1"
         val client = arrayOf<Any>("client", 0)
         mapOf(
             "APP" to firebase(*client, "client_info", "mobilesdk_app_id"),

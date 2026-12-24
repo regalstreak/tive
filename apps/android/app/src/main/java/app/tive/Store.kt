@@ -90,6 +90,7 @@ class Store(private val context: Context) {
 
     val prefs = Prefs(context)
     val notices = Notices(context)
+    val saves = Saves(context, this)
 
     /** The app is on screen. */
     var visible = false
@@ -109,17 +110,23 @@ class Store(private val context: Context) {
 
     private fun JsonObject.text(key: String) = this[key]?.jsonPrimitive?.contentOrNull
     private fun JsonObject.flag(key: String) = this[key]?.jsonPrimitive?.booleanOrNull == true
+    private fun JsonObject.long(key: String) = this[key]?.jsonPrimitive?.longOrNull ?: 0L
     private fun JsonObject.number(key: String) = this[key]?.jsonPrimitive?.intOrNull ?: 0
 
     /** Reads an update and returns what to do with it. */
     private fun prepare(update: JsonObject): (() -> Unit)? = when (update.text("t")) {
         "computers" -> {
             val list = update.read<List<Computer>>("computers").orEmpty();
-            { computers = list; current = update.text("current") }
+            {
+                if (current != null && current != update.text("current")) saves.cancelAll()
+                computers = list
+                current = update.text("current")
+            }
         }
         "status" -> {
             val list = update.read<List<Agent>>("agents").orEmpty();
             {
+                if (update.flag("connected") && !connected) saves.goOn()
                 connected = update.flag("connected")
                 if (connected) refused = null
                 if (list.isNotEmpty()) agents = list
@@ -225,6 +232,10 @@ class Store(private val context: Context) {
             val next = json.decodeFromJsonElement<Opened>(update);
             { if (file?.path == next.path) file = next }
         }
+        "file_part" -> saves.take(
+            update.text("sid").orEmpty(), update.text("path").orEmpty(), update.long("from"), update.long("size"), update.long("modified"),
+            update.text("data"), update.text("problem"),
+        )
         "file_saved" -> {
             val next = json.decodeFromJsonElement<Opened>(update);
             {

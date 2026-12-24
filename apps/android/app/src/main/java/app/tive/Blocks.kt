@@ -40,6 +40,9 @@ import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.int
 import kotlinx.serialization.json.jsonPrimitive
 
+/** Shows a file of the project. */
+val LocalOpenFile = staticCompositionLocalOf<(String) -> Unit> { {} }
+
 private fun JsonElement.number() = jsonPrimitive.int
 
 @Composable
@@ -47,7 +50,9 @@ private fun rich(block: Block): AnnotatedString {
     val colors = colors
     val context = LocalContext.current
     val store = (context.applicationContext as TiveApp).store
-    return remember(block, colors) {
+    val openFile = LocalOpenFile.current
+    val project = store.meta.cwd.orEmpty()
+    return remember(block, colors, project) {
         buildAnnotatedString {
             append(block.text)
             for ((start, end, letters, link) in block.spans) {
@@ -65,6 +70,11 @@ private fun rich(block: Block): AnnotatedString {
                     ),
                     from, to,
                 )
+                val named = if ('c' in style && link.jsonPrimitive.contentOrNull == null) fileNamed(block.text.substring(from, to), project) else null
+                if (named != null) {
+                    val blue = TextLinkStyles(SpanStyle(color = colors.accent))
+                    addLink(LinkAnnotation.Clickable("file", blue) { openFile(named) }, from, to)
+                }
                 link.jsonPrimitive.contentOrNull?.let { url ->
                     val said = block.text.substring(from, to)
                     val blue = TextLinkStyles(SpanStyle(color = colors.accent))

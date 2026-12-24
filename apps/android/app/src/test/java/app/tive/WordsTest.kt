@@ -61,4 +61,15 @@ class WordsTest {
         assertFalse(taps.use(30_001))
         assertTrue(opened.use(30_001))
     }
+
+    @Test
+    fun codeThatNamesAFileLeadsToIt() {
+        val named = { code: String -> fileNamed(code, "/home/me/app") }
+        assertEquals("dist/Tive-0.1.0.apk", named("dist/Tive-0.1.0.apk"))
+        assertEquals("src/main.rs", named("/home/me/app/src/main.rs:12"))
+        assertEquals("README.md", named("./README.md"))
+        listOf("console.log(x)", "foo.bar", "0.1.0", "cargo test", "/etc/hosts.txt", "../secret.txt", "https://a.example/b.html", "*.rs").forEach {
+            assertNull(it, named(it))
+        }
+    }
 }

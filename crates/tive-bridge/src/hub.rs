@@ -2412,6 +2412,7 @@ impl State {
                 | "files"
                 | "list_files"
                 | "read_file"
+                | "fetch_file"
                 | "write_file"
                 | "servers"
                 | "find"
@@ -2698,7 +2699,7 @@ impl State {
                     hub.send(Msg::Reply { conn, frame });
                 });
             }
-            "list_files" | "read_file" | "write_file" => {
+            "list_files" | "read_file" | "fetch_file" | "write_file" => {
                 let Some(session) = self.sessions.get(&sid) else { return };
                 let (hub, cwd) = (self.hub.clone(), session.cwd.clone());
                 let trusted = self.trusts(&sid);
@@ -2708,6 +2709,7 @@ impl State {
                     let done = match &*kind {
                         "list_files" => crate::files::entries(&cwd, path, trusted),
                         "read_file" => crate::files::read(&cwd, path),
+                        "fetch_file" => crate::files::part(&cwd, path, command["from"].as_u64().unwrap_or(0)),
                         _ => {
                             let read_at = command["modified"].as_u64().unwrap_or(0);
                             crate::files::write(&cwd, path, text_of(&command, "text"), read_at)
@@ -2717,6 +2719,7 @@ impl State {
                     frame["type"] = match &*kind {
                         "list_files" => "folder",
                         "read_file" => "file",
+                        "fetch_file" => "file_part",
                         _ => "file_saved",
                     }
                     .into();

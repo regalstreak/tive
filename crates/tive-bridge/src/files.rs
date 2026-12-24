@@ -1,7 +1,7 @@
 //! The files of a project: finding, listing, reading and saving them.
 
 use std::collections::HashSet;
-use std::io::Write as _;
+use std::io::{Read as _, Seek as _, SeekFrom, Write as _};
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::time::UNIX_EPOCH;
@@ -13,6 +13,7 @@ use serde_json::{Value, json};
 
 const LARGEST_TEXT: u64 = 2 << 20;
 const LARGEST_PICTURE: u64 = 20 << 20;
+const PART: u64 = 1 << 20;
 
 const MOST: usize = 40;
 /// Files looked at in a folder without git.
@@ -112,6 +113,18 @@ pub fn read(folder: &Path, path: &str) -> Result<Value> {
     Ok(file)
 }
 
+/// One part of a file, for whoever wants all of it; the next starts where it ends.
+pub fn part(folder: &Path, path: &str, from: u64) -> Result<Value> {
+    let at = inside(folder, path)?;
+    ensure!(at.is_file(), "it is not a file");
+    let mut file = std::fs::File::open(&at)?;
+    file.seek(SeekFrom::Start(from))?;
+    let mut data = Vec::new();
+    file.take(PART).read_to_end(&mut data)?;
+    Ok(json!({"path": path, "from": from, "size": at.metadata()?.len(), "modified": modified(&at)?,
+        "data": BASE64_STANDARD.encode(data)}))
+}
+
 /// Saves a file that is as it was when read, so that nobody's work is lost.
 pub fn write(folder: &Path, path: &str, text: &str, read_at: u64) -> Result<Value> {
     let at = inside(folder, path)?;
@@ -199,6 +212,13 @@ mod tests {
             assert!(write(&project, path, "x", 0).is_err(), "{path}");
         }
         assert!(read(&project, "b.bin").unwrap()["text"].is_null());
+
+        let large: Vec<u8> = (0..PART + 10).map(|n| n as u8).collect();
+        std::fs::write(project.join("large"), &large).unwrap();
+        let bytes =
+            |from| BASE64_STANDARD.decode(part(&project, "large", from).unwrap()["data"].as_str().unwrap()).unwrap();
+        assert_eq!([bytes(0), bytes(PART)].concat(), large);
+        assert!(bytes(PART + 10).is_empty() && part(&project, "../secret", 0).is_err());
         let file = read(&project, "a.txt").unwrap();
         assert_eq!(file["text"], "one");
         let read_at = file["modified"].as_u64().unwrap();

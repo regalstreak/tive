@@ -170,6 +170,9 @@ goes to everyone, and content ops go to that session's viewers.
   ask, and in its browser only pages of the Mac and addresses the user typed. Any other
   site asks the user, for each port. A page of the Mac reaches every port there but the
   one of the bridge.
+- **Saving files.** `fetch_file {sid, path, from}` answers with `file_part`: up to 1 MiB
+  from there, the size and when the file was changed. The phone asks for the next part
+  once one is written, and after a lost connection for the one it was at (`Saves.kt`).
 - **Waking.** A phone that sleeps loses connections without hearing of it. When the app
   is back on screen the core sends a `ping`; without an answer within a second and a
   half it connects anew at once, to the direct address it had before if there was one.
