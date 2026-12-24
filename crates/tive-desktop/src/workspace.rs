@@ -44,6 +44,8 @@ use crate::ui;
 use crate::welcome::Progress;
 
 pub const HEADER: f32 = 52.;
+/// What the buttons of the window take at the left, on a Mac.
+pub const LIGHTS: f32 = if cfg!(target_os = "macos") { 80. } else { 12. };
 /// Largest file attached to a message.
 const MAX_ATTACHMENT: u64 = 12 * 1024 * 1024;
 const MAX_TEXT_ATTACHMENT: u64 = 512 * 1024;
@@ -54,7 +56,7 @@ pub const RADIUS: f32 = 12.;
 pub const TITLE: f32 = 36.;
 const LONGEST_TITLE: f32 = 340.;
 /// What the buttons of the window and ours take up when there is no sidebar.
-const BUTTONS: f32 = 140.;
+const BUTTONS: f32 = LIGHTS + 60.;
 /// Below the composer.
 pub const MARGIN: f32 = 14.;
 /// Chats offered below the composer of a new one.
@@ -621,6 +623,12 @@ impl Workspace {
         self.warmed = false;
         if let Some(message) = self.editing.take() {
             self.replica(cx, |r| r.branch(&message, true));
+        }
+        // Without a chat, as after closing the last one, it would go nowhere.
+        let replica = &self.transcript.read(cx).replica;
+        if replica.open.is_none() && !replica.is_creating() {
+            let start = self.chat_start(None, cx);
+            self.replica(cx, |r| r.new_chat(start));
         }
         self.replica(cx, |r| r.send(text, attachments));
         self.transcript.update(cx, |t, _| t.list.scroll_to_end());
@@ -1320,7 +1328,8 @@ impl Render for Workspace {
         let shown = self.sidebar_shown.to(if sidebar_hidden && !settings { 0. } else { 1. }, window, cx);
         // The page is a card, with a border, set into the window's frame.
         let card_left = between(GAP, sidebar_width, shown);
-        let card_top = GAP;
+        let has_strip = crate::frame::is_ours(window);
+        let card_top = if has_strip { crate::frame::ROOM } else { GAP };
         // Without the sidebar, the title makes room for the buttons of the window.
         let beside_buttons = between(BUTTONS, 0., shown);
         let page_left = card_left + 1.;
@@ -1493,7 +1502,7 @@ impl Render for Workspace {
                 .left_0()
                 .w(px(GAP + BUTTONS))
                 .h(px(HEADER))
-                .pl(px(80.))
+                .pl(px(LIGHTS))
                 .flex()
                 .items_center()
                 .gap_1()
@@ -1576,7 +1585,7 @@ impl Render for Workspace {
         let root = div()
             .size_full()
             .relative()
-            .font_family(".SystemUIFont")
+            .font_family(crate::theme::SANS)
             .key_context("Workspace")
             .track_focus(&self.focus)
             .on_key_down(cx.listener(Self::key_down))
@@ -1587,8 +1596,14 @@ impl Render for Workspace {
                 composer.set_visible(false);
                 composer.blur();
             }
-            return root.children(onboarding);
+            let strip = has_strip.then(|| crate::frame::strip(0., &theme));
+            return root.children(onboarding).children(strip).children(crate::frame::edges(window));
         }
+        // On a Mac it is a view of the system, above the window.
+        #[cfg(target_os = "macos")]
+        let composer = None::<gpui::AnyElement>;
+        #[cfg(not(target_os = "macos"))]
+        let composer = self.composer.as_ref().and_then(|composer| composer.element(&theme, window, cx));
         self.with_actions(root, cx)
             .children(glass)
             // The glass would otherwise swallow scrolling.
@@ -1596,6 +1611,7 @@ impl Render for Workspace {
             .children(sidebar)
             .child(main)
             .children(top_bar)
+            .children(composer)
             .children((shown == 1.).then(|| self.render_edge(sidebar_width, cx)))
             .children((panel_shown == 1. && !full).then(|| self.render_panel_edge(page_left + available, cx)))
             .children(self.render_terminal_drag(cx))
@@ -1603,8 +1619,10 @@ impl Render for Workspace {
             .children(self.render_palette(theme, window, cx))
             .children(self.render_row_menu(theme, cx))
             .children(self.render_icon_panel(theme, window, cx))
+            .children(has_strip.then(|| crate::frame::strip(card_left, &theme)))
             .children(toast)
             .children(onboarding)
+            .children(crate::frame::edges(window))
     }
 }
 

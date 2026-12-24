@@ -1,6 +1,8 @@
 //! Keyboard shortcuts and the menu bar, which shows them.
 
-use gpui::{Action, App, KeyBinding, Keystroke, Menu, MenuItem, OperatingSystem, OsAction, actions};
+use gpui::{
+    Action, App, KeyBinding, KeyBindingContextPredicate, Keystroke, Menu, MenuItem, OperatingSystem, OsAction, actions,
+};
 
 use crate::prefs::Prefs;
 
@@ -124,6 +126,34 @@ shortcuts! {
     "settings", "Settings", "cmd-,", Some("settings"), OpenSettings;
 }
 
+#[cfg(target_os = "macos")]
+pub const HERE: OperatingSystem = OperatingSystem::Mac;
+#[cfg(windows)]
+pub const HERE: OperatingSystem = OperatingSystem::Windows;
+#[cfg(not(any(target_os = "macos", windows)))]
+pub const HERE: OperatingSystem = OperatingSystem::Linux;
+
+/// Keys as this system has them: what is ⌘ on a Mac is Ctrl elsewhere.
+fn here(keys: &str) -> String {
+    if cfg!(target_os = "macos") || keys.is_empty() {
+        return keys.to_owned();
+    }
+    let keys = match keys {
+        // Ctrl and D ends what runs in a terminal, and Shift alone leaves too little.
+        "cmd-d" => "ctrl-alt-d".to_owned(),
+        "cmd-shift-d" => "ctrl-alt-shift-d".to_owned(),
+        // Pastes in terminals, and there is no dictation to start.
+        "cmd-shift-v" => return String::new(),
+        keys => keys.replace("cmd", "ctrl"),
+    };
+    Keystroke::parse_with_os(&keys, HERE).map_or(keys, |keystroke| keystroke.unparse(HERE))
+}
+
+fn bind(keys: &str, action: impl Action, place: Option<&str>, cx: &App) -> KeyBinding {
+    let place = place.map(|place| KeyBindingContextPredicate::parse(place).expect("places are written right").into());
+    KeyBinding::load(&here(keys), Box::new(action), place, false, None, cx).expect("keys are written right")
+}
+
 /// Shortcuts the system or text editing owns.
 const FIXED: &[&str] = &[
     "cmd-q",
@@ -180,15 +210,15 @@ impl Shortcut {
         }
     }
 
-    pub fn keys<'a>(&'a self, prefs: &'a Prefs) -> &'a str {
-        prefs.keys.get(self.id).map_or(self.keys, String::as_str)
+    pub fn keys(&self, prefs: &Prefs) -> String {
+        prefs.keys.get(self.id).cloned().unwrap_or_else(|| here(self.keys))
     }
 
-    /// The keys as printed on a Mac keyboard.
+    /// The keys as printed on the keyboard.
     pub fn display(&self, prefs: &Prefs) -> String {
         let keys = self.keys(prefs);
-        let parsed = Keystroke::parse_with_os(keys, OperatingSystem::Mac);
-        parsed.map(|k| k.display(OperatingSystem::Mac).to_string()).unwrap_or_default()
+        let parsed = Keystroke::parse_with_os(&keys, HERE);
+        parsed.map(|k| k.display(HERE).to_string()).unwrap_or_default()
     }
 }
 
@@ -201,11 +231,12 @@ pub fn assign(id: &'static str, keystroke: &Keystroke, cx: &mut App) -> Result<O
     let m = keystroke.modifiers;
     let is_function_key = keystroke.key.len() > 1 && keystroke.key.starts_with('f');
     if !(m.platform || m.control || m.alt || is_function_key) {
-        return Err("Use ⌘, ⌃ or ⌥ with a key".into());
+        let held = if cfg!(target_os = "macos") { "⌘, ⌃ or ⌥" } else { "Ctrl or Alt" };
+        return Err(format!("Use {held} with a key"));
     }
-    let keys = keystroke.unparse(OperatingSystem::Mac);
-    if FIXED.contains(&keys.as_str()) {
-        return Err(format!("{} belongs to the system", keystroke.display(OperatingSystem::Mac)));
+    let keys = keystroke.unparse(HERE);
+    if FIXED.iter().any(|fixed| here(fixed) == keys) {
+        return Err(format!("{} belongs to the system", keystroke.display(HERE)));
     }
     let prefs = cx.global::<Prefs>();
     let taken = SHORTCUTS.iter().find(|s| s.id != id && s.keys(prefs) == keys);
@@ -220,7 +251,7 @@ pub fn assign(id: &'static str, keystroke: &Keystroke, cx: &mut App) -> Result<O
 }
 
 pub fn reset(id: &'static str, cx: &mut App) -> Option<String> {
-    let default = find(id)?.keys;
+    let default = here(find(id)?.keys);
     let prefs = cx.global::<Prefs>();
     let taken = SHORTCUTS.iter().find(|s| s.id != id && !default.is_empty() && s.keys(prefs) == default);
     Prefs::change(cx, |prefs| {
@@ -237,43 +268,56 @@ pub fn reset(id: &'static str, cx: &mut App) -> Option<String> {
 pub fn apply(cx: &mut App) {
     cx.clear_key_bindings();
     cx.bind_keys([
-        KeyBinding::new("cmd-q", Quit, None),
-        KeyBinding::new("cmd-h", Hide, None),
-        KeyBinding::new("cmd-w", CloseWindow, None),
-        KeyBinding::new("cmd-m", Minimize, None),
-        KeyBinding::new("cmd-c", Copy, None),
-        KeyBinding::new("cmd-x", Cut, None),
-        KeyBinding::new("cmd-v", Paste, None),
-        KeyBinding::new("cmd-a", SelectAll, None),
-        KeyBinding::new("cmd-z", Undo, None),
-        KeyBinding::new("cmd-shift-z", Redo, None),
-        KeyBinding::new("cmd-r", ReloadPage, None),
-        KeyBinding::new("cmd-=", ZoomIn, None),
-        KeyBinding::new("cmd-+", ZoomIn, None),
-        KeyBinding::new("cmd--", ZoomOut, None),
-        KeyBinding::new("cmd-0", ZoomReset, None),
+        bind("cmd-q", Quit, None, cx),
+        bind("cmd-w", CloseWindow, None, cx),
+        bind("cmd-c", Copy, None, cx),
+        bind("cmd-x", Cut, None, cx),
+        bind("cmd-v", Paste, None, cx),
+        bind("cmd-a", SelectAll, None, cx),
+        bind("cmd-z", Undo, None, cx),
+        bind("cmd-shift-z", Redo, None, cx),
+        bind("cmd-r", ReloadPage, None, cx),
+        bind("cmd-=", ZoomIn, None, cx),
+        bind("cmd-+", ZoomIn, None, cx),
+        bind("cmd--", ZoomOut, None, cx),
+        bind("cmd-0", ZoomReset, None, cx),
         KeyBinding::new("escape", Dismiss, None),
-        KeyBinding::new("cmd-enter", Send, None),
+        bind("cmd-enter", Send, None, cx),
     ]);
     let numbers = ["cmd-1", "cmd-2", "cmd-3", "cmd-4", "cmd-5", "cmd-6", "cmd-7", "cmd-8", "cmd-9"];
-    cx.bind_keys(numbers.into_iter().enumerate().map(|(ix, keys)| KeyBinding::new(keys, OpenChat(ix), None)));
+    let numbers: Vec<_> =
+        numbers.into_iter().enumerate().map(|(ix, keys)| bind(keys, OpenChat(ix), None, cx)).collect();
+    cx.bind_keys(numbers);
+    #[cfg(target_os = "macos")]
+    cx.bind_keys([KeyBinding::new("cmd-h", Hide, None), KeyBinding::new("cmd-m", Minimize, None)]);
     crate::input::bind_keys(cx);
     let prefs = cx.global::<Prefs>().clone();
     let bindings: Vec<_> = SHORTCUTS
         .iter()
         .filter(|s| !s.keys(&prefs).is_empty())
-        .filter_map(|s| KeyBinding::load(s.keys(&prefs), (s.action)(), None, false, None, cx).ok())
+        .filter_map(|s| KeyBinding::load(&s.keys(&prefs), (s.action)(), None, false, None, cx).ok())
         .collect();
     cx.bind_keys(bindings);
     // Last, as those go first.
     cx.bind_keys([
         // Programs in the terminal need it more.
         KeyBinding::new("escape", gpui::NoAction, Some("Terminal")),
-        KeyBinding::new("cmd-alt-left", FocusLeft, Some("Terminal")),
-        KeyBinding::new("cmd-alt-right", FocusRight, Some("Terminal")),
-        KeyBinding::new("cmd-alt-up", FocusUp, Some("Terminal")),
-        KeyBinding::new("cmd-alt-down", FocusDown, Some("Terminal")),
+        bind("cmd-alt-left", FocusLeft, Some("Terminal"), cx),
+        bind("cmd-alt-right", FocusRight, Some("Terminal"), cx),
+        bind("cmd-alt-up", FocusUp, Some("Terminal"), cx),
+        bind("cmd-alt-down", FocusDown, Some("Terminal"), cx),
     ]);
+    #[cfg(not(target_os = "macos"))]
+    {
+        // Ctrl and a letter belongs to what runs there.
+        let letters = ('a'..='z').map(|letter| format!("ctrl-{letter}")).chain(["ctrl-\\".into(), "ctrl-/".into()]);
+        let letters: Vec<_> = letters.map(|keys| bind(&keys, gpui::NoAction, Some("Terminal"), cx)).collect();
+        cx.bind_keys(letters);
+        cx.bind_keys([
+            KeyBinding::new("ctrl-shift-c", Copy, Some("Terminal")),
+            KeyBinding::new("ctrl-shift-v", Paste, Some("Terminal")),
+        ]);
+    }
     cx.set_menus([
         Menu::new("Tive").items([
             MenuItem::action("Settings…", OpenSettings),

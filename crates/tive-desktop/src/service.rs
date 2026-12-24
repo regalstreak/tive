@@ -1,4 +1,5 @@
-//! The bridge as a service of this Mac: put in place on the first start, kept
+//! The bridge as a service of this computer (launchd on a Mac, systemd on
+//! Linux, started at login on Windows): put in place on the first start, kept
 //! up to date with the app, and restarted when it does not answer.
 
 use std::path::{Path, PathBuf};
@@ -34,11 +35,31 @@ impl Service {
     }
 
     fn program(&self) -> PathBuf {
-        self.state().join("bin/tive-bridge")
+        self.state().join("bin").join(PROGRAM)
     }
 
-    fn plist(&self) -> PathBuf {
+    /// What describes the service to the system.
+    #[cfg(target_os = "macos")]
+    fn unit(&self) -> PathBuf {
         self.home.join(format!("Library/LaunchAgents/{}.plist", self.label))
+    }
+
+    #[cfg(all(unix, not(target_os = "macos")))]
+    fn unit(&self) -> PathBuf {
+        let config = std::env::var_os("XDG_CONFIG_HOME").map_or_else(|| self.home.join(".config"), PathBuf::from);
+        config.join("systemd/user").join(self.name())
+    }
+
+    /// Windows runs what is in this folder when someone logs in.
+    #[cfg(windows)]
+    fn unit(&self) -> PathBuf {
+        let data = std::env::var_os("APPDATA").map_or_else(|| self.home.join("AppData/Roaming"), PathBuf::from);
+        data.join(r"Microsoft\Windows\Start Menu\Programs\Startup").join(format!("{}.vbs", self.label))
+    }
+
+    #[cfg(all(unix, not(target_os = "macos")))]
+    fn name(&self) -> String {
+        format!("{}.service", self.label)
     }
 
     pub fn log(&self) -> PathBuf {
@@ -62,12 +83,15 @@ impl Service {
         let config = self.write_config().map_err(|error| say("save the settings", error))?;
         let bin = self.state().join("bin");
         std::fs::create_dir_all(&bin).map_err(|error| say("create a folder", error))?;
+        // Windows holds on to a program that runs.
+        #[cfg(windows)]
+        self.stop().ok();
         // Replaced, not overwritten: macOS kills a signed program that changes
         // in place.
         std::fs::remove_file(self.program()).ok();
         std::fs::copy(bundled, self.program()).map_err(|error| say("copy the bridge", error))?;
         self.extend_pi();
-        let plist = self.plist();
+        let plist = self.unit();
         std::fs::create_dir_all(plist.parent().unwrap_or(&self.home)).map_err(|error| say("create a folder", error))?;
         std::fs::write(&plist, self.describe(&config, &login_path()))
             .map_err(|error| say("save the service", error))?;
@@ -79,7 +103,9 @@ impl Service {
     fn extend_pi(&self) {
         let extensions = self.home.join(".pi/agent/extensions");
         let ours = std::env::current_exe().ok().and_then(|exe| {
-            Some(exe.parent()?.parent()?.join("Resources/tivecode-live")).filter(|folder| folder.is_dir())
+            let beside = exe.parent()?;
+            let places = [beside.parent()?.join("Resources/tivecode-live"), beside.join("tivecode-live")];
+            places.into_iter().find(|folder| folder.is_dir())
         });
         let Some(ours) = ours.filter(|_| self.home.join(".pi/agent").is_dir()) else { return };
         let theirs = extensions.join("tivecode-live");
@@ -109,6 +135,7 @@ impl Service {
         Ok(config)
     }
 
+    #[cfg(target_os = "macos")]
     fn describe(&self, config: &Value, path: &str) -> String {
         let text = |value: &str| value.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;");
         let string = |key: &str| text(config[key].as_str().unwrap_or_default());
@@ -145,6 +172,7 @@ impl Service {
         )
     }
 
+    #[cfg(target_os = "macos")]
     /// Stops the service until it is started again, or the user logs in.
     pub fn stop(&self) -> Outcome<()> {
         let (_, service) = self.address()?;
@@ -160,9 +188,10 @@ impl Service {
         Ok(())
     }
 
+    #[cfg(target_os = "macos")]
     /// Where launchd has it: the session of the user, and its name there.
     fn address(&self) -> Outcome<(String, String)> {
-        if !self.plist().exists() {
+        if !self.unit().exists() {
             return Err("the bridge is not installed as a service".into());
         }
         let user = Command::new("id").arg("-u").output().map_err(|error| error.to_string())?;
@@ -171,11 +200,12 @@ impl Service {
         Ok((domain, service))
     }
 
+    #[cfg(target_os = "macos")]
     /// Starts the service, or starts it again.
     pub fn restart(&self) -> Outcome<()> {
         let (domain, _) = self.address()?;
         self.stop()?;
-        let plist = self.plist();
+        let plist = self.unit();
         let started = Command::new("launchctl").args(["bootstrap", &domain]).arg(&plist).output();
         let started = started.map_err(|error| error.to_string())?;
         match started.status.success() {
@@ -183,6 +213,113 @@ impl Service {
             false => Err(String::from_utf8_lossy(&started.stderr).trim().to_owned()),
         }
     }
+
+    /// Name and value of everything the bridge is told.
+    #[cfg(not(target_os = "macos"))]
+    fn told(&self, config: &Value, path: &str) -> Vec<(&'static str, String)> {
+        let text = |key: &str| config[key].as_str().unwrap_or_default().to_owned();
+        vec![
+            ("PATH", path.to_owned()),
+            ("PI_CWD", text("cwd")),
+            ("PI_TOKEN", text("token")),
+            ("PORT", config["port"].to_string()),
+            ("TIVECODE_OWNER", "service".into()),
+            ("TIVECODE_STATE_DIR", self.state().to_string_lossy().into_owned()),
+        ]
+    }
+
+    #[cfg(all(unix, not(target_os = "macos")))]
+    fn describe(&self, config: &Value, path: &str) -> String {
+        // In quotes, `\`, `"`, `%` and `$` mean something to systemd.
+        let quoted = |text: &str| {
+            let text = text.replace('\\', "\\\\").replace('"', "\\\"").replace('%', "%%");
+            format!("\"{text}\"")
+        };
+        let told = self.told(config, path).into_iter();
+        let told: String =
+            told.map(|(name, value)| format!("Environment={}\n", quoted(&format!("{name}={value}")))).collect();
+        let program = quoted(&self.program().to_string_lossy()).replace('$', "$$");
+        let log = self.log().to_string_lossy().replace('%', "%%");
+        format!(
+            "[Unit]\nDescription=Tive\n\n[Service]\nExecStart={program}\nRestart=always\nRestartSec=2\n\
+             StandardOutput=append:{log}\nStandardError=append:{log}\n{told}\n[Install]\nWantedBy=default.target\n"
+        )
+    }
+
+    #[cfg(all(unix, not(target_os = "macos")))]
+    pub fn stop(&self) -> Outcome<()> {
+        systemctl(&["stop", &self.name()])
+    }
+
+    #[cfg(all(unix, not(target_os = "macos")))]
+    pub fn restart(&self) -> Outcome<()> {
+        if !self.unit().exists() {
+            return Err("the bridge is not installed as a service".into());
+        }
+        systemctl(&["daemon-reload"])?;
+        systemctl(&["enable", &self.name()])?;
+        systemctl(&["restart", &self.name()])
+    }
+
+    /// A script, as only those can start a program without a window.
+    #[cfg(windows)]
+    fn describe(&self, config: &Value, path: &str) -> String {
+        let quoted = |text: &str| format!("\"{}\"", text.replace('"', "\"\""));
+        let told = self.told(config, path).into_iter();
+        let told: String =
+            told.map(|(name, value)| format!("env({}) = {}\r\n", quoted(name), quoted(&value))).collect();
+        let program = quoted(&format!("\"{}\"", self.program().display()));
+        format!(
+            "Set shell = CreateObject(\"WScript.Shell\")\r\nSet env = shell.Environment(\"Process\")\r\n{told}\
+             shell.Run {program}, 0, False\r\n"
+        )
+    }
+
+    #[cfg(windows)]
+    pub fn stop(&self) -> Outcome<()> {
+        let lock = std::fs::read(self.state().join("bridge.lock")).unwrap_or_default();
+        let lock: Value = serde_json::from_slice(&lock).unwrap_or_default();
+        let Some(pid) = lock["pid"].as_u64() else { return Ok(()) };
+        // By name as well: the number may be another program's by now.
+        let (pid, name) = (format!("PID eq {pid}"), format!("IMAGENAME eq {PROGRAM}"));
+        hidden("taskkill").args(["/F", "/T", "/FI", &pid, "/FI", &name]).output().map_err(|error| error.to_string())?;
+        std::thread::sleep(std::time::Duration::from_millis(500));
+        Ok(())
+    }
+
+    #[cfg(windows)]
+    pub fn restart(&self) -> Outcome<()> {
+        if !self.unit().exists() {
+            return Err("the bridge is not installed as a service".into());
+        }
+        self.stop()?;
+        hidden("wscript").arg("//B").arg(self.unit()).spawn().map(drop).map_err(|error| error.to_string())
+    }
+}
+
+#[cfg(windows)]
+const PROGRAM: &str = "tive-bridge.exe";
+#[cfg(not(windows))]
+const PROGRAM: &str = "tive-bridge";
+
+#[cfg(all(unix, not(target_os = "macos")))]
+fn systemctl(args: &[&str]) -> Outcome<()> {
+    let done = Command::new("systemctl").arg("--user").args(args).output();
+    let done = done.map_err(|error| format!("Tive needs systemd to run in the background: {error}"))?;
+    match done.status.success() {
+        true => Ok(()),
+        false => Err(String::from_utf8_lossy(&done.stderr).trim().to_owned()),
+    }
+}
+
+/// Programs of the console would show one.
+#[cfg(windows)]
+fn hidden(program: &str) -> Command {
+    use std::os::windows::process::CommandExt as _;
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+    let mut command = Command::new(program);
+    command.creation_flags(CREATE_NO_WINDOW);
+    command
 }
 
 /// A newer version, and where to get it, if the app was built to look for one.
@@ -203,7 +340,7 @@ fn is_newer(version: &str, than: &str) -> bool {
 
 /// The bridge inside the app, next to its own program.
 pub fn bundled() -> Option<PathBuf> {
-    let path = std::env::current_exe().ok()?.with_file_name("tive-bridge");
+    let path = std::env::current_exe().ok()?.with_file_name(PROGRAM);
     path.is_file().then_some(path)
 }
 
@@ -216,6 +353,13 @@ fn private_file(path: &Path) -> std::io::Result<()> {
     set_mode(path, 0o600)
 }
 
+/// Windows keeps the home folder of a user from others as it is.
+#[cfg(windows)]
+fn set_mode(_: &Path, _: u32) -> std::io::Result<()> {
+    Ok(())
+}
+
+#[cfg(unix)]
 fn set_mode(path: &Path, mode: u32) -> std::io::Result<()> {
     use std::os::unix::fs::PermissionsExt as _;
     std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode))
@@ -223,9 +367,15 @@ fn set_mode(path: &Path, mode: u32) -> std::io::Result<()> {
 
 /// The `PATH` of a terminal, which has the agents and what they need. An app
 /// and its services start with next to nothing in it.
+#[cfg(windows)]
+fn login_path() -> String {
+    std::env::var("PATH").unwrap_or_default()
+}
+
+#[cfg(unix)]
 fn login_path() -> String {
     let usual = "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin";
-    let shell = std::env::var("SHELL").unwrap_or_else(|_| "/bin/zsh".into());
+    let shell = std::env::var("SHELL").unwrap_or_else(|_| "/bin/sh".into());
     // Marked, as startup files print things too.
     let asked = Command::new(shell)
         .args(["-lic", "printf 'TIVE_PATH=%s\\n' \"$PATH\""])
@@ -236,7 +386,7 @@ fn login_path() -> String {
     path.filter(|path| !path.is_empty()).map_or_else(|| usual.into(), |path| format!("{path}:{usual}"))
 }
 
-#[cfg(test)]
+#[cfg(all(test, target_os = "macos"))]
 mod tests {
     use super::*;
 

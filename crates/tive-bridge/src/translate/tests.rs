@@ -5,6 +5,8 @@ use crate::live::Messages;
 use tive_proto::Role;
 
 fn launch(id: &str, access: Access) -> Launch {
+    // What is in the recordings is only allowed in a folder that exists.
+    std::fs::create_dir_all("/tmp/cap/repo").unwrap();
     Launch {
         kind: kind(id),
         sid: "sid".into(),

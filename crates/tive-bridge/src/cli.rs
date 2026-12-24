@@ -57,7 +57,7 @@ pub fn folder(state: &Path) -> PathBuf {
 pub fn install(state: &Path) {
     let folder = folder(state);
     let Ok(program) = std::env::current_exe() else { return };
-    let link = folder.join("tive");
+    let link = folder.join(if cfg!(windows) { "tive.exe" } else { "tive" });
     if std::fs::read_link(&link).is_ok_and(|to| to == program) {
         return;
     }
@@ -65,12 +65,18 @@ pub fn install(state: &Path) {
     std::fs::remove_file(&link).ok();
     #[cfg(unix)]
     std::os::unix::fs::symlink(program, link).ok();
+    // Links need rights there that few have.
+    #[cfg(windows)]
+    std::fs::hard_link(&program, &link).or_else(|_| std::fs::copy(&program, &link).map(drop)).ok();
 }
 
 /// `PATH` with the command on it.
 pub fn path(state: &Path) -> String {
-    let path = std::env::var("PATH").unwrap_or_default();
-    format!("{}:{path}", folder(state).display())
+    let path = std::env::var_os("PATH").unwrap_or_default();
+    let folders = std::iter::once(folder(state)).chain(std::env::split_paths(&path));
+    // A folder with the separator in its name cannot be on it.
+    let joined = std::env::join_paths(folders).unwrap_or(path);
+    joined.to_string_lossy().into_owned()
 }
 
 /// Whether this process was started as the command.

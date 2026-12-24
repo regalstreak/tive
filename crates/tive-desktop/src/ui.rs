@@ -50,6 +50,9 @@ const ICONS: &[(&str, &str)] = &[
     ("file", "M7 3h7l5 5v11a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2zM14 3v5h5"),
     ("download", "M12 4v11M7 10.5l5 5 5-5M5 20h14"),
     ("arrow-down", "M12 5v14M6 13l6 6 6-6"),
+    ("arrow-up", "M12 19V5M6 11l6-6 6 6"),
+    ("minimize", "M6 12h12"),
+    ("maximize", "M7 7h10v10H7z"),
     (
         "compose",
         "M11 5H7a3 3 0 0 0-3 3v9a3 3 0 0 0 3 3h9a3 3 0 0 0 3-3v-4M18 3.6a1.7 1.7 0 0 1 2.4 2.4L12.5 14 9 15l1-3.5z",
@@ -228,7 +231,7 @@ impl Render for Tip {
             .bg(theme.popover)
             .border_1()
             .border_color(theme.hairline)
-            .font_family(".SystemUIFont")
+            .font_family(crate::theme::SANS)
             .text_size(px(12.))
             .text_color(theme.soft)
             .child(self.0.clone())

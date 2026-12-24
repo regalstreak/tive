@@ -10,11 +10,13 @@ use serde_json::{Value, json};
 const HIDDEN: [&str; 9] =
     ["ControlCe", "rapportd", "tive-brid", "sharingd", "identitys", "Tive", "adb", "qemu-system", "netsimd"];
 
+#[cfg(not(target_os = "linux"))]
 fn lsof(arguments: &[&str]) -> String {
     let output = Command::new("lsof").args(arguments).stdin(Stdio::null()).stderr(Stdio::null()).output();
     output.map(|output| String::from_utf8_lossy(&output.stdout).into_owned()).unwrap_or_default()
 }
 
+#[cfg(any(not(target_os = "linux"), test))]
 /// Port, process and its name, from `lsof -F pcn`: a letter and a value a line.
 fn listening(text: &str) -> BTreeMap<u16, (String, String)> {
     let (mut pid, mut name) = ("", "");
@@ -34,10 +36,9 @@ fn listening(text: &str) -> BTreeMap<u16, (String, String)> {
     ports
 }
 
-/// Those that run in `folder` first.
-pub fn list(folder: &Path) -> Value {
-    let mut ports = listening(&lsof(&["-nP", "-iTCP", "-sTCP:LISTEN", "-F", "pcn"]));
-    ports.retain(|_, (_, name)| !HIDDEN.iter().any(|hidden| name.starts_with(hidden)));
+#[cfg(not(target_os = "linux"))]
+fn ports_and_folders() -> (BTreeMap<u16, (String, String)>, HashMap<String, String>) {
+    let ports = listening(&lsof(&["-nP", "-iTCP", "-sTCP:LISTEN", "-F", "pcn"]));
     let pids: Vec<_> = ports.values().map(|(pid, _)| &**pid).collect();
     let mut folders = HashMap::new();
     if !pids.is_empty() {
@@ -51,6 +52,36 @@ pub fn list(folder: &Path) -> Value {
             }
         }
     }
+    (ports, folders)
+}
+
+/// Port, process and its name, from `ss -ltnpH`, which most Linux systems have
+/// rather than `lsof`: `LISTEN 0 511 *:3000 *:* users:(("node",pid=7,fd=21))`.
+#[cfg(any(target_os = "linux", test))]
+fn listening_by_ss(text: &str) -> BTreeMap<u16, (String, String)> {
+    let port = |line: &str| {
+        let port = line.split_whitespace().nth(3)?.rsplit(':').next()?.parse().ok()?;
+        let (name, rest) = line.split_once("((\"")?.1.split_once('"')?;
+        let pid = rest.split_once("pid=")?.1.split(',').next()?;
+        Some((port, (pid.to_owned(), name.to_owned())))
+    };
+    text.lines().filter_map(port).collect()
+}
+
+#[cfg(target_os = "linux")]
+fn ports_and_folders() -> (BTreeMap<u16, (String, String)>, HashMap<String, String>) {
+    let output = Command::new("ss").arg("-ltnpH").stdin(Stdio::null()).stderr(Stdio::null()).output();
+    let ports = listening_by_ss(&output.map(|o| String::from_utf8_lossy(&o.stdout).into_owned()).unwrap_or_default());
+    let folder = |pid: &String| Some((pid.clone(), std::fs::read_link(format!("/proc/{pid}/cwd")).ok()?));
+    let folders = ports.values().filter_map(|(pid, _)| folder(pid));
+    let folders = folders.map(|(pid, folder)| (pid, folder.to_string_lossy().into_owned())).collect();
+    (ports, folders)
+}
+
+/// Those that run in `folder` first.
+pub fn list(folder: &Path) -> Value {
+    let (mut ports, folders) = ports_and_folders();
+    ports.retain(|_, (_, name)| !HIDDEN.iter().any(|hidden| name.starts_with(hidden)));
     let folder = folder.canonicalize().unwrap_or_else(|_| folder.to_owned());
     let mut servers: Vec<_> = ports
         .into_iter()
@@ -66,6 +97,13 @@ pub fn list(folder: &Path) -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn ss_says_the_same_as_lsof() {
+        let text = "LISTEN 0 511 *:3000 *:* users:((\"node\",pid=7,fd=21))\nLISTEN 0 5 127.0.0.1:22 0.0.0.0:*\n";
+        let ports: Vec<_> = listening_by_ss(text).into_iter().collect();
+        assert_eq!(ports, [(3000, ("7".into(), "node".into()))]);
+    }
 
     #[test]
     fn a_server_in_the_folder_is_found() {

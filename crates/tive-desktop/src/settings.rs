@@ -245,7 +245,7 @@ impl Workspace {
             .child(
                 div()
                     .h(px(HEADER))
-                    .pl(px(80.))
+                    .pl(px(crate::workspace::LIGHTS))
                     .flex()
                     .items_center()
                     .on_mouse_down(MouseButton::Left, drag_window)
@@ -291,9 +291,15 @@ impl Workspace {
             ui::setting(
                 "Send messages with",
                 Some("The other one starts a new line".into()),
-                choices("send", &[("Return", false), ("⌘ Return", true)], prefs.send_with_command, theme, |v, p| {
-                    p.send_with_command = v;
-                }),
+                choices(
+                    "send",
+                    &[("Return", false), (if cfg!(target_os = "macos") { "⌘ Return" } else { "Ctrl Return" }, true)],
+                    prefs.send_with_command,
+                    theme,
+                    |v, p| {
+                        p.send_with_command = v;
+                    },
+                ),
                 &theme,
             )
             .into_any_element(),
@@ -402,7 +408,7 @@ impl Workspace {
                     .mt(px(-8.))
                     .mb(px(14.))
                     .text_color(theme.muted)
-                    .child("Tive runs the agents installed on this Mac, with the sign-ins they already have."),
+                    .child("Tive runs the agents installed on this computer, with the sign-ins they already have."),
             )
             .child(ui::card(rows, &theme))
             .child(div().h(px(14.)))
@@ -438,7 +444,7 @@ impl Workspace {
         let (devices, pairing) = (replica.devices.clone(), replica.pairing.clone());
         let page = ui::page("Phone", &theme).child(
             div().mt(px(-8.)).mb(px(18.)).text_color(theme.muted).child(
-                "Your chats on your phone, wherever you are. It talks to this Mac directly where it can, and always encrypted.",
+                "Your chats on your phone, wherever you are. It talks to this computer directly where it can, and always encrypted.",
             ),
         );
         let pair = match pairing {
@@ -453,7 +459,7 @@ impl Workspace {
                     .child(
                         div()
                             .text_color(theme.muted)
-                            .child("Open Tive on your phone and point it here. The code works once, for five minutes. The phone can then do everything you can do on this Mac, so only connect your own."),
+                            .child("Open Tive on your phone and point it here. The code works once, for five minutes. The phone can then do everything you can do on this computer, so only connect your own."),
                     )
                     .children(key_start(&link).map(|start| {
                         div()
@@ -479,7 +485,7 @@ impl Workspace {
             ),
             None => ui::setting(
                 if devices.is_empty() { "Connect a phone" } else { "Connect another phone" },
-                Some("Until you do, nothing outside this Mac can reach it".into()),
+                Some("Until you do, nothing outside this computer can reach it".into()),
                 ui::primary("pair", "Show code", &theme).on_click(cx.listener(|this, _, _, cx| {
                     this.request(serde_json::json!({"type": "pair"}), cx);
                 })),
@@ -597,11 +603,9 @@ impl Workspace {
             .into_any_element(),
         ];
         ui::page("Bridge", &theme)
-            .child(
-                div().mt(px(-8.)).mb(px(14.)).text_color(theme.muted).child(
-                    "The helper that runs your agents, also while this window is closed. It starts with your Mac.",
-                ),
-            )
+            .child(div().mt(px(-8.)).mb(px(14.)).text_color(theme.muted).child(
+                "The helper that runs your agents, also while this window is closed. It starts with your computer.",
+            ))
             .child(ui::card(rows, &theme))
     }
 

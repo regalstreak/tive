@@ -4,8 +4,8 @@
 use std::time::{Duration, Instant};
 
 use gpui::{
-    AnyElement, Bounds, BoxShadow, Context, FontWeight, Hsla, Keystroke, MouseButton, OperatingSystem,
-    PathPromptOptions, Pixels, Window, canvas, div, fill, hsla, img, point, prelude::*, px, size,
+    AnyElement, Bounds, BoxShadow, Context, FontWeight, Hsla, Keystroke, MouseButton, PathPromptOptions, Pixels,
+    Window, canvas, div, fill, hsla, img, point, prelude::*, px, size,
 };
 
 use crate::keys;
@@ -256,7 +256,7 @@ impl Workspace {
         if !self.is_onboarding() {
             return false;
         }
-        let keys = pressed.unparse(OperatingSystem::Mac);
+        let keys = pressed.unparse(keys::HERE);
         // Quitting, hiding and closing go on working.
         if ["cmd-q", "cmd-h", "cmd-m", "cmd-w"].contains(&keys.as_str()) {
             return false;
@@ -452,7 +452,7 @@ impl Workspace {
         let cards = all.iter().enumerate().map(|(ix, (agent, is_here))| {
             let come = pop(found, 0.4 + ix as f32 * 0.16, 0.5);
             let state = match () {
-                () if !is_here => "Not on this Mac",
+                () if !is_here => "Not on this computer",
                 () if agent.problem.is_some() => "Needs a sign-in",
                 () => "Ready",
             };

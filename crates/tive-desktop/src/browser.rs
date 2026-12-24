@@ -573,9 +573,10 @@ impl Workspace {
             )
             .child(div().flex_1().min_w_0().px_1().child(ui::field(&browser.address, &theme).py(px(3.))))
             .when(has_page, |d| {
-                let phone = tool("page-phone", "phone", if tab.phone { "As on a Mac" } else { "As on a phone" }, true)
-                    .when(tab.phone, |d| d.bg(theme.active))
-                    .on_click(cx.listener(|this, _, _, cx| this.toggle_phone(cx)));
+                let phone =
+                    tool("page-phone", "phone", if tab.phone { "As on a computer" } else { "As on a phone" }, true)
+                        .when(tab.phone, |d| d.bg(theme.active))
+                        .on_click(cx.listener(|this, _, _, cx| this.toggle_phone(cx)));
                 d.child(phone)
                     .child(
                         tool("page-quote", "camera", "Add a picture of it to the message", true)
@@ -657,7 +658,7 @@ impl Workspace {
                 .on_click(cx.listener(move |this, _, window, cx| this.visit(&address, window, cx)))
                 .into_any_element()
         });
-        page.child(div().pb_2().text_color(theme.muted).child("Running on this Mac"))
+        page.child(div().pb_2().text_color(theme.muted).child("Running on this computer"))
             .child(div().w_full().max_w(px(380.)).child(ui::card(rows.collect::<Vec<_>>(), &theme)))
             .into_any_element()
     }

@@ -19,7 +19,7 @@ use crate::palette::{Kind, folder_name, search, tidy_title};
 use crate::prefs::Prefs;
 use crate::theme::Theme;
 use crate::ui;
-use crate::workspace::{HEADER, Page, Workspace};
+use crate::workspace::{HEADER, LIGHTS, Page, Workspace};
 
 pub const WIDTH: f32 = 272.;
 const NARROWEST: f32 = 210.;
@@ -438,12 +438,12 @@ impl Workspace {
                 div()
                     .flex_none()
                     .h(px(HEADER))
-                    .pl(px(80.))
+                    .pl(px(LIGHTS))
                     .flex()
                     .items_center()
                     .pr(px(10.))
                     .child(self.render_toggle(theme, cx))
-                    .child(div().flex_1())
+                    .child(div().flex_1().h_full().window_control_area(gpui::WindowControlArea::Drag))
                     .child(self.render_new_chat(theme, cx))
                     .on_mouse_down(MouseButton::Left, drag_window),
             )
@@ -937,7 +937,10 @@ fn render_mark(mark: Mark, theme: &Theme) -> AnyElement {
 /// Lets an empty part of the window move it, as a title bar would.
 pub fn drag_window(event: &MouseDownEvent, window: &mut Window, _: &mut gpui::App) {
     if event.click_count == 2 {
+        #[cfg(target_os = "macos")]
         window.titlebar_double_click();
+        #[cfg(not(target_os = "macos"))]
+        window.zoom_window();
     } else {
         window.start_window_move();
     }

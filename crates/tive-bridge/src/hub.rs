@@ -2778,7 +2778,7 @@ impl State {
                 let (Some(host), true) = (host, is_local) else {
                     return self.send(
                         conn,
-                        &error("the Mac app is not open, or its settings do not let agents use the browser"),
+                        &error("the Tive app is not open on this computer, or its settings do not let agents use the browser"),
                     );
                 };
                 let folder = self.project_of(&sid, &command);
@@ -3255,7 +3255,9 @@ const RETOLD: usize = 24_000;
 /// Where an agent is, or where the test or the owner says it is.
 fn program(config: &Config, kind: &Kind) -> Option<PathBuf> {
     if kind.protocol == Protocol::Pi {
-        return Some(config.agent.clone());
+        // Only Windows needs to be told which file it is.
+        let found = config.agent.to_str().filter(|_| cfg!(windows)).and_then(find_program);
+        return Some(found.unwrap_or_else(|| config.agent.clone()));
     }
     match std::env::var_os(format!("TIVE_{}_BIN", kind.id.to_uppercase())) {
         Some(path) => Some(PathBuf::from(path)).filter(|path| path.is_file()),

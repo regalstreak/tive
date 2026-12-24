@@ -1,5 +1,8 @@
 //! TiveCode for macOS, Windows and Linux.
 
+// Without a console behind it.
+#![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
+
 mod agents;
 mod beside;
 mod browser;
@@ -7,14 +10,16 @@ mod changes;
 mod drive;
 mod files;
 mod find;
+mod frame;
 mod input;
 mod keys;
-#[cfg(target_os = "macos")]
+#[cfg_attr(not(target_os = "macos"), path = "portable.rs")]
 mod mac;
 mod motion;
 mod onboarding;
 mod palette;
 mod panel;
+#[cfg_attr(not(target_os = "macos"), path = "portable_panes.rs")]
 mod panes;
 mod prefs;
 mod projects;
@@ -114,7 +119,11 @@ pub fn open_window(wanted: Option<String>, cx: &mut App) {
     let options = WindowOptions {
         window_bounds: Some(WindowBounds::Windowed(bounds)),
         window_min_size: Some(size(px(720.), px(480.))),
-        window_background: WindowBackgroundAppearance::Transparent,
+        // Seen through on a Mac, where the sidebar is glass.
+        window_background: match cfg!(target_os = "macos") {
+            true => WindowBackgroundAppearance::Transparent,
+            false => WindowBackgroundAppearance::Opaque,
+        },
         focus: !background,
         inactive_frame_interval: if background { None } else { WindowOptions::default().inactive_frame_interval },
         titlebar: Some(TitlebarOptions {
@@ -165,6 +174,12 @@ pub fn open_window(wanted: Option<String>, cx: &mut App) {
 
 fn main() {
     gpui_platform::application().with_assets(ui::Icons).run(|cx: &mut App| {
+        // Linux has no font that is always there.
+        #[cfg(target_os = "linux")]
+        if let Err(error) = cx.text_system().add_fonts(vec![include_bytes!("../assets/fonts/InterVariable.ttf").into()])
+        {
+            eprintln!("could not add our font: {error:#}");
+        }
         let prefs = Prefs::load();
         prefs.show_appearance();
         theme::set_accent(prefs.accent);

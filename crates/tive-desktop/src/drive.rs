@@ -9,8 +9,8 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use gpui::{
-    App, Entity, Keystroke, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, OperatingSystem, PlatformInput,
-    ScrollDelta, ScrollEvent, Window, point, px,
+    App, Entity, Keystroke, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, PlatformInput, ScrollDelta,
+    ScrollEvent, Window, point, px,
 };
 
 use crate::workspace::Workspace;
@@ -30,7 +30,7 @@ pub fn press_keys(workspace: Entity<Workspace>, window: &Window, cx: &mut App) {
                     _ if step == "wait" => {}
                     "!" => {
                         // AppKit calls back into GPUI, which must not be busy.
-                        let keystroke = Keystroke::parse_with_os(rest, OperatingSystem::Mac).ok();
+                        let keystroke = Keystroke::parse_with_os(rest, crate::keys::HERE).ok();
                         let press = cx.update(|_, cx| {
                             workspace.read(cx).composer.as_ref().zip(keystroke).map(|(c, key)| c.press(key))
                         });
@@ -202,7 +202,7 @@ pub fn press_keys(workspace: Entity<Workspace>, window: &Window, cx: &mut App) {
                     }
                     _ => {
                         let handled = cx.update(|window, cx| {
-                            let keystroke = Keystroke::parse_with_os(step, OperatingSystem::Mac);
+                            let keystroke = Keystroke::parse_with_os(step, crate::keys::HERE);
                             keystroke.is_ok_and(|keystroke| window.dispatch_keystroke(keystroke, cx))
                         });
                         if !handled.unwrap_or(false) {

@@ -235,9 +235,9 @@ impl Shells {
         anyhow::ensure!(self.all.len() < MOST, "{MOST} terminals are open; close one first");
         let size = size(command);
         let pair = native_pty_system().openpty(size)?;
-        let shell = std::env::var("SHELL").unwrap_or_else(|_| "/bin/zsh".into());
-        let mut program = CommandBuilder::new(shell);
+        let mut program = CommandBuilder::new(shell());
         // As a login shell: a service has none of the PATH set up for one.
+        #[cfg(unix)]
         program.arg("-l");
         program.cwd(folder);
         for (name, value) in [("TERM", "xterm-256color"), ("COLORTERM", "truecolor"), ("TERM_PROGRAM", "Tive")] {
@@ -398,6 +398,17 @@ impl Shells {
         self.all.remove(id);
         self.tabs = std::mem::take(&mut self.tabs).into_iter().filter_map(|tab| tab.without(id)).collect();
     }
+}
+
+#[cfg(unix)]
+fn shell() -> String {
+    let usual = ["/bin/zsh", "/bin/bash", "/bin/sh"].into_iter().find(|shell| Path::new(shell).exists());
+    std::env::var("SHELL").unwrap_or_else(|_| usual.unwrap_or("/bin/sh").into())
+}
+
+#[cfg(windows)]
+fn shell() -> String {
+    "powershell.exe".into()
 }
 
 #[cfg(test)]

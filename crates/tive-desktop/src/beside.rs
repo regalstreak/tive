@@ -250,7 +250,13 @@ impl Workspace {
             return self.look_at(id, window, cx);
         }
         if self.columns.iter().filter(|column| !column.leaving).count() >= MOST {
-            return self.show_toast(format!("There is room for {MOST} chats. Close one with ⌘W."), cx);
+            return self.show_toast(
+                format!(
+                    "There is room for {MOST} chats. Close one with {}.",
+                    if cfg!(target_os = "macos") { "⌘W" } else { "Ctrl+W" }
+                ),
+                cx,
+            );
         }
         let cwd = self.transcript.read(cx).replica.meta.cwd.clone();
         let start = self.chat_start(cwd, cx);
@@ -445,7 +451,8 @@ impl Workspace {
 
     /// Tells the bridge whether agents may use the browser of this window.
     pub fn offer_browser(&mut self, cx: &mut Context<Self>) {
-        let on = cx.global::<crate::prefs::Prefs>().agents_browse;
+        // Elsewhere, pages open in a browser that is not ours.
+        let on = cfg!(target_os = "macos") && cx.global::<crate::prefs::Prefs>().agents_browse;
         self.request_home(json!({"type": "browser_host", "on": on}));
     }
 }

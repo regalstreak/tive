@@ -533,12 +533,19 @@ impl Workspace {
         };
         let body = match &shown.content {
             _ if editing => {
+                #[cfg(target_os = "macos")]
                 let editor = files.editor.clone();
+                #[cfg(target_os = "macos")]
                 let place = canvas(
                     move |bounds, window, _| editor.iter().for_each(|editor| editor.place(bounds, window)),
                     |_, (), _, _| {},
                 );
-                div().flex_1().min_h_0().child(place.size_full()).into_any_element()
+                let room = div().flex_1().min_h_0();
+                #[cfg(not(target_os = "macos"))]
+                let room = room.children(files.editor.clone().map(crate::panes::EditorField));
+                #[cfg(target_os = "macos")]
+                let room = room.child(place.size_full());
+                room.into_any_element()
             }
             Content::Loading => note(String::new()).into_any_element(),
             Content::Nothing(why) => note(why.clone()).into_any_element(),

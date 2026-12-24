@@ -51,6 +51,16 @@ pub enum InputEvent {
 
 pub fn bind_keys(cx: &mut App) {
     let on = Some("TextInput");
+    #[cfg(not(target_os = "macos"))]
+    cx.bind_keys([
+        KeyBinding::new("ctrl-backspace", DeleteWord, on),
+        KeyBinding::new("ctrl-left", WordLeft, on),
+        KeyBinding::new("ctrl-right", WordRight, on),
+        KeyBinding::new("shift-home", SelectHome, on),
+        KeyBinding::new("shift-end", SelectEnd, on),
+    ]);
+    #[cfg(target_os = "macos")]
+    cx.bind_keys([KeyBinding::new("ctrl-a", Home, on), KeyBinding::new("ctrl-e", End, on)]);
     cx.bind_keys([
         KeyBinding::new("backspace", Backspace, on),
         KeyBinding::new("shift-backspace", Backspace, on),
@@ -63,10 +73,8 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("alt-right", WordRight, on),
         KeyBinding::new("cmd-left", Home, on),
         KeyBinding::new("home", Home, on),
-        KeyBinding::new("ctrl-a", Home, on),
         KeyBinding::new("cmd-right", End, on),
         KeyBinding::new("end", End, on),
-        KeyBinding::new("ctrl-e", End, on),
         KeyBinding::new("shift-left", SelectLeft, on),
         KeyBinding::new("shift-right", SelectRight, on),
         KeyBinding::new("cmd-shift-left", SelectHome, on),
@@ -194,6 +202,26 @@ impl TextInput {
         self.marked = None;
         cx.emit(InputEvent::Changed);
         cx.notify();
+    }
+
+    /// Where the cursor is.
+    #[cfg(not(target_os = "macos"))]
+    pub fn caret(&self) -> usize {
+        self.cursor()
+    }
+
+    /// Other text, with the cursor somewhere in it.
+    #[cfg(not(target_os = "macos"))]
+    pub fn put(&mut self, text: &str, caret: usize, cx: &mut Context<Self>) {
+        self.set_text(text, cx);
+        self.move_to(within(text, caret), cx);
+    }
+
+    /// Of all its lines, as they were drawn last.
+    #[cfg(not(target_os = "macos"))]
+    pub fn height(&self) -> f32 {
+        let layout = self.layout.iter().flat_map(|layout| layout.lines.iter().map(|(_, l)| l.size(layout.line_height)));
+        layout.map(|size| f32::from(size.height)).sum()
     }
 
     pub fn select_all(&mut self, cx: &mut Context<Self>) {

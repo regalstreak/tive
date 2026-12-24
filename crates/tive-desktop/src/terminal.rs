@@ -826,14 +826,14 @@ impl Workspace {
                 ui::icon_button("split-right", "split-right", &theme)
                     .size(px(24.))
                     .flex_none()
-                    .tooltip(ui::tip_of("Split to the right  ⌘D"))
+                    .tooltip(ui::tip_of(crate::sidebar::tip("split-right", cx)))
                     .on_click(cx.listener(|this, _, _, cx| this.split_terminal(false, cx))),
             )
             .child(
                 ui::icon_button("split-down", "split-down", &theme)
                     .size(px(24.))
                     .flex_none()
-                    .tooltip(ui::tip_of("Split downwards  ⇧⌘D"))
+                    .tooltip(ui::tip_of(crate::sidebar::tip("split-down", cx)))
                     .on_click(cx.listener(|this, _, _, cx| this.split_terminal(true, cx))),
             )
             .when(self.terminals.open, |d| {

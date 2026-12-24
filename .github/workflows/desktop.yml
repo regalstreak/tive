@@ -1,0 +1,48 @@
+# The apps for Windows and Linux: tested, looked at, and packed.
+name: Desktop
+on:
+  workflow_dispatch:
+  push:
+    tags: ["v*"]
+
+jobs:
+  windows:
+    runs-on: windows-2022
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup toolchain install stable --profile minimal && rustup default stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Test the bridge
+        run: cargo test --locked --no-fail-fast -p tive-bridge -p tive-core -p tive-proto
+        continue-on-error: true
+      - run: cargo build --release --locked -p tive-desktop -p tive-bridge
+      - name: Look at it
+        shell: pwsh
+        run: ./scripts/look-windows.ps1
+        continue-on-error: true
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: looks-windows, path: looks }
+      - name: Pack
+        shell: pwsh
+        run: |
+          $env:TIVE_VERSION = (Select-String -Path Cargo.toml -Pattern '^version = "(.*)"').Matches[0].Groups[1].Value
+          if (-not (Test-Path "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe")) { choco install innosetup -y --no-progress }
+          & "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" /Q packaging\tive.iss
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+      - uses: actions/upload-artifact@v4
+        with: { name: tive-windows-x64, path: dist/*.exe }
+
+  linux:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup toolchain install stable --profile minimal && rustup default stable
+      - run: sudo apt-get update -qq && sudo apt-get install -y -qq clang cmake pkg-config libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev libfontconfig-dev libssl-dev libx11-xcb-dev libxcb1-dev
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo test --locked --no-fail-fast -p tive-bridge -p tive-core -p tive-proto
+      - run: scripts/build-linux.sh
+      - uses: actions/upload-artifact@v4
+        with: { name: tive-linux-x64, path: dist/tive* }

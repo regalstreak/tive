@@ -40,8 +40,13 @@ pub struct Spawn<'a> {
 
 impl Agent {
     pub fn spawn(spawn: Spawn, mut on_output: impl FnMut(Output) + Send + 'static) -> std::io::Result<Self> {
-        let mut command = Command::new(spawn.program);
+        let (program, first) = script_of(spawn.program);
+        let mut command = Command::new(program);
+        // A program of the console would show one.
+        #[cfg(windows)]
+        command.creation_flags(0x0800_0000);
         command
+            .args(first)
             .args(spawn.args)
             .current_dir(spawn.cwd)
             .envs([("TERM", "dumb"), ("NO_COLOR", "1")])
@@ -160,6 +165,52 @@ pub fn find_program(name: &str) -> Option<PathBuf> {
     let usual = [".local/bin", ".opencode/bin", ".bun/bin", ".npm-global/bin", ".cargo/bin", ".volta/bin"];
     let usual = usual.iter().map(|place| home.join(place));
     let system = ["/opt/homebrew/bin", "/usr/local/bin"].map(PathBuf::from);
-    let places = std::env::split_paths(&path).chain(usual).chain(system);
-    places.map(|place| place.join(name)).find(|file| file.is_file())
+    let npm = std::env::var_os("APPDATA").map(|data| PathBuf::from(data).join("npm"));
+    let mut places = std::env::split_paths(&path).chain(usual).chain(system).chain(npm);
+    // On Windows, npm puts a script for other shells beside the one that runs.
+    let endings: &[&str] = if cfg!(windows) { &[".exe", ".cmd"] } else { &[""] };
+    places.find_map(|place| {
+        endings.iter().map(|ending| place.join(format!("{name}{ending}"))).find(|file| file.is_file())
+    })
+}
+
+/// What to run for a program, and with which first argument. Scripts of npm on
+/// Windows cannot be given text of several lines, so what they start is started
+/// instead.
+fn script_of(program: &Path) -> (PathBuf, Option<PathBuf>) {
+    let is_script = program.extension().is_some_and(|kind| kind.eq_ignore_ascii_case("cmd"));
+    let text = if is_script { std::fs::read_to_string(program).unwrap_or_default() } else { String::new() };
+    match (started_by(&text), program.parent()) {
+        (Some(inner), Some(folder)) => {
+            let inner = folder.join(inner);
+            match inner.extension().is_some_and(|kind| kind.eq_ignore_ascii_case("exe")) {
+                true => (inner, None),
+                false => (
+                    Some(folder.join("node.exe")).filter(|n| n.is_file()).unwrap_or_else(|| "node".into()),
+                    Some(inner),
+                ),
+            }
+        }
+        _ => (program.to_owned(), None),
+    }
+}
+
+/// The path in the last line of a script of npm: `"%dp0%\node_modules\…" %*`.
+fn started_by(script: &str) -> Option<&str> {
+    let line = script.lines().rev().find(|line| line.contains("%*"))?;
+    let (_, rest) = line.rsplit_once("%dp0%\\")?;
+    rest.split_once('"').map(|(path, _)| path)
+}
+
+#[cfg(test)]
+mod script_tests {
+    use super::started_by;
+
+    #[test]
+    fn scripts_of_npm_say_what_they_start() {
+        let script = "@ECHO off\r\nIF EXIST \"%dp0%\\node.exe\" (\r\n  SET \"_prog=%dp0%\\node.exe\"\r\n)\r\n\
+                      endLocal & goto #_undefined_# 2>NUL || title %COMSPEC% & \"%_prog%\"  \"%dp0%\\node_modules\\pi\\cli.js\" %*\r\n";
+        assert_eq!(started_by(script), Some("node_modules\\pi\\cli.js"));
+        assert_eq!(started_by("@echo hello"), None);
+    }
 }
