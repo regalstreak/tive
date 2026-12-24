@@ -5,6 +5,8 @@ map $remote_addr $tive_from {
     "~^(?<short>[0-9a-f:]+?)::" $short;
     default $remote_addr;
 }
+# A zone keeps its key until nginx starts anew: another key needs another name, or
+# reloading fails, which only the error log tells.
 limit_req_zone $tive_from zone=tive_push:1m rate=2r/s;
 limit_conn_zone $tive_from zone=tive_relay:1m;
 
