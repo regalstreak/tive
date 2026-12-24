@@ -1,0 +1,220 @@
+//! The files of a project: finding, listing, reading and saving them.
+
+use std::collections::HashSet;
+use std::io::Write as _;
+use std::path::{Path, PathBuf};
+use std::process::Stdio;
+use std::time::UNIX_EPOCH;
+
+use anyhow::{Context as _, Result, ensure};
+use base64::Engine as _;
+use base64::prelude::BASE64_STANDARD;
+use serde_json::{Value, json};
+
+const LARGEST_TEXT: u64 = 2 << 20;
+const LARGEST_PICTURE: u64 = 20 << 20;
+
+const MOST: usize = 40;
+/// Files looked at in a folder without git.
+const WALKED: usize = 20_000;
+
+/// Paths that fit `query`, best first, relative to `folder`.
+/// Git is only asked in a folder that is trusted.
+pub fn find(folder: &Path, query: &str, trusted: bool) -> Vec<String> {
+    let query = query.to_lowercase();
+    let mut found: Vec<_> = (if trusted { list(folder) } else { walk(folder) })
+        .into_iter()
+        .filter_map(|path| Some((rank(&path, &query)?, path)))
+        .collect();
+    found.sort();
+    found.truncate(MOST);
+    found.into_iter().map(|(_, path)| path).collect()
+}
+
+/// A path below `folder`, wherever links in it lead.
+fn inside(folder: &Path, path: &str) -> Result<PathBuf> {
+    let folder = folder.canonicalize()?;
+    let path = folder.join(path).canonicalize().context("it is not there any more")?;
+    ensure!(path.starts_with(&folder), "it is outside of the project");
+    Ok(path)
+}
+
+fn modified(path: &Path) -> Result<u64> {
+    Ok(path.metadata()?.modified()?.duration_since(UNIX_EPOCH)?.as_millis() as u64)
+}
+
+/// What is in one folder of a project: folders first, then by name.
+pub fn entries(folder: &Path, path: &str, trusted: bool) -> Result<Value> {
+    let at = inside(folder, path)?;
+    let mut entries: Vec<_> = std::fs::read_dir(&at)?
+        .flatten()
+        .map(|entry| (!entry.path().is_dir(), entry.file_name().to_string_lossy().into_owned()))
+        .filter(|(_, name)| name != ".git" && name != ".DS_Store")
+        .collect();
+    entries.sort_by_key(|(is_file, name)| (*is_file, name.to_lowercase()));
+    let ignored = match trusted {
+        true => ignored(folder, Path::new(path), entries.iter().map(|(_, name)| &**name)),
+        false => HashSet::new(),
+    };
+    let entries = entries
+        .iter()
+        .map(|(is_file, name)| json!({"name": name, "isDir": !is_file, "ignored": ignored.contains(name)}));
+    Ok(json!({"path": path, "entries": entries.collect::<Vec<_>>()}))
+}
+
+/// Asked from the project: a folder further down may only look like a repository.
+fn ignored<'a>(project: &Path, at: &Path, names: impl Iterator<Item = &'a str>) -> HashSet<String> {
+    let names = names.map(|name| at.join(name).to_string_lossy().into_owned()).collect::<Vec<_>>().join("\0");
+    let asked = || -> std::io::Result<Vec<u8>> {
+        let mut git = crate::git::git(project);
+        // It knows no other kind of pattern than plain paths.
+        git.env_remove("GIT_LITERAL_PATHSPECS").args(["check-ignore", "-z", "--stdin"]);
+        let mut git = git.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn()?;
+        // On a thread, or both sides could wait for each other.
+        let mut input = git.stdin.take().ok_or(std::io::ErrorKind::BrokenPipe)?;
+        let writing = std::thread::spawn(move || input.write_all(names.as_bytes()));
+        let output = git.wait_with_output()?;
+        writing.join().ok();
+        Ok(output.stdout)
+    };
+    let output = asked().unwrap_or_default();
+    let output = String::from_utf8_lossy(&output);
+    let names = output.split('\0').filter_map(|path| Path::new(path).file_name());
+    names.map(|name| name.to_string_lossy().into_owned()).collect()
+}
+
+fn picture(path: &Path) -> Option<&'static str> {
+    Some(match path.extension()?.to_str()?.to_lowercase().as_str() {
+        "png" => "image/png",
+        "jpg" | "jpeg" => "image/jpeg",
+        "gif" => "image/gif",
+        "webp" => "image/webp",
+        "ico" => "image/x-icon",
+        _ => return None,
+    })
+}
+
+/// A file to look at: `text`, or `data` and `mime` of a picture, or neither.
+pub fn read(folder: &Path, path: &str) -> Result<Value> {
+    let at = inside(folder, path)?;
+    ensure!(at.is_file(), "it is not a file");
+    let size = at.metadata()?.len();
+    let mut file = json!({"path": path, "size": size, "modified": modified(&at)?});
+    if let Some(mime) = picture(&at).filter(|_| size <= LARGEST_PICTURE) {
+        file["mime"] = mime.into();
+        file["data"] = BASE64_STANDARD.encode(std::fs::read(&at)?).into();
+    } else if size <= LARGEST_TEXT
+        && let Ok(text) = String::from_utf8(std::fs::read(&at)?)
+        && !text.contains('\0')
+    {
+        file["text"] = text.into();
+    }
+    Ok(file)
+}
+
+/// Saves a file that is as it was when read, so that nobody's work is lost.
+pub fn write(folder: &Path, path: &str, text: &str, read_at: u64) -> Result<Value> {
+    let at = inside(folder, path)?;
+    ensure!(modified(&at)? == read_at, "it was changed by someone else meanwhile");
+    // In place, which keeps its permissions and links to it.
+    std::fs::write(&at, text)?;
+    Ok(json!({"path": path, "modified": modified(&at)?}))
+}
+
+/// What git knows of, and new files it does not ignore.
+fn list(folder: &Path) -> Vec<String> {
+    let listed =
+        crate::git::git(folder).args(["ls-files", "-z", "--cached", "--others", "--exclude-standard"]).output();
+    match listed {
+        Ok(output) if output.status.success() => {
+            let text = String::from_utf8_lossy(&output.stdout);
+            text.split('\0').filter(|path| !path.is_empty()).map(str::to_owned).collect()
+        }
+        _ => walk(folder),
+    }
+}
+
+fn walk(root: &Path) -> Vec<String> {
+    let mut files = Vec::new();
+    let mut folders = std::collections::VecDeque::from([root.to_owned()]);
+    let mut seen = 0;
+    while let Some(folder) = folders.pop_front() {
+        for entry in std::fs::read_dir(folder).into_iter().flatten().flatten() {
+            seen += 1;
+            if seen > WALKED {
+                return files;
+            }
+            let name = entry.file_name();
+            let name = name.to_string_lossy();
+            if name.starts_with('.') || matches!(&*name, "node_modules" | "target" | "Library") {
+                continue;
+            }
+            match entry.file_type() {
+                Ok(kind) if kind.is_dir() => folders.push_back(entry.path()),
+                Ok(kind) if kind.is_file() => {
+                    files.extend(entry.path().strip_prefix(root).ok().map(|path| path.to_string_lossy().into_owned()));
+                }
+                _ => {}
+            }
+        }
+    }
+    files
+}
+
+/// Lower is better: the name starts with it, the name has it, the path has it,
+/// or its letters come in this order. Among equals, short paths first.
+fn rank(path: &str, query: &str) -> Option<(u8, usize)> {
+    let path = path.to_lowercase();
+    let name = path.rsplit('/').next().unwrap_or(&path);
+    let rank = match () {
+        () if name.starts_with(query) => 0,
+        () if name.contains(query) => 1,
+        () if path.contains(query) => 2,
+        () => {
+            let mut letters = path.chars();
+            query.chars().all(|wanted| letters.any(|letter| letter == wanted)).then_some(3)?
+        }
+    };
+    Some((rank, path.len()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn files_are_read_and_saved_only_within_the_project() {
+        let root = std::env::temp_dir().join(format!("tive-files-{}", uuid::Uuid::new_v4()));
+        let project = root.join("project");
+        std::fs::create_dir_all(project.join("src")).unwrap();
+        std::fs::write(root.join("secret"), "no").unwrap();
+        std::fs::write(project.join("a.txt"), "one").unwrap();
+        std::fs::write(project.join("b.bin"), [0, 159, 1]).unwrap();
+        std::os::unix::fs::symlink(root.join("secret"), project.join("link")).unwrap();
+
+        let listed = entries(&project, "", true).unwrap();
+        assert_eq!(listed["entries"][0], json!({"name": "src", "isDir": true, "ignored": false}));
+        for path in ["../secret", "link", "/etc/hosts"] {
+            assert!(read(&project, path).is_err(), "{path}");
+            assert!(write(&project, path, "x", 0).is_err(), "{path}");
+        }
+        assert!(read(&project, "b.bin").unwrap()["text"].is_null());
+        let file = read(&project, "a.txt").unwrap();
+        assert_eq!(file["text"], "one");
+        let read_at = file["modified"].as_u64().unwrap();
+        assert!(write(&project, "a.txt", "two", read_at - 1).is_err());
+        write(&project, "a.txt", "two", read_at).unwrap();
+        assert_eq!(std::fs::read_to_string(project.join("a.txt")).unwrap(), "two");
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn names_come_before_paths_and_paths_before_scattered_letters() {
+        let paths = ["src/store/index.ts", "src/restore.ts", "src/store.ts", "sat/orbit/e.ts", "README.md"];
+        let mut found: Vec<_> = paths.iter().filter_map(|path| Some((rank(path, "store")?, *path))).collect();
+        found.sort();
+        let found: Vec<_> = found.into_iter().map(|(_, path)| path).collect();
+        assert_eq!(found, ["src/store.ts", "src/restore.ts", "src/store/index.ts", "sat/orbit/e.ts"]);
+        assert_eq!(rank("src/hub.rs", "shb"), Some((3, 10)));
+    }
+}

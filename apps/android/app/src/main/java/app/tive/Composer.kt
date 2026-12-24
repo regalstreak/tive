@@ -1,0 +1,371 @@
+package app.tive
+
+import android.content.Intent
+import android.graphics.BitmapFactory
+import android.speech.RecognizerIntent
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.layout.Placeable
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardCapitalization
+import androidx.compose.ui.text.input.TextFieldValue
+import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.em
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.util.lerp
+import kotlinx.coroutines.delay
+import kotlinx.serialization.json.JsonPrimitive
+
+/** What is being written, for the message box and the sheet behind its `+`. */
+class Draft {
+    var value by mutableStateOf(TextFieldValue())
+    val files = mutableStateListOf<Outgoing>()
+
+    fun put(text: String) {
+        value = TextFieldValue(text, TextRange(text.length))
+    }
+
+    /** The word up to the cursor. */
+    val word get() = value.text.take(value.selection.start).takeLastWhile { !it.isWhitespace() }
+
+    fun replaceWord(with: String) {
+        val end = value.selection.start
+        val start = end - word.length
+        value = TextFieldValue(value.text.replaceRange(start, end, with), TextRange(start + with.length))
+    }
+}
+
+val draft = Draft()
+
+private val speech = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
+    .putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+
+@Composable
+fun Composer(store: Store, nav: Navigator, shared: Intent?, onShared: () -> Unit) {
+    val context = LocalContext.current
+    val meta = store.meta
+
+    // Every chat keeps what was typed in it.
+    var sid by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(store.open) {
+        val next = store.open ?: return@LaunchedEffect
+        if (next == sid) return@LaunchedEffect
+        if (sid != null) store.prefs.keepDraft(sid, draft.value.text)
+        draft.put(store.prefs.draft(next))
+        if (sid != null) nav.editing = null
+        sid = next
+    }
+    LaunchedEffect(draft.value.text) {
+        if (draft.value.text.length == 1) store.command("warm")
+        delay(700)
+        if (sid == store.open) store.prefs.keepDraft(sid, draft.value.text)
+    }
+    LaunchedEffect(nav.editing) { nav.editing?.let { draft.put(it.text) } }
+    LaunchedEffect(shared) {
+        val intent = shared ?: return@LaunchedEffect
+        intent.getStringExtra(Intent.EXTRA_TEXT)?.let { draft.put((draft.value.text + "\n" + it).trim()) }
+        intent.picture()?.let { uri ->
+            val file = attach(context, uri)
+            if (file != null) draft.files += file else store.toast = "That file could not be read"
+        }
+        onShared()
+    }
+    val listening = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+        val heard = result.data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)?.firstOrNull()
+        heard?.let { draft.put("${draft.value.text.trimEnd()} $it".trimStart()) }
+    }
+    // Not every phone has something that listens.
+    val voice = remember { listening.takeIf { speech.resolveActivity(context.packageManager) != null } }
+    val word = draft.word
+    LaunchedEffect(word) {
+        if (word.startsWith("@")) store.command("files", "query" to JsonPrimitive(word.drop(1)))
+    }
+    fun stopEditing() {
+        nav.editing = null
+        draft.put("")
+    }
+    BackHandler(nav.editing != null) { stopEditing() }
+
+    fun send() {
+        val text = draft.value.text.trim()
+        if (text.isEmpty() && draft.files.isEmpty()) return
+        nav.editing?.let { store.branch(it.id, true) }
+        nav.editing = null
+        store.send(text, draft.files.toList())
+        store.prefs.keepDraft(sid, "")
+        draft.put("")
+        draft.files.clear()
+    }
+
+    var focused by remember { mutableStateOf(false) }
+    val focus = LocalFocusManager.current
+    val field = remember { FocusRequester() }
+    val keyboard = LocalSoftwareKeyboardController.current
+    // Whoever puts the keyboard away is done writing for now.
+    val typing = WindowInsets.ime
+    val density = LocalDensity.current
+    LaunchedEffect(typing, density) {
+        var was = false
+        snapshotFlow { typing.getBottom(density) > 0 }.collect { now ->
+            if (was && !now && focused) focus.clearFocus()
+            was = now
+        }
+    }
+
+    // What passes beneath can still be seen, and ends at the edge of the screen.
+    val fade = Brush.verticalGradient(0f to colors.canvas.copy(alpha = 0f), 1f to colors.canvas.copy(alpha = 0.85f))
+    Column(
+        Modifier.fillMaxWidth().background(fade).navigationBarsPadding().imePadding()
+            .padding(start = 12.dp, end = 12.dp, top = 14.dp, bottom = 8.dp),
+    ) {
+        Column(Modifier.grows(), Arrangement.spacedBy(8.dp)) {
+            Suggestions(store, word) { draft.replaceWord(it) }
+            Waiting(store) { queued ->
+                store.command("unqueue", "message" to JsonPrimitive(queued.id))
+                draft.put((queued.text + "\n" + draft.value.text).trim())
+            }
+            if (nav.editing != null) {
+                Strip("edit", "Sends as a branch from this point") {
+                    RoundButton("close", "Stop editing", size = 36.dp, glyph = 15.dp) { stopEditing() }
+                }
+            }
+            Spacer(Modifier)
+        }
+        val style = TextStyle(color = colors.text, fontSize = 16.5.sp, lineHeight = 1.4.em)
+        val measurer = rememberTextMeasurer()
+        val text = draft.value.text
+        val length = remember(text, style, density) {
+            if ('\n' in text) Int.MAX_VALUE else measurer.measure(text.take(200), style, softWrap = false).size.width
+        }
+        // How much fits beside the buttons.
+        var room by remember { mutableIntStateOf(Int.MAX_VALUE) }
+        val tall = focused || draft.files.isNotEmpty() || length > room
+        val body = Modifier.fillMaxWidth().glass(RoundedCornerShape(28.dp))
+            .pointerInput(Unit) { detectTapGestures { field.requestFocus(); keyboard?.show() } }
+        Column(body.animateContentSize(glide(), Alignment.BottomStart)) {
+            if (draft.files.isNotEmpty()) {
+                val row = Modifier.horizontalScroll(rememberScrollState())
+                Row(row.padding(start = 14.dp, end = 14.dp, top = 14.dp), Arrangement.spacedBy(8.dp)) {
+                    draft.files.toList().forEach { file -> Chip(file) { draft.files.remove(file) } }
+                }
+            }
+            Capsule(
+                tall, { room = it },
+                text = {
+                    Box {
+                        val hint = if (meta.busy) "Add to what comes next" else "Message Tive"
+                        if (text.isEmpty()) Txt(hint, size = 16.5.sp, color = colors.muted, lines = 1)
+                        BasicTextField(
+                            draft.value, { draft.value = it },
+                            Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).focusRequester(field)
+                                .onFocusChanged { focused = it.isFocused },
+                            textStyle = style, cursorBrush = SolidColor(colors.accent),
+                            keyboardOptions = KeyboardOptions(KeyboardCapitalization.Sentences),
+                        )
+                    }
+                },
+                plus = { RoundButton("plus", "Add to the message", size = 42.dp, glyph = 21.dp) { nav.sheet = Sheet.Add } },
+                model = { Choice(meta.model?.short ?: "Model", colors.soft, FontWeight.Medium) { nav.sheet = Sheet.Models } },
+                more = {
+                    Row(Modifier.horizontalScroll(rememberScrollState())) {
+                        meta.thinkingLevel?.let { level ->
+                            Choice(level.replaceFirstChar { it.uppercase() }) { nav.sheet = Sheet.Thinking }
+                        }
+                        ACCESS.firstOrNull { it.first == meta.access }?.let { Choice(it.second) { nav.sheet = Sheet.Access } }
+                    }
+                },
+                end = {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        val empty = text.isBlank() && draft.files.isEmpty()
+                        if (empty && voice != null) {
+                            RoundButton("mic", "Dictate", size = 40.dp, glyph = 19.dp) { voice.launch(speech) }
+                        }
+                        if (empty && meta.busy) {
+                            Box(
+                                Modifier.size(40.dp).tap(label = "Stop", shrink = 0.9f) { store.command("abort") }
+                                    .clip(CircleShape).background(colors.accent),
+                                Alignment.Center,
+                            ) { Box(Modifier.size(13.dp).clip(RoundedCornerShape(3.dp)).background(Color.White)) }
+                        } else {
+                            val glyph = if (empty) colors.muted else Color.White
+                            val back = if (empty) colors.active else colors.accent
+                            RoundButton("send", "Send", size = 40.dp, glyph = 20.dp, background = back, color = glyph) { send() }
+                        }
+                    }
+                },
+            )
+        }
+    }
+}
+
+/**
+ * The message box: one row, or with `tall` the text above and its controls below.
+ * Everything stays at the bottom while it grows, and glides to its other place.
+ */
+@Composable
+private fun Capsule(
+    tall: Boolean, onRoom: (Int) -> Unit, text: @Composable () -> Unit, plus: @Composable () -> Unit,
+    model: @Composable () -> Unit, more: @Composable () -> Unit, end: @Composable () -> Unit,
+) {
+    val at by animateFloatAsState(if (tall) 1f else 0f, glide())
+    Layout(listOf(text, plus, model, more, end), Modifier.fillMaxWidth()) { (texts, pluses, models, mores, ends), constraints ->
+        val width = constraints.maxWidth
+        val edge = 7.dp.roundToPx()
+        val short = 56.dp.roundToPx()
+        val inset = 19.dp.roundToPx()
+        val loose = Constraints()
+        val plusBox = pluses.first().measure(loose)
+        val endBox = ends.first().measure(loose)
+        val left = edge + plusBox.width
+        val right = width - edge - endBox.width
+        val narrow = 116.dp.roundToPx()
+        val modelBox = models.first().measure(Constraints(maxWidth = if (tall) 170.dp.roundToPx() else narrow))
+        val room = right - left - modelBox.width.coerceAtMost(narrow) - 6.dp.roundToPx()
+        onRoom(room)
+        val moreBox = mores.first().measure(Constraints(maxWidth = (right - left - modelBox.width).coerceAtLeast(0)))
+        val space = if (tall) width - 2 * inset else room
+        val textBox = texts.first().measure(Constraints(minWidth = space, maxWidth = space, maxHeight = 190.dp.roundToPx()))
+        val controls = 50.dp.roundToPx()
+        val height = if (tall) controls + textBox.height + 17.dp.roundToPx() else short
+        layout(width, height) {
+            fun put(box: Placeable, x: Int) = box.place(x, height - (short + box.height) / 2)
+            put(plusBox, edge)
+            put(endBox, right)
+            put(modelBox, lerp(right - modelBox.width, left, at))
+            if (at > 0f) moreBox.placeWithLayer(left + modelBox.width, height - (short + moreBox.height) / 2) { alpha = at }
+            val up = lerp((short + textBox.height) / 2, controls + textBox.height, at)
+            textBox.place(lerp(left, inset, at), height - up)
+        }
+    }
+}
+
+@Composable
+private fun Choice(text: String, color: Color = colors.muted, weight: FontWeight = FontWeight.Normal, onTap: () -> Unit) {
+    val edge = Modifier.tap(onTap = onTap).padding(horizontal = 7.dp, vertical = 11.dp).widthIn(max = 170.dp)
+    Txt(text, edge, size = 14.sp, color = color, weight = weight, lines = 1)
+}
+
+@Composable
+private fun Strip(icon: String, text: String, end: @Composable () -> Unit) = Row(
+    Modifier.appears().fillMaxWidth().height(44.dp).glass(CircleShape).padding(start = 14.dp, end = 4.dp),
+    Arrangement.spacedBy(10.dp), Alignment.CenterVertically,
+) {
+    Icon(icon, size = 15.dp, color = colors.faint)
+    Txt(text, Modifier.weight(1f), size = 14.sp, color = colors.soft, lines = 1)
+    end()
+}
+
+/** Messages for when the agent is done. */
+@Composable
+private fun Waiting(store: Store, onEdit: (Queued) -> Unit) {
+    val queue = store.meta.queue
+    queue.take(3).forEach { queued ->
+        val id = "message" to JsonPrimitive(queued.id)
+        Strip("clock", queued.text.ifEmpty { "Files" }.replace('\n', ' ')) {
+            Row {
+                RoundButton("send", "Send now", size = 36.dp, glyph = 15.dp) { store.command("send_queued", id) }
+                RoundButton("edit", "Edit", size = 36.dp, glyph = 15.dp) { onEdit(queued) }
+                RoundButton("close", "Remove", size = 36.dp, glyph = 15.dp) { store.command("unqueue", id) }
+            }
+        }
+    }
+    if (queue.size > 3) Txt("${queue.size - 3} more waiting", Modifier.padding(start = 14.dp), size = 13.sp, color = colors.faint)
+}
+
+/** Files for an `@`, commands for a `/`: what they are called, what they are, what to type. */
+@Composable
+private fun Suggestions(store: Store, word: String, onPick: (String) -> Unit) {
+    val rows: List<Triple<String, String, String>> = when {
+        word.startsWith("@") && store.files.first == word.drop(1) -> store.files.second.take(6).map {
+            Triple(it.substringAfterLast('/'), it.substringBeforeLast('/', ""), "@$it ")
+        }
+        word.startsWith("/") && draft.value.text.startsWith(word) -> {
+            val query = word.drop(1).lowercase()
+            val commands = store.agents.firstOrNull { it.id == store.meta.agent }?.commands.orEmpty()
+            commands.filter { query in it.name.lowercase() }.sortedBy { !it.name.lowercase().startsWith(query) }.take(6)
+                .map { Triple("/${it.name}", it.description.lineSequence().first(), "/${it.name} ") }
+        }
+        else -> emptyList()
+    }
+    if (rows.isEmpty()) return
+    Column(Modifier.appears().fillMaxWidth().glass(RoundedCornerShape(24.dp)).padding(6.dp)) {
+        rows.forEach { (name, detail, whole) ->
+            Row(
+                Modifier.fillMaxWidth().press(RoundedCornerShape(18.dp)) { onPick(whole) }.padding(horizontal = 12.dp, vertical = 11.dp),
+                Arrangement.spacedBy(10.dp), Alignment.CenterVertically,
+            ) {
+                Txt(name, Modifier.widthIn(max = 200.dp), weight = FontWeight.Medium, lines = 1)
+                Txt(detail, size = 13.5.sp, color = colors.faint, lines = 1)
+            }
+        }
+    }
+}
+
+@Composable
+private fun Chip(file: Outgoing, onRemove: () -> Unit) = Box {
+    val image = remember(file) { file.preview?.let { BitmapFactory.decodeByteArray(it, 0, it.size)?.asImageBitmap() } }
+    val shape = RoundedCornerShape(14.dp)
+    if (image != null) {
+        Image(image, file.name, Modifier.size(64.dp).clip(shape), contentScale = ContentScale.Crop)
+    } else {
+        Column(
+            Modifier.height(64.dp).widthIn(max = 160.dp).clip(shape).background(colors.active).padding(10.dp),
+            Arrangement.SpaceBetween,
+        ) {
+            Icon("file", size = 17.dp)
+            Txt(file.name, size = 12.5.sp, lines = 1)
+        }
+    }
+    Box(
+        Modifier.align(Alignment.TopEnd).padding(4.dp).size(22.dp).tap(label = "Remove", onTap = onRemove)
+            .clip(CircleShape).background(Color.Black.copy(alpha = 0.65f)),
+        Alignment.Center,
+    ) { Icon("close", size = 12.dp, color = Color.White) }
+}
+
+@Composable
+fun Field(value: String, hint: String, modifier: Modifier = Modifier, single: Boolean = true, onChange: (String) -> Unit) = Box(
+    modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(colors.active).padding(horizontal = 14.dp, vertical = 12.dp),
+) {
+    if (value.isEmpty()) Txt(hint, color = colors.faint, size = 16.sp)
+    BasicTextField(
+        value, onChange, Modifier.fillMaxWidth(), singleLine = single, cursorBrush = SolidColor(colors.accent),
+        textStyle = TextStyle(color = colors.text, fontSize = 16.sp, lineHeight = 1.4.em),
+    )
+}

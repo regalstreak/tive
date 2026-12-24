@@ -1,0 +1,269 @@
+//! Plays recorded sessions of the real programs, which a fake model drove.
+
+use super::*;
+use crate::live::Messages;
+use tive_proto::Role;
+
+fn launch(id: &str, access: Access) -> Launch {
+    Launch {
+        kind: kind(id),
+        sid: "sid".into(),
+        cwd: "/tmp/cap/repo".into(),
+        native: None,
+        model: None,
+        thinking: None,
+        access,
+        replay: false,
+    }
+}
+
+struct Played {
+    messages: Messages,
+    events: Vec<Value>,
+    written: Vec<Value>,
+}
+
+impl Played {
+    fn of<'a>(&'a self, kind: &'a str) -> impl Iterator<Item = &'a Value> {
+        self.events.iter().filter(move |event| event["type"] == kind)
+    }
+
+    fn tools(&self) -> Vec<(&str, &str, &str)> {
+        let tools = self.messages.all().iter().filter(|m| m.role == Role::Tool);
+        tools
+            .map(|m| {
+                let what = m.tool_command.as_deref().or(m.tool_path.as_deref()).unwrap_or_default();
+                (m.tool_name.as_deref().unwrap_or_default(), what, m.tool_diff.as_str())
+            })
+            .collect()
+    }
+}
+
+/// Feeds a recording's lines in, answering every question with `answer`.
+fn play(recording: &str, launch: Launch, answer: &str) -> Played {
+    let mut translator = launch.translator().unwrap();
+    let mut out = Out::default();
+    let mut played = Played { messages: Messages::default(), events: Vec::new(), written: Vec::new() };
+    translator.start(&mut out);
+    translator.command(&json!({"type": "get_state", "id": "boot"}), &mut out);
+    translator.command(&json!({"type": "prompt", "id": "p", "message": "go"}), &mut out);
+    let lines = recording.lines().filter_map(|line| line.strip_prefix("< "));
+    for line in lines {
+        translator.output(&serde_json::from_str(line).unwrap(), &mut out);
+        while !out.events.is_empty() || !out.write.is_empty() {
+            played.written.append(&mut out.write);
+            for event in std::mem::take(&mut out.events) {
+                if event["type"] == "extension_ui_request" && event["method"] == "select" {
+                    let reply = json!({"type": "extension_ui_response", "id": event["id"], "value": answer});
+                    translator.command(&reply, &mut out);
+                }
+                played.messages.apply(&event);
+                played.events.push(event);
+            }
+        }
+    }
+    played
+}
+
+/// The recordings number their own calls; ours must come out the same.
+fn renumber(recording: &str, from: &[(&str, &str)]) -> String {
+    from.iter().fold(recording.to_owned(), |text, (theirs, ours)| text.replace(theirs, ours))
+}
+
+const OPENCODE: &str = include_str!("../../tests/recorded/opencode.jsonl");
+const CODEX: &str = include_str!("../../tests/recorded/codex.jsonl");
+const CLAUDE: &str = include_str!("../../tests/recorded/claude.jsonl");
+
+fn opencode() -> String {
+    // The recording also set a model, as its third call.
+    let kept = OPENCODE.lines().filter(|line| !line.contains(r#""id":3,"result""#));
+    renumber(&kept.collect::<Vec<_>>().join("\n"), &[(r#""id":4,"result""#, r#""id":3,"result""#)])
+}
+
+fn check(played: &Played) {
+    assert_eq!(played.of("agent_start").count(), 1);
+    assert_eq!(played.of("agent_settled").count(), 1);
+    let said = played.messages.all().iter().rfind(|m| m.role == Role::Assistant).unwrap();
+    assert_eq!(said.text, "It has **3** lines.");
+    assert!(played.messages.all().iter().all(|m| !m.is_streaming), "{:?}", played.messages.all());
+    let command = played.messages.all().iter().find(|m| m.tool_name.as_deref() == Some("bash")).unwrap();
+    assert_eq!(command.tool_result.trim(), "3 notes.txt");
+}
+
+#[test]
+fn opencode_edits_asks_and_answers() {
+    let played = play(&opencode(), launch("opencode", Access::Edits), "Allow once");
+    check(&played);
+    let path = "/tmp/cap/repo/notes.txt";
+    let edit = " alpha\n beta\n+gamma";
+    assert_eq!(played.tools(), [("read", path, ""), ("edit", path, edit), ("bash", "wc -l notes.txt", "")]);
+    let asked: Vec<_> = played.of("extension_ui_request").map(|e| (e["title"].clone(), e["message"].clone())).collect();
+    assert_eq!(asked.last().unwrap(), &("Run this command?".into(), "wc -l notes.txt".into()));
+    let usage = played.of("usage").last().unwrap();
+    assert_eq!((&usage["used"], &usage["size"]), (&json!(1200), &json!(100000)));
+    assert_eq!(played.messages.all()[0].thinking, "I should read it first.");
+}
+
+#[test]
+fn full_access_never_asks() {
+    for (id, recording) in [("opencode", opencode()), ("codex", CODEX.into()), ("claude", CLAUDE.into())] {
+        let played = play(&recording, launch(id, Access::Full), "");
+        assert_eq!(played.of("extension_ui_request").count(), 0, "{id}");
+    }
+}
+
+#[test]
+fn codex_edits_asks_and_answers() {
+    let played = play(CODEX, launch("codex", Access::Edits), "Allow once");
+    check(&played);
+    let edit = " beta\n+gamma";
+    assert_eq!(played.tools(), [("edit", "/tmp/cap/repo/notes.txt", edit), ("bash", "wc -l notes.txt", "")]);
+    // The file change went through without a question.
+    let asked: Vec<_> = played.of("extension_ui_request").map(|e| e["message"].clone()).collect();
+    assert_eq!(asked, ["wc -l notes.txt"]);
+    assert!(played.written.contains(&json!({"id": 0, "result": {"decision": "accept"}})));
+    assert!(played.written.contains(&json!({"id": 1, "result": {"decision": "accept"}})));
+}
+
+#[test]
+fn codex_asks_about_edits_when_told_to() {
+    let played = play(CODEX, launch("codex", Access::Ask), "Don't allow");
+    let asked: Vec<_> = played.of("extension_ui_request").map(|e| e["title"].clone()).collect();
+    assert_eq!(asked, ["Change this file?", "Run this command?"]);
+    assert!(played.written.contains(&json!({"id": 0, "result": {"decision": "decline"}})));
+}
+
+#[test]
+fn claude_edits_asks_and_answers() {
+    let recording = renumber(CLAUDE, &[(r#""request_id":"i1""#, r#""request_id":"tive_1""#)]);
+    let played = play(&recording, launch("claude", Access::Edits), "Allow once");
+    check(&played);
+    let path = "/tmp/cap/repo/notes.txt";
+    let command = "wc -l notes.txt; touch /tmp/cap/touched";
+    let edit = " alpha\n beta\n+gamma";
+    assert_eq!(played.tools(), [("read", path, ""), ("edit", path, edit), ("bash", command, "")]);
+    let reply = played.written.iter().find(|line| line["type"] == "control_response").unwrap();
+    assert_eq!(reply["response"]["response"]["behavior"], "allow");
+    assert_eq!(reply["response"]["response"]["updatedInput"]["command"], command);
+    let usage = played.of("usage").last().unwrap();
+    assert_eq!((&usage["size"], &usage["cost"]), (&json!(1_000_000), &json!(0.0224)));
+}
+
+#[test]
+fn an_agent_that_is_not_signed_in_says_how_to() {
+    let mut translator = launch("cursor", Access::Edits).translator().unwrap();
+    let mut out = Out::default();
+    translator.start(&mut out);
+    translator.output(&json!({"id": 1, "result": {"agentCapabilities": {}}}), &mut out);
+    let error = json!({"code": -32000, "message": "Authentication required"});
+    translator.output(&json!({"id": 2, "error": error}), &mut out);
+    let failed = out.events.last().unwrap();
+    assert_eq!(failed["type"], "agent_failed");
+    assert!(failed["error"].as_str().unwrap().contains("cursor-agent login"), "{failed}");
+}
+
+#[test]
+fn a_turn_that_ends_in_silence_is_explained() {
+    let mut translator = launch("opencode", Access::Edits).translator().unwrap();
+    let mut out = Out::default();
+    translator.start(&mut out);
+    translator.output(&json!({"id": 1, "result": {}}), &mut out);
+    translator.output(&json!({"id": 2, "result": {"sessionId": "s"}}), &mut out);
+    translator.command(&json!({"type": "prompt", "id": "p", "message": "hi"}), &mut out);
+    translator.output(&json!({"id": 3, "result": {"stopReason": "end_turn"}}), &mut out);
+    let said = out.events.iter().find(|e| e["type"] == "message_update").unwrap();
+    assert!(said.to_string().contains("opencode auth login"));
+}
+
+#[test]
+fn shells_are_taken_off_commands() {
+    assert_eq!(unwrap_shell("/bin/zsh -lc 'wc -l a'"), "wc -l a");
+    assert_eq!(unwrap_shell(r#"/bin/bash -lc "echo \"hi\"""#), r#"echo "hi""#);
+    assert_eq!(unwrap_shell("cargo test"), "cargo test");
+}
+
+#[test]
+fn a_removed_line_of_dashes_stays_in_a_diff() {
+    assert_eq!(diff_lines("--- a\n+++ b\n@@ -1 +1 @@\n--- x\n+y\n"), "--- x\n+y");
+}
+
+#[test]
+fn a_question_that_comes_early_is_asked_again_with_its_command() {
+    let mut translator = launch("opencode", Access::Edits).translator().unwrap();
+    let mut out = Out::default();
+    let update = |update: Value| json!({"method": "session/update", "params": {"update": update}});
+    let call = json!({"toolCallId": "k", "title": "bash", "kind": "execute", "rawInput": {}});
+    let options = json!([{"optionId": "once", "kind": "allow_once", "name": "Allow once"}]);
+    let mut started = call.clone();
+    started["sessionUpdate"] = "tool_call".into();
+    translator.output(&update(started), &mut out);
+    let ask =
+        json!({"id": 0, "method": "session/request_permission", "params": {"toolCall": call, "options": options}});
+    translator.output(&ask, &mut out);
+    let details = json!({"sessionUpdate": "tool_call_update", "toolCallId": "k", "status": "in_progress",
+        "rawInput": {"command": "date"}});
+    translator.output(&update(details), &mut out);
+    let asked = out.events.iter().filter(|e| e["type"] == "extension_ui_request").map(|e| (&e["id"], &e["message"]));
+    assert_eq!(asked.collect::<Vec<_>>(), [(&json!("ask_0"), &json!("bash")), (&json!("ask_0"), &json!("date"))]);
+}
+
+#[test]
+fn agents_list_and_retell_their_chats() {
+    let mut start = launch("codex", Access::Edits);
+    start.native = Some("t".into());
+    start.replay = true;
+    let mut translator = start.translator().unwrap();
+    let mut out = Out::default();
+    translator.start(&mut out);
+    translator.output(&json!({"id": 1, "result": {}}), &mut out);
+    translator.output(&json!({"id": 2, "result": {"data": []}}), &mut out);
+    let opened = CODEX.lines().find(|line| line.contains(r#""id":5,"result""#)).unwrap();
+    let opened: Value = serde_json::from_str(&opened[2..].replace(r#""id":5"#, r#""id":3"#)).unwrap();
+    translator.output(&opened, &mut out);
+    let mut messages = Messages::default();
+    let mut prompts = Vec::new();
+    for event in &out.events {
+        messages.apply(event);
+        prompts.extend((event["type"] == "past_prompt").then(|| event["text"].clone()));
+    }
+    assert_eq!(prompts.len(), 1);
+    let names: Vec<_> = messages.all().iter().map(|m| m.tool_name.as_deref().unwrap_or(&m.text)).collect();
+    assert_eq!(names, ["edit", "bash", "It has **3** lines."]);
+
+    out.events.clear();
+    translator.command(&json!({"type": "list_chats"}), &mut out);
+    let thread = json!({"id": "a", "cwd": "/w", "preview": "hey", "name": null, "updatedAt": 5});
+    translator.output(&json!({"id": 4, "result": {"data": [thread]}}), &mut out);
+    let chats = json!([{"native": "a", "cwd": "/w", "title": "hey", "mtime": 5000}]);
+    assert_eq!(out.events, [json!({"type": "chats", "chats": chats})]);
+}
+
+#[test]
+fn searches_that_leave_the_project_are_asked_about() {
+    let folder = std::env::temp_dir().canonicalize().unwrap();
+    let mut launch = launch("claude", Access::Edits);
+    launch.cwd = folder.to_string_lossy().into_owned();
+    let asks = |name: &str, input: Value| {
+        let mut claude = launch.translator().unwrap();
+        let mut out = Out::default();
+        let request = json!({"subtype": "can_use_tool", "tool_name": name, "input": input});
+        claude.output(&json!({"type": "control_request", "request_id": "1", "request": request}), &mut out);
+        out.write.is_empty()
+    };
+    assert!(!asks("Grep", json!({"pattern": "../x"})));
+    assert!(!asks("Glob", json!({"pattern": "**/*.rs"})));
+    assert!(!asks("Read", json!({"file_path": folder.join(".git/config")})));
+    assert!(!asks("Write", json!({"file_path": folder.join("a.txt")})));
+    for (name, input) in [
+        ("Glob", json!({"pattern": "/etc/*"})),
+        ("Glob", json!({"pattern": "*", "path": "/etc"})),
+        ("Grep", json!({"pattern": "x", "glob": "../../**"})),
+        ("Read", json!({"file_path": "/etc/passwd"})),
+        ("Write", json!({"file_path": folder.join(".git/config")})),
+        ("Write", json!({"file_path": folder.join("a/../../b")})),
+        ("Edit", json!({})),
+        ("Bash", json!({"command": "ls"})),
+    ] {
+        assert!(asks(name, input.clone()), "{name} {input}");
+    }
+}

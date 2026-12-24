@@ -1,0 +1,112 @@
+package app.tive
+
+import android.Manifest
+import android.content.Intent
+import android.net.ConnectivityManager
+import android.net.Network
+import android.net.Uri
+import android.os.Build
+import android.os.Bundle
+import android.os.SystemClock
+import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.core.content.IntentCompat
+
+class MainActivity : ComponentActivity() {
+    private val store get() = (application as TiveApp).store
+
+    /** Shared from another app, for the next message. */
+    private var shared by mutableStateOf<Intent?>(null)
+    private val asks = registerForActivityResult(ActivityResultContracts.RequestPermission()) {}
+
+    private var locked by mutableStateOf(false)
+    private var left = 0L
+
+    /**
+     * Coming back to a network is the moment to try again, not some seconds later.
+     * Off screen that is for nobody, unless the app stays connected to tell.
+     */
+    private val network = object : ConnectivityManager.NetworkCallback() {
+        override fun onAvailable(network: Network) {
+            if (store.visible || store.prefs.stay && !store.prefs.pushes) store.wake()
+        }
+    }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        locked = store.prefs.lock && canLock(this)
+        handle(intent)
+        getSystemService(ConnectivityManager::class.java).registerDefaultNetworkCallback(network)
+        setContent {
+            TiveTheme(store.prefs.appearance) {
+                val dark = colors.dark
+                LaunchedEffect(dark) {
+                    val clear = android.graphics.Color.TRANSPARENT
+                    val style = if (dark) SystemBarStyle.dark(clear) else SystemBarStyle.light(clear, clear)
+                    enableEdgeToEdge(style, style)
+                }
+                // Nothing is behind the lock that could still be typed into.
+                if (locked) {
+                    LockPage { askWhoItIs(this) { locked = false } }
+                } else {
+                    Shell(store, shared, { shared = null }, ::askToNotify)
+                    Questions(store)
+                }
+            }
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        handle(intent)
+    }
+
+    private fun handle(intent: Intent) {
+        when (intent.action) {
+            // From any website or app, and so only a question.
+            Intent.ACTION_VIEW -> intent.dataString?.let { link -> store.askToPair(link)?.let { store.toast = it } }
+            Intent.ACTION_SEND -> shared = intent
+            else -> intent.getStringExtra("sid")?.let { store.open(it, intent.getStringExtra("computer")) }
+        }
+        // Turning the phone must not do it again.
+        setIntent(Intent())
+    }
+
+    private fun askToNotify() {
+        if (Build.VERSION.SDK_INT >= 33) asks.launch(Manifest.permission.POST_NOTIFICATIONS)
+    }
+
+    override fun onStart() {
+        super.onStart()
+        // A look at another app does not lock it.
+        val away = SystemClock.elapsedRealtime() - left
+        if (left > 0 && away > 60_000 && store.prefs.lock && canLock(this)) locked = true
+        store.visible = true
+        store.wake()
+        store.open?.let { store.unseen.remove(it) }
+        Keep.stop(this)
+    }
+
+    override fun onStop() {
+        super.onStop()
+        store.visible = false
+        left = SystemClock.elapsedRealtime()
+        store.keep()
+        if (store.prefs.stay && !store.prefs.pushes && store.computers.isNotEmpty()) Keep.start(this)
+    }
+
+    override fun onDestroy() {
+        super.onDestroy()
+        getSystemService(ConnectivityManager::class.java).unregisterNetworkCallback(network)
+    }
+}
+
+/** The picture in a share, if there is one. */
+fun Intent.picture(): Uri? = IntentCompat.getParcelableExtra(this, Intent.EXTRA_STREAM, Uri::class.java)

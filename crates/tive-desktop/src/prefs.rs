@@ -1,0 +1,150 @@
+//! What the user chose in Settings, kept in `~/.tivecode/desktop.json`.
+
+use std::collections::{BTreeMap, HashMap};
+use std::path::PathBuf;
+
+use gpui::{App, Global};
+use serde::{Deserialize, Serialize};
+
+use crate::projects::Look;
+
+const RECENT_MODELS: usize = 6;
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Appearance {
+    #[default]
+    System,
+    Dark,
+    Light,
+}
+
+/// The last choices for one agent.
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Choices {
+    /// Provider, id and label.
+    pub model: Option<(String, String, String)>,
+    pub thinking: Option<String>,
+    pub access: Option<String>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Prefs {
+    pub appearance: Appearance,
+    /// Which of `theme::ACCENTS`.
+    pub accent: usize,
+    pub text_size: f32,
+    pub notifications: bool,
+    /// Return inserts a line and command-return sends.
+    pub send_with_command: bool,
+    pub sidebar_hidden: bool,
+    /// Agents may use the browser beside the chat.
+    pub agents_browse: bool,
+    /// Programs in the terminal may change the clipboard.
+    pub terminals_copy: bool,
+    pub sidebar_width: f32,
+    pub changes_width: f32,
+    pub terminal_height: f32,
+    /// The app that opens files; the first installed one if empty.
+    pub editor: String,
+    /// Shortcut id to keystroke, only where it differs from the default. An
+    /// empty keystroke turns the shortcut off.
+    pub keys: BTreeMap<String, String>,
+    /// What new chats start with: the agent, and what was last chosen for it.
+    pub agent: String,
+    pub choices: BTreeMap<String, Choices>,
+    /// `provider/model`, newest first.
+    pub recent_models: Vec<String>,
+    /// Projects whose chats are hidden, by name.
+    pub folded: Vec<String>,
+    /// How each project looks, by folder.
+    pub projects: BTreeMap<String, Look>,
+}
+
+impl Default for Prefs {
+    fn default() -> Self {
+        Self {
+            appearance: Appearance::System,
+            accent: 0,
+            text_size: 14.,
+            notifications: true,
+            send_with_command: false,
+            sidebar_hidden: false,
+            agents_browse: true,
+            terminals_copy: false,
+            sidebar_width: crate::sidebar::WIDTH,
+            changes_width: crate::panel::WIDTH,
+            terminal_height: 260.,
+            editor: String::new(),
+            keys: BTreeMap::new(),
+            agent: "pi".into(),
+            choices: BTreeMap::new(),
+            recent_models: Vec::new(),
+            folded: Vec::new(),
+            projects: BTreeMap::new(),
+        }
+    }
+}
+
+impl Global for Prefs {}
+
+fn path() -> PathBuf {
+    std::env::var_os("TIVE_PREFS")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| std::env::home_dir().unwrap_or_default().join(".tivecode/desktop.json"))
+}
+
+impl Prefs {
+    pub fn load() -> Self {
+        let stored = std::fs::read(path()).unwrap_or_default();
+        serde_json::from_slice(&stored).unwrap_or_default()
+    }
+
+    pub fn change(cx: &mut App, change: impl FnOnce(&mut Self)) {
+        let mut prefs = cx.global::<Self>().clone();
+        change(&mut prefs);
+        let path = path();
+        let saved = serde_json::to_vec_pretty(&prefs).map_err(std::io::Error::from).and_then(|body| {
+            if let Some(folder) = path.parent() {
+                std::fs::create_dir_all(folder)?;
+            }
+            let partial = path.with_extension("json.tmp");
+            std::fs::write(&partial, body)?;
+            std::fs::rename(partial, &path)
+        });
+        if let Err(error) = saved {
+            eprintln!("could not save settings: {error}");
+        }
+        cx.set_global(prefs);
+        cx.refresh_windows();
+    }
+
+    pub fn used_model(&mut self, model: String) {
+        self.recent_models.retain(|m| *m != model);
+        self.recent_models.insert(0, model);
+        self.recent_models.truncate(RECENT_MODELS);
+    }
+}
+
+fn drafts_path() -> PathBuf {
+    path().with_file_name("drafts.json")
+}
+
+/// What was typed but not sent, by chat.
+pub fn load_drafts() -> HashMap<String, String> {
+    std::fs::read(drafts_path()).ok().and_then(|raw| serde_json::from_slice(&raw).ok()).unwrap_or_default()
+}
+
+pub fn save_drafts(drafts: &HashMap<String, String>) {
+    let path = drafts_path();
+    if drafts.is_empty() && !path.exists() {
+        return;
+    }
+    let partial = path.with_extension("json.tmp");
+    let body = serde_json::to_vec(drafts).unwrap_or_default();
+    if let Err(error) = std::fs::write(&partial, body).and_then(|()| std::fs::rename(partial, path)) {
+        eprintln!("could not save drafts: {error}");
+    }
+}

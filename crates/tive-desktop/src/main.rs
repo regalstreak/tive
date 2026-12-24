@@ -1,0 +1,183 @@
+//! TiveCode for macOS, Windows and Linux.
+
+mod agents;
+mod beside;
+mod browser;
+mod changes;
+mod drive;
+mod files;
+mod find;
+mod input;
+mod keys;
+#[cfg(target_os = "macos")]
+mod mac;
+mod motion;
+mod onboarding;
+mod palette;
+mod panel;
+mod panes;
+mod prefs;
+mod projects;
+mod schedules;
+mod service;
+mod settings;
+mod sidebar;
+mod terminal;
+mod theme;
+mod transcript;
+mod ui;
+mod waiting;
+mod welcome;
+mod workspace;
+
+use std::sync::LazyLock;
+use std::time::{Duration, Instant};
+
+use gpui::{
+    App, Bounds, Entity, ListOffset, TitlebarOptions, Window, WindowBackgroundAppearance, WindowBounds, WindowOptions,
+    point, prelude::*, px, size,
+};
+use serde_json::Value;
+use tive_core::client::{self, Client, Endpoint};
+
+use prefs::Prefs;
+use workspace::Workspace;
+
+/// The connections run on a thread of their own; GPUI has its own executor.
+fn connect(endpoint: Endpoint) -> Client {
+    static RUNTIME: LazyLock<tokio::runtime::Handle> = LazyLock::new(|| {
+        let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build();
+        let runtime = runtime.expect("the system can start a runtime");
+        let handle = runtime.handle().clone();
+        std::thread::spawn(move || runtime.block_on(std::future::pending::<()>()));
+        handle
+    });
+    let _guard = RUNTIME.enter();
+    client::connect(endpoint)
+}
+
+/// `TIVE_URL` and `TIVE_TOKEN`, or the bridge `tivecode setup` configured here.
+fn endpoint() -> Endpoint {
+    if let Ok(url) = std::env::var("TIVE_URL") {
+        return Endpoint { url, token: std::env::var("TIVE_TOKEN").unwrap_or_default() };
+    }
+    let home = std::env::home_dir().unwrap_or_default();
+    let config = std::fs::read(home.join(".tivecode/config.json")).unwrap_or_default();
+    let config: Value = serde_json::from_slice(&config).unwrap_or_default();
+    let port = config["port"].as_u64().unwrap_or(8787);
+    let token = config["token"].as_str().unwrap_or_default().to_owned();
+    Endpoint { url: format!("ws://127.0.0.1:{port}/ws"), token }
+}
+
+/// `TIVE_BENCH=1`: scrolls the open chat and reports the time between frames.
+fn bench(workspace: Entity<Workspace>, window: &mut Window) {
+    fn step(workspace: Entity<Workspace>, mut frames: Vec<Duration>, last: Instant, window: &mut Window) {
+        window.on_next_frame(move |window, cx| {
+            let now = Instant::now();
+            frames.push(now - last);
+            if frames.len() == 1200 {
+                frames.drain(..60);
+                frames.sort();
+                let at = |q: f64| frames[(frames.len() as f64 * q) as usize];
+                eprintln!("frames p50 {:?} p95 {:?} p99 {:?} max {:?}", at(0.5), at(0.95), at(0.99), frames.last());
+                return;
+            }
+            let down = (frames.len() / 300) % 2 == 1;
+            workspace.update(cx, |workspace, cx| {
+                workspace.transcript.update(cx, |t, cx| {
+                    if frames.len() == 1 {
+                        t.list.scroll_to(ListOffset { item_ix: t.replica.messages.len() / 2, offset_in_item: px(0.) });
+                    }
+                    t.list.scroll_by(px(if down { 60. } else { -60. }));
+                    cx.notify();
+                });
+            });
+            step(workspace, frames, now, window);
+        });
+    }
+    step(workspace, Vec::new(), Instant::now(), window);
+}
+
+/// Another window, with its own connection and its own open chat.
+pub fn open_window(wanted: Option<String>, cx: &mut App) {
+    let benching = std::env::var_os("TIVE_BENCH").is_some();
+    // For tests, which must not take the keyboard from whoever is typing.
+    let background = benching || std::env::var_os("TIVE_BACKGROUND").is_some();
+    let mut bounds = Bounds::centered(None, size(px(1180.), px(800.)), cx);
+    // Not exactly on top of the others.
+    let others = px(cx.windows().len() as f32 * 28.);
+    bounds.origin += point(others, others);
+    if background && !benching {
+        // Out of reach of the mouse of whoever is working.
+        bounds.origin.x -= px(6000.);
+    }
+    let options = WindowOptions {
+        window_bounds: Some(WindowBounds::Windowed(bounds)),
+        window_min_size: Some(size(px(720.), px(480.))),
+        window_background: WindowBackgroundAppearance::Transparent,
+        focus: !background,
+        inactive_frame_interval: if background { None } else { WindowOptions::default().inactive_frame_interval },
+        titlebar: Some(TitlebarOptions {
+            title: Some("Tive".into()),
+            appears_transparent: true,
+            traffic_light_position: Some(point(px(19.), px(19.))),
+        }),
+        ..Default::default()
+    };
+    let endpoint = endpoint();
+    let url = endpoint.url.clone();
+    let client = connect(endpoint);
+    let is_first = cx.windows().is_empty();
+    let opening = cx.open_window(options, move |window, cx| {
+        let workspace = cx.new(|cx| Workspace::new(client, url, wanted, window, cx));
+        if benching {
+            let workspace = workspace.clone();
+            cx.spawn(async move |cx| {
+                cx.background_executor().timer(Duration::from_secs(3)).await;
+                cx.update(|cx| {
+                    if let Some(handle) = cx.windows().first() {
+                        handle.update(cx, |_, window, _| bench(workspace, window)).ok();
+                    }
+                });
+            })
+            .detach();
+        }
+        #[cfg(target_os = "macos")]
+        if background {
+            mac::stay_out_of_the_way(window);
+        }
+        if is_first {
+            drive::press_keys(workspace.clone(), window, cx);
+        }
+        workspace
+    });
+    cx.spawn(async move |cx| {
+        if let Err(error) = opening.await {
+            eprintln!("could not open a window: {error:#}");
+            cx.update(|cx| cx.quit());
+        }
+    })
+    .detach();
+    if !background {
+        cx.activate(true);
+    }
+}
+
+fn main() {
+    gpui_platform::application().with_assets(ui::Icons).run(|cx: &mut App| {
+        let prefs = Prefs::load();
+        prefs.show_appearance();
+        theme::set_accent(prefs.accent);
+        cx.set_global(prefs);
+        keys::apply(cx);
+        cx.on_action(|_: &keys::Quit, cx| cx.quit());
+        cx.on_action(|_: &keys::Hide, cx| cx.hide());
+        cx.on_window_closed(|cx, _| {
+            if cx.windows().is_empty() {
+                cx.quit();
+            }
+        })
+        .detach();
+        open_window(None, cx);
+    });
+}

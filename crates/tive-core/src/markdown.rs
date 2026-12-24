@@ -1,0 +1,298 @@
+//! Markdown to flat, render-ready blocks.
+
+use std::ops::Range;
+
+use pulldown_cmark::{CodeBlockKind, Event, HeadingLevel, Options, Parser, Tag, TagEnd};
+
+use crate::highlight::{Token, highlight};
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum Block {
+    Paragraph(Rich),
+    Heading { level: u8, text: Rich },
+    Item { depth: u8, marker: Marker, text: Rich },
+    Quote(Rich),
+    Code { language: String, text: String, tokens: Vec<(Range<usize>, Token)> },
+    Table { rows: Vec<Vec<Rich>> },
+    Rule,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Marker {
+    Bullet,
+    Number(u64),
+    Task(bool),
+    /// A later paragraph of the same item.
+    None,
+}
+
+/// Text plus styled, ascending, non-overlapping byte ranges.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Rich {
+    pub text: String,
+    pub spans: Vec<Span>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Span {
+    pub range: Range<usize>,
+    pub style: Style,
+    pub link: Option<String>,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Style {
+    pub bold: bool,
+    pub italic: bool,
+    pub strike: bool,
+    pub code: bool,
+}
+
+impl Block {
+    /// The block's text as it should be copied.
+    pub fn plain(&self) -> String {
+        match self {
+            Block::Paragraph(t) | Block::Heading { text: t, .. } | Block::Item { text: t, .. } | Block::Quote(t) => {
+                t.text.clone()
+            }
+            Block::Code { text, .. } => text.clone(),
+            Block::Table { rows } => {
+                let row = |r: &Vec<Rich>| r.iter().map(|c| c.text.as_str()).collect::<Vec<_>>().join("\t");
+                rows.iter().map(row).collect::<Vec<_>>().join("\n")
+            }
+            Block::Rule => String::new(),
+        }
+    }
+}
+
+struct List {
+    next: Option<u64>,
+}
+
+#[derive(Default)]
+struct Builder {
+    blocks: Vec<Block>,
+    rich: Rich,
+    bold: u32,
+    italic: u32,
+    strike: u32,
+    link: Option<String>,
+    lists: Vec<List>,
+    marker: Option<Marker>,
+    quote: u32,
+    heading: Option<u8>,
+    code: Option<(String, String)>,
+    table: Option<Vec<Vec<Rich>>>,
+}
+
+pub fn parse(source: &str) -> Vec<Block> {
+    let options = Options::ENABLE_TABLES | Options::ENABLE_STRIKETHROUGH | Options::ENABLE_TASKLISTS;
+    let mut b = Builder::default();
+    for event in Parser::new_ext(source, options) {
+        b.event(event);
+    }
+    b.flush();
+    b.blocks
+}
+
+impl Builder {
+    fn event(&mut self, event: Event) {
+        match event {
+            Event::Start(tag) => self.start(tag),
+            Event::End(tag) => self.end(tag),
+            Event::Text(text) => match &mut self.code {
+                Some((_, code)) => code.push_str(&text),
+                None => self.push(&text, false),
+            },
+            Event::Code(text) => self.push(&text, true),
+            // Agents emit raw tags as prose far more often than as markup.
+            Event::Html(text) | Event::InlineHtml(text) => self.push(&text, false),
+            Event::SoftBreak | Event::HardBreak => self.rich.text.push('\n'),
+            Event::Rule => {
+                self.flush();
+                self.blocks.push(Block::Rule);
+            }
+            Event::TaskListMarker(done) => self.marker = Some(Marker::Task(done)),
+            _ => {}
+        }
+    }
+
+    fn start(&mut self, tag: Tag) {
+        match tag {
+            Tag::Heading { level, .. } => {
+                self.flush();
+                self.heading = Some(match level {
+                    HeadingLevel::H1 => 1,
+                    HeadingLevel::H2 => 2,
+                    HeadingLevel::H3 => 3,
+                    _ => 4,
+                });
+            }
+            Tag::BlockQuote(_) => {
+                self.flush();
+                self.quote += 1;
+            }
+            Tag::CodeBlock(kind) => {
+                self.flush();
+                let language = match kind {
+                    CodeBlockKind::Fenced(info) => info.split([' ', ',']).next().unwrap_or_default().to_owned(),
+                    CodeBlockKind::Indented => String::new(),
+                };
+                self.code = Some((language, String::new()));
+            }
+            Tag::List(next) => {
+                self.flush();
+                self.lists.push(List { next });
+            }
+            Tag::Item => {
+                self.flush();
+                self.marker = self.lists.last_mut().map(|list| match &mut list.next {
+                    Some(n) => {
+                        *n += 1;
+                        Marker::Number(*n - 1)
+                    }
+                    None => Marker::Bullet,
+                });
+            }
+            Tag::Table(_) => {
+                self.flush();
+                self.table = Some(Vec::new());
+            }
+            Tag::TableHead | Tag::TableRow => {
+                if let Some(rows) = &mut self.table {
+                    rows.push(Vec::new());
+                }
+            }
+            Tag::Strong => self.bold += 1,
+            Tag::Emphasis => self.italic += 1,
+            Tag::Strikethrough => self.strike += 1,
+            Tag::Link { dest_url, .. } | Tag::Image { dest_url, .. } => self.link = Some(dest_url.into_string()),
+            _ => {}
+        }
+    }
+
+    fn end(&mut self, tag: TagEnd) {
+        match tag {
+            TagEnd::Paragraph | TagEnd::Heading(_) | TagEnd::HtmlBlock => self.flush(),
+            TagEnd::BlockQuote(_) => {
+                self.flush();
+                self.quote -= 1;
+            }
+            TagEnd::CodeBlock => {
+                if let Some((language, mut text)) = self.code.take() {
+                    text.truncate(text.trim_end_matches('\n').len());
+                    let tokens = highlight(&text, &language);
+                    self.blocks.push(Block::Code { language, text, tokens });
+                }
+            }
+            TagEnd::Item => {
+                self.flush();
+                self.marker = None;
+            }
+            TagEnd::List(_) => {
+                self.lists.pop();
+            }
+            TagEnd::TableCell => {
+                let cell = std::mem::take(&mut self.rich);
+                if let Some(row) = self.table.as_mut().and_then(|rows| rows.last_mut()) {
+                    row.push(cell);
+                }
+            }
+            TagEnd::Table => self.blocks.extend(self.table.take().map(|rows| Block::Table { rows })),
+            TagEnd::Strong => self.bold -= 1,
+            TagEnd::Emphasis => self.italic -= 1,
+            TagEnd::Strikethrough => self.strike -= 1,
+            TagEnd::Link | TagEnd::Image => self.link = None,
+            _ => {}
+        }
+    }
+
+    fn push(&mut self, text: &str, code: bool) {
+        let start = self.rich.text.len();
+        self.rich.text.push_str(text);
+        let style = Style { bold: self.bold > 0, italic: self.italic > 0, strike: self.strike > 0, code };
+        if style != Style::default() || self.link.is_some() {
+            self.rich.spans.push(Span { range: start..self.rich.text.len(), style, link: self.link.clone() });
+        }
+    }
+
+    fn flush(&mut self) {
+        let mut text = std::mem::take(&mut self.rich);
+        text.text.truncate(text.text.trim_end().len());
+        text.spans.retain_mut(|span| {
+            span.range.end = span.range.end.min(text.text.len());
+            !span.range.is_empty()
+        });
+        let heading = self.heading.take();
+        if text.text.is_empty() {
+            return;
+        }
+        self.blocks.push(if let Some(level) = heading {
+            Block::Heading { level, text }
+        } else if !self.lists.is_empty() {
+            let depth = (self.lists.len() - 1).min(u8::MAX as usize) as u8;
+            Block::Item { depth, marker: self.marker.replace(Marker::None).unwrap_or(Marker::None), text }
+        } else if self.quote > 0 {
+            Block::Quote(text)
+        } else {
+            Block::Paragraph(text)
+        });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn styles_become_spans() {
+        let blocks = parse("a **b** `c` [d](u)");
+        let [Block::Paragraph(rich)] = &blocks[..] else { panic!("{blocks:?}") };
+        assert_eq!(rich.text, "a b c d");
+        let spans: Vec<_> =
+            rich.spans.iter().map(|s| (&rich.text[s.range.clone()], s.style, s.link.as_deref())).collect();
+        let plain = Style::default();
+        assert_eq!(
+            spans,
+            [
+                ("b", Style { bold: true, ..plain }, None),
+                ("c", Style { code: true, ..plain }, None),
+                ("d", plain, Some("u"))
+            ]
+        );
+    }
+
+    #[test]
+    fn nested_lists_keep_depth_and_numbering() {
+        let blocks = parse("3. a\n   - b\n4. c\n\n- [x] d");
+        let items: Vec<_> = blocks
+            .iter()
+            .map(|b| match b {
+                Block::Item { depth, marker, text } => (*depth, *marker, text.text.as_str()),
+                other => panic!("{other:?}"),
+            })
+            .collect();
+        assert_eq!(
+            items,
+            [
+                (0, Marker::Number(3), "a"),
+                (1, Marker::Bullet, "b"),
+                (0, Marker::Number(4), "c"),
+                (0, Marker::Task(true), "d")
+            ]
+        );
+    }
+
+    #[test]
+    fn an_unclosed_fence_renders_while_streaming() {
+        let blocks = parse("```rust\nlet a = 1;");
+        assert!(
+            matches!(&blocks[..], [Block::Code { language, text, .. }] if language == "rust" && text == "let a = 1;")
+        );
+    }
+
+    #[test]
+    fn tables_copy_as_tabs() {
+        assert_eq!(parse("|a|b|\n|-|-|\n|1|2|")[0].plain(), "a\tb\n1\t2");
+    }
+}

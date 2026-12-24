@@ -1,0 +1,529 @@
+package app.tive
+
+import android.content.ClipData
+import android.content.Intent
+import androidx.activity.compose.BackHandler
+import androidx.compose.animation.Crossfade
+import androidx.compose.animation.animateContentSize
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.ClipEntry
+import androidx.compose.ui.platform.LocalClipboard
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import dev.chrisbanes.haze.hazeSource
+import dev.chrisbanes.haze.rememberHazeState
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.serialization.json.JsonPrimitive
+
+/** Steps shown as they are; longer stretches of work fold. */
+private const val FOLD = 3
+
+/** One thing in the list: something said, or a stretch of work. */
+private sealed interface Item {
+    val key: String
+
+    data class Said(val message: Message) : Item {
+        override val key get() = message.id
+    }
+
+    data class Work(val steps: List<Message>, val live: Boolean) : Item {
+        override val key get() = "work ${steps.first().id}"
+    }
+}
+
+private fun items(messages: List<Message>, busy: Boolean): List<Item> {
+    val out = mutableListOf<Item>()
+    var steps = mutableListOf<Message>()
+    fun close(live: Boolean) {
+        if (steps.isNotEmpty()) out += Item.Work(steps, live)
+        steps = mutableListOf()
+    }
+    for (message in messages) {
+        if (message.isActivity) {
+            steps += message
+        } else {
+            close(false)
+            out += Item.Said(message)
+        }
+    }
+    close(busy)
+    return out
+}
+
+@Composable
+fun ChatPage(store: Store, nav: Navigator, shared: Intent?, onShared: () -> Unit, onSidebar: () -> Unit) {
+    val list = rememberLazyListState()
+    val scope = rememberCoroutineScope()
+    val density = LocalDensity.current
+    var below by remember { mutableIntStateOf(0) }
+    val items by remember { derivedStateOf { items(store.messages, store.meta.busy).asReversed() } }
+    val open = remember(store.open) { mutableStateMapOf<String, Boolean>() }
+
+    // Newest first and upside down, so that the end stays put while it grows.
+    val atEnd by remember { derivedStateOf { list.firstVisibleItemIndex == 0 && list.firstVisibleItemScrollOffset < 80 } }
+    var following by remember(store.open) { mutableStateOf(true) }
+    LaunchedEffect(list.isScrollInProgress) { if (!list.isScrollInProgress) following = atEnd }
+    LaunchedEffect(items.size, store.open) { if (following) list.scrollToItem(0) }
+    // Saying something is a reason to look at the end again.
+    val last = items.firstOrNull()
+    LaunchedEffect(last?.key) { if (last is Item.Said && last.message.role == "user") list.animateScrollToItem(0) }
+    val nearTop by remember {
+        derivedStateOf { (list.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0) > items.size - 12 }
+    }
+    LaunchedEffect(nearTop, store.earlier) { if (nearTop && store.earlier > 0) store.loadEarlier() }
+
+    val isNew = store.messages.isEmpty() && !store.loading
+    val beneath = rememberHazeState()
+    Box(Modifier.fillMaxSize()) {
+        if (isNew && store.defaultCwd.isEmpty()) {
+            // Never connected yet.
+            Box(Modifier.fillMaxSize(), Alignment.Center) { if (store.refused == null) Working() }
+        } else if (isNew) {
+            Box(Modifier.hazeSource(beneath)) { Welcome(store, nav, with(density) { below.toDp() }) }
+        } else {
+            val top = WindowInsets.statusBars.asPaddingValues().calculateTopPadding() + 64.dp
+            LazyColumn(
+                Modifier.fillMaxSize().hazeSource(beneath), list, reverseLayout = true, verticalArrangement = Arrangement.Top,
+                contentPadding = PaddingValues(18.dp, top, 18.dp, with(density) { below.toDp() } + 10.dp),
+            ) {
+                item("tail") { Tail(store) }
+                items(items, { it.key }) { item ->
+                    when (item) {
+                        is Item.Said -> Said(store, nav, item.message)
+                        is Item.Work -> Work(item, open) { path ->
+                            store.readFile(path.removePrefix(store.meta.cwd.orEmpty()).removePrefix("/"))
+                            nav.show(Tool.Files)
+                        }
+                    }
+                }
+                if (store.earlier > 0) {
+                    item("earlier") { Box(Modifier.fillMaxWidth().padding(16.dp), Alignment.Center) { Working() } }
+                }
+            }
+        }
+        Header(store, nav, isNew, items, list, onSidebar)
+        CompositionLocalProvider(LocalBeneath provides beneath) {
+            Column(Modifier.align(Alignment.BottomCenter).onSizeChanged { below = it.height }) {
+                if (!atEnd && !isNew) {
+                    Box(Modifier.fillMaxWidth().padding(bottom = 4.dp), Alignment.Center) {
+                        RoundButton("arrow-down", "To the end", Modifier.glass(CircleShape)) {
+                            following = true
+                            scope.launch { list.animateScrollToItem(0) }
+                        }
+                    }
+                }
+                Composer(store, nav, shared, onShared)
+            }
+        }
+    }
+}
+
+@Composable
+private fun Header(
+    store: Store, nav: Navigator, isNew: Boolean, items: List<Item>, list: LazyListState, onSidebar: () -> Unit,
+) {
+    val meta = store.meta
+    Column {
+        val fade = Brush.verticalGradient(0.84f to colors.canvas, 1f to colors.canvas.copy(alpha = 0f))
+        Row(
+            Modifier.fillMaxWidth().background(fade).statusBarsPadding()
+                .padding(start = 8.dp, end = 10.dp, top = 6.dp, bottom = 18.dp),
+            Arrangement.spacedBy(4.dp), Alignment.CenterVertically,
+        ) {
+            val urgent = store.sessions.any { it.sid != store.open && store.markOf(it) in listOf(Mark.Blocked, Mark.Unseen) }
+            Box {
+                RoundButton("sidebar", "Chats", size = 44.dp, color = colors.text, onTap = onSidebar)
+                if (urgent) Box(Modifier.align(Alignment.TopEnd).padding(9.dp)) { Dot(colors.working, 8.dp) }
+            }
+            // What is quick needs no telling.
+            var behind by remember { mutableStateOf(false) }
+            LaunchedEffect(store.behind) {
+                if (store.behind) delay(300)
+                behind = store.behind
+            }
+            if (isNew) {
+                if (behind && store.defaultCwd.isNotEmpty()) CatchingUp(Modifier.padding(start = 4.dp))
+                Gap()
+            } else {
+                Column(
+                    Modifier.weight(1f).tap(shrink = 1f, label = "Chat menu") {
+                        store.sessions.firstOrNull { it.sid == store.open }?.let { nav.sheet = Sheet.Chat(it) }
+                    }.padding(horizontal = 4.dp),
+                ) {
+                    Txt(tidyTitle(meta.name ?: meta.preview ?: "New chat"), weight = FontWeight.SemiBold, lines = 1)
+                    Crossfade(behind, animationSpec = glide()) { late ->
+                        if (late) return@Crossfade CatchingUp()
+                        Row(horizontalArrangement = Arrangement.spacedBy(5.dp), verticalAlignment = Alignment.CenterVertically) {
+                            ProjectTile(meta.folder, store.prefs, 14.dp)
+                            Txt(projectName(meta.folder), size = 12.5.sp, color = colors.muted, lines = 1)
+                            meta.worktree?.branch?.let {
+                                Icon("branch", Modifier.padding(start = 4.dp), 12.dp, colors.faint)
+                                Txt(it.removePrefix("tive/"), size = 12.5.sp, color = colors.faint, lines = 1)
+                            }
+                        }
+                    }
+                }
+                meta.usage?.share?.let { share ->
+                    Box(Modifier.tap(label = "Context") { nav.sheet = Sheet.Usage }.padding(10.dp)) {
+                        Ring(share, 18.dp, if (share > 0.8f) colors.working else colors.muted)
+                    }
+                }
+                val changes = meta.changes
+                if (changes != null && changes.files > 0) {
+                    Box(
+                        Modifier.tap(label = "Changes") { nav.show(Tool.Changes) }.height(34.dp).clip(CircleShape)
+                            .background(colors.raised).padding(horizontal = 12.dp),
+                        Alignment.Center,
+                    ) { Counts(changes.additions, changes.deletions) }
+                }
+                RoundButton("panel", "Files, browser and terminal", size = 44.dp, color = colors.text) { nav.show(nav.tool) }
+            }
+        }
+        Lost(store, nav)
+        if (nav.finding && !isNew) FindBar(store, nav, items, list)
+    }
+}
+
+/** What is shown may be old, until the computer has answered. */
+@Composable
+private fun CatchingUp(modifier: Modifier = Modifier) =
+    Row(modifier, Arrangement.spacedBy(7.dp), Alignment.CenterVertically) {
+        Working(dot = 3.5.dp)
+        Txt("Catching up", size = 12.5.sp, color = colors.muted, lines = 1)
+    }
+
+/** Steps through the messages that say something, latest first. */
+@Composable
+private fun FindBar(store: Store, nav: Navigator, items: List<Item>, list: LazyListState) {
+    var query by remember(store.open) { mutableStateOf("") }
+    val found = store.matches.second
+    var at by remember(store.matches) { mutableIntStateOf(found.size - 1) }
+    LaunchedEffect(query) {
+        delay(200)
+        store.find(query)
+    }
+    // Loading what is not here yet changes how many are, and so tries again.
+    LaunchedEffect(at, store.matches, store.earlier) {
+        val wanted = found.getOrNull(at) ?: return@LaunchedEffect
+        if (wanted < store.earlier) return@LaunchedEffect store.loadBackTo(wanted)
+        val id = store.messages.getOrNull(wanted - store.earlier)?.id ?: return@LaunchedEffect
+        val row = items.indexOfFirst { item ->
+            when (item) {
+                is Item.Said -> item.message.id == id
+                is Item.Work -> item.steps.any { it.id == id }
+            }
+        }
+        if (row >= 0) list.animateScrollToItem(row + 1, -list.layoutInfo.viewportSize.height / 3)
+    }
+    fun close() {
+        nav.finding = false
+        store.find("")
+    }
+    BackHandler { close() }
+    val focus = remember { FocusRequester() }
+    LaunchedEffect(Unit) { focus.requestFocus() }
+    Row(
+        Modifier.padding(horizontal = 12.dp).fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(colors.popover)
+            .border(1.dp, colors.hairline, RoundedCornerShape(18.dp)).padding(6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Search(query, Modifier.weight(1f), "Find in chat", focus) { query = it }
+        if (query.isNotBlank()) {
+            val count = if (found.isEmpty()) "None" else "${found.size - at}/${found.size}"
+            Txt(count, Modifier.padding(start = 10.dp), size = 13.sp, color = colors.muted)
+        }
+        RoundButton("up", "Earlier", size = 38.dp, glyph = 17.dp) { if (at > 0) at-- }
+        RoundButton("down", "Later", size = 38.dp, glyph = 17.dp) { if (at < found.size - 1) at++ }
+        RoundButton("close", "Close", size = 38.dp, glyph = 16.dp) { close() }
+    }
+}
+
+/** Says so when the computer cannot be reached, once that is more than a blink. */
+@Composable
+private fun Lost(store: Store, nav: Navigator) {
+    val refused = store.refused
+    var late by remember { mutableStateOf(false) }
+    LaunchedEffect(store.connected) {
+        late = false
+        delay(3500)
+        late = true
+    }
+    if (refused == null && (store.connected || !late)) return
+    val shape = RoundedCornerShape(16.dp)
+    Row(
+        Modifier.padding(horizontal = 16.dp).fillMaxWidth().clip(shape).background(colors.popover)
+            .border(1.dp, colors.hairline, shape).padding(14.dp),
+        Arrangement.spacedBy(12.dp), Alignment.CenterVertically,
+    ) {
+        Dot(colors.working)
+        Column(Modifier.weight(1f)) {
+            val title = if (refused != null) "Not let in" else "Cannot reach your computer"
+            Txt(title, size = 14.sp, weight = FontWeight.Medium)
+            Txt(refused ?: "Is it awake and online? Trying again…", size = 13.sp, color = colors.muted)
+        }
+        if (refused != null) Pill("Pair", height = 36.dp) { nav.place = Place.Pair }
+    }
+}
+
+@Composable
+fun Counts(added: Int, removed: Int) = Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+    if (added > 0) Txt("+$added", size = 13.sp, color = colors.added)
+    if (removed > 0) Txt("−$removed", size = 13.sp, color = colors.removed)
+}
+
+@Composable
+private fun Welcome(store: Store, nav: Navigator, below: Dp) = Column(
+    Modifier.fillMaxSize().padding(bottom = below).padding(horizontal = 28.dp),
+    Arrangement.Center, Alignment.CenterHorizontally,
+) {
+    val meta = store.meta
+    val from = meta.carriedFrom
+    if (from != null) {
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+            Txt("Go on with", size = 25.sp, weight = FontWeight.Medium)
+            Icon("agent-${meta.agent}", size = 24.dp, color = colors.text)
+            val agent = store.agents.firstOrNull { it.id == meta.agent }?.name.orEmpty()
+            Txt(agent, size = 25.sp, weight = FontWeight.Medium)
+        }
+        val detail = "It will be told what was said in “${tidyTitle(from)}”"
+        Txt(detail, Modifier.padding(top = 8.dp), size = 14.sp, color = colors.muted, align = TextAlign.Center)
+        return@Column
+    }
+    Txt("What should we build in", size = 25.sp, weight = FontWeight.Medium, align = TextAlign.Center)
+    Row(
+        Modifier.tap(label = "Choose a folder") { nav.sheet = Sheet.Folders }.padding(8.dp),
+        Arrangement.spacedBy(10.dp), Alignment.CenterVertically,
+    ) {
+        ProjectTile(meta.folder, store.prefs, 28.dp)
+        Txt(projectName(meta.folder), size = 25.sp, color = colors.muted, weight = FontWeight.Medium, lines = 1)
+        Icon("down", size = 16.dp)
+    }
+    if (meta.changes != null) {
+        val copy = meta.worktree != null
+        val color = if (copy) colors.text else colors.muted
+        Row(
+            Modifier.padding(top = 8.dp).tap { store.command("set_worktree", "on" to JsonPrimitive(!copy)) }.height(34.dp)
+                .clip(CircleShape).background(if (copy) colors.active else Color.Transparent).padding(horizontal = 14.dp),
+            Arrangement.spacedBy(7.dp), Alignment.CenterVertically,
+        ) {
+            Icon("branch", size = 15.dp, color = color)
+            Txt(if (copy) "Works in its own copy" else "Works in the project", size = 14.sp, color = color)
+        }
+    }
+}
+
+@Composable
+private fun Said(store: Store, nav: Navigator, message: Message) {
+    if (message.role == "user") {
+        Column(Modifier.fillMaxWidth().padding(top = 22.dp, bottom = 14.dp), Arrangement.spacedBy(8.dp), Alignment.End) {
+            message.files.forEach { Picture(store, it) }
+            if (message.text.isNotEmpty()) {
+                Box(
+                    Modifier.widthIn(max = 320.dp).tap(shrink = 0.985f, onHold = { nav.sheet = Sheet.Said(message) }) {}
+                        .clip(RoundedCornerShape(22.dp)).background(colors.raised)
+                        .padding(horizontal = 16.dp, vertical = 11.dp),
+                ) { Txt(message.text, size = 16.sp) }
+            }
+        }
+        return
+    }
+    Column(Modifier.fillMaxWidth().padding(vertical = 6.dp)) {
+        SelectionContainer {
+            Column {
+                message.blocks.forEachIndexed { ix, block ->
+                    val together = block.kind == "item" && message.blocks.getOrNull(ix - 1)?.kind == "item"
+                    val gap = if (ix == 0) 0.dp else if (together) 5.dp else 13.dp
+                    Box(Modifier.padding(top = gap)) { BlockView(block) }
+                }
+            }
+        }
+        if (!message.streaming) {
+            val clipboard = LocalClipboard.current
+            val scope = rememberCoroutineScope()
+            Row(Modifier.offset(x = (-10).dp).padding(top = 2.dp)) {
+                RoundButton("copy", "Copy", size = 36.dp, glyph = 16.dp, color = colors.faint) {
+                    scope.launch { clipboard.setClipEntry(ClipEntry(ClipData.newPlainText("Tive", message.text))) }
+                }
+                RoundButton("fork", "Branch from here", size = 36.dp, glyph = 16.dp, color = colors.faint) {
+                    store.branch(message.id, false)
+                    store.toast = "A branch: the original chat stays as it is"
+                }
+            }
+        }
+    }
+}
+
+// --- work on the way to an answer ---
+
+private fun kindOf(step: Message) = when (step.tool) {
+    null -> "thought"
+    "bash" -> "ran"
+    "read" -> "read"
+    "edit", "write" -> "edited"
+    "grep", "find", "ls" -> "searched"
+    else -> "used"
+}
+
+private fun summary(steps: List<Message>): String {
+    val tools = steps.filter { it.tool != null }
+    fun count(kind: String, verb: String, one: String, many: String): String? {
+        val count = tools.count { kindOf(it) == kind }
+        return if (count == 0) null else "$verb $count ${if (count == 1) one else many}"
+    }
+    val files = tools.filter { kindOf(it) == "edited" }.map { it.path }.distinct().size
+    val parts = listOfNotNull(
+        if (files > 0) "edited $files ${if (files == 1) "file" else "files"}" else null,
+        count("read", "read", "file", "files"),
+        count("ran", "ran", "command", "commands"),
+        count("searched", "searched", "time", "times"),
+        count("used", "used", "other tool", "other tools"),
+    )
+    return parts.joinToString(", ").ifEmpty { "Thought" }.replaceFirstChar { it.uppercase() }
+}
+
+@Composable
+private fun Work(item: Item.Work, open: MutableMap<String, Boolean>, onFile: (String) -> Unit) {
+    val folds = item.steps.size > FOLD
+    val isOpen = open[item.key] == true
+    Column(Modifier.fillMaxWidth().animateContentSize(glide()).padding(vertical = 4.dp)) {
+        if (folds) {
+            Row(
+                Modifier.tap(shrink = 0.99f) { open[item.key] = !isOpen }.padding(vertical = 7.dp),
+                Arrangement.spacedBy(6.dp), Alignment.CenterVertically,
+            ) {
+                Txt(summary(item.steps), Modifier.weight(1f, false), size = 14.5.sp, color = colors.muted, lines = 1)
+                Icon(if (isOpen) "down" else "right", size = 13.dp, color = colors.faint)
+            }
+        }
+        val shown = if (!folds || isOpen) item.steps else if (item.live) item.steps.takeLast(2) else emptyList()
+        shown.forEach { Step(it, open, onFile) }
+    }
+}
+
+@Composable
+private fun Step(step: Message, open: MutableMap<String, Boolean>, onFile: (String) -> Unit) {
+    val isOpen = open[step.id] == true
+    val (icon, name) = when (kindOf(step)) {
+        "thought" -> "thought" to if (step.streaming) "Thinking" else "Thought"
+        "ran" -> "terminal" to "Shell"
+        "read" -> "file" to "Read"
+        "edited" -> "edit" to if (step.tool == "write") "Write" else "Edit"
+        "searched" -> "search" to "Search"
+        else -> "tool" to step.tool.orEmpty().replace('_', ' ').replaceFirstChar { it.uppercase() }
+    }
+    val body = when {
+        step.tool == null -> step.thinking
+        step.diff.isNotEmpty() -> step.diff
+        else -> step.result
+    }
+    val family = if (step.tool == null) FontFamily.Default else Mono
+    Column {
+        Row(
+            Modifier.fillMaxWidth().tap(shrink = 0.99f) { open[step.id] = !isOpen }.padding(vertical = 7.dp),
+            Arrangement.spacedBy(9.dp), Alignment.CenterVertically,
+        ) {
+            Icon(icon, size = 16.dp, color = colors.faint)
+            Txt(name, size = 14.5.sp, color = colors.muted)
+            val detail = (step.command ?: step.path?.substringAfterLast('/')).orEmpty().lineSequence().first()
+            Txt(detail, Modifier.weight(1f), size = 14.sp, color = colors.faint, lines = 1)
+            if (isOpen && step.path != null) Txt("Open", Modifier.tap { onFile(step.path) }, size = 14.sp, color = colors.accent)
+            Counts(step.added, step.removed)
+        }
+        if (!isOpen || body.isBlank()) return@Column
+        Card(Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
+            if (step.tool == "bash" && step.command != null) {
+                val edge = Modifier.padding(start = 14.dp, end = 14.dp, top = 12.dp)
+                Txt(step.command, edge, size = 12.5.sp, family = Mono, color = colors.soft)
+            }
+            val wide = if (step.tool == null) Modifier else Modifier.horizontalScroll(rememberScrollState())
+            Column(wide.padding(14.dp)) {
+                body.lineSequence().take(200).forEach { line ->
+                    val color = when {
+                        step.diff.isNotEmpty() && line.startsWith("+") -> colors.added
+                        step.diff.isNotEmpty() && line.startsWith("-") -> colors.removed
+                        else -> colors.muted
+                    }
+                    Txt(line.ifEmpty { " " }, size = if (step.tool == null) 14.sp else 12.5.sp, family = family, color = color)
+                }
+            }
+        }
+    }
+}
+
+/** What the agent waits for, or a sign that it is working. */
+@Composable
+private fun Tail(store: Store) {
+    val meta = store.meta
+    val dialog = meta.dialog
+    when {
+        dialog != null -> Question(store, dialog)
+        meta.note != null -> Txt(meta.note, Modifier.padding(vertical = 10.dp), size = 14.sp, color = colors.muted)
+        meta.busy -> {
+            var seconds by remember(store.open) { mutableIntStateOf(0) }
+            LaunchedEffect(store.open) {
+                while (true) {
+                    delay(1000)
+                    seconds++
+                }
+            }
+            Row(Modifier.padding(vertical = 14.dp), Arrangement.spacedBy(10.dp), Alignment.CenterVertically) {
+                Working()
+                val time = if (seconds < 60) "${seconds}s" else "${seconds / 60}m ${seconds % 60}s"
+                if (seconds > 2) Txt(time, size = 13.sp, color = colors.faint)
+            }
+        }
+        else -> Box(Modifier.height(1.dp))
+    }
+}
+
+@Composable
+private fun Question(store: Store, dialog: Dialog) = Card(Modifier.fillMaxWidth().padding(vertical = 10.dp)) {
+    Column(Modifier.padding(16.dp), Arrangement.spacedBy(8.dp)) {
+        Txt(dialog.title, size = 16.sp, weight = FontWeight.SemiBold)
+        if (dialog.message.isNotEmpty()) {
+            val isCommand = dialog.title.startsWith("Run this")
+            val family = if (isCommand) Mono else FontFamily.Default
+            Txt(dialog.message, size = if (isCommand) 13.5.sp else 15.sp, color = colors.soft, family = family)
+        }
+        if (dialog.method == "input") {
+            var text by remember(dialog.id) { mutableStateOf(dialog.prefill) }
+            Field(text, "Your answer") { text = it }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Pill("Send", primary = true) { store.answer(text) }
+                Pill("Cancel") { store.answer(null) }
+            }
+            return@Column
+        }
+        val options = if (dialog.method == "confirm") listOf("Allow", "Deny") else dialog.options
+        Column(Modifier.padding(top = 4.dp), Arrangement.spacedBy(8.dp)) {
+            options.forEachIndexed { ix, option ->
+                Pill(option, Modifier.fillMaxWidth(), primary = ix == 0) { store.answer(option) }
+            }
+        }
+    }
+}

@@ -1,0 +1,211 @@
+//! What changed, as JSON that a phone can draw without thinking.
+
+use serde_json::{Value, json};
+use tive_core::diff::{self, Kind};
+use tive_core::highlight::{self, Token, highlight};
+use tive_core::markdown::{Block, Marker, Rich, parse};
+use tive_core::replica::{Change, Replica};
+use tive_proto::{ChatMessage, Role};
+
+pub fn everything(replica: &Replica) -> Vec<Value> {
+    // The open chat first, or none would seem to be open.
+    vec![status(replica), reset(replica), meta(replica), sessions(replica), schedules(replica)]
+}
+
+pub fn changes(replica: &Replica, changes: Vec<Change>, out: &mut Vec<Value>) {
+    for change in changes {
+        let update = match change {
+            Change::Status => status(replica),
+            Change::Sessions => sessions(replica),
+            Change::Meta => meta(replica),
+            Change::Reset => reset(replica),
+            Change::Schedules => schedules(replica),
+            Change::ScheduleSaved => json!({"t": "schedule_saved"}),
+            Change::Inserted { at, count } => {
+                let messages = replica.messages.get(at..at + count).unwrap_or_default();
+                json!({"t": "insert", "at": at, "earlier": replica.earlier, "messages": list(messages)})
+            }
+            Change::Updated(at) => match replica.messages.get(at) {
+                Some(next) => {
+                    // Only the last of several changes to one message counts.
+                    if out.last().is_some_and(|last| last["t"] == "update" && last["at"] == at) {
+                        out.pop();
+                    }
+                    json!({"t": "update", "at": at, "message": message(next)})
+                }
+                None => continue,
+            },
+            Change::Removed(at) => json!({"t": "remove", "at": at}),
+            Change::Toast(text) => json!({"t": "toast", "text": text}),
+            Change::Done { sid, title, snippet } => {
+                json!({"t": "done", "sid": sid, "title": title, "snippet": snippet})
+            }
+            Change::Files { query, files } => json!({"t": "files", "query": query, "files": files}),
+            Change::Found { query, chats, complete } => {
+                json!({"t": "found", "query": query, "chats": chats, "complete": complete})
+            }
+            Change::Matches { query, at } => json!({"t": "matches", "query": query, "at": at}),
+            Change::Terminals => terminals(replica),
+            // Handled before, as it has more to it than the replica knows.
+            Change::Terminal(_) | Change::BrowserAsk(_) => continue,
+            Change::File(frame) => crate::tools::file(frame),
+            Change::Servers(frame) => json!({"t": "servers", "servers": frame["servers"]}),
+            Change::Git(frame) => json!({"t": "git", "frame": frame}),
+            Change::Blob { blob, mime, data } => json!({"t": "blob", "blob": blob, "mime": mime, "data": data}),
+        };
+        out.push(update);
+    }
+}
+
+fn status(replica: &Replica) -> Value {
+    json!({"t": "status", "connected": replica.connected, "agents": replica.agents, "missing": replica.missing,
+        "defaultCwd": replica.default_cwd})
+}
+
+fn sessions(replica: &Replica) -> Value {
+    json!({"t": "sessions", "sessions": replica.sessions})
+}
+
+fn schedules(replica: &Replica) -> Value {
+    json!({"t": "schedules", "schedules": replica.schedules})
+}
+
+fn terminals(replica: &Replica) -> Value {
+    json!({"t": "terminals", "terminals": replica.terminals})
+}
+
+fn meta(replica: &Replica) -> Value {
+    json!({"t": "meta", "open": replica.open, "creating": replica.is_creating(), "loading": replica.is_loading(),
+        "meta": replica.meta})
+}
+
+fn reset(replica: &Replica) -> Value {
+    json!({"t": "reset", "open": replica.open, "loading": replica.is_loading(), "earlier": replica.earlier,
+        "messages": list(&replica.messages)})
+}
+
+fn list(messages: &[ChatMessage]) -> Vec<Value> {
+    messages.iter().map(message).collect()
+}
+
+fn message(message: &ChatMessage) -> Value {
+    let blocks: Vec<_> = match message.role {
+        Role::Assistant => parse(&message.text).iter().map(block).collect(),
+        _ => Vec::new(),
+    };
+    let files = message.attachments.iter().map(|file| {
+        json!({"name": file.name, "mime": file.mime_type, "blob": file.blob, "isText": file.is_text, "data": file.data})
+    });
+    let count = |sign| message.tool_diff.lines().filter(|line| line.starts_with(sign)).count();
+    json!({
+        "id": message.id, "role": message.role, "text": message.text, "thinking": message.thinking,
+        "streaming": message.is_streaming, "blocks": blocks, "files": files.collect::<Vec<_>>(),
+        "tool": message.tool_name, "path": message.tool_path, "command": message.tool_command,
+        "diff": message.tool_diff, "result": message.tool_result, "added": count('+'), "removed": count('-'),
+    })
+}
+
+fn block(block: &Block) -> Value {
+    match block {
+        Block::Paragraph(text) => rich("p", text),
+        Block::Quote(text) => rich("quote", text),
+        Block::Heading { level, text } => {
+            let mut out = rich("h", text);
+            out["level"] = (*level).into();
+            out
+        }
+        Block::Item { depth, marker, text } => {
+            let mut out = rich("item", text);
+            out["depth"] = (*depth).into();
+            out["marker"] = match marker {
+                Marker::Bullet => "•".into(),
+                Marker::Number(number) => format!("{number}.").into(),
+                Marker::Task(true) => "☑".into(),
+                Marker::Task(false) => "☐".into(),
+                Marker::None => "".into(),
+            };
+            out
+        }
+        Block::Code { language, text, tokens: ranges } => {
+            json!({"k": "code", "language": language, "text": text, "tokens": tokens(text, ranges.iter().cloned())})
+        }
+        Block::Table { rows } => {
+            let rows = rows.iter().map(|row| row.iter().map(|cell| rich("p", cell)).collect::<Vec<_>>());
+            json!({"k": "table", "rows": rows.collect::<Vec<_>>()})
+        }
+        Block::Rule => json!({"k": "rule"}),
+    }
+}
+
+/// Counts UTF-16 units, as strings on phones do, for ascending byte offsets.
+struct Units<'a> {
+    text: &'a str,
+    at: usize,
+    units: usize,
+}
+
+impl<'a> Units<'a> {
+    fn new(text: &'a str) -> Self {
+        Self { text, at: 0, units: 0 }
+    }
+
+    fn at(&mut self, byte: usize) -> usize {
+        if let Some(between) = self.text.get(self.at..byte) {
+            self.units += between.encode_utf16().count();
+            self.at = byte;
+        }
+        self.units
+    }
+}
+
+/// `[start, end, style, link]`, with a letter per style: bold, italic,
+/// struck out, code.
+fn rich(kind: &str, rich: &Rich) -> Value {
+    let mut units = Units::new(&rich.text);
+    let spans = rich.spans.iter().map(|span| {
+        let (start, end) = (units.at(span.range.start), units.at(span.range.end));
+        let style = span.style;
+        let letters = [(style.bold, 'b'), (style.italic, 'i'), (style.strike, 's'), (style.code, 'c')];
+        let letters: String = letters.into_iter().filter(|(on, _)| *on).map(|(_, letter)| letter).collect();
+        json!([start, end, letters, span.link])
+    });
+    let spans: Vec<_> = spans.collect();
+    json!({"k": kind, "text": rich.text, "spans": spans})
+}
+
+fn tokens(text: &str, ranges: impl Iterator<Item = (std::ops::Range<usize>, Token)>) -> Vec<Value> {
+    let mut units = Units::new(text);
+    let name = |token| match token {
+        Token::Keyword => "k",
+        Token::Type => "t",
+        Token::Function => "f",
+        Token::String => "s",
+        Token::Number => "n",
+        Token::Comment => "c",
+    };
+    ranges.map(|(range, token)| json!([units.at(range.start), units.at(range.end), name(token)])).collect()
+}
+
+/// The lines of a file: text and colors of each.
+pub fn code(text: &str, path: &str) -> Value {
+    let language = path.rsplit_once('.').map_or("", |(_, extension)| extension);
+    let lines = highlight::lines(text, language).into_iter();
+    lines.map(|(line, colors)| json!([line, tokens(&line, colors.into_iter())])).collect()
+}
+
+/// The lines of a unified diff, coloured.
+pub fn diff(diff: &str, path: &str) -> Value {
+    let language = path.rsplit_once('.').map_or("", |(_, extension)| extension);
+    let lines = diff::parse(diff).into_iter().map(|line| {
+        let kind = match line.kind {
+            Kind::Context => " ",
+            Kind::Added => "+",
+            Kind::Removed => "-",
+            Kind::Gap => "~",
+        };
+        let text = line.text.replace('\t', "    ");
+        let colors = tokens(&text, highlight(&text, language).into_iter());
+        json!({"kind": kind, "number": line.number, "text": text, "tokens": colors})
+    });
+    Value::Array(lines.collect())
+}

@@ -1,0 +1,24 @@
+# Build output
+target/
+dist/
+
+# Secrets: these live in ~/.tivecode-keys, never here.
+*.jks
+*.jks.*
+*.keystore
+keystore.properties
+google-services.json
+**/fcm-service-account.json
+
+# Local scratch
+.work/
+
+# Android
+apps/android/**/build/
+apps/android/.gradle/
+apps/android/.kotlin/
+apps/android/local.properties
+apps/android/app/src/main/jniLibs/
+
+# Agents at work here
+.pi/

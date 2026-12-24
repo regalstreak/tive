@@ -1,0 +1,280 @@
+package app.tive
+
+import androidx.compose.runtime.Immutable
+import kotlinx.serialization.SerialName
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonElement
+
+val json = Json {
+    ignoreUnknownKeys = true
+    coerceInputValues = true
+    explicitNulls = false
+}
+
+@Serializable
+data class Computer(val id: String, val name: String)
+
+@Immutable
+@Serializable
+data class Session(
+    val sid: String,
+    val name: String? = null,
+    val preview: String? = null,
+    val mtime: Double = 0.0,
+    val cwd: String? = null,
+    val busy: Boolean = false,
+    val blocked: Boolean = false,
+    val activity: String = "",
+    val agent: String = "pi",
+    val pinned: Boolean = false,
+    val archived: Boolean = false,
+    val project: String? = null,
+    val worktree: String? = null,
+) {
+    val folder get() = project ?: cwd ?: ""
+    val title get() = tidyTitle((name ?: preview ?: "").lineSequence().firstOrNull { it.isNotBlank() } ?: "New chat")
+    val isDraft get() = name == null && preview == null
+}
+
+@Immutable
+@Serializable
+data class Model(val agent: String = "pi", val provider: String = "", val modelId: String = "", val label: String = "") {
+    /** "Anthropic: Claude Opus 5 (latest)" is just "Opus 5" once chosen. */
+    val short
+        get() = label.substringAfterLast(": ").substringBefore(" (").removePrefix("Claude ")
+}
+
+@Immutable
+@Serializable
+data class Command(val name: String = "", val description: String = "", val source: String = "")
+
+@Immutable
+@Serializable
+data class Agent(
+    val id: String = "",
+    val name: String = "",
+    val models: List<Model> = emptyList(),
+    val thinkingLevels: List<String> = emptyList(),
+    val commands: List<Command> = emptyList(),
+    val defaultModel: Model? = null,
+    val problem: String? = null,
+)
+
+@Serializable
+data class Dialog(
+    val id: String = "",
+    val method: String = "",
+    val title: String = "",
+    val message: String = "",
+    val options: List<String> = emptyList(),
+    val prefill: String = "",
+)
+
+@Serializable
+data class Usage(val used: Long? = null, val size: Long? = null, val cost: Double? = null) {
+    val share get() = if (used != null && size != null && size > 0) (used.toFloat() / size).coerceAtMost(1f) else null
+}
+
+@Serializable
+data class Totals(val files: Int = 0, val additions: Int = 0, val deletions: Int = 0)
+
+@Serializable
+data class Queued(val id: String = "", val text: String = "", val attachments: Int = 0)
+
+@Serializable
+data class Worktree(val branch: String? = null, val project: String = "")
+
+@Immutable
+@Serializable
+data class Meta(
+    val cwd: String? = null,
+    val name: String? = null,
+    val preview: String? = null,
+    val model: Model? = null,
+    val thinkingLevel: String? = null,
+    val busy: Boolean = false,
+    val note: String? = null,
+    val dialog: Dialog? = null,
+    val attached: Boolean = false,
+    val agent: String = "pi",
+    val access: String? = null,
+    val usage: Usage? = null,
+    val carriedFrom: String? = null,
+    val changes: Totals? = null,
+    val queue: List<Queued> = emptyList(),
+    val worktree: Worktree? = null,
+) {
+    val folder get() = worktree?.project?.ifEmpty { null } ?: cwd ?: ""
+}
+
+@Immutable
+@Serializable
+data class Block(
+    @SerialName("k") val kind: String,
+    val text: String = "",
+    /** `[start, end, letters, link]` */
+    val spans: List<List<JsonElement>> = emptyList(),
+    val level: Int = 0,
+    val depth: Int = 0,
+    val marker: String = "",
+    val language: String = "",
+    /** `[start, end, letter]` */
+    val tokens: List<List<JsonElement>> = emptyList(),
+    val rows: List<List<Block>> = emptyList(),
+)
+
+@Immutable
+@Serializable
+data class Attached(
+    val name: String = "",
+    val mime: String = "",
+    val blob: String = "",
+    val isText: Boolean = false,
+    val data: String = "",
+)
+
+@Immutable
+@Serializable
+data class Message(
+    val id: String,
+    val role: String,
+    val text: String = "",
+    val thinking: String = "",
+    val streaming: Boolean = false,
+    val blocks: List<Block> = emptyList(),
+    val files: List<Attached> = emptyList(),
+    val tool: String? = null,
+    val path: String? = null,
+    val command: String? = null,
+    val diff: String = "",
+    val result: String = "",
+    val added: Int = 0,
+    val removed: Int = 0,
+) {
+    /** Work on the way to an answer, rather than something said. */
+    val isActivity get() = role == "tool" || (role == "assistant" && text.isBlank())
+}
+
+@Immutable
+@Serializable
+data class DiffLine(
+    val kind: String,
+    val number: Int = 0,
+    val text: String = "",
+    val tokens: List<List<JsonElement>> = emptyList(),
+)
+
+@Immutable
+@Serializable
+data class ChangedFile(
+    val path: String = "",
+    val oldPath: String? = null,
+    val status: String = "",
+    val additions: Int = 0,
+    val deletions: Int = 0,
+    val binary: Boolean = false,
+)
+
+@Immutable
+@Serializable
+data class Standing(
+    val isRepo: Boolean = false,
+    val branch: String? = null,
+    val upstream: String? = null,
+    val defaultBranch: String? = null,
+    val remote: String? = null,
+    val ahead: Int = 0,
+    val ownCommits: Int = 0,
+    val files: List<ChangedFile> = emptyList(),
+)
+
+@Immutable
+@Serializable
+data class Schedule(
+    val id: String = "",
+    val name: String = "",
+    val prompt: String = "",
+    val cron: String = "",
+    val cadenceLabel: String = "",
+    val cwd: String? = null,
+    val enabled: Boolean = true,
+    val nextRunAt: Double? = null,
+    val lastRunAt: Double? = null,
+    val lastStatus: String? = null,
+    val lastSid: String? = null,
+)
+
+@Serializable
+data class Shell(val id: String = "", val folder: String = "", val number: Int = 1, val name: String? = null)
+
+/** What a terminal shows. A run is `[line, column, text, color, looks]`, a fill `[line, from, to, color]`. */
+@Immutable
+@Serializable
+data class Screen(
+    val terminal: String = "",
+    val columns: Int = 0,
+    val lines: Int = 0,
+    val cursor: List<Int>? = null,
+    val runs: List<List<JsonElement>> = emptyList(),
+    val fills: List<List<Int>> = emptyList(),
+)
+
+@Immutable
+@Serializable
+data class Entry(val name: String = "", val isDir: Boolean = false, val ignored: Boolean = false)
+
+/** A file to look at: text, a picture, or why there is neither. */
+@Immutable
+@Serializable
+data class Opened(
+    val path: String = "",
+    val problem: String? = null,
+    val modified: Long = 0,
+    val text: String? = null,
+    /** `[text, tokens]` */
+    val lines: List<JsonElement> = emptyList(),
+    val data: String? = null,
+)
+
+@Serializable
+data class Server(val port: Int = 0, val name: String = "", val ours: Boolean = false)
+
+@Immutable
+@Serializable
+data class Found(val sid: String = "", val snippet: String = "")
+
+private val PREAMBLE = listOf(
+    "hey", "hi", "ok", "okay", "cool", "so", "please", "pls", "can you", "can u", "can we", "could you", "could we",
+    "lets", "let's", "i want to", "i want you to", "i need to", "we need to", "help me",
+)
+
+/** "hey can you please fix the tests" is about fixing the tests, as in the Mac app. */
+fun tidyTitle(title: String): String {
+    val link = title.removePrefix("https://").removePrefix("http://")
+    if (link != title) return link.removePrefix("www.")
+    var rest = title.trim()
+    while (true) {
+        val words = PREAMBLE.firstOrNull {
+            rest.startsWith(it, ignoreCase = true) && rest.getOrNull(it.length)?.let { c -> c == ' ' || c == ',' } == true
+        } ?: break
+        rest = rest.drop(words.length).trimStart(' ', ',')
+    }
+    if (rest.split(' ').count { it.isNotBlank() } < 2) rest = title.trim()
+    return rest.replaceFirstChar { it.uppercase() }
+}
+
+/** Folders that tools make for one-off chats belong together. */
+fun projectName(path: String) =
+    if (path.isEmpty() || "/." in path) "Scratch" else path.trimEnd('/').substringAfterLast('/')
+
+fun ago(mtime: Double): String {
+    val minutes = (System.currentTimeMillis() - mtime.toLong()) / 60_000
+    return when {
+        minutes <= 0 -> "now"
+        minutes < 60 -> "${minutes}m"
+        minutes < 1440 -> "${minutes / 60}h"
+        minutes < 10080 -> "${minutes / 1440}d"
+        else -> "${minutes / 10080}w"
+    }
+}

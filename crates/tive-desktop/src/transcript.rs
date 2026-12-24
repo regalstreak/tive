@@ -1,0 +1,1180 @@
+//! The chat transcript: a virtualised list of messages with text selection
+//! across them.
+
+use std::cell::RefCell;
+use std::collections::{HashMap, HashSet};
+use std::ops::Range;
+use std::rc::Rc;
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use base64::Engine as _;
+use gpui::{
+    AnyElement, ClipboardItem, Context, Entity, FocusHandle, FollowMode, FontStyle, FontWeight, HighlightStyle,
+    InteractiveText, IntoElement, ListAlignment, ListState, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent,
+    Pixels, Point, Render, RenderImage, SharedString, StrikethroughStyle, StyledText, Subscription, TextLayout,
+    UnderlineStyle, Window, combine_highlights, div, img, list, prelude::*, px,
+};
+use serde_json::json;
+use tive_core::markdown::{self, Block, Marker, Rich};
+use tive_core::replica::{Change, Replica};
+use tive_proto::Role;
+
+use crate::input::{InputEvent, TextInput};
+use crate::keys::{Copy, SelectAll};
+use crate::prefs::Prefs;
+use crate::theme::{COLUMN, MONO, Theme};
+use crate::ui;
+use crate::waiting::Asked;
+
+/// Identifies one run of selectable text: message index, then position in it.
+type Fragment = (usize, usize);
+
+#[derive(Clone, Copy, PartialEq, PartialOrd)]
+struct Caret {
+    fragment: Fragment,
+    offset: usize,
+}
+
+#[derive(Clone, Copy)]
+struct Selection {
+    anchor: Caret,
+    head: Caret,
+}
+
+struct Painted {
+    fragment: Fragment,
+    layout: TextLayout,
+}
+
+pub struct Transcript {
+    pub replica: Replica,
+    /// Parsed markdown by message id, filled as messages scroll into view.
+    blocks: HashMap<String, Rc<Vec<Block>>>,
+    expanded: HashSet<String>,
+    pub list: ListState,
+    /// Marked wherever it is said.
+    pub finding: String,
+    selection: Option<Selection>,
+    selecting: bool,
+    painted: Rc<RefCell<Vec<Painted>>>,
+    focus: FocusHandle,
+    pub bottom_inset: Pixels,
+    /// Pictures in the open chat by attachment id; `None` while on the way.
+    images: HashMap<String, Option<Arc<RenderImage>>>,
+    /// Where to type when the agent asks for text, with the question's id.
+    answer: Option<(String, Entity<TextInput>, Subscription)>,
+    /// The stretch of activity looked at last; drawing asks for every row of it.
+    run: RefCell<Range<usize>>,
+    /// When the agent started working.
+    working_since: Option<Instant>,
+}
+
+impl gpui::EventEmitter<Asked> for Transcript {}
+
+impl Transcript {
+    pub fn new(cx: &mut Context<Self>) -> Self {
+        let list = ListState::new(0, ListAlignment::Bottom, px(600.));
+        list.set_follow_mode(FollowMode::Tail);
+        Self {
+            replica: Replica::default(),
+            blocks: HashMap::new(),
+            expanded: HashSet::new(),
+            list,
+            finding: String::new(),
+            selection: None,
+            selecting: false,
+            painted: Rc::default(),
+            focus: cx.focus_handle(),
+            bottom_inset: px(0.),
+            images: HashMap::new(),
+            answer: None,
+            run: RefCell::default(),
+            working_since: None,
+        }
+    }
+
+    /// The list also holds a last row, after the messages: what the agent is
+    /// doing or asking, clear of the composer.
+    fn tail(&self) -> usize {
+        self.replica.messages.len()
+    }
+
+    pub fn set_bottom_inset(&mut self, inset: Pixels) {
+        if self.bottom_inset != inset {
+            self.bottom_inset = inset;
+            self.remeasure_tail();
+        }
+    }
+
+    fn remeasure_tail(&self) {
+        let tail = self.tail();
+        if self.list.item_count() > tail {
+            self.list.remeasure_items(tail..tail + 1);
+        }
+    }
+
+    /// Runs something against the replica and redraws what it changed.
+    pub fn update(&mut self, change: impl FnOnce(&mut Replica) -> Vec<Change>, cx: &mut Context<Self>) -> Vec<Change> {
+        let changes = change(&mut self.replica);
+        self.run.take();
+        for change in &changes {
+            match change {
+                Change::Reset => {
+                    self.blocks.clear();
+                    self.expanded.clear();
+                    // Nothing else would ever free them.
+                    for image in self.images.drain().filter_map(|(_, image)| image) {
+                        cx.drop_image(image, None);
+                    }
+                    self.working_since = None;
+                    self.selection = None;
+                    self.list.reset(self.tail() + 1);
+                    self.list.set_follow_mode(FollowMode::Tail);
+                    self.list.scroll_to_end();
+                }
+                Change::Inserted { at, count } => {
+                    self.list.splice(*at..*at, *count);
+                    self.remeasure_run(at + count - 1);
+                    if *at == 0 {
+                        for caret in self.selection.iter_mut().flat_map(|s| [&mut s.anchor, &mut s.head]) {
+                            caret.fragment.0 += count;
+                        }
+                    }
+                }
+                Change::Updated(at) => {
+                    self.blocks.remove(&self.replica.messages[*at].id);
+                    self.remeasure_run(*at);
+                }
+                Change::Removed(at) => {
+                    self.selection = None;
+                    self.list.splice(*at..*at + 1, 0);
+                }
+                Change::Meta => {
+                    self.prepare_answer(cx);
+                    self.track_work(cx);
+                    self.remeasure_run(self.tail());
+                    self.remeasure_tail();
+                }
+                Change::Blob { blob, data, .. } => self.load_image(blob.clone(), data.clone(), cx),
+                _ => {}
+            }
+        }
+        cx.notify();
+        changes
+    }
+
+    /// Decodes a picture off the main thread.
+    fn load_image(&self, blob: String, data: String, cx: &mut Context<Self>) {
+        let decoded = cx.background_spawn(async move { decode_picture(&data, PICTURE) });
+        cx.spawn(async move |this, cx| {
+            let Some(image) = decoded.await else { return };
+            this.update(cx, |this, cx| {
+                // Another chat may be open by now.
+                let holds = |m: &tive_proto::ChatMessage| m.attachments.iter().any(|a| a.blob == blob);
+                if let Some(at) = this.replica.messages.iter().position(holds) {
+                    this.images.insert(blob, Some(image));
+                    this.list.remeasure_items(at..at + 1);
+                    cx.notify();
+                }
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// Tool calls and thoughts, as opposed to what someone said.
+    fn is_activity(&self, ix: usize) -> bool {
+        self.replica.messages.get(ix).is_some_and(|m| match m.role {
+            Role::User => false,
+            Role::Assistant => m.text.trim().is_empty(),
+            Role::Tool => true,
+        })
+    }
+
+    /// The unbroken stretch of activity around a message; empty if it is none.
+    fn run_of(&self, ix: usize) -> Range<usize> {
+        if !self.is_activity(ix) {
+            return ix..ix;
+        }
+        if self.run.borrow().contains(&ix) {
+            return self.run.borrow().clone();
+        }
+        let start = (0..ix).rev().find(|ix| !self.is_activity(*ix)).map_or(0, |ix| ix + 1);
+        let end = (ix..self.tail()).find(|ix| !self.is_activity(*ix)).unwrap_or(self.tail());
+        self.run.replace(start..end);
+        start..end
+    }
+
+    /// Redraws a message along with the activity it ends or belongs to, whose
+    /// summary depends on it.
+    fn remeasure_run(&self, ix: usize) {
+        let before = ix.checked_sub(1).map(|ix| self.run_of(ix)).filter(|run| !run.is_empty());
+        let start = before.map_or(ix, |run| run.start);
+        let end = self.run_of(ix).end.max(ix + 1).min(self.list.item_count());
+        if start < end {
+            self.list.remeasure_items(start..end);
+        }
+    }
+
+    /// Opens the folded work a message is in, if it is.
+    pub fn unfold(&mut self, ix: usize) {
+        let run = self.run_of(ix);
+        if run.len() > FOLD {
+            let key = self.run_key(&run);
+            self.expanded.insert(key);
+            self.list.remeasure_items(run);
+        }
+    }
+
+    fn run_key(&self, run: &Range<usize>) -> String {
+        format!("run {}", self.replica.messages[run.start].id)
+    }
+
+    /// Counts the seconds while the agent works.
+    fn track_work(&mut self, cx: &mut Context<Self>) {
+        if !self.replica.meta.busy {
+            self.working_since = None;
+        } else if self.working_since.is_none() {
+            let since = Instant::now();
+            self.working_since = Some(since);
+            cx.spawn(async move |this, cx| {
+                loop {
+                    cx.background_executor().timer(Duration::from_secs(1)).await;
+                    let working = this.update(cx, |this, cx| {
+                        cx.notify();
+                        this.working_since == Some(since)
+                    });
+                    if !working.unwrap_or(false) {
+                        break;
+                    }
+                }
+            })
+            .detach();
+        }
+    }
+
+    /// Opens or closes the field for a question that wants text.
+    fn prepare_answer(&mut self, cx: &mut Context<Self>) {
+        let asked = self.replica.meta.dialog.as_ref().filter(|d| d.method == "input");
+        let Some(dialog) = asked else {
+            self.answer = None;
+            return;
+        };
+        if self.answer.as_ref().is_some_and(|(id, ..)| *id == dialog.id) {
+            return;
+        }
+        let (id, prefill) = (dialog.id.clone(), dialog.prefill.clone());
+        let input = cx.new(|cx| TextInput::new("Type an answer", &prefill, cx));
+        let events = cx.subscribe(&input, |this, input, event, cx| match event {
+            InputEvent::Submit => {
+                let value = input.read(cx).text().to_owned();
+                this.respond(json!({"value": value}), cx);
+            }
+            InputEvent::Cancel => this.respond(json!({"cancelled": true}), cx),
+            _ => {}
+        });
+        self.answer = Some((id, input, events));
+    }
+
+    /// The field to focus if the agent is waiting for text.
+    pub fn answer_field(&self) -> Option<Entity<TextInput>> {
+        self.answer.as_ref().map(|(_, input, _)| input.clone())
+    }
+
+    fn respond(&mut self, mut answer: serde_json::Value, cx: &mut Context<Self>) {
+        if let Some(dialog) = &self.replica.meta.dialog {
+            answer["id"] = dialog.id.clone().into();
+            self.replica.command("ui_response", answer);
+            cx.notify();
+        }
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.replica.messages.is_empty() && !self.replica.is_loading()
+    }
+
+    /// Gets whatever drawing just queued sent, once drawing is over.
+    fn send_soon(&self, cx: &mut Context<Self>) {
+        let this = cx.weak_entity();
+        cx.defer(move |cx| {
+            this.update(cx, |_, cx| cx.notify()).ok();
+        });
+    }
+
+    fn render_attachments(&mut self, ix: usize, theme: &Theme, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let attachments = self.replica.messages[ix].attachments.clone();
+        let mut rows = Vec::new();
+        for attachment in attachments {
+            if attachment.is_text || !attachment.mime_type.starts_with("image/") {
+                rows.push(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap_2()
+                        .text_size(px(12.))
+                        .text_color(theme.muted)
+                        .child(ui::icon("file", theme))
+                        .child(attachment.name)
+                        .into_any_element(),
+                );
+                continue;
+            }
+            if !self.images.contains_key(&attachment.blob) {
+                self.images.insert(attachment.blob.clone(), None);
+                self.replica.command("blob", json!({"blob": attachment.blob}));
+                self.send_soon(cx);
+            }
+            let frame = div().rounded(px(12.)).overflow_hidden().bg(theme.code);
+            rows.push(match self.images.get(&attachment.blob).cloned().flatten() {
+                Some(image) => {
+                    let size = image.size(0);
+                    let (width, height) = (size.width.0 as f32, size.height.0 as f32);
+                    let scale = (PICTURE.0 / width).min(PICTURE.1 / height).min(1.);
+                    frame.child(img(image).w(px(width * scale)).h(px(height * scale))).into_any_element()
+                }
+                None => frame.w(px(200.)).h(px(120.)).into_any_element(),
+            });
+        }
+        rows
+    }
+
+    fn blocks(&mut self, ix: usize) -> Rc<Vec<Block>> {
+        let message = &self.replica.messages[ix];
+        if let Some(blocks) = self.blocks.get(&message.id) {
+            return blocks.clone();
+        }
+        let blocks = Rc::new(markdown::parse(&message.text));
+        self.blocks.insert(message.id.clone(), blocks.clone());
+        blocks
+    }
+
+    // --- selection ---
+
+    fn caret_at(&self, position: Point<Pixels>) -> Option<Caret> {
+        let painted = self.painted.borrow();
+        // The fragment under the pointer, else the last one starting above it.
+        let hit = painted.iter().find(|p| p.layout.bounds().contains(&position)).or_else(|| {
+            painted.iter().filter(|p| p.layout.bounds().top() <= position.y).max_by(|a, b| {
+                a.layout.bounds().top().partial_cmp(&b.layout.bounds().top()).unwrap_or(std::cmp::Ordering::Equal)
+            })
+        })?;
+        let offset = hit.layout.index_for_position(position).unwrap_or_else(|nearest| nearest);
+        Some(Caret { fragment: hit.fragment, offset })
+    }
+
+    fn selected_range(&self, fragment: Fragment, len: usize) -> Option<Range<usize>> {
+        let Selection { anchor, head } = self.selection?;
+        let (start, end) = if anchor <= head { (anchor, head) } else { (head, anchor) };
+        if fragment < start.fragment || fragment > end.fragment {
+            return None;
+        }
+        let from = if fragment == start.fragment { start.offset.min(len) } else { 0 };
+        let to = if fragment == end.fragment { end.offset.min(len) } else { len };
+        (from < to).then_some(from..to)
+    }
+
+    /// Everything selectable in a message, including parts scrolled out of view.
+    fn fragments(&mut self, ix: usize) -> Vec<String> {
+        match self.replica.messages[ix].role {
+            Role::User => vec![self.replica.messages[ix].text.clone()],
+            Role::Assistant => self.blocks(ix).iter().map(Block::plain).collect(),
+            Role::Tool => Vec::new(),
+        }
+    }
+
+    fn selected_text(&mut self) -> Option<String> {
+        let Selection { anchor, head } = self.selection?;
+        let (first, last) = (anchor.fragment.0.min(head.fragment.0), anchor.fragment.0.max(head.fragment.0));
+        let mut parts = Vec::new();
+        for ix in first..=last.min(self.replica.messages.len().checked_sub(1)?) {
+            for (part, text) in self.fragments(ix).into_iter().enumerate() {
+                if let Some(selected) = self.selected_range((ix, part), text.len()).and_then(|range| text.get(range)) {
+                    parts.push(selected.to_owned());
+                }
+            }
+        }
+        (!parts.is_empty()).then(|| parts.join("\n"))
+    }
+
+    fn copy(&mut self, _: &Copy, _: &mut Window, cx: &mut Context<Self>) {
+        if let Some(text) = self.selected_text() {
+            cx.write_to_clipboard(ClipboardItem::new_string(text));
+        } else {
+            cx.propagate();
+        }
+    }
+
+    fn select_all(&mut self, _: &SelectAll, _: &mut Window, cx: &mut Context<Self>) {
+        let end = Caret { fragment: (self.replica.messages.len(), 0), offset: 0 };
+        self.selection = Some(Selection { anchor: Caret { fragment: (0, 0), offset: 0 }, head: end });
+        cx.notify();
+    }
+
+    fn mouse_down(&mut self, event: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        window.focus(&self.focus, cx);
+        self.selection = None;
+        if let Some(caret) = self.caret_at(event.position) {
+            let (mut anchor, mut head) = (caret, caret);
+            if event.click_count >= 2 {
+                let text = self.fragments(caret.fragment.0).into_iter().nth(caret.fragment.1).unwrap_or_default();
+                let range = if event.click_count == 2 { word_at(&text, caret.offset) } else { 0..text.len() };
+                (anchor.offset, head.offset) = (range.start, range.end);
+            }
+            self.selection = Some(Selection { anchor, head });
+            self.selecting = event.click_count == 1;
+        }
+        cx.notify();
+    }
+
+    fn mouse_move(&mut self, event: &MouseMoveEvent, _: &mut Window, cx: &mut Context<Self>) {
+        if !self.selecting {
+            return;
+        }
+        if let Some((caret, selection)) = self.caret_at(event.position).zip(self.selection.as_mut()) {
+            selection.head = caret;
+            cx.notify();
+        }
+    }
+
+    fn mouse_up(&mut self, _: &MouseUpEvent, _: &mut Window, _: &mut Context<Self>) {
+        self.selecting = false;
+    }
+
+    // --- rendering ---
+
+    /// Text that can be selected and whose links can be clicked.
+    fn text(&self, fragment: Fragment, rich: &Rich, theme: &Theme) -> AnyElement {
+        let mut mono = Vec::new();
+        let mut links = Vec::new();
+        let mut styles = Vec::new();
+        for span in &rich.spans {
+            let mut style = HighlightStyle::default();
+            if span.style.bold {
+                style.font_weight = Some(FontWeight::SEMIBOLD);
+            }
+            if span.style.italic {
+                style.font_style = Some(FontStyle::Italic);
+            }
+            if span.style.strike {
+                style.strikethrough = Some(StrikethroughStyle { thickness: px(1.), color: None });
+            }
+            if span.style.code {
+                style.background_color = Some(theme.raised);
+                mono.push((span.range.clone(), SharedString::from(MONO)));
+            }
+            if let Some(url) = &span.link {
+                style.color = Some(theme.accent);
+                style.underline =
+                    Some(UnderlineStyle { thickness: px(1.), color: Some(theme.accent.opacity(0.4)), wavy: false });
+                links.push((span.range.clone(), url.clone()));
+            }
+            styles.push((span.range.clone(), style));
+        }
+        let text = self.selectable(fragment, &rich.text, styles, theme).with_font_family_overrides(mono);
+        if links.is_empty() {
+            return text.into_any_element();
+        }
+        let (ranges, urls): (Vec<_>, Vec<_>) = links.into_iter().unzip();
+        let places: Vec<_> = ranges.iter().cloned().zip(urls.clone()).collect();
+        InteractiveText::new(("text", fragment.0 * 4096 + fragment.1), text)
+            // Where it leads, as its text can say anything.
+            .tooltip(move |at, window, cx| {
+                let (_, url) = places.iter().find(|(range, _)| range.contains(&at))?;
+                Some(ui::tip_of(url.clone())(window, cx))
+            })
+            .on_click(ranges, move |ix, _, cx| {
+                if urls[ix].starts_with("http://") || urls[ix].starts_with("https://") {
+                    cx.open_url(&urls[ix]);
+                }
+            })
+            .into_any_element()
+    }
+
+    fn selectable(
+        &self,
+        fragment: Fragment,
+        text: &str,
+        styles: Vec<(Range<usize>, HighlightStyle)>,
+        theme: &Theme,
+    ) -> StyledText {
+        let selected = self.selected_range(fragment, text.len()).map(|range| {
+            (range, HighlightStyle { background_color: Some(theme.selection), ..HighlightStyle::default() })
+        });
+        let found = crate::find::places(text, &self.finding).into_iter().map(|range| {
+            let mark = theme.working.opacity(0.38);
+            (range, HighlightStyle { background_color: Some(mark), ..HighlightStyle::default() })
+        });
+        let styles: Vec<_> = combine_highlights(styles, found).collect();
+        let highlights: Vec<_> = combine_highlights(styles, selected).collect();
+        let styled = StyledText::new(text.to_owned()).with_highlights(highlights);
+        self.painted.borrow_mut().push(Painted { fragment, layout: styled.layout().clone() });
+        styled
+    }
+
+    fn render_block(&self, fragment: Fragment, block: &Block, theme: &Theme) -> AnyElement {
+        match block {
+            Block::Paragraph(text) => div().child(self.text(fragment, text, theme)).into_any_element(),
+            Block::Heading { level, text } => {
+                let size = [22., 18.5, 16., 14.5][usize::from(*level).clamp(1, 4) - 1];
+                div()
+                    .pt(px(if *level < 3 { 14. } else { 10. }))
+                    .text_size(px(size))
+                    .line_height(px(size * 1.35))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child(self.text(fragment, text, theme))
+                    .into_any_element()
+            }
+            Block::Item { depth, marker, text } => {
+                let marker = match marker {
+                    Marker::Bullet => "•".into(),
+                    Marker::Number(n) => format!("{n}."),
+                    Marker::Task(true) => "☑".into(),
+                    Marker::Task(false) => "☐".into(),
+                    Marker::None => String::new(),
+                };
+                div()
+                    .flex()
+                    .pl(px(f32::from(*depth) * 20.))
+                    .child(div().flex_none().w(px(22.)).text_color(theme.soft).child(marker))
+                    .child(div().flex_1().min_w_0().child(self.text(fragment, text, theme)))
+                    .into_any_element()
+            }
+            Block::Quote(text) => div()
+                .pl_3()
+                .border_l_2()
+                .border_color(theme.hairline)
+                .text_color(theme.muted)
+                .child(self.text(fragment, text, theme))
+                .into_any_element(),
+            Block::Code { language, text, tokens } => {
+                let styles = tokens.iter().map(|(range, token)| {
+                    (range.clone(), HighlightStyle { color: Some(theme.token(*token)), ..HighlightStyle::default() })
+                });
+                let code = self.selectable(fragment, text, styles.collect(), theme);
+                let copied = text.clone();
+                let copy = div()
+                    .id(("copy", fragment.0 * 4096 + fragment.1))
+                    .cursor_pointer()
+                    .hover(|s| s.text_color(theme.text))
+                    .on_click(move |_, _, cx| cx.write_to_clipboard(ClipboardItem::new_string(copied.clone())))
+                    .child("Copy");
+                let labelled = !language.is_empty();
+                div()
+                    .relative()
+                    .group("code")
+                    .rounded(px(12.))
+                    .bg(theme.code)
+                    .border_1()
+                    .border_color(theme.hairline)
+                    .when(labelled, |d| {
+                        d.child(div().px_3().pt_2().text_size(px(11.)).text_color(theme.faint).child(language.clone()))
+                    })
+                    .child(
+                        div()
+                            .absolute()
+                            .top_2()
+                            .right_3()
+                            .text_size(px(11.))
+                            .text_color(theme.muted)
+                            .invisible()
+                            .group_hover("code", |s| s.visible())
+                            .child(copy),
+                    )
+                    .child(
+                        div()
+                            .px_3()
+                            .pt(px(if labelled { 4. } else { 12. }))
+                            .pb_3()
+                            .font_family(MONO)
+                            .text_size(px(12.))
+                            .line_height(px(18.))
+                            .child(code),
+                    )
+                    .into_any_element()
+            }
+            Block::Table { rows } => div()
+                .rounded(px(10.))
+                .border_1()
+                .border_color(theme.hairline)
+                .overflow_hidden()
+                .children(rows.iter().enumerate().map(|(r, row)| {
+                    div()
+                        .flex()
+                        .when(r > 0, |d| d.border_t_1().border_color(theme.hairline))
+                        .when(r == 0, |d| d.bg(theme.code).font_weight(FontWeight::SEMIBOLD))
+                        .children(row.iter().map(|cell| {
+                            div().flex_1().min_w_0().px_3().py(px(6.)).text_size(px(13.)).child(cell.text.clone())
+                        }))
+                }))
+                .into_any_element(),
+            Block::Rule => div().my_2().h(px(1.)).bg(theme.hairline).into_any_element(),
+        }
+    }
+
+    fn render_tool(&self, ix: usize, theme: &Theme, cx: &mut Context<Self>) -> AnyElement {
+        let message = &self.replica.messages[ix];
+        let id = message.id.clone();
+        let open = self.expanded.contains(&id);
+        let (icon, name) = tool_label(message.tool_name.as_deref().unwrap_or("tool"));
+        let detail = message.tool_command.as_deref().or(message.tool_path.as_deref()).unwrap_or_default();
+        let detail = detail.lines().next().unwrap_or_default();
+        // Paths inside the project don't need to say where the project is.
+        let project = self.replica.meta.cwd.as_deref().unwrap_or_default();
+        let detail = within_project(detail, project);
+        // The name of a file of the project leads to it.
+        let file = message.tool_path.as_deref().map(|path| within_project(path, project).to_owned());
+        let file = file.filter(|path| *path == *detail && !path.starts_with(['/', '~']));
+        let count = |sign| message.tool_diff.lines().filter(|l| l.starts_with(sign)).count();
+        let (added, removed) = (count('+'), count('-'));
+        let body = if message.tool_diff.is_empty() { &message.tool_result } else { &message.tool_diff };
+        div()
+            .child(
+                activity_row(("tool", ix), icon, name, theme)
+                    .on_click(cx.listener(move |this, _, _, cx| this.toggle(&id, ix, cx)))
+                    .child(
+                        div().id(("detail", ix)).min_w_0().truncate().text_color(theme.faint).child(detail).when_some(
+                            file,
+                            |d, path| {
+                                let color = theme.text;
+                                d.hover(move |s| s.text_color(color).underline()).on_click(cx.listener(
+                                    move |_, _, _, cx| {
+                                        cx.stop_propagation();
+                                        cx.emit(Asked::File(path.clone()));
+                                    },
+                                ))
+                            },
+                        ),
+                    )
+                    .when(added > 0, |d| d.child(div().flex_none().text_color(theme.added).child(format!("+{added}"))))
+                    .when(removed > 0, |d| {
+                        d.child(div().flex_none().text_color(theme.removed).child(format!("−{removed}")))
+                    }),
+            )
+            .when(open && !body.is_empty(), |d| {
+                let lines = body.lines().take(400).map(|line| {
+                    let color = match line.as_bytes().first() {
+                        Some(b'+') if !message.tool_diff.is_empty() => theme.added,
+                        Some(b'-') if !message.tool_diff.is_empty() => theme.removed,
+                        _ => theme.muted,
+                    };
+                    div().text_color(color).child(if line.is_empty() { " ".to_owned() } else { line.to_owned() })
+                });
+                d.child(
+                    div()
+                        .mt_1()
+                        .p_3()
+                        .rounded(px(12.))
+                        .bg(theme.code)
+                        .border_1()
+                        .border_color(theme.hairline)
+                        .font_family(MONO)
+                        .text_size(px(11.5))
+                        .line_height(px(17.))
+                        .children(lines),
+                )
+            })
+            .into_any_element()
+    }
+
+    fn toggle(&mut self, id: &str, ix: usize, cx: &mut Context<Self>) {
+        if !self.expanded.remove(id) {
+            self.expanded.insert(id.to_owned());
+        }
+        self.list.remeasure_items(ix..ix + 1);
+        cx.notify();
+    }
+
+    fn render_thinking(&self, ix: usize, theme: &Theme, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let message = &self.replica.messages[ix];
+        if message.thinking.is_empty() {
+            return None;
+        }
+        let id = message.id.clone();
+        let open = self.expanded.contains(&id);
+        let label = if message.is_streaming && message.text.is_empty() { "Thinking…" } else { "Thought" };
+        Some(
+            div()
+                .text_size(px(13.))
+                .text_color(theme.muted)
+                .child(
+                    activity_row(("thinking", ix), "thought", label, theme)
+                        .on_click(cx.listener(move |this, _, _, cx| this.toggle(&id, ix, cx)))
+                        .child(
+                            ui::icon(if open { "down" } else { "right" }, theme).size(px(10.)).text_color(theme.faint),
+                        ),
+                )
+                .when(open, |d| {
+                    let text = message.thinking.clone();
+                    d.child(div().my_1().ml(px(6.)).pl(px(16.)).border_l_2().border_color(theme.hairline).child(text))
+                })
+                .into_any_element(),
+        )
+    }
+
+    /// What the agent is waiting for, or a sign that it is working.
+    fn render_tail(&self, theme: &Theme, cx: &mut Context<Self>) -> AnyElement {
+        let meta = &self.replica.meta;
+        let content = if let Some(dialog) = &meta.dialog {
+            let confirm = ["Allow", "Deny"].map(str::to_owned);
+            let options = if dialog.method == "confirm" { &confirm[..] } else { &dialog.options[..] };
+            let is_confirm = dialog.method == "confirm";
+            let buttons = options.iter().enumerate().map(|(ix, option)| {
+                let value = option.clone();
+                div()
+                    .id(("option", ix))
+                    .px_3()
+                    .py(px(6.))
+                    .rounded(px(10.))
+                    .text_size(px(13.))
+                    .cursor_pointer()
+                    .map(|d| {
+                        if ix == 0 {
+                            d.bg(theme.accent).text_color(gpui::white())
+                        } else {
+                            d.bg(theme.active).hover(|s| s.bg(theme.hover))
+                        }
+                    })
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        let answer = if is_confirm { json!({"confirmed": ix == 0}) } else { json!({"value": value}) };
+                        this.respond(answer, cx);
+                    }))
+                    .child(option.clone())
+            });
+            Some(
+                div()
+                    .p_4()
+                    .rounded(px(16.))
+                    .bg(theme.popover)
+                    .border_1()
+                    .border_color(theme.hairline)
+                    .child(div().font_weight(FontWeight::SEMIBOLD).child(dialog.title.clone()))
+                    .when(!dialog.message.is_empty(), |d| {
+                        d.child(div().text_color(theme.muted).child(dialog.message.clone()))
+                    })
+                    .children(self.answer.as_ref().map(|(_, input, _)| div().mt_3().child(ui::field(input, theme))))
+                    .child(
+                        div()
+                            .mt_3()
+                            .flex()
+                            .flex_wrap()
+                            .gap_2()
+                            .when(self.answer.is_some(), |d| {
+                                d.child(ui::primary("answer", "Send", theme).on_click(cx.listener(|this, _, _, cx| {
+                                    let value = this.answer_field().map(|i| i.read(cx).text().to_owned());
+                                    this.respond(json!({"value": value.unwrap_or_default()}), cx);
+                                })))
+                            })
+                            .children(buttons)
+                            // A permission already has a way to say no.
+                            .when(
+                                !dialog.options.iter().any(|option| option == "No")
+                                    && !is_confirm
+                                    && !(dialog.method == "select" && meta.access.is_some()),
+                                |d| {
+                                    d.child(ui::button("cancel", "Cancel", theme).on_click(
+                                        cx.listener(|this, _, _, cx| this.respond(json!({"cancelled": true}), cx)),
+                                    ))
+                                },
+                            ),
+                    )
+                    .into_any_element(),
+            )
+        } else if let Some(problem) = &meta.problem {
+            let continues = cx.listener(|_, _, _, cx| cx.emit(Asked::Continue));
+            Some(
+                div()
+                    .p_4()
+                    .rounded(px(16.))
+                    .bg(theme.code)
+                    .border_1()
+                    .border_color(theme.hairline)
+                    .flex()
+                    .items_center()
+                    .gap_4()
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .gap_2()
+                                    .child(div().size(px(7.)).rounded_full().bg(theme.removed))
+                                    .child(div().font_weight(FontWeight::SEMIBOLD).child(problem.title.clone())),
+                            )
+                            .child(div().text_size(px(13.)).text_color(theme.muted).child(problem.advice.clone()))
+                            .child(
+                                div().mt_1().text_size(px(12.)).text_color(theme.faint).child(problem.detail.clone()),
+                            ),
+                    )
+                    .child(ui::button("continue", "Continue", theme).on_click(continues))
+                    .into_any_element(),
+            )
+        } else if let Some(note) = &meta.note {
+            Some(div().text_size(px(12.5)).text_color(theme.muted).child(note.clone()).into_any_element())
+        } else if meta.busy {
+            let seconds = self.working_since.map_or(0, |since| since.elapsed().as_secs());
+            let elapsed = match seconds {
+                0..=2 => String::new(),
+                3..=59 => format!("{seconds}s"),
+                _ => format!("{}m {}s", seconds / 60, seconds % 60),
+            };
+            Some(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .text_size(px(13.))
+                    .text_color(theme.muted)
+                    .h(px(20.))
+                    .child(ui::working("tail-working", theme))
+                    .child(div().text_color(theme.faint).child(elapsed))
+                    .into_any_element(),
+            )
+        } else {
+            None
+        };
+        div()
+            .w_full()
+            .flex()
+            .justify_center()
+            .px_6()
+            .pt_2()
+            .pb(self.bottom_inset)
+            .child(div().w_full().max_w(px(COLUMN)).children(content))
+            .into_any_element()
+    }
+
+    fn render_message(&mut self, ix: usize, theme: &Theme, cx: &mut Context<Self>) -> AnyElement {
+        if ix >= self.tail() {
+            return self.render_tail(theme, cx);
+        }
+        let run = self.run_of(ix);
+        if !run.is_empty() {
+            return self.render_activity(ix, run, theme, cx);
+        }
+        let content = match self.replica.messages[ix].role {
+            Role::User => {
+                let text = Rich { text: self.replica.messages[ix].text.clone(), spans: Vec::new() };
+                let attachments = self.render_attachments(ix, theme, cx);
+                div()
+                    .group("prompt")
+                    .pt_5()
+                    .pb_2()
+                    .flex()
+                    .flex_col()
+                    .items_end()
+                    .gap_2()
+                    .children(attachments)
+                    .when(!text.text.is_empty(), |d| {
+                        d.child(
+                            div()
+                                .max_w(px(COLUMN * 0.8))
+                                .px_4()
+                                .py(px(9.))
+                                .rounded(px(18.))
+                                .bg(theme.raised)
+                                .child(self.text((ix, 0), &text, theme)),
+                        )
+                    })
+                    .child({
+                        let (copied, id) = (text.text.clone(), self.replica.messages[ix].id.clone());
+                        // Takes no room of its own: it lies in the gap below.
+                        div().h(px(4.)).child(
+                            div()
+                                .flex()
+                                .invisible()
+                                .group_hover("prompt", |s| s.visible())
+                                .child(
+                                    ui::icon_button(("copy-prompt", ix), "copy", theme)
+                                        .size(px(26.))
+                                        .tooltip(ui::tip_of("Copy"))
+                                        .on_click(move |_, _, cx| {
+                                            cx.write_to_clipboard(ClipboardItem::new_string(copied.clone()));
+                                        }),
+                                )
+                                .child(
+                                    ui::icon_button(("edit-prompt", ix), "edit", theme)
+                                        .size(px(26.))
+                                        .tooltip(ui::tip_of("Edit and send again, in a new chat"))
+                                        .on_click(cx.listener(move |_, _, _, cx| cx.emit(Asked::Edit(id.clone())))),
+                                ),
+                        )
+                    })
+                    .into_any_element()
+            }
+            Role::Assistant => {
+                let blocks = self.blocks(ix);
+                // The summary of the work before an answer covers its thinking.
+                let before = ix.checked_sub(1).map(|ix| self.run_of(ix)).filter(|run| !run.is_empty());
+                let covered =
+                    before.is_some_and(|run| run.len() > FOLD && !self.expanded.contains(&self.run_key(&run)));
+                let thinking = if covered { None } else { self.render_thinking(ix, theme, cx) };
+                let is_item = |part: usize| matches!(blocks.get(part), Some(Block::Item { .. }));
+                let rows = blocks.iter().enumerate().map(|(part, block)| {
+                    // The items of a list stay together.
+                    let gap = match part {
+                        0 => 0.,
+                        _ if is_item(part) && is_item(part - 1) => 5.,
+                        _ => 12.,
+                    };
+                    div().pt(px(gap)).child(self.render_block((ix, part), block, theme))
+                });
+                let message = &self.replica.messages[ix];
+                let answered = match self.replica.messages.get(ix + 1) {
+                    Some(next) => next.role == Role::User,
+                    None => !self.replica.meta.busy,
+                };
+                let copy = (answered && !message.is_streaming).then(|| {
+                    let text = message.text.clone();
+                    div()
+                        .h(px(26.))
+                        .ml(px(-6.))
+                        .pt_1()
+                        .flex()
+                        .invisible()
+                        .group_hover("answer", |s| s.visible())
+                        .child(
+                            ui::icon_button(("copy-answer", ix), "copy", theme)
+                                .size(px(26.))
+                                .tooltip(ui::tip_of("Copy"))
+                                .on_click(move |_, _, cx| {
+                                    cx.write_to_clipboard(ClipboardItem::new_string(text.clone()))
+                                }),
+                        )
+                        .child(self.branch_button(ix, theme, cx))
+                });
+                div()
+                    .group("answer")
+                    .children(thinking.map(|t| div().pb(px(6.)).child(t)))
+                    .children(rows)
+                    .children(copy)
+                    .into_any_element()
+            }
+            Role::Tool => self.render_tool(ix, theme, cx),
+        };
+        row(px(8.), content)
+    }
+
+    fn branch_button(&self, ix: usize, theme: &Theme, cx: &mut Context<Self>) -> gpui::Stateful<gpui::Div> {
+        let id = self.replica.messages[ix].id.clone();
+        ui::icon_button(("branch", ix), "fork", theme)
+            .size(px(26.))
+            .tooltip(ui::tip_of("Branch: go on from here in a new chat"))
+            .on_click(cx.listener(move |_, _, _, cx| cx.emit(Asked::Branch(id.clone()))))
+    }
+
+    /// Finished work folds into one line. Work in progress shows its last steps.
+    fn render_activity(&mut self, ix: usize, run: Range<usize>, theme: &Theme, cx: &mut Context<Self>) -> AnyElement {
+        let folds = run.len() > FOLD;
+        let key = self.run_key(&run);
+        let open = self.expanded.contains(&key);
+        let live = run.end == self.tail() && self.replica.meta.busy;
+        let summary = (folds && ix == run.start).then(|| {
+            let end = run.end;
+            let summary = self.summarize(run.clone());
+            div()
+                .id(("run", ix))
+                .py(px(3.))
+                .flex()
+                .items_center()
+                .gap(px(6.))
+                .text_size(px(13.))
+                .text_color(theme.muted)
+                .cursor_pointer()
+                .hover(|s| s.text_color(theme.text))
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.toggle(&key, ix, cx);
+                    // The answer after it shows its thinking only when open.
+                    this.list.remeasure_items(ix..(end + 1).min(this.list.item_count()));
+                }))
+                .child(summary)
+                .child(ui::icon(if open { "down" } else { "right" }, theme).size(px(11.)))
+        });
+        let messages = &self.replica.messages;
+        let is_latest = || match messages[ix].role {
+            Role::Tool => messages[ix..run.end].iter().filter(|m| m.role == Role::Tool).count() <= FOLD,
+            _ => messages[ix].is_streaming,
+        };
+        let shown = !folds || open || (live && is_latest());
+        let step = shown.then(|| match self.replica.messages[ix].role {
+            Role::Tool => Some(self.render_tool(ix, theme, cx)),
+            _ => self.render_thinking(ix, theme, cx),
+        });
+        let step = step.flatten();
+        if summary.is_none() && step.is_none() {
+            return div().into_any_element();
+        }
+        row(px(1.), div().children(summary).children(step).into_any_element())
+    }
+
+    /// "Edited 2 files, ran 5 commands".
+    fn summarize(&self, run: Range<usize>) -> String {
+        let (mut edited, mut read) = (HashSet::new(), HashSet::new());
+        let (mut commands, mut others) = (0, 0);
+        for message in &self.replica.messages[run] {
+            let path = message.tool_path.as_deref().unwrap_or_default();
+            match message.tool_name.as_deref() {
+                Some("edit" | "write") => drop(edited.insert(path)),
+                Some("read") => drop(read.insert(path)),
+                Some("bash") => commands += 1,
+                Some(_) => others += 1,
+                None => {}
+            }
+        }
+        let count = |n: usize, verb: &str, one: &str| {
+            (n > 0).then(|| format!("{verb} {n} {one}{}", if n == 1 { "" } else { "s" }))
+        };
+        let parts = [
+            count(edited.len(), "edited", "file"),
+            count(read.len(), "read", "file"),
+            count(commands, "ran", "command"),
+            count(others, "used", "other tool"),
+        ];
+        let summary = parts.into_iter().flatten().collect::<Vec<_>>().join(", ");
+        if summary.is_empty() { "Thought".into() } else { crate::palette::capitalized(&summary) }
+    }
+}
+
+/// Paths inside the project without the folder everyone knows they are in.
+fn within_project(text: &str, project: &str) -> String {
+    let folder = format!("{}/", project.trim_end_matches('/'));
+    if folder.len() < 3 {
+        return text.to_owned();
+    }
+    let mut short = String::new();
+    let mut rest = text;
+    while let Some(at) = rest.find(&folder) {
+        let (before, after) = rest.split_at(at);
+        // macOS has `/private/tmp` for `/tmp`.
+        let start = before.strip_suffix("/private").unwrap_or(before);
+        let begins = !start.ends_with(|c: char| c.is_alphanumeric() || "/._-~".contains(c));
+        short.push_str(if begins { start } else { before });
+        if !begins {
+            short.push_str(&folder);
+        }
+        rest = &after[folder.len()..];
+    }
+    short + rest
+}
+
+/// The most room a picture takes, in points.
+const PICTURE: (f32, f32) = (360., 280.);
+
+/// A picture no larger than it is shown: a screenshot takes 9 MB as it is.
+pub fn decode_picture(data: &str, most: (f32, f32)) -> Option<Arc<RenderImage>> {
+    let bytes = base64::engine::general_purpose::STANDARD.decode(data).ok()?;
+    let mut picture = image::load_from_memory(&bytes).ok()?;
+    let (width, height) = ((most.0 * 2.) as u32, (most.1 * 2.) as u32);
+    if picture.width() > width || picture.height() > height {
+        picture = picture.resize(width, height, image::imageops::FilterType::Triangle);
+    }
+    let mut pixels = picture.into_rgba8();
+    // GPUI wants blue first.
+    for pixel in pixels.pixels_mut() {
+        pixel.0.swap(0, 2);
+    }
+    Some(Arc::new(RenderImage::new(vec![image::Frame::new(pixels)])))
+}
+
+/// Steps shown as they are; longer stretches fold.
+const FOLD: usize = 3;
+
+/// A row of the transcript, on its reading column.
+fn row(gap: Pixels, content: AnyElement) -> AnyElement {
+    div()
+        .w_full()
+        .flex()
+        .justify_center()
+        .px_6()
+        .py(gap)
+        .child(div().w_full().max_w(px(COLUMN)).child(content))
+        .into_any_element()
+}
+
+fn activity_row(
+    id: (&'static str, usize),
+    icon: &'static str,
+    label: impl Into<SharedString>,
+    theme: &Theme,
+) -> gpui::Stateful<gpui::Div> {
+    let theme = *theme;
+    div()
+        .id(id)
+        .flex()
+        .items_center()
+        .gap_2()
+        .py(px(2.))
+        .text_size(px(13.))
+        .text_color(theme.muted)
+        .cursor_pointer()
+        .hover(move |s| s.text_color(theme.text))
+        .child(ui::icon(icon, &theme).size(px(13.)).text_color(theme.faint))
+        .child(div().flex_none().child(label.into()))
+}
+
+/// Icon and name for a tool.
+fn tool_label(name: &str) -> (&'static str, String) {
+    match name {
+        "bash" => ("terminal", "Shell".into()),
+        "read" => ("file", "Read".into()),
+        "edit" => ("edit", "Edit".into()),
+        "write" => ("edit", "Write".into()),
+        "grep" | "find" | "ls" => ("search", "Search".into()),
+        name if name.contains("search") || name.contains("browser") => {
+            ("globe", crate::palette::capitalized(&name.replace('_', " ")))
+        }
+        name => ("tool", crate::palette::capitalized(&name.replace('_', " "))),
+    }
+}
+
+/// The word around a byte offset.
+fn word_at(text: &str, offset: usize) -> Range<usize> {
+    let is_word = |c: char| c.is_alphanumeric() || c == '_';
+    let offset = (0..=offset.min(text.len())).rev().find(|ix| text.is_char_boundary(*ix)).unwrap_or(0);
+    let start =
+        text[..offset].char_indices().rev().take_while(|(_, c)| is_word(*c)).last().map_or(offset, |(ix, _)| ix);
+    let end = text[offset..].find(|c| !is_word(c)).map_or(text.len(), |len| offset + len);
+    start..end
+}
+
+impl Render for Transcript {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let theme = Theme::new(window.appearance());
+        self.painted.borrow_mut().clear();
+        if self.list.logical_scroll_top().item_ix < 20 && self.replica.load_earlier() {
+            self.send_soon(cx);
+        }
+        let size = cx.global::<Prefs>().text_size;
+        let row = cx.processor(move |this: &mut Self, ix: usize, _, cx| this.render_message(ix, &theme, cx));
+        div()
+            .size_full()
+            .key_context("Transcript")
+            .track_focus(&self.focus)
+            .cursor_text()
+            .on_action(cx.listener(Self::copy))
+            .on_action(cx.listener(Self::select_all))
+            .on_mouse_down(MouseButton::Left, cx.listener(Self::mouse_down))
+            .on_mouse_move(cx.listener(Self::mouse_move))
+            .on_mouse_up(MouseButton::Left, cx.listener(Self::mouse_up))
+            .on_mouse_up_out(MouseButton::Left, cx.listener(Self::mouse_up))
+            .text_size(px(size))
+            .line_height(px((size * 1.57).round()))
+            .text_color(theme.text)
+            .child(list(self.list.clone(), row).size_full())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn only_whole_paths_are_shortened() {
+        let short = |text| super::within_project(text, "/tmp/repo");
+        assert_eq!(short("cat /tmp/repo/a.txt > '/tmp/repo/b'"), "cat a.txt > 'b'");
+        assert_eq!(short("tail /private/tmp/repo/a"), "tail a");
+        assert_eq!(short("ls /old/tmp/repo/a"), "ls /old/tmp/repo/a");
+        assert_eq!(super::within_project("ls /a", "/"), "ls /a");
+    }
+}

@@ -1,0 +1,408 @@
+//! Phones, over iroh: a direct encrypted connection where there is one, and a
+//! relay that cannot read it where not.
+//!
+//! Nothing here runs until somebody pairs a phone. A phone proves itself with
+//! its own key; the code it is paired with works once, for a few minutes.
+
+use std::net::{Ipv4Addr, Ipv6Addr};
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, OnceLock};
+use std::time::{Duration, Instant};
+
+use anyhow::Context as _;
+use iroh::endpoint::{Connection, RecvStream, SendStream, presets};
+use iroh::{Endpoint, RelayMode, RelayUrl, SecretKey};
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use tive_proto::link::{self, ALPN, Link};
+use tive_proto::seal;
+use tokio::io::AsyncReadExt as _;
+use tokio::net::TcpStream;
+use tokio::sync::mpsc;
+
+use crate::config::{same_token, write_private};
+use crate::connection::Frame;
+use crate::hub::{Hub, Msg};
+use crate::{log, now_ms, short};
+
+const CODE_LASTS: Duration = Duration::from_secs(5 * 60);
+/// Wrong codes before the right one stops working too.
+const MOST_WRONG: u32 = 5;
+const HELLO_TIMEOUT: Duration = Duration::from_secs(15);
+/// Of the first message, from someone we do not know yet.
+const HELLO_LARGEST: usize = 4096;
+/// Connections that have not said who they are.
+const MOST_UNKNOWN: usize = 32;
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Device {
+    /// Its public key.
+    pub id: String,
+    pub name: String,
+    pub paired_at: i64,
+    #[serde(default)]
+    pub seen_at: i64,
+    /// How to wake it, if it wants that.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub push: Option<Push>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Push {
+    token: String,
+    /// Only the phone and this machine have it.
+    key: String,
+}
+
+struct Offer {
+    code: String,
+    until: Instant,
+    wrong: u32,
+}
+
+#[derive(Default)]
+struct State {
+    devices: Vec<Device>,
+    offer: Option<Offer>,
+    /// Open connections, to end those of a phone that is removed.
+    open: Vec<(String, Connection)>,
+}
+
+/// Cheap to clone; all of them are the same.
+#[derive(Clone)]
+pub struct Remote {
+    folder: PathBuf,
+    push: String,
+    relays: String,
+    /// Where the bridge itself listens, which no tunnel leads to.
+    own_port: u16,
+    unknown: Arc<tokio::sync::Semaphore>,
+    hub: Hub,
+    state: Arc<Mutex<State>>,
+    endpoint: Arc<tokio::sync::OnceCell<Endpoint>>,
+}
+
+impl Remote {
+    pub fn load(config: &crate::config::Config, hub: Hub) -> Self {
+        let folder = &config.state_dir;
+        let devices = std::fs::read(folder.join("devices.json")).ok();
+        let devices = devices.and_then(|raw| serde_json::from_slice(&raw).ok()).unwrap_or_default();
+        let state = State { devices, ..State::default() };
+        let remote = Self {
+            folder: folder.to_owned(),
+            push: config.push.clone(),
+            relays: config.relays.clone(),
+            own_port: config.port,
+            unknown: Arc::new(tokio::sync::Semaphore::new(MOST_UNKNOWN)),
+            hub,
+            state: Arc::new(Mutex::new(state)),
+            endpoint: Arc::default(),
+        };
+        if !remote.devices().is_empty() {
+            let remote = remote.clone();
+            tokio::spawn(async move {
+                if let Err(error) = remote.listen().await {
+                    log!("phones cannot connect: {error}");
+                }
+            });
+        }
+        remote
+    }
+
+    fn lock(&self) -> std::sync::MutexGuard<'_, State> {
+        self.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    pub fn devices(&self) -> Vec<Device> {
+        self.lock().devices.clone()
+    }
+
+    fn save(&self, devices: &[Device]) {
+        let body = serde_json::to_vec(devices).unwrap_or_default();
+        if let Err(error) = write_private(&self.folder.join("devices.json"), &body) {
+            log!("could not save paired phones: {error}");
+        }
+    }
+
+    pub fn wire(&self) -> Value {
+        let state = self.lock();
+        let online = |device: &Device| state.open.iter().any(|(id, _)| *id == device.id);
+        let devices = state.devices.iter().map(|device| {
+            let mut wire = json!(device);
+            wire["online"] = online(device).into();
+            wire.as_object_mut().map(|wire| wire.remove("push"));
+            wire
+        });
+        json!({"type": "devices", "devices": devices.collect::<Vec<_>>()})
+    }
+
+    /// Starts to be reachable, if need be, and returns a link for one phone.
+    pub async fn offer(&self) -> anyhow::Result<String> {
+        let endpoint = self.listen().await?;
+        let code = uuid::Uuid::new_v4().simple().to_string();
+        self.lock().offer = Some(Offer { code: code.clone(), until: Instant::now() + CODE_LASTS, wrong: 0 });
+        let name = crate::config::hostname();
+        let name = name.strip_suffix(".local").or(name.strip_suffix(".lan")).unwrap_or(&name).replace('-', " ");
+        // Not worth failing for: without it, the phone looks the bridge up.
+        tokio::time::timeout(Duration::from_secs(5), endpoint.online()).await.ok();
+        let relay = endpoint.addr().relay_urls().next().map(ToString::to_string);
+        Ok(Link { bridge: endpoint.id().to_string(), code, name, relay }.to_string())
+    }
+
+    pub fn withdraw(&self) {
+        self.lock().offer = None;
+    }
+
+    pub fn remove(&self, id: &str) {
+        let mut state = self.lock();
+        state.devices.retain(|device| device.id != id);
+        for (_, connection) in state.open.iter().filter(|(device, _)| device == id) {
+            connection.close(1u32.into(), b"removed");
+        }
+        self.save(&state.devices);
+    }
+
+    /// A phone says how to wake it, or that it no longer wants to be.
+    fn register(&self, id: &str, command: &Value) {
+        let read = |key: &str| command[key].as_str().filter(|text| !text.is_empty() && text.len() < 1000);
+        let push = read("token").zip(read("key").filter(|key| seal::read_key(key).is_some()));
+        let push = push.map(|(token, key)| Push { token: token.into(), key: key.into() });
+        let mut state = self.lock();
+        let Some(device) = state.devices.iter_mut().find(|device| device.id == id) else { return };
+        if device.push != push {
+            device.push = push;
+            self.save(&state.devices);
+        }
+    }
+
+    /// Tells phones something, also those that are not connected.
+    pub fn notify(&self, notice: &Value) {
+        let wanting = self.devices().into_iter().filter_map(|device| device.push);
+        for push in wanting {
+            let Some(sealed) = seal::read_key(&push.key).and_then(|key| seal::seal(&key, &notice.to_string())) else {
+                continue;
+            };
+            let remote = self.clone();
+            tokio::spawn(async move { remote.wake(&push.token, &sealed).await });
+        }
+    }
+
+    async fn wake(&self, token: &str, sealed: &str) {
+        static HTTP: OnceLock<Option<reqwest::Client>> = OnceLock::new();
+        let http = HTTP.get_or_init(|| {
+            #[allow(deprecated)] // iroh uses the same one.
+            rustls::crypto::ring::default_provider().install_default().ok();
+            reqwest::Client::builder().timeout(Duration::from_secs(20)).build().ok()
+        });
+        let Some(http) = http else { return log!("cannot wake phones: no HTTP") };
+        // The network may just be coming back, as after sleep.
+        for wait in [0, 5, 30] {
+            tokio::time::sleep(Duration::from_secs(wait)).await;
+            let asked = http.post(format!("{}/send", self.push)).json(&json!({"token": token, "sealed": sealed}));
+            match asked.send().await.map(|answer| answer.status().as_u16()) {
+                Ok(204) => return,
+                Ok(410) => {
+                    let mut state = self.lock();
+                    for device in &mut state.devices {
+                        device.push.take_if(|push| push.token == token);
+                    }
+                    return self.save(&state.devices);
+                }
+                Ok(status @ 400..500) => return log!("phone not woken: {status}"),
+                Ok(status) => log!("phone not woken: {status}"),
+                Err(error) => log!("phone not woken: {error}"),
+            }
+        }
+    }
+
+    async fn listen(&self) -> anyhow::Result<&Endpoint> {
+        self.endpoint
+            .get_or_try_init(|| async {
+                let key = self.key()?;
+                let builder = Endpoint::builder(presets::N0).secret_key(key).alpns(vec![ALPN.to_vec()]);
+                let builder = builder.relay_mode(relay_mode(&self.relays));
+                let endpoint = builder.bind().await.map_err(|error| anyhow::anyhow!("{error}"))?;
+                log!("phones can connect to {}", short(&endpoint.id().to_string()));
+                let remote = self.clone();
+                let accepting = endpoint.clone();
+                tokio::spawn(async move {
+                    while let Some(incoming) = accepting.accept().await {
+                        let remote = remote.clone();
+                        // The oldest give up by themselves after a while.
+                        let Ok(place) = remote.unknown.clone().try_acquire_owned() else {
+                            incoming.refuse();
+                            continue;
+                        };
+                        tokio::spawn(async move {
+                            let Ok(connection) = incoming.await else { return };
+                            if let Err(error) = remote.serve(connection, place).await {
+                                log!("phone: {error}");
+                            }
+                        });
+                    }
+                });
+                Ok(endpoint)
+            })
+            .await
+    }
+
+    /// The key that is this bridge's name to phones.
+    fn key(&self) -> anyhow::Result<SecretKey> {
+        let path = self.folder.join("remote.key");
+        if let Ok(stored) = std::fs::read(&path)
+            && let Ok(bytes) = <[u8; 32]>::try_from(stored)
+        {
+            return Ok(SecretKey::from_bytes(&bytes));
+        }
+        let key = SecretKey::generate();
+        write_private(&path, &key.to_bytes())?;
+        Ok(key)
+    }
+
+    /// Lets a known phone in, or one with the code on screen.
+    fn admit(&self, id: &str, hello: &Value) -> Result<(), &'static str> {
+        let mut state = self.lock();
+        let name: String = hello["name"].as_str().unwrap_or("Phone").chars().take(40).collect();
+        if let Some(device) = state.devices.iter_mut().find(|device| device.id == id) {
+            device.seen_at = now_ms();
+            self.save(&state.devices);
+            return Ok(());
+        }
+        let Some(code) = hello["code"].as_str() else { return Err("this phone is not paired") };
+        let offer = state.offer.as_mut().filter(|offer| offer.until > Instant::now());
+        let Some(offer) = offer else { return Err("the code is no longer valid; show a new one") };
+        if !same_token(&offer.code, code) {
+            offer.wrong += 1;
+            if offer.wrong >= MOST_WRONG {
+                state.offer = None;
+            }
+            return Err("wrong code");
+        }
+        state.offer = None;
+        state.devices.push(Device { id: id.to_owned(), name, paired_at: now_ms(), seen_at: now_ms(), push: None });
+        self.save(&state.devices);
+        Ok(())
+    }
+
+    async fn serve(&self, connection: Connection, place: tokio::sync::OwnedSemaphorePermit) -> anyhow::Result<()> {
+        static NEXT: AtomicU64 = AtomicU64::new(1 << 40);
+        let device = connection.remote_id().to_string();
+        let (mut send, mut receive) = tokio::time::timeout(HELLO_TIMEOUT, connection.accept_bi()).await??;
+        let hello = tokio::time::timeout(HELLO_TIMEOUT, read_first(&mut receive)).await??;
+        let hello: Value = serde_json::from_slice(&hello)?;
+        if let Err(why) = self.admit(&device, &hello) {
+            write(&mut send, json!({"type": "refused", "message": why}).to_string().as_bytes()).await?;
+            send.finish()?;
+            // Closing at once would cut the message off.
+            tokio::time::timeout(Duration::from_secs(3), connection.closed()).await.ok();
+            anyhow::bail!("{} refused: {why}", short(&device));
+        }
+        drop(place);
+        let id = NEXT.fetch_add(1, Ordering::Relaxed);
+        self.lock().open.push((device.clone(), connection.clone()));
+        self.hub.send(Msg::Devices);
+        let (sender, frames) = mpsc::unbounded_channel::<Frame>();
+        self.hub.send(Msg::Connected { id, sender, local: false });
+        // Every further stream leads to a server on this machine, for the
+        // browser of the phone.
+        let tunnels = connection.clone();
+        let own_port = self.own_port;
+        let tunnels = tokio::spawn(async move {
+            while let Ok((send, receive)) = tunnels.accept_bi().await {
+                tokio::spawn(tunnel(send, receive, own_port));
+            }
+        });
+        let ended = self.exchange(id, &device, send, receive, frames).await;
+        tunnels.abort();
+        self.hub.send(Msg::Disconnected { conn: id });
+        self.lock().open.retain(|(_, other)| other.stable_id() != connection.stable_id());
+        self.hub.send(Msg::Devices);
+        connection.close(0u32.into(), b"");
+        ended
+    }
+
+    async fn exchange(
+        &self,
+        id: u64,
+        device: &str,
+        mut send: SendStream,
+        mut receive: RecvStream,
+        mut frames: mpsc::UnboundedReceiver<Frame>,
+    ) -> anyhow::Result<()> {
+        let hub = self.hub.clone();
+        let reading = async move {
+            while let Ok(message) = read(&mut receive).await {
+                if let Ok(command) = serde_json::from_slice::<Value>(&message) {
+                    if command["type"] == "register_push" {
+                        self.register(device, &command);
+                        continue;
+                    }
+                    hub.send(Msg::Command { conn: id, command });
+                }
+            }
+        };
+        let writing = async move {
+            while let Some(frame) = frames.recv().await {
+                if write(&mut send, frame.as_bytes()).await.is_err() {
+                    break;
+                }
+            }
+        };
+        // Either end means the phone is gone.
+        tokio::select! {
+            () = reading => {}
+            () = writing => {}
+        }
+        Ok(())
+    }
+}
+
+/// The fastest of these becomes the place to be met. If ours is gone, the others
+/// still do.
+fn relay_mode(ours: &str) -> RelayMode {
+    let (only, ours) = ours.strip_prefix("only ").map_or((false, ours), |ours| (true, ours));
+    let ours: Vec<RelayUrl> = ours.split([',', ' ']).filter_map(|url| url.trim().parse().ok()).collect();
+    let public = RelayMode::Default.relay_map();
+    let public: Vec<RelayUrl> = if only { Vec::new() } else { public.urls() };
+    RelayMode::custom(ours.into_iter().chain(public))
+}
+
+/// Joins a stream with the port it names first.
+async fn tunnel(mut send: SendStream, mut receive: RecvStream, own_port: u16) -> anyhow::Result<()> {
+    let wanted = tokio::time::timeout(HELLO_TIMEOUT, read_first(&mut receive)).await??;
+    let wanted: Value = serde_json::from_slice(&wanted)?;
+    let port = wanted["port"].as_u64().and_then(|port| u16::try_from(port).ok()).context("no port")?;
+    anyhow::ensure!(port != own_port, "that is the bridge itself");
+    // Many development servers listen on only one of the two.
+    let mut server = match TcpStream::connect((Ipv4Addr::LOCALHOST, port)).await {
+        Ok(server) => server,
+        Err(_) => TcpStream::connect((Ipv6Addr::LOCALHOST, port)).await?,
+    };
+    let mut phone = tokio::io::join(&mut receive, &mut send);
+    tokio::io::copy_bidirectional(&mut phone, &mut server).await?;
+    send.finish()?;
+    Ok(())
+}
+
+/// Something short, as it is, before anything large is taken.
+async fn read_first(stream: &mut RecvStream) -> anyhow::Result<Vec<u8>> {
+    let length = stream.read_u32().await? as usize;
+    anyhow::ensure!(length <= HELLO_LARGEST, "too large");
+    let mut body = vec![0; length];
+    stream.read_exact(&mut body).await?;
+    Ok(body)
+}
+
+async fn read(stream: &mut RecvStream) -> anyhow::Result<Vec<u8>> {
+    let header = stream.read_u32().await?;
+    let mut body = vec![0; link::length(header)?];
+    stream.read_exact(&mut body).await?;
+    Ok(link::unpack(header, body)?)
+}
+
+async fn write(stream: &mut SendStream, message: &[u8]) -> anyhow::Result<()> {
+    stream.write_all(&link::pack(message)?).await?;
+    Ok(())
+}

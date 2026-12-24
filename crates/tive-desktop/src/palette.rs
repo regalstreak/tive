@@ -1,0 +1,943 @@
+//! Lists to choose from. What belongs to the message being written (models,
+//! thinking, folders, things to add) opens right above the composer, next to
+//! what was clicked; commands open over the window. Also asks for a line of text.
+
+use gpui::{
+    AnimationExt as _, Context, Entity, Focusable as _, FontWeight, ScrollStrategy, Subscription,
+    UniformListScrollHandle, Window, div, prelude::*, px, uniform_list,
+};
+use serde_json::json;
+use tive_core::replica::Model;
+
+use crate::input::{InputEvent, TextInput};
+use crate::keys::{self, SHORTCUTS};
+use crate::mac::Control;
+use crate::motion::{self, SHIFT};
+use crate::prefs::{Choices, Prefs};
+use crate::theme::Theme;
+use crate::ui;
+use crate::workspace::{Page, Workspace};
+
+const ROW: f32 = 30.;
+const FIELD: f32 = 42.;
+/// The row of agents above their models.
+const TABS: f32 = 44.;
+/// Rows shown before a list scrolls; the half says that there are more.
+const MOST_ROWS: f32 = 9.5;
+
+#[derive(Clone)]
+pub enum Choice {
+    Model(Model),
+    Thinking(String),
+    Access(&'static str),
+    /// Look for agents, and ask them what they offer, again.
+    Refresh,
+    Folder(String),
+    BrowseFolders,
+    Command(&'static str),
+    /// Something the agent offers as `/name`.
+    Skill(String),
+}
+
+#[derive(Clone)]
+pub struct Item {
+    pub label: String,
+    pub detail: String,
+    /// Icon in front.
+    pub icon: Option<&'static str>,
+    pub current: bool,
+    pub choice: Choice,
+}
+
+#[derive(Clone, PartialEq)]
+pub enum Kind {
+    Commands,
+    /// Whatever can go into a message.
+    Add,
+    Models,
+    /// A model for the schedule being edited.
+    ScheduleModel,
+    Thinking,
+    Access,
+    Folders,
+    /// Text for a chat's new name.
+    Rename(String),
+    /// The same for the tab of a terminal.
+    RenameTerminal(String),
+}
+
+pub struct Palette {
+    pub kind: Kind,
+    /// The agent whose models are listed.
+    agent: String,
+    input: Entity<TextInput>,
+    items: Vec<Item>,
+    /// Indices into `items` that match the query.
+    shown: Vec<usize>,
+    selected: usize,
+    scroll: UniformListScrollHandle,
+    _events: Subscription,
+}
+
+/// Matches every word anywhere. Best is what the label begins with, then where
+/// words begin, then the middle of words; the label counts more than the detail.
+pub fn search<'a>(query: &str, items: impl Iterator<Item = (&'a str, &'a str)>) -> Vec<usize> {
+    let query = query.trim().to_lowercase();
+    let words: Vec<_> = query.split_whitespace().collect();
+    let begins = |text: &str, word: &str| {
+        text.match_indices(word).any(|(ix, _)| !text[..ix].ends_with(|c: char| c.is_alphanumeric()))
+    };
+    let mut found: Vec<_> = items
+        .enumerate()
+        .filter_map(|(ix, (label, detail))| {
+            let (label, detail) = (label.to_lowercase(), detail.to_lowercase());
+            let rank = match () {
+                () if label.starts_with(&query) => 0,
+                () if words.iter().all(|w| begins(&label, w)) => 1,
+                () if words.iter().all(|w| begins(&label, w) || begins(&detail, w)) => 2,
+                () if words.iter().all(|w| label.contains(w)) => 3,
+                () if words.iter().all(|w| label.contains(w) || detail.contains(w)) => 4,
+                () => return None,
+            };
+            Some((rank, ix))
+        })
+        .collect();
+    found.sort();
+    found.into_iter().map(|(_, ix)| ix).collect()
+}
+
+impl Palette {
+    fn lists_models(&self) -> bool {
+        matches!(self.kind, Kind::Models | Kind::ScheduleModel)
+    }
+}
+
+impl Workspace {
+    pub fn show_palette(&mut self, kind: Kind, window: &mut Window, cx: &mut Context<Self>) {
+        if self.palette.as_ref().is_some_and(|p| p.kind == kind) {
+            return self.close_palette(window, cx);
+        }
+        let (placeholder, text) = match &kind {
+            Kind::Commands => ("Search commands", String::new()),
+            Kind::Add => ("Search files, skills and commands", String::new()),
+            Kind::Models | Kind::ScheduleModel => ("Search models", String::new()),
+            Kind::Thinking => ("Thinking level", String::new()),
+            Kind::Access => ("Access", String::new()),
+            Kind::Folders => ("Choose a folder, or type a path", String::new()),
+            Kind::Rename(sid) => {
+                let sessions = &self.transcript.read(cx).replica.sessions;
+                let title = sessions.iter().find(|s| s.sid == *sid).map(|s| s.title().to_owned());
+                ("Name this chat", title.unwrap_or_default())
+            }
+            Kind::RenameTerminal(id) => {
+                let shells = &self.transcript.read(cx).replica.terminals;
+                let name = shells.iter().find(|shell| shell.id == *id).and_then(|shell| shell.name.clone());
+                ("Name this terminal", name.unwrap_or_default())
+            }
+        };
+        if kind == Kind::Access && self.transcript.read(cx).replica.meta.access.is_none() {
+            return self.show_toast("Pi never asks, so there is nothing to choose".into(), cx);
+        }
+        let input = cx.new(|cx| TextInput::new(placeholder, &text, cx).keeping_tab());
+        let events = cx.subscribe_in(&input, window, |this, _, event, window, cx| match event {
+            InputEvent::Changed => this.filter_palette(cx),
+            InputEvent::Up => this.move_palette(-1, cx),
+            InputEvent::Down => this.move_palette(1, cx),
+            InputEvent::Submit => this.accept_palette(window, cx),
+            InputEvent::Cancel => this.close_palette(window, cx),
+            InputEvent::Tab => this.next_agent(cx),
+        });
+        if let Some(composer) = &self.composer {
+            composer.blur();
+        }
+        window.focus(&input.focus_handle(cx), cx);
+        let agent = self.transcript.read(cx).replica.current_agent().map_or("pi", |agent| &agent.id).to_owned();
+        let items = self.palette_items(&kind, &agent, cx);
+        let selected = items.iter().position(|i| i.current).unwrap_or(0);
+        self.palette = Some(Palette {
+            kind,
+            agent,
+            input,
+            shown: (0..items.len()).collect(),
+            items,
+            selected,
+            scroll: UniformListScrollHandle::new(),
+            _events: events,
+        });
+        cx.notify();
+    }
+
+    pub fn close_palette(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if matches!(self.palette.as_ref().map(|palette| &palette.kind), Some(Kind::RenameTerminal(_))) {
+            self.return_to_terminal();
+        }
+        if self.palette.take().is_some() {
+            self.focus_main(window, cx);
+        }
+        cx.notify();
+    }
+
+    /// Lists the models of another agent.
+    fn show_agent(&mut self, agent: &str, cx: &mut Context<Self>) {
+        let Some(kind) = self.palette.as_ref().map(|palette| palette.kind.clone()) else { return };
+        let items = self.palette_items(&kind, agent, cx);
+        if let Some(palette) = &mut self.palette {
+            palette.agent = agent.to_owned();
+            palette.items = items;
+        }
+        self.filter_palette(cx);
+        if let Some(palette) = &mut self.palette {
+            let current = palette.shown.iter().position(|ix| palette.items[*ix].current);
+            palette.selected = current.unwrap_or(0);
+            palette.scroll.scroll_to_item(palette.selected, ScrollStrategy::Nearest);
+        }
+    }
+
+    fn next_agent(&mut self, cx: &mut Context<Self>) {
+        let Some(palette) = self.palette.as_ref().filter(|p| p.lists_models()) else { return };
+        let agents = &self.transcript.read(cx).replica.agents;
+        let at = agents.iter().position(|agent| agent.id == palette.agent).unwrap_or(0);
+        if let Some(next) = agents.get((at + 1) % agents.len().max(1)).map(|agent| agent.id.clone()) {
+            self.show_agent(&next, cx);
+        }
+    }
+
+    fn palette_items(&self, kind: &Kind, agent: &str, cx: &Context<Self>) -> Vec<Item> {
+        let replica = &self.transcript.read(cx).replica;
+        let prefs = cx.global::<Prefs>();
+        match kind {
+            Kind::Commands => SHORTCUTS
+                .iter()
+                .filter(|s| s.id != "commands")
+                .map(|s| Item {
+                    label: s.label.into(),
+                    detail: s.display(prefs),
+                    icon: Some(s.icon()),
+                    current: false,
+                    choice: Choice::Command(s.id),
+                })
+                .collect(),
+            Kind::Add => {
+                let own = [("attach", "Attach files"), ("folder", "Work in another folder")];
+                let own = own.into_iter().filter_map(|(id, label)| {
+                    let shortcut = keys::find(id)?;
+                    Some(Item {
+                        label: label.into(),
+                        detail: shortcut.display(prefs),
+                        icon: Some(shortcut.icon()),
+                        current: false,
+                        choice: Choice::Command(id),
+                    })
+                });
+                let is_skill =
+                    |c: &tive_core::replica::SlashCommand| c.name.starts_with("skill:") || c.source == "skill";
+                let commands = replica.current_agent().map(|agent| &agent.commands).into_iter().flatten();
+                let offered = commands.filter(|c| own_command(&c.name).is_none());
+                let (skills, commands): (Vec<_>, Vec<_>) = offered.partition(|c| is_skill(c));
+                let offered = skills.into_iter().chain(commands);
+                let offered = offered.map(|c| Item {
+                    label: c.name.strip_prefix("skill:").unwrap_or(&c.name).to_owned(),
+                    detail: c.description.lines().next().unwrap_or_default().to_owned(),
+                    icon: Some(if is_skill(c) { "spark" } else { "terminal" }),
+                    current: false,
+                    choice: Choice::Skill(c.name.clone()),
+                });
+                own.chain(offered).collect()
+            }
+            Kind::Models | Kind::ScheduleModel => {
+                let chosen = replica.meta.model.as_ref().filter(|_| *kind == Kind::Models);
+                let Some(agent) = replica.agent(agent) else { return Vec::new() };
+                if agent.problem.is_some() {
+                    return vec![Item {
+                        label: "Check again".into(),
+                        detail: String::new(),
+                        icon: Some("clock"),
+                        current: false,
+                        choice: Choice::Refresh,
+                    }];
+                }
+                let mut models: Vec<_> = agent.models.iter().collect();
+                let key = |m: &Model| format!("{}/{}", m.provider, m.model_id);
+                models.sort_by_key(|m| {
+                    let is_chosen = chosen.is_some_and(|c| c.model_id == m.model_id && c.provider == m.provider);
+                    let recent = prefs.recent_models.iter().position(|r| *r == key(m));
+                    (!is_chosen, recent.unwrap_or(usize::MAX))
+                });
+                let is_chosen =
+                    |m: &Model| chosen.is_some_and(|c| c.model_id == m.model_id && c.provider == m.provider);
+                let label = |m: &Model| m.label.rsplit_once(": ").map_or(&*m.label, |(_, model)| model).to_owned();
+                let labels: Vec<_> = models.iter().map(|m| (m.provider.clone(), label(m))).collect();
+                models
+                    .into_iter()
+                    // "X (latest)" is X, when that is there too.
+                    .filter(|m| {
+                        let label = label(m);
+                        let twin = label.strip_suffix(" (latest)").map(|x| (m.provider.clone(), x.to_owned()));
+                        is_chosen(m) || !twin.is_some_and(|twin| labels.contains(&twin))
+                    })
+                    .map(|m| Item {
+                        label: label(m),
+                        detail: if m.provider == m.agent { String::new() } else { m.provider.clone() },
+                        icon: None,
+                        current: is_chosen(m),
+                        choice: Choice::Model(m.clone()),
+                    })
+                    .collect()
+            }
+            // The bridge names the levels of the default model. Others differ,
+            // and the agent settles for the nearest one it has.
+            Kind::Thinking => ["off", "minimal", "low", "medium", "high", "xhigh", "max"]
+                .map(str::to_owned)
+                .iter()
+                .filter(|level| {
+                    let agent = replica.current_agent();
+                    let is_pi = agent.is_none_or(|agent| agent.id == "pi");
+                    let usual = is_pi && ["off", "low", "medium", "high"].contains(&level.as_str());
+                    usual
+                        || agent.is_some_and(|agent| agent.thinking_levels.contains(level))
+                        || replica.meta.thinking_level.as_ref() == Some(level)
+                })
+                .map(|level| Item {
+                    label: capitalized(level),
+                    detail: String::new(),
+                    icon: None,
+                    current: replica.meta.thinking_level.as_ref() == Some(level),
+                    choice: Choice::Thinking(level.clone()),
+                })
+                .collect(),
+            Kind::Access => ACCESS
+                .iter()
+                .map(|(id, label, detail)| Item {
+                    label: (*label).into(),
+                    detail: (*detail).into(),
+                    icon: None,
+                    current: replica.meta.access.as_deref() == Some(id),
+                    choice: Choice::Access(id),
+                })
+                .collect(),
+            Kind::Folders => {
+                let mut folders = vec![replica.default_cwd.clone()];
+                folders.extend(replica.sessions.iter().filter_map(|s| s.cwd.clone()));
+                let mut seen = std::collections::HashSet::new();
+                // Hidden folders are where tools keep one-off chats.
+                folders.retain(|f| !f.is_empty() && !f.contains("/.") && seen.insert(f.clone()));
+                let browse = Item {
+                    label: "Browse…".into(),
+                    detail: String::new(),
+                    icon: Some("folder-open"),
+                    current: false,
+                    choice: Choice::BrowseFolders,
+                };
+                let folders = folders.into_iter().map(|path| Item {
+                    label: folder_name(&path).to_owned(),
+                    detail: short_path(&path),
+                    icon: Some("folder"),
+                    current: replica.meta.cwd.as_ref() == Some(&path),
+                    choice: Choice::Folder(path),
+                });
+                [browse].into_iter().chain(folders).collect()
+            }
+            Kind::Rename(_) | Kind::RenameTerminal(_) => Vec::new(),
+        }
+    }
+
+    fn filter_palette(&mut self, cx: &mut Context<Self>) {
+        let Some(palette) = &mut self.palette else { return };
+        let query = palette.input.read(cx).text().to_owned();
+        palette.shown = search(&query, palette.items.iter().map(|i| (i.label.as_str(), i.detail.as_str())));
+        palette.selected = 0;
+        palette.scroll.scroll_to_item(0, ScrollStrategy::Top);
+        cx.notify();
+    }
+
+    fn move_palette(&mut self, by: isize, cx: &mut Context<Self>) {
+        let Some(palette) = self.palette.as_mut().filter(|p| !p.shown.is_empty()) else { return };
+        palette.selected = (palette.selected as isize + by).rem_euclid(palette.shown.len() as isize) as usize;
+        palette.scroll.scroll_to_item(palette.selected, ScrollStrategy::Nearest);
+        cx.notify();
+    }
+
+    fn accept_palette(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(palette) = &self.palette else { return };
+        let typed = palette.input.read(cx).text().trim().to_owned();
+        if let Kind::Rename(sid) = &palette.kind {
+            if !typed.is_empty() {
+                let rename = json!({"type": "set_session_name", "sid": sid, "name": typed});
+                self.request(rename, cx);
+            }
+            return self.close_palette(window, cx);
+        }
+        if let Kind::RenameTerminal(id) = &palette.kind {
+            // Without a name, it is numbered again.
+            let rename = json!({"type": "terminal_rename", "terminal": id, "name": typed});
+            self.request(rename, cx);
+            return self.close_palette(window, cx);
+        }
+        let kind = palette.kind.clone();
+        let chosen = palette.shown.get(palette.selected).map(|ix| palette.items[*ix].choice.clone());
+        // A typed path wins over a folder that merely resembles it.
+        let path = (kind == Kind::Folders && typed.starts_with(['/', '~'])).then(|| {
+            let home = std::env::home_dir().unwrap_or_default();
+            Choice::Folder(typed.replacen('~', &home.to_string_lossy(), 1))
+        });
+        if let Some(choice) = path.or(chosen) {
+            self.close_palette(window, cx);
+            self.choose(kind, choice, window, cx);
+        }
+    }
+
+    fn choose(&mut self, kind: Kind, choice: Choice, window: &mut Window, cx: &mut Context<Self>) {
+        match choice {
+            Choice::Skill(name) => {
+                if let Some(composer) = &self.composer {
+                    composer.set_text(&format!("/{name} {}", composer.text().trim_start()));
+                }
+            }
+            Choice::Command(id) => {
+                if let Some(shortcut) = keys::find(id) {
+                    window.dispatch_action((shortcut.action)(), cx);
+                }
+            }
+            Choice::Model(model) if kind == Kind::ScheduleModel => self.set_schedule_model(model, cx),
+            Choice::Model(model) => {
+                Prefs::change(cx, |prefs| {
+                    prefs.used_model(format!("{}/{}", model.provider, model.model_id));
+                    prefs.agent = model.agent.clone();
+                    // pi keeps its own default.
+                    if model.agent != "pi" {
+                        let chosen = (model.provider.clone(), model.model_id.clone(), model.label.clone());
+                        prefs.choices.entry(model.agent.clone()).or_default().model = Some(chosen);
+                    }
+                });
+                let transcript = self.transcript.read(cx);
+                let same = transcript.replica.current_agent().is_none_or(|agent| agent.id == model.agent);
+                if !same && !transcript.is_empty() {
+                    return self.hand_over(model, window, cx);
+                }
+                let fields = json!({"agent": model.agent, "provider": model.provider, "modelId": model.model_id,
+                    "label": model.label});
+                self.command("set_model", fields, cx);
+            }
+            Choice::Thinking(level) => {
+                self.remember(cx, |choices| choices.thinking = Some(level.clone()));
+                self.command("set_thinking", json!({"level": level}), cx);
+            }
+            Choice::Access(access) => {
+                self.remember(cx, |choices| choices.access = Some(access.to_owned()));
+                self.command("set_access", json!({"access": access}), cx);
+            }
+            Choice::Refresh => {
+                self.request(json!({"type": "models", "refresh": true}), cx);
+                self.show_toast("Asking your agents again…".into(), cx);
+            }
+            Choice::Folder(path) => self.set_folder(&path, window, cx),
+            Choice::BrowseFolders => self.browse_folders(window, cx),
+        }
+    }
+
+    /// Keeps a choice for the next chat with this agent.
+    fn remember(&self, cx: &mut Context<Self>, change: impl FnOnce(&mut Choices)) {
+        let agent = self.transcript.read(cx).replica.meta.agent.clone();
+        if !agent.is_empty() && agent != "pi" {
+            Prefs::change(cx, |prefs| change(prefs.choices.entry(agent).or_default()));
+        }
+    }
+
+    /// Left edge, width, and whether it sits on the composer.
+    fn palette_place(&self, kind: &Kind, viewport: f32) -> (f32, f32, bool) {
+        let at = self.composer_at;
+        let end = |control| at.left + self.composer.as_ref().map_or(at.width, |c| c.end_of(control)) + 8.;
+        match kind {
+            _ if self.page != Page::Chat => ((viewport - 460.) / 2., 460., false),
+            Kind::Models => ((end(Control::Model) - 340.).max(at.left), 340., true),
+            Kind::Access => (end(Control::Access) - 340., 340., true),
+            Kind::Thinking => (end(Control::Thinking) - 180., 180., true),
+            Kind::Folders => (at.left, 380_f32.min(at.width), true),
+            Kind::Add => (at.left, at.width, true),
+            _ => ((viewport - 460.) / 2., 460., false),
+        }
+    }
+
+    /// Agents to choose from, unless there is only one.
+    fn render_agents(&self, chosen: &str, theme: Theme, cx: &Context<Self>) -> Option<gpui::AnyElement> {
+        let agents = &self.transcript.read(cx).replica.agents;
+        if agents.len() < 2 {
+            return None;
+        }
+        let tabs = agents.iter().map(|agent| {
+            let (id, is_chosen) = (agent.id.clone(), agent.id == chosen);
+            let color = match () {
+                () if is_chosen => theme.text,
+                () if agent.problem.is_some() => theme.faint,
+                () => theme.muted,
+            };
+            let name = agent.name.clone();
+            let tab = div()
+                .id(gpui::ElementId::Name(format!("agent {id}").into()))
+                .h(px(28.))
+                .px(px(8.))
+                .flex()
+                .flex_none()
+                .items_center()
+                .gap(px(6.))
+                .rounded(px(8.))
+                .cursor_pointer()
+                .text_size(px(12.5))
+                .child(ui::agent_icon(&id, &theme).size(px(15.)).text_color(color))
+                .on_click(cx.listener(move |this, _, _, cx| this.show_agent(&id, cx)));
+            match is_chosen {
+                true => tab.bg(theme.active).child(name),
+                false => tab.hover(move |s| s.bg(theme.hover)).tooltip(ui::tip_of(name)),
+            }
+        });
+        Some(
+            div().h(px(TABS)).px(px(8.)).pt(px(4.)).flex().items_center().gap(px(2.)).children(tabs).into_any_element(),
+        )
+    }
+
+    pub fn render_palette(&self, theme: Theme, window: &Window, cx: &mut Context<Self>) -> Option<gpui::AnyElement> {
+        let palette = self.palette.as_ref()?;
+        let count = palette.shown.len();
+        let kind = palette.kind.clone();
+        let models = matches!(kind, Kind::Models | Kind::ScheduleModel);
+        let beside = matches!(kind, Kind::Add);
+        let rows = uniform_list(
+            "palette",
+            count,
+            cx.processor(move |this: &mut Self, range: std::ops::Range<usize>, _, cx| {
+                let Some(palette) = &this.palette else { return Vec::new() };
+                let rows: Vec<_> = range
+                    .filter_map(|ix| Some((ix, palette.items[*palette.shown.get(ix)?].clone())))
+                    .map(|(ix, item)| {
+                        // Who offers a model only matters when several do.
+                        let twins = || palette.items.iter().filter(|i| i.label == item.label).count() > 1;
+                        let detailed = !models || ix == palette.selected || twins();
+                        (ix, item, ix == palette.selected, detailed)
+                    })
+                    .collect();
+                rows.into_iter()
+                    .map(|(ix, item, selected, detailed)| {
+                        let project = match &item.choice {
+                            Choice::Folder(path) => Some(this.project_icon(path, 18., cx)),
+                            _ => None,
+                        };
+                        let icon = item.icon.filter(|_| project.is_none()).map(|name| {
+                            let tint = if name == "spark" { theme.accent } else { theme.muted };
+                            ui::icon(name, &theme).size(px(14.)).text_color(tint)
+                        });
+                        let detail = div().min_w_0().truncate().text_size(px(12.5)).text_color(theme.faint);
+                        let detail = detail.when(detailed, |d| d.child(item.detail));
+                        let label = div().min_w_0().truncate().child(item.label);
+                        div()
+                            .w_full()
+                            .px(px(5.))
+                            .child(
+                                div()
+                                    .id(ix)
+                                    .h(px(ROW))
+                                    .px(px(9.))
+                                    .flex()
+                                    .items_center()
+                                    .gap(px(9.))
+                                    .rounded(px(8.))
+                                    .cursor_pointer()
+                                    .when(selected, |d| d.bg(theme.active))
+                                    .when(!selected, |d| d.hover(|s| s.bg(theme.hover)))
+                                    .on_click(cx.listener(move |this, _, window, cx| {
+                                        if let Some(palette) = &mut this.palette {
+                                            palette.selected = ix;
+                                        }
+                                        this.accept_palette(window, cx);
+                                    }))
+                                    .children(project)
+                                    .children(icon)
+                                    .map(|d| match beside {
+                                        // What it does reads on from its name.
+                                        true => d.child(label.flex_none()).child(detail.flex_1()),
+                                        false => d.child(label.flex_1()).child(detail.flex_none().max_w(px(200.))),
+                                    })
+                                    .when(item.current, |d| {
+                                        d.child(ui::icon("check", &theme).size(px(13.)).text_color(theme.text))
+                                    }),
+                            )
+                            .into_any_element()
+                    })
+                    .collect()
+            }),
+        )
+        .track_scroll(&palette.scroll);
+
+        let viewport = window.viewport_size();
+        let (width, height) = (f32::from(viewport.width), f32::from(viewport.height));
+        let (left, wide, docked) = self.palette_place(&kind, width);
+        let renames = matches!(kind, Kind::Rename(_) | Kind::RenameTerminal(_));
+        let searches = !matches!(kind, Kind::Thinking | Kind::Access);
+        let hint = (count == 0 && !renames).then_some("Nothing matches");
+        // Never under the composer, which is always on top.
+        let tabs = palette.lists_models().then(|| self.render_agents(&palette.agent, theme, cx)).flatten();
+        let problem = palette.lists_models().then(|| {
+            let agent = self.transcript.read(cx).replica.agent(&palette.agent)?;
+            agent.problem.clone()
+        });
+        let field_height = if searches { FIELD } else { 0. } + if tabs.is_some() { TABS } else { 0. };
+        let top = if docked { 60. } else { 96. };
+        let floor = if self.page == Page::Chat { self.composer_at.top - 8. } else { height - 24. };
+        let list = (count as f32 * ROW).min(ROW * MOST_ROWS).min(floor - top - field_height - 12.).max(ROW);
+
+        let input = palette.input.clone();
+        let field = match searches {
+            true => div()
+                .h(px(FIELD))
+                .px(px(14.))
+                .flex()
+                .items_center()
+                .gap_2()
+                .border_b_1()
+                .border_color(if renames { gpui::transparent_black() } else { theme.hairline })
+                .child(div().flex_1().min_w_0().child(input))
+                .when(renames, |d| d.child(div().text_size(px(12.)).text_color(theme.faint).child("↩ to save"))),
+            // Out of sight, but it still takes the arrow keys.
+            false => div().absolute().size(px(1.)).overflow_hidden().opacity(0.).child(input),
+        };
+        let menu = div()
+            .id("palette-box")
+            .absolute()
+            .left(px(left.max(8.)))
+            .w(px(wide))
+            .rounded(px(13.))
+            .bg(theme.popover)
+            .border_1()
+            .border_color(theme.hairline)
+            .shadow_lg()
+            .overflow_hidden()
+            .text_size(px(13.))
+            .line_height(px(20.))
+            .text_color(theme.text)
+            .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .children(tabs)
+            .child(field)
+            .children(problem.flatten().map(|problem| {
+                div().px(px(14.)).pt(px(10.)).text_size(px(12.5)).text_color(theme.muted).child(problem)
+            }))
+            .children(hint.map(|hint| div().px(px(14.)).py(px(10.)).text_color(theme.muted).child(hint)))
+            .when(count > 0, |d| d.child(rows.h(px(list)).my(px(5.))));
+        // Rises out of the composer, or drops into place.
+        let menu = menu.with_animation("palette-in", motion::fade(), move |d, t| {
+            let off = SHIFT * (1. - t);
+            let d = d.opacity(t);
+            if docked { d.bottom(px(height - floor - off)) } else { d.top(px(top - off)) }
+        });
+        Some(
+            div()
+                .absolute()
+                .inset_0()
+                .occlude()
+                .when(!docked, |d| d.bg(gpui::black().opacity(if theme.dark { 0.25 } else { 0.06 })))
+                .on_mouse_down(
+                    gpui::MouseButton::Left,
+                    cx.listener(|this, _, window, cx| this.close_palette(window, cx)),
+                )
+                .child(menu)
+                .into_any_element(),
+        )
+    }
+
+    // --- the menu above the composer ---
+
+    /// Follows what is typed: a lone `/word` lists matching commands.
+    pub fn update_slash_menu(&mut self, cx: &mut Context<Self>) {
+        let Some(composer) = &self.composer else { return };
+        let word = composer.word();
+        if let Some(query) = word.strip_prefix('@') {
+            // The menu stays as it is until the answer comes.
+            if !self.slash.as_ref().is_some_and(|menu| menu.files) {
+                self.slash = None;
+                composer.set_menu_open(false);
+            }
+            return self.command("files", json!({"query": query}), cx);
+        }
+        let text = composer.text();
+        let query = text.strip_prefix('/').filter(|q| !q.contains(char::is_whitespace));
+        self.slash = query.map(|query| {
+            let own = SHORTCUTS.iter().filter_map(|s| Some((s.slash?.to_owned(), s.label.to_owned(), Some(s.id))));
+            let agent = self.transcript.read(cx).replica.current_agent();
+            let theirs = agent.map(|agent| &agent.commands).into_iter().flatten();
+            let theirs = theirs.filter(|c| own_command(&c.name).is_none());
+            let theirs = theirs.map(|c| (c.name.clone(), c.description.clone(), None));
+            let all: Vec<_> = own.chain(theirs).collect();
+            // Descriptions mention everything, so they only count when no name fits.
+            let mut found = search(query, all.iter().map(|(name, ..)| (name.as_str(), "")));
+            if found.is_empty() {
+                found = search(query, all.iter().map(|(name, label, _)| (name.as_str(), label.as_str())));
+            }
+            let items = found.into_iter().map(|ix| all[ix].clone()).collect();
+            SlashMenu { items, files: false, selected: 0, scroll: UniformListScrollHandle::new() }
+        });
+        self.slash.take_if(|menu| menu.items.is_empty());
+        composer.set_menu_open(self.slash.is_some());
+        cx.notify();
+    }
+
+    /// Files for the `@` being typed, if it still is.
+    pub fn show_files(&mut self, query: &str, files: Vec<String>, cx: &mut Context<Self>) {
+        let Some(composer) = &self.composer else { return };
+        if composer.word().strip_prefix('@') != Some(query) {
+            return;
+        }
+        let items: Vec<_> = files
+            .into_iter()
+            .map(|path| {
+                let (folder, name) = path.rsplit_once('/').unwrap_or(("", &path));
+                (name.to_owned(), folder.to_owned(), None)
+            })
+            .collect();
+        self.slash = (!items.is_empty()).then(|| SlashMenu {
+            items,
+            files: true,
+            selected: 0,
+            scroll: UniformListScrollHandle::new(),
+        });
+        composer.set_menu_open(self.slash.is_some());
+        cx.notify();
+    }
+
+    pub fn move_slash_menu(&mut self, by: isize, cx: &mut Context<Self>) {
+        if let Some(menu) = &mut self.slash {
+            menu.selected = (menu.selected as isize + by).rem_euclid(menu.items.len() as isize) as usize;
+            menu.scroll.scroll_to_item(menu.selected, ScrollStrategy::Nearest);
+            cx.notify();
+        }
+    }
+
+    pub fn close_slash_menu(&mut self, cx: &mut Context<Self>) {
+        self.slash = None;
+        if let Some(composer) = &self.composer {
+            composer.set_menu_open(false);
+        }
+        cx.notify();
+    }
+
+    /// Runs the selected command, or only fills it in so it can be given more.
+    pub fn accept_slash_menu(&mut self, run: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(menu) = self.slash.take() else { return };
+        let Some((name, detail, _)) = menu.items.into_iter().nth(menu.selected) else { return };
+        self.close_slash_menu(cx);
+        let Some(composer) = &self.composer else { return };
+        if menu.files {
+            let path = if detail.is_empty() { name } else { format!("{detail}/{name}") };
+            return composer.replace_word(&format!("@{path} "));
+        }
+        if run {
+            composer.set_text("");
+            self.send(&format!("/{name}"), window, cx);
+        } else {
+            composer.set_text(&format!("/{name} "));
+        }
+    }
+
+    pub fn render_slash_menu(&self, theme: Theme, cx: &mut Context<Self>) -> Option<gpui::Div> {
+        let menu = self.slash.as_ref()?;
+        let count = menu.items.len();
+        let rows = uniform_list(
+            "slash",
+            count,
+            cx.processor(move |this: &mut Self, range: std::ops::Range<usize>, _, cx| {
+                let Some(menu) = &this.slash else { return Vec::new() };
+                let (selected, files) = (menu.selected, menu.files);
+                let rows: Vec<_> = range.filter_map(|ix| Some((ix, menu.items.get(ix)?.clone()))).collect();
+                rows.into_iter()
+                    .map(|(ix, (name, label, _))| {
+                        div()
+                            .w_full()
+                            .px(px(5.))
+                            .child(
+                                div()
+                                    .id(ix)
+                                    .h(px(ROW))
+                                    .px(px(9.))
+                                    .flex()
+                                    .items_center()
+                                    .gap(px(9.))
+                                    .rounded(px(8.))
+                                    .cursor_pointer()
+                                    .when(ix == selected, |d| d.bg(theme.active))
+                                    .when(ix != selected, |d| d.hover(|s| s.bg(theme.hover)))
+                                    .on_click(cx.listener(move |this, _, window, cx| {
+                                        if let Some(menu) = &mut this.slash {
+                                            menu.selected = ix;
+                                        }
+                                        this.accept_slash_menu(true, window, cx);
+                                    }))
+                                    .children(files.then(|| ui::icon("file", &theme).size(px(14.))))
+                                    .child(div().flex_none().font_weight(FontWeight::MEDIUM).child(match files {
+                                        true => name,
+                                        false => format!("/{name}"),
+                                    }))
+                                    .child(
+                                        div()
+                                            .min_w_0()
+                                            .flex_1()
+                                            .truncate()
+                                            .text_size(px(12.5))
+                                            .text_color(theme.faint)
+                                            .child(label.lines().next().unwrap_or_default().to_owned()),
+                                    ),
+                            )
+                            .into_any_element()
+                    })
+                    .collect()
+            }),
+        )
+        .track_scroll(&menu.scroll);
+        Some(
+            div()
+                .occlude()
+                .rounded(px(13.))
+                .bg(theme.popover)
+                .border_1()
+                .border_color(theme.hairline)
+                .shadow_lg()
+                .overflow_hidden()
+                .text_size(px(13.))
+                .text_color(theme.text)
+                .child(rows.h(px((count as f32 * ROW).min(ROW * 8.5))).my(px(5.))),
+        )
+    }
+}
+
+pub struct SlashMenu {
+    /// Name, description, and our shortcut id if it is one of ours.
+    items: Vec<(String, String, Option<&'static str>)>,
+    /// It lists files for an `@`, not commands for a `/`.
+    files: bool,
+    selected: usize,
+    scroll: UniformListScrollHandle,
+}
+
+/// What an agent may do: id, name, and what it means.
+const ACCESS: [(&str, &str, &str); 3] = [
+    ("ask", "Ask first", "Before every edit and command"),
+    ("edits", "Allow edits", "Asks before running commands"),
+    ("full", "Full access", "Never asks"),
+];
+
+pub fn access_label(id: &str) -> &'static str {
+    ACCESS.iter().find(|(access, ..)| *access == id).map_or("", |(_, label, _)| label)
+}
+
+/// The app's own command behind a slash name.
+pub fn own_command(name: &str) -> Option<&'static keys::Shortcut> {
+    SHORTCUTS.iter().find(|s| s.slash == Some(name))
+}
+
+/// Most chats are named after the first thing typed in them, so tidy that up:
+/// no protocol in front of links, and a capital letter.
+pub fn tidy_title(title: &str) -> String {
+    let title = title.lines().map(str::trim).find(|line| !line.is_empty()).unwrap_or("New chat");
+    let bare = title.strip_prefix("https://").or(title.strip_prefix("http://"));
+    match bare {
+        Some(link) => link.strip_prefix("www.").unwrap_or(link).to_owned(),
+        None => capitalized(without_preamble(title)),
+    }
+}
+
+/// "hey can you please fix the tests" is about fixing the tests. What is left
+/// must still say something.
+fn without_preamble(title: &str) -> &str {
+    const PREAMBLE: &[&str] = &[
+        "hey",
+        "hi",
+        "ok",
+        "okay",
+        "cool",
+        "so",
+        "please",
+        "pls",
+        "can you",
+        "can u",
+        "can we",
+        "could you",
+        "could we",
+        "lets",
+        "let's",
+        "i want to",
+        "i want you to",
+        "i need to",
+        "we need to",
+        "help me",
+    ];
+    let mut rest = title;
+    while let Some(after) = PREAMBLE.iter().find_map(|words| {
+        let (start, after) = rest.split_at_checked(words.len())?;
+        let ends = after.starts_with([' ', ',']);
+        (ends && start.eq_ignore_ascii_case(words)).then(|| after.trim_start_matches([' ', ',']))
+    }) {
+        rest = after;
+    }
+    if rest.split_whitespace().count() >= 2 { rest } else { title }
+}
+
+pub fn capitalized(text: &str) -> String {
+    let mut chars = text.chars();
+    chars.next().map_or_else(String::new, |first| first.to_uppercase().chain(chars).collect())
+}
+
+/// "Anthropic: Claude Opus 5 (latest)" is just "Opus 5" once chosen.
+pub fn short_model(label: &str) -> String {
+    let label = label.rsplit_once(": ").map_or(label, |(_, model)| model);
+    let label = label.split(" (").next().unwrap_or(label);
+    label.strip_prefix("Claude ").unwrap_or(label).to_owned()
+}
+
+pub fn folder_name(path: &str) -> &str {
+    path.trim_end_matches('/').rsplit('/').next().unwrap_or(path)
+}
+
+pub fn short_path(path: &str) -> String {
+    let home = std::env::home_dir().unwrap_or_default();
+    let home = home.to_string_lossy();
+    path.strip_prefix(&*home).filter(|_| !home.is_empty()).map_or_else(|| path.to_owned(), |rest| format!("~{rest}"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{search, short_model, tidy_title};
+
+    #[test]
+    fn model_names_lose_their_vendor() {
+        assert_eq!(short_model("DeepSeek: DeepSeek V4.1 Flash"), "DeepSeek V4.1 Flash");
+        assert_eq!(short_model("Claude Haiku 4.5 (latest)"), "Haiku 4.5");
+    }
+
+    #[test]
+    fn titles_are_tidied() {
+        assert_eq!(tidy_title("\n can u look at this\nand that"), "Look at this");
+        assert_eq!(tidy_title("https://www.github.com/a/b what is it"), "github.com/a/b what is it");
+        assert_eq!(tidy_title("/status"), "/status");
+        assert_eq!(tidy_title(" "), "New chat");
+    }
+
+    #[test]
+    fn prefixes_come_before_mentions() {
+        let items = [("Fix the model", ""), ("Model picker", ""), ("Other", "about a model"), ("Unrelated", "")];
+        assert_eq!(search("model", items.into_iter()), [1, 0, 2]);
+        assert_eq!(search("fix model", items.into_iter()), [0]);
+        assert_eq!(search("", items.into_iter()).len(), 4);
+    }
+
+    #[test]
+    fn titles_skip_the_pleasantries() {
+        assert_eq!(tidy_title("hey can u please fix the tests"), "Fix the tests");
+        assert_eq!(tidy_title("can we add hosts"), "Add hosts");
+        assert_eq!(tidy_title("hey"), "Hey");
+        assert_eq!(tidy_title("can you help"), "Can you help");
+        assert_eq!(tidy_title("sort the list"), "Sort the list");
+        assert_eq!(tidy_title("h\u{e9} d\u{e9}j\u{e0} vu"), "H\u{e9} d\u{e9}j\u{e0} vu");
+    }
+
+    #[test]
+    fn beginnings_of_words_come_before_their_middles() {
+        let chats = [("a native viewer", "neil"), ("fix it", "tivecode"), ("the tive app", "x"), ("nothing", "here")];
+        assert_eq!(search("tive", chats.into_iter()), [2, 1, 0]);
+    }
+}

@@ -1,0 +1,20 @@
+[package]
+name = "tive-mobile"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+tive-core = { workspace = true, features = ["remote"] }
+tive-proto.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tokio = { workspace = true, features = ["rt-multi-thread"] }
+alacritty_terminal = "0.26.0"
+
+[target.'cfg(target_os = "android")'.dependencies]
+iroh-dns = "1.7"
+jni = "0.21"

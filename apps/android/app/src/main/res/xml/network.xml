@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- For the browser: pages of the computer, which come through its encrypted connection to a
+     port of this phone, and the many others that are still without encryption. -->
+<network-security-config>
+    <base-config cleartextTrafficPermitted="true" />
+</network-security-config>

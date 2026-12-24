@@ -1,0 +1,224 @@
+//! Client sockets: the HTTP head, authentication, and the WebSocket after it.
+
+use std::collections::HashMap;
+use std::io;
+use std::net::Ipv4Addr;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::Duration;
+
+use base64::Engine as _;
+use futures_util::{SinkExt as _, StreamExt as _};
+use percent_encoding::percent_decode_str;
+use serde_json::{Value, json};
+use sha1::{Digest as _, Sha1};
+use tokio::io::{AsyncRead, AsyncReadExt as _, AsyncWrite, AsyncWriteExt as _};
+use tokio::net::TcpListener;
+use tokio::sync::{mpsc, watch};
+use tokio_tungstenite::WebSocketStream;
+use tokio_tungstenite::tungstenite::protocol::{Role, WebSocketConfig};
+use tokio_tungstenite::tungstenite::{Message, Utf8Bytes};
+
+use crate::config::Config;
+use crate::hub::{Hub, Msg};
+
+const HEAD_LIMIT: usize = 64 * 1024;
+const HEAD_TIMEOUT: Duration = Duration::from_secs(15);
+const PING_EVERY: Duration = Duration::from_secs(30);
+/// Prompts carry base64 images.
+const MESSAGE_LIMIT: usize = 100 << 20;
+
+pub type Frame = Utf8Bytes;
+
+/// What `/health` reports, kept current by the hub.
+#[derive(Clone, Default)]
+pub struct Health {
+    pub held: bool,
+    pub owner: Value,
+    pub processes: usize,
+    pub instance: String,
+}
+
+pub struct Request {
+    pub path: String,
+    query: HashMap<String, String>,
+    headers: HashMap<String, String>,
+    /// Bytes that arrived behind the head.
+    rest: Vec<u8>,
+}
+
+impl Request {
+    /// Browsers say which site asks, and none has any business here. Another host
+    /// is a site whose name was made to lead to this computer.
+    fn is_from_a_site(&self, port: u16) -> bool {
+        let ours = ["127.0.0.1", "localhost", "[::1]"].map(|host| format!("{host}:{port}"));
+        let is_ours = self.headers.get("host").is_some_and(|host| ours.contains(&host.to_lowercase()));
+        !is_ours || self.headers.contains_key("origin")
+    }
+
+    fn token(&self) -> &str {
+        self.query.get("token").or_else(|| self.headers.get("x-pi-token")).map_or("", String::as_str)
+    }
+}
+
+/// Reads up to the blank line ending an HTTP head, returning it and the rest.
+async fn read_head<S: AsyncRead + Unpin>(stream: &mut S) -> io::Result<(String, Vec<u8>)> {
+    let mut buffer = Vec::new();
+    let read = async {
+        loop {
+            if let Some(end) = buffer.windows(4).position(|w| w == b"\r\n\r\n") {
+                let rest = buffer.split_off(end + 4);
+                return Ok((String::from_utf8_lossy(&buffer[..end]).into_owned(), rest));
+            }
+            if buffer.len() > HEAD_LIMIT {
+                return Err(io::Error::other("header too large"));
+            }
+            if stream.read_buf(&mut buffer).await? == 0 {
+                return Err(io::ErrorKind::UnexpectedEof.into());
+            }
+        }
+    };
+    tokio::time::timeout(HEAD_TIMEOUT, read).await?
+}
+
+async fn read_request<S: AsyncRead + Unpin>(stream: &mut S) -> io::Result<Request> {
+    let (head, rest) = read_head(stream).await?;
+    let mut lines = head.split("\r\n");
+    let target = lines.next().and_then(|l| l.split(' ').nth(1)).unwrap_or("/");
+    let (path, query) = target.split_once('?').unwrap_or((target, ""));
+    let decode = |s: &str| percent_decode_str(&s.replace('+', " ")).decode_utf8_lossy().into_owned();
+    Ok(Request {
+        path: format!("/{}", path.trim_matches('/')),
+        query: query.split('&').filter_map(|p| p.split_once('=')).map(|(k, v)| (decode(k), decode(v))).collect(),
+        headers: lines
+            .filter_map(|l| l.split_once(':'))
+            .map(|(k, v)| (k.trim().to_lowercase(), v.trim().to_owned()))
+            .collect(),
+        rest,
+    })
+}
+
+async fn respond<S: AsyncWrite + Unpin>(stream: &mut S, status: &str, body: &Value) {
+    let body = body.to_string();
+    let head = format!(
+        "HTTP/1.1 {status}\r\nconnection: close\r\ncontent-type: application/json\r\ncontent-length: {}\r\n\r\n",
+        body.len()
+    );
+    stream.write_all(format!("{head}{body}").as_bytes()).await.ok();
+    stream.shutdown().await.ok();
+}
+
+/// The loopback listener: health checks, local apps and tests.
+pub async fn listen(config: Arc<Config>, hub: Hub, health: watch::Receiver<Health>) -> io::Result<()> {
+    let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, config.port)).await?;
+    crate::log!(
+        "listening on 127.0.0.1:{} (cwd: {}, sessions: {})",
+        config.port,
+        config.cwd.display(),
+        config.sessions_dir.display()
+    );
+    tokio::spawn(async move {
+        loop {
+            let Ok((mut stream, _)) = listener.accept().await else { continue };
+            stream.set_nodelay(true).ok();
+            let (config, hub, health) = (config.clone(), hub.clone(), health.clone());
+            tokio::spawn(async move {
+                let Ok(request) = read_request(&mut stream).await else { return };
+                if request.is_from_a_site(config.port) {
+                    return respond(&mut stream, "403 Forbidden", &json!({"error": "not for websites"})).await;
+                }
+                let state = health.borrow().clone();
+                let allowed = config.allows(request.token());
+                let upgrading = request.headers.get("upgrade").is_some_and(|u| u.eq_ignore_ascii_case("websocket"));
+                if !upgrading && matches!(&*request.path, "/" | "/health") {
+                    let status = if state.held { "200 OK" } else { "409 Conflict" };
+                    if !allowed {
+                        return respond(&mut stream, status, &json!({"ok": state.held})).await;
+                    }
+                    let body = json!({
+                        "ok": state.held, "protocol": 2, "procs": state.processes, "instanceId": state.instance,
+                        "pid": std::process::id(), "lockHeld": state.held, "owner": state.owner,
+                    });
+                    return respond(&mut stream, status, &body).await;
+                }
+                // A token is far too long to be guessed, so nobody is ever locked out:
+                // any program here could do that to the user.
+                if !allowed {
+                    return respond(&mut stream, "401 Unauthorized", &json!({"error": "unauthorized"})).await;
+                }
+                if upgrading && !state.held {
+                    let body = json!({"error": "standby: another bridge holds the lock", "owner": state.owner});
+                    return respond(&mut stream, "409 Conflict", &body).await;
+                }
+                if !upgrading {
+                    return respond(&mut stream, "404 Not Found", &json!({"error": "not found"})).await;
+                }
+                upgrade(stream, request, hub).await.ok();
+            });
+        }
+    });
+    Ok(())
+}
+
+async fn upgrade<S>(mut stream: S, request: Request, hub: Hub) -> io::Result<()>
+where
+    S: AsyncRead + AsyncWrite + Unpin + Send + 'static,
+{
+    let Some(key) = request.headers.get("sec-websocket-key") else {
+        respond(&mut stream, "400 Bad Request", &json!({"error": "expected a WebSocket"})).await;
+        return Err(io::Error::other("not a WebSocket request"));
+    };
+    let digest = Sha1::digest(format!("{key}258EAFA5-E914-47DA-95CA-C5AB0DC85B11"));
+    let accept = base64::engine::general_purpose::STANDARD.encode(digest);
+    let head = format!(
+        "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: {accept}\r\n\r\n"
+    );
+    stream.write_all(head.as_bytes()).await?;
+    let limits = WebSocketConfig::default().max_message_size(Some(MESSAGE_LIMIT)).max_frame_size(Some(MESSAGE_LIMIT));
+    let socket = WebSocketStream::from_partially_read(stream, request.rest, Role::Server, Some(limits)).await;
+    serve(socket, hub).await;
+    Ok(())
+}
+
+async fn serve<S: AsyncRead + AsyncWrite + Unpin>(mut socket: WebSocketStream<S>, hub: Hub) {
+    static NEXT: AtomicU64 = AtomicU64::new(1);
+    let id = NEXT.fetch_add(1, Ordering::Relaxed);
+    let (sender, mut frames) = mpsc::unbounded_channel::<Frame>();
+    hub.send(Msg::Connected { id, sender, local: true });
+    let mut ping = tokio::time::interval(PING_EVERY);
+    ping.reset();
+    let mut alive = true;
+    loop {
+        tokio::select! {
+            frame = frames.recv() => {
+                let Some(frame) = frame else { break };
+                if socket.send(Message::Text(frame)).await.is_err() {
+                    break;
+                }
+            }
+            message = socket.next() => {
+                let Some(Ok(message)) = message else { break };
+                alive = true;
+                match message {
+                    Message::Close(_) => break,
+                    Message::Text(_) | Message::Binary(_) => {
+                        if let Ok(command) = serde_json::from_slice(&message.into_data()) {
+                            hub.send(Msg::Command { conn: id, command });
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            _ = ping.tick() => {
+                if !std::mem::replace(&mut alive, false) {
+                    crate::log!("conn {id}: keepalive timeout");
+                    break;
+                }
+                if socket.send(Message::Ping(Default::default())).await.is_err() {
+                    break;
+                }
+            }
+        }
+    }
+    hub.send(Msg::Disconnected { conn: id });
+}

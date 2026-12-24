@@ -1,0 +1,631 @@
+package app.tive
+
+import android.app.Application
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
+import android.os.Build
+import android.os.Handler
+import android.os.Looper
+import android.provider.Settings
+import android.util.Log
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshots.Snapshot
+import androidx.core.content.edit
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonNull
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.booleanOrNull
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.decodeFromJsonElement
+import kotlinx.serialization.json.intOrNull
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.longOrNull
+
+/** What waits to be sent with a message. */
+class Outgoing(val name: String, val mime: String, val data: String, val isText: Boolean, val preview: ByteArray?)
+
+class Offer(val text: String)
+
+/** Everything on screen, kept by what the core tells. Only touched on the main thread. */
+class Store(private val context: Context) {
+    var computers by mutableStateOf(emptyList<Computer>())
+    var current by mutableStateOf<String?>(null)
+    var connected by mutableStateOf(false)
+
+    /** What is on screen may be old, and something newer is on its way. */
+    var behind by mutableStateOf(false)
+
+    /** Why this phone was turned away, until something else is tried. */
+    var refused by mutableStateOf<String?>(null)
+    var agents by mutableStateOf(emptyList<Agent>())
+    var defaultCwd by mutableStateOf("")
+    var sessions by mutableStateOf(emptyList<Session>())
+    var schedules by mutableStateOf(emptyList<Schedule>())
+
+    var open by mutableStateOf<String?>(null)
+    var loading by mutableStateOf(false)
+    var meta by mutableStateOf(Meta())
+    val messages = mutableStateListOf<Message>()
+    var earlier by mutableStateOf(0)
+
+    /** Chats that finished while nobody was looking. */
+    val unseen = mutableStateMapOf<String, Boolean>()
+    val pictures = mutableStateMapOf<String, String>()
+    private val asked = mutableSetOf<String>()
+
+    var toast by mutableStateOf<String?>(null)
+
+    /** What a program in the terminal wants on the clipboard. */
+    var offered by mutableStateOf<Offer?>(null)
+    val questions = mutableStateListOf<Question>()
+    var files by mutableStateOf<Pair<String, List<String>>>("" to emptyList())
+    var found by mutableStateOf<Pair<String, List<Found>>>("" to emptyList())
+
+    var standing by mutableStateOf<Standing?>(null)
+    var turnOnly by mutableStateOf(false)
+    val diffs = mutableStateMapOf<String, List<DiffLine>>()
+    var gitBusy by mutableStateOf(false)
+
+    var shells by mutableStateOf(emptyList<Shell>())
+    var screen by mutableStateOf<Screen?>(null)
+    val chosenShell = mutableStateMapOf<String, String>()
+
+    /** What is in the folders of the project that were looked into, by path. */
+    val folders = mutableStateMapOf<String, List<Entry>>()
+    var file by mutableStateOf<Opened?>(null)
+    var servers by mutableStateOf<List<Server>?>(null)
+
+    /** What was searched for in the open chat, and which messages say it. */
+    var matches by mutableStateOf<Pair<String, List<Int>>>("" to emptyList())
+
+    val prefs = Prefs(context)
+    val notices = Notices(context)
+
+    /** The app is on screen. */
+    var visible = false
+    private val main = Handler(Looper.getMainLooper())
+
+    fun start() {
+        val name = Settings.Global.getString(context.contentResolver, Settings.Global.DEVICE_NAME) ?: Build.MODEL
+        Native.start(context, context.filesDir.path, name) { updates ->
+            // Parsed here, off the main thread, which only puts it in place.
+            val parsed = json.parseToJsonElement(updates).jsonArray.mapNotNull { prepare(it.jsonObject) }
+            main.post { Snapshot.withMutableSnapshot { parsed.forEach { it() } } }
+        }
+    }
+
+    private inline fun <reified T> JsonObject.read(key: String): T? =
+        this[key]?.takeUnless { it is JsonNull }?.let { runCatching { json.decodeFromJsonElement<T>(it) }.getOrNull() }
+
+    private fun JsonObject.text(key: String) = this[key]?.jsonPrimitive?.contentOrNull
+    private fun JsonObject.flag(key: String) = this[key]?.jsonPrimitive?.booleanOrNull == true
+    private fun JsonObject.number(key: String) = this[key]?.jsonPrimitive?.intOrNull ?: 0
+
+    /** Reads an update and returns what to do with it. */
+    private fun prepare(update: JsonObject): (() -> Unit)? = when (update.text("t")) {
+        "computers" -> {
+            val list = update.read<List<Computer>>("computers").orEmpty();
+            { computers = list; current = update.text("current") }
+        }
+        "status" -> {
+            val list = update.read<List<Agent>>("agents").orEmpty();
+            {
+                connected = update.flag("connected")
+                if (connected) refused = null
+                if (list.isNotEmpty()) agents = list
+                defaultCwd = update.text("defaultCwd").orEmpty()
+            }
+        }
+        "behind" -> {
+            val next = update.flag("behind")
+            Log.i("Tive", if (next) "catching up" else "up to date");
+            { behind = next }
+        }
+        "refused" -> ({ refused = update.text("why"); connected = false })
+        "lost" -> {
+            Log.i("Tive", "not connected: ${update.text("why")}");
+            { connected = false }
+        }
+        "sessions" -> {
+            val list = update.read<List<Session>>("sessions").orEmpty();
+            {
+                sessions = list
+                prefs.giveColors(list.map { it.folder })
+                openFirst()
+            }
+        }
+        "schedules" -> {
+            val list = update.read<List<Schedule>>("schedules").orEmpty();
+            { schedules = list }
+        }
+        "meta" -> {
+            val next = update.read<Meta>("meta") ?: Meta();
+            {
+                val before = meta
+                open = update.text("open")
+                loading = update.flag("loading")
+                meta = next
+                if (standing != null && before.changes != next.changes) refreshChanges()
+            }
+        }
+        "reset" -> {
+            val list = update.read<List<Message>>("messages").orEmpty();
+            {
+                if (open != update.text("open")) {
+                    standing = null
+                    diffs.clear()
+                    pictures.clear()
+                    asked.clear()
+                    folders.clear()
+                    file = null
+                    servers = null
+                    matches = "" to emptyList()
+                }
+                open = update.text("open")
+                loading = update.flag("loading")
+                earlier = update.number("earlier")
+                messages.clear()
+                messages.addAll(list)
+            }
+        }
+        "insert" -> {
+            val list = update.read<List<Message>>("messages").orEmpty();
+            {
+                messages.addAll(update.number("at").coerceAtMost(messages.size), list)
+                earlier = update.number("earlier")
+            }
+        }
+        "update" -> {
+            val next = update.read<Message>("message");
+            { if (next != null && update.number("at") in messages.indices) messages[update.number("at")] = next }
+        }
+        "remove" -> ({ if (update.number("at") in messages.indices) messages.removeAt(update.number("at")) })
+        "terminals" -> {
+            val list = update.read<List<Shell>>("terminals").orEmpty();
+            { shells = list }
+        }
+        "terminal_started" -> ({ meta.cwd?.let { chosenShell[it] = update.text("terminal").orEmpty() } })
+        "screen" -> {
+            val next = json.decodeFromJsonElement<Screen>(update);
+            { screen = next }
+        }
+        "copied" -> {
+            val text = update.text("text").orEmpty();
+            {
+                when {
+                    text.isEmpty() -> {}
+                    prefs.programsCopy -> {
+                        copy(text)
+                        toast = "Copied by a program: ${plain(text)}"
+                    }
+                    else -> offered = Offer(text)
+                }
+            }
+        }
+        "reach" -> {
+            val id = update["id"]?.jsonPrimitive?.longOrNull ?: 0;
+            { askToReach(id, update.text("site").orEmpty(), update.number("port")) }
+        }
+        "reach_over" -> ({ questions.removeAll { it.kind == Question.Kind.Reach } })
+        "folder" -> {
+            val list = update.read<List<Entry>>("entries");
+            { if (list == null) folders.remove(update.text("path")) else folders[update.text("path").orEmpty()] = list }
+        }
+        "file" -> {
+            val next = json.decodeFromJsonElement<Opened>(update);
+            { if (file?.path == next.path) file = next }
+        }
+        "file_saved" -> {
+            val next = json.decodeFromJsonElement<Opened>(update);
+            {
+                toast = next.problem?.let { "Not saved: $it" } ?: "Saved"
+                if (next.problem == null) readFile(next.path)
+            }
+        }
+        "servers" -> {
+            val list = update.read<List<Server>>("servers").orEmpty();
+            { servers = list }
+        }
+        "matches" -> {
+            val at = update.read<List<Int>>("at").orEmpty();
+            { matches = update.text("query").orEmpty() to at }
+        }
+        "toast" -> ({ toast = update.text("text"); gitBusy = false })
+        "files" -> {
+            val list = update.read<List<String>>("files").orEmpty();
+            { files = update.text("query").orEmpty() to list }
+        }
+        "found" -> {
+            val list = update.read<List<Found>>("chats").orEmpty();
+            { found = update.text("query").orEmpty() to list }
+        }
+        "blob" -> ({ pictures[update.text("blob").orEmpty()] = update.text("data").orEmpty() })
+        "done" -> ({ finished(update.text("sid").orEmpty(), update.text("title"), update.text("snippet")) })
+        "git" -> update["frame"]?.jsonObject?.let { frame -> git(frame) }
+        else -> null
+    }
+
+    private fun git(frame: JsonObject): () -> Unit = when (frame.text("type")) {
+        "changes" -> {
+            val next = json.decodeFromJsonElement<Standing>(frame);
+            {
+                if ((frame.text("scope") == "turn") == turnOnly) {
+                    val changed = standing?.files.orEmpty().filter { old -> next.files.none { it == old } }
+                    changed.forEach { diffs.remove(it.path) }
+                    standing = next
+                    gitBusy = false
+                    frame.text("note")?.let { toast = it }
+                }
+            }
+        }
+        "diff" -> {
+            val path = frame.text("path").orEmpty()
+            val answer = Native.call(call("diff", "diff" to JsonPrimitive(frame.text("diff").orEmpty()), "path" to JsonPrimitive(path)))
+            val lines = json.decodeFromString<List<DiffLine>>(answer);
+            { diffs[path] = lines }
+        }
+        "pull_request" -> ({ gitBusy = false; frame.text("url")?.let(::webLink)?.let { openLink(context, it) } })
+        "merged" -> ({ gitBusy = false; toast = "Merged into ${frame.text("into")}"; refreshChanges() })
+        else -> ({ gitBusy = false })
+    }
+
+    fun onMain(work: () -> Unit) {
+        main.post(work)
+    }
+
+    /** Asks to be woken when an agent is done, if that is wanted. */
+    fun registerPush() {
+        if (!prefs.stay) {
+            prefs.pushes = false
+            return tell("push")
+        }
+        Push.address { token ->
+            // Without an address, staying connected is what remains.
+            if (token != null || !prefs.pushes) {
+                prefs.pushes = token != null
+                tell("push", "token" to text(token))
+            }
+        }
+    }
+
+    /** A computer says that an agent is done or waits. */
+    fun pushed(sealed: String) {
+        val notice = json.parseToJsonElement(Native.call(call("open_seal", "sealed" to text(sealed)))) as? JsonObject ?: return
+        val sid = notice.text("sid") ?: return
+        if (visible || !prefs.stay) return
+        unseen[sid] = true
+        val said = notice.text("text").orEmpty()
+        val shown = if (notice.flag("blocked")) "Needs you: $said".removeSuffix(": ") else said
+        val title = tidyTitle(notice.text("title").orEmpty().ifEmpty { "Chat" })
+        notices.finished(sid, title, shown, prefs.lock, notice.text("computer"))
+    }
+
+    /** From a notification, which can be about another computer. */
+    fun open(sid: String, computer: String?) {
+        if (computer != null && computer != current && computers.any { it.id == computer }) select(computer)
+        open(sid)
+    }
+
+    private fun finished(sid: String, title: String?, snippet: String?) {
+        if (visible && open == sid) return
+        unseen[sid] = true
+        // Whoever is woken for it is told that way, and once.
+        if (!visible && !prefs.pushes) notices.finished(sid, tidyTitle(title.orEmpty().ifEmpty { "Chat" }), snippet.orEmpty(), prefs.lock)
+    }
+
+    /** At the start, the chat of last time, or the latest one. */
+    private fun openFirst() {
+        if (open != null || loading || messages.isNotEmpty()) return
+        val wanted = prefs.lastChat
+        val listed = sessions.filter { !it.isDraft && !it.archived }
+        (listed.firstOrNull { it.sid == wanted } ?: listed.firstOrNull())?.let { open(it.sid) }
+    }
+
+    // --- what the user does ---
+
+    private fun call(what: String, vararg fields: Pair<String, JsonElement?>) = buildJsonObject {
+        put("do", JsonPrimitive(what))
+        fields.forEach { (key, value) -> value?.let { put(key, it) } }
+    }.toString()
+
+    private fun tell(what: String, vararg fields: Pair<String, JsonElement?>) {
+        Native.call(call(what, *fields))
+    }
+
+    private fun text(value: String?) = value?.let { JsonPrimitive(it) }
+
+    /** What a link of a computer says; `known` is its name if it is connected already. */
+    @kotlinx.serialization.Serializable
+    class PairLink(val name: String, val key: String, val known: String? = null)
+
+    fun readLink(link: String): PairLink? =
+        runCatching { json.decodeFromString<PairLink>(Native.call(call("read_link", "link" to text(link)))) }.getOrNull()
+
+    /** Only after the user agreed, as it leaves the computer of now. */
+    fun pair(link: String): String? {
+        refused = null
+        val answer = json.parseToJsonElement(Native.call(call("pair", "link" to text(link)))) as? JsonObject
+        return answer?.text("error")
+    }
+
+    fun answer(question: Question, yes: Boolean) {
+        // It can still be tapped while it goes.
+        if (questions.remove(question)) if (yes) question.onYes() else question.onNo()
+    }
+
+    fun reach(id: Long, allow: Boolean) = tell("reach", "id" to JsonPrimitive(id), "allow" to JsonPrimitive(allow))
+
+    fun select(id: String) = tell("select", "id" to text(id))
+
+    fun forget(id: String) = tell("forget", "id" to text(id))
+
+    fun wake() = tell("wake")
+
+    /** Remembers what is on screen for the next start. */
+    fun keep() = tell("keep")
+
+    fun open(sid: String) {
+        prefs.lastChat = sid
+        unseen.remove(sid)
+        notices.clear(sid)
+        tell("open", "sid" to text(sid))
+    }
+
+    fun newChat(folder: String? = null) {
+        val agent = agents.firstOrNull { it.id == prefs.agent && it.problem == null }?.id ?: "pi"
+        val choices = prefs.choices(agent)
+        tell(
+            "new",
+            "cwd" to text(folder ?: meta.folder.ifEmpty { defaultCwd }),
+            "agent" to text(agent),
+            "model" to choices.model?.let { json.encodeToJsonElement(Model.serializer(), it) },
+            "thinking" to text(choices.thinking),
+            "access" to text(if (agent == "pi") null else choices.access ?: "edits"),
+        )
+    }
+
+    fun send(message: String, outgoing: List<Outgoing>) {
+        val files = outgoing.map {
+            buildJsonObject {
+                put("name", JsonPrimitive(it.name))
+                put("mimeType", JsonPrimitive(it.mime))
+                put("data", JsonPrimitive(it.data))
+                put("isText", JsonPrimitive(it.isText))
+            }
+        }
+        tell("send", "text" to text(message), "attachments" to JsonArray(files))
+    }
+
+    fun branch(message: String, edit: Boolean) = tell("branch", "message" to text(message), "edit" to JsonPrimitive(edit))
+
+    fun loadEarlier() = tell("earlier")
+
+    /** A command about the open chat. */
+    fun command(kind: String, vararg fields: Pair<String, JsonElement?>) {
+        val given = buildJsonObject { fields.forEach { (key, value) -> value?.let { put(key, it) } } }
+        tell("command", "kind" to text(kind), "fields" to given)
+    }
+
+    /** A command that is not about the open chat. */
+    fun request(kind: String, vararg fields: Pair<String, JsonElement?>) {
+        val given = buildJsonObject {
+            put("type", JsonPrimitive(kind))
+            fields.forEach { (key, value) -> value?.let { put(key, it) } }
+        }
+        tell("request", "command" to given)
+    }
+
+    fun choose(model: Model) {
+        prefs.agent = model.agent
+        if (model.agent != "pi") prefs.remember(model.agent) { it.copy(model = model) }
+        val same = meta.agent == model.agent
+        val fields = json.encodeToJsonElement(Model.serializer(), model)
+        if (!same && messages.isNotEmpty()) {
+            tell("hand_over", "agent" to text(model.agent), "model" to fields)
+        } else {
+            command(
+                "set_model",
+                "agent" to text(model.agent),
+                "provider" to text(model.provider),
+                "modelId" to text(model.modelId),
+                "label" to text(model.label),
+            )
+        }
+    }
+
+    fun answer(value: String?) {
+        val dialog = meta.dialog ?: return
+        val reply = if (value == null) "cancelled" to JsonPrimitive(true) else "value" to JsonPrimitive(value)
+        val confirmed = if (dialog.method == "confirm" && value != null) JsonPrimitive(value == "Allow") else null
+        command("ui_response", "id" to text(dialog.id), reply, "confirmed" to confirmed)
+    }
+
+    fun picture(blob: String) {
+        if (blob.isNotEmpty() && asked.add(blob)) command("blob", "blob" to text(blob))
+    }
+
+    // --- next to the chat ---
+
+    /** Terminals of the open chat's folder, and the one to show. */
+    val ownShells get() = shells.filter { it.folder == meta.cwd }
+    val shell get() = ownShells.let { own -> own.firstOrNull { it.id == chosenShell[meta.cwd] } ?: own.firstOrNull() }
+
+    fun terminal(what: String, vararg fields: Pair<String, JsonElement?>) = tell("terminal_$what", *fields)
+
+    fun terminalText(): String = json.decodeFromString(Native.call(call("terminal_text")))
+
+    fun listFolder(path: String) = command("list_files", "path" to text(path))
+
+    fun readFile(path: String) {
+        if (file?.path != path) file = Opened(path)
+        command("read_file", "path" to text(path))
+    }
+
+    /** Makes a port of the computer one of this phone. Can take a moment. `foreign` if a website is why. */
+    fun forward(port: Int, foreign: Boolean = false): Int? {
+        val asked = call("forward", "port" to JsonPrimitive(port), "foreign" to JsonPrimitive(foreign))
+        val answer = json.parseToJsonElement(Native.call(asked)) as? JsonObject
+        return answer?.get("port")?.jsonPrimitive?.intOrNull
+    }
+
+    fun stopForwarding() = tell("stop_forwarding")
+
+    fun find(query: String) {
+        if (query.isBlank()) matches = "" to emptyList() else command("find", "query" to text(query.trim()))
+    }
+
+    fun loadBackTo(at: Int) = tell("back_to", "at" to JsonPrimitive(at))
+
+    fun copy(text: String) =
+        context.getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("Tive", text))
+
+    // --- changes ---
+
+    fun refreshChanges() = command("changes", "scope" to if (turnOnly) text("turn") else null)
+
+    fun showScope(turn: Boolean) {
+        if (turnOnly == turn) return
+        turnOnly = turn
+        diffs.clear()
+        standing = null
+        refreshChanges()
+    }
+
+    fun loadDiff(path: String) =
+        command("diff", "path" to text(path), "scope" to if (turnOnly) text("turn") else null)
+
+    fun git(kind: String, vararg fields: Pair<String, JsonElement?>) {
+        gitBusy = true
+        command(kind, *fields)
+    }
+}
+
+/** One store for the app and its service. */
+class TiveApp : Application() {
+    lateinit var store: Store
+
+    override fun onCreate() {
+        super.onCreate()
+        Push.start(this)
+        store = Store(this)
+        store.start()
+        store.registerPush()
+    }
+}
+
+/** What is remembered on this phone. */
+class Prefs(context: Context) {
+    @kotlinx.serialization.Serializable
+    data class Choices(val model: Model? = null, val thinking: String? = null, val access: String? = null)
+
+    private val stored = context.getSharedPreferences("tive", Context.MODE_PRIVATE)
+
+    var lastChat: String?
+        get() = stored.getString("lastChat", null)
+        set(value) = stored.edit { putString("lastChat", value) }
+
+    /** The agent used last, which new chats start with. */
+    var agent: String
+        get() = stored.getString("agent", "pi")!!
+        set(value) = stored.edit { putString("agent", value) }
+
+    private var appearanceState by mutableStateOf(stored.getString("appearance", "system")!!)
+    var appearance: String
+        get() = appearanceState
+        set(value) {
+            appearanceState = value
+            stored.edit { putString("appearance", value) }
+        }
+
+    private var stayState by mutableStateOf(stored.getBoolean("stay", false))
+
+    /** Says when an agent is done while the app is in the background. */
+    var stay: Boolean
+        get() = stayState
+        set(value) {
+            stayState = value
+            stored.edit { putBoolean("stay", value) }
+        }
+
+    /** Google wakes this phone for that. Otherwise it has to stay connected. */
+    var pushes: Boolean
+        get() = stored.getBoolean("pushes", false)
+        set(value) = stored.edit { putBoolean("pushes", value) }
+
+    private var lockState by mutableStateOf(stored.getBoolean("lock", false))
+
+    /** Asks for a fingerprint, a face or the code of the phone. */
+    var lock: Boolean
+        get() = lockState
+        set(value) {
+            lockState = value
+            stored.edit { putBoolean("lock", value) }
+        }
+
+    private var programsCopyState by mutableStateOf(stored.getBoolean("programsCopy", false))
+
+    /** Programs in a terminal put things on the clipboard without asking. */
+    var programsCopy: Boolean
+        get() = programsCopyState
+        set(value) {
+            programsCopyState = value
+            stored.edit { putBoolean("programsCopy", value) }
+        }
+
+    val folded = mutableStateMapOf<String, Boolean>().apply {
+        stored.getStringSet("folded", emptySet())!!.forEach { put(it, true) }
+    }
+
+    fun fold(project: String) {
+        if (folded.remove(project) == null) folded[project] = true
+        stored.edit { putStringSet("folded", folded.keys.toSet()) }
+    }
+
+    private val drafts = context.getSharedPreferences("drafts", Context.MODE_PRIVATE)
+
+    fun draft(sid: String?) = sid?.let { drafts.getString(it, null) }.orEmpty()
+
+    fun keepDraft(sid: String?, text: String) = drafts.edit {
+        if (sid != null) if (text.isBlank()) remove(sid) else putString(sid, text)
+    }
+
+    fun choices(agent: String): Choices =
+        stored.getString("choices $agent", null)?.let { runCatching { json.decodeFromString<Choices>(it) }.getOrNull() }
+            ?: Choices()
+
+    fun remember(agent: String, change: (Choices) -> Choices) = stored.edit {
+        putString("choices $agent", json.encodeToString(Choices.serializer(), change(choices(agent))))
+    }
+
+    val colors = mutableStateMapOf<String, Int>().apply {
+        stored.all.forEach { (key, value) -> if (key.startsWith("color ") && value is Int) put(key.drop(6), value) }
+    }
+
+    /** New projects take the first colour used least, so neighbours differ. */
+    fun giveColors(folders: List<String>) {
+        val fresh = folders.distinct().filter { it !in colors }
+        if (fresh.isEmpty()) return
+        stored.edit {
+            for (folder in fresh) {
+                val color = if (projectName(folder) == "Scratch") GREY else (0 until GREY).minBy { c -> colors.values.count { it == c } }
+                colors[folder] = color
+                putInt("color $folder", color)
+            }
+        }
+    }
+
+    fun setColor(folder: String, color: Int) {
+        colors[folder] = color
+        stored.edit { putInt("color $folder", color) }
+    }
+}

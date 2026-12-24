@@ -1,0 +1,23 @@
+[package]
+name = "tive-core"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[features]
+# Reaching a bridge on another machine, for phones.
+remote = ["dep:iroh", "tokio/io-util"]
+
+[dependencies]
+iroh = { version = "1.7", default-features = false, features = ["tls-ring", "portmapper"], optional = true }
+tive-proto.workspace = true
+futures-util.workspace = true
+percent-encoding = "2"
+pulldown-cmark = { version = "0.13", default-features = false }
+serde.workspace = true
+serde_json.workspace = true
+tokio.workspace = true
+tokio-tungstenite = { workspace = true, features = ["connect", "rustls-tls-webpki-roots"] }
+uuid = { version = "1", features = ["v4"] }
+alacritty_terminal = "0.26.0"
+base64 = "0.22"

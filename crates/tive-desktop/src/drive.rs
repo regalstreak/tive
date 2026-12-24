@@ -1,0 +1,211 @@
+//! Drives a window in the background, for tests that must not take the keyboard
+//! from whoever is typing.
+//!
+//! `TIVE_KEYS` is a list of steps: a keystroke for GPUI (`cmd-k`), a keystroke
+//! through AppKit (`!cmd-k`), `=text_to_put` in the composer, `+/file/to/attach`,
+//! `scroll@x,y,by`, `click@x,y` (or `,twice`), `drag@x,y,to_x`, `visit@address`, `echo@40` and `draw@40` to measure the terminal and the window, `js@script_for_the_page()`, `tap@x,y` and `type@some_text` by way of the system, `edit@text_of_the_open_file`, `page@/file.png` for a picture of the web page, `wait`, or with the `pictures` feature `shot@/file.png`.
+
+use std::path::PathBuf;
+use std::time::Duration;
+
+use gpui::{
+    App, Entity, Keystroke, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, OperatingSystem, PlatformInput,
+    ScrollDelta, ScrollEvent, Window, point, px,
+};
+
+use crate::workspace::Workspace;
+
+pub fn press_keys(workspace: Entity<Workspace>, window: &Window, cx: &mut App) {
+    let Ok(script) = std::env::var("TIVE_KEYS") else { return };
+    window
+        .spawn(cx, async move |cx| {
+            cx.background_executor().timer(Duration::from_secs(2)).await;
+            for step in script.split_whitespace() {
+                cx.background_executor().timer(Duration::from_millis(if step == "wait" { 1500 } else { 60 })).await;
+                // Nothing is drawn while the screen is locked, and input needs a layout.
+                #[cfg(feature = "pictures")]
+                cx.update(|window, cx| window.draw(cx).clear(cx)).ok();
+                let (kind, rest) = step.split_at(1);
+                match kind {
+                    _ if step == "wait" => {}
+                    "!" => {
+                        // AppKit calls back into GPUI, which must not be busy.
+                        let keystroke = Keystroke::parse_with_os(rest, OperatingSystem::Mac).ok();
+                        let press = cx.update(|_, cx| {
+                            workspace.read(cx).composer.as_ref().zip(keystroke).map(|(c, key)| c.press(key))
+                        });
+                        let outcome = press.ok().flatten().map_or_else(|| "cannot press".into(), |press| press());
+                        eprintln!("{step}: {outcome}");
+                    }
+                    "=" => {
+                        let text = rest.replace('_', " ");
+                        workspace.update(cx, |w, _| w.composer.iter().for_each(|c| c.set_text(&text)));
+                    }
+                    "+" => workspace.update(cx, |w, cx| w.attach(&[PathBuf::from(rest)], cx)),
+                    _ if step.starts_with("scroll@") => {
+                        let at = &step["scroll@".len()..];
+                        let mut at = at.split(',').filter_map(|n| n.parse::<f64>().ok());
+                        let (x, y, by) = (at.next().unwrap_or(0.), at.next().unwrap_or(0.), at.next().unwrap_or(-300.));
+                        let view = cx.update(|_, cx| workspace.read(cx).composer.as_ref().map(|c| c.view_at(x, y)));
+                        eprintln!("{step} goes to {}", view.ok().flatten().map_or_else(String::new, |view| view()));
+                        let event = ScrollEvent {
+                            position: point(px(x as f32), px(y as f32)),
+                            delta: ScrollDelta::Pixels(point(px(0.), px(by as f32))),
+                            ..Default::default()
+                        };
+                        cx.update(|window, cx| window.dispatch_event(PlatformInput::Scroll(event), cx)).ok();
+                    }
+                    #[cfg(feature = "pictures")]
+                    _ if step.starts_with("shot@") => {
+                        let path = &step["shot@".len()..];
+                        cx.update(|window, cx| {
+                            // Twice: a list measures its rows on the first try.
+                            window.draw(cx).clear(cx);
+                            window.draw(cx).clear(cx);
+                            match window.render_to_image() {
+                                Ok(image) => image.save(path).expect("picture is writable"),
+                                Err(error) => eprintln!("no picture: {error:#}"),
+                            }
+                            // AppKit draws the composer, so it is a picture of its own.
+                            if let Some(composer) = &workspace.read(cx).composer {
+                                eprintln!("composer {}", composer.picture(&format!("{path}.composer.png")));
+                            }
+                        })
+                        .ok();
+                    }
+                    _ if step.starts_with("visit@") => {
+                        cx.update(|window, cx| {
+                            workspace.update(cx, |w, cx| w.visit(&step["visit@".len()..], window, cx));
+                        })
+                        .ok();
+                    }
+                    _ if step.starts_with("tap@") => {
+                        let command = step.ends_with(",cmd");
+                        let mut at = step["tap@".len()..].split(',').filter_map(|n| n.parse::<f64>().ok());
+                        let (x, y) = (at.next().unwrap_or(0.), at.next().unwrap_or(0.));
+                        let click = workspace.update(cx, |w, _| w.composer.as_ref().map(|c| c.click(x, y, command)));
+                        if let Some(click) = click {
+                            click();
+                        }
+                    }
+                    _ if step.starts_with("type@") => {
+                        let text = step["type@".len()..].replace('_', " ");
+                        let typing = workspace.update(cx, |w, _| w.composer.as_ref().map(|c| c.type_text(text)));
+                        eprintln!("{step} went to {}", typing.map_or_else(String::new, |typing| typing()));
+                    }
+                    _ if step.starts_with("draw@") => {
+                        let mut times: Vec<f32> = Vec::new();
+                        for _ in 0..step["draw@".len()..].parse().unwrap_or(20) {
+                            let start = std::time::Instant::now();
+                            cx.update(|window, cx| window.draw(cx).clear(cx)).ok();
+                            times.push(start.elapsed().as_micros() as f32 / 1000.);
+                        }
+                        times.sort_by(f32::total_cmp);
+                        eprintln!(
+                            "drawing: median {} ms, slowest {} ms",
+                            times[times.len() / 2],
+                            times[times.len() - 1]
+                        );
+                    }
+                    // Types that many letters into the terminal, quickly, and
+                    // says how long each took to come back and to be drawn.
+                    _ if step.starts_with("echo@") => {
+                        let count = step["echo@".len()..].parse().unwrap_or(20);
+                        let pieces = |cx: &mut gpui::AsyncWindowContext| {
+                            workspace.update(cx, |w, cx| w.terminal(cx).map_or(0, |t| t.read(cx).pieces))
+                        };
+                        let (mut back, mut drawn) = (Vec::new(), Vec::new());
+                        for _ in 0..count {
+                            let before = pieces(cx);
+                            let start = std::time::Instant::now();
+                            cx.update(|window, cx| {
+                                window.dispatch_keystroke(Keystroke::parse("a").expect("a key"), cx);
+                            })
+                            .ok();
+                            while pieces(cx) == before && start.elapsed().as_secs() < 2 {
+                                cx.background_executor().timer(Duration::from_micros(300)).await;
+                            }
+                            back.push(start.elapsed().as_micros() as f32 / 1000.);
+                            let start = std::time::Instant::now();
+                            cx.update(|window, cx| window.draw(cx).clear(cx)).ok();
+                            drawn.push(start.elapsed().as_micros() as f32 / 1000.);
+                            cx.background_executor().timer(Duration::from_millis(25)).await;
+                        }
+                        for (what, mut times) in [("back", back), ("drawn", drawn)] {
+                            times.sort_by(f32::total_cmp);
+                            eprintln!(
+                                "{what}: median {} ms, slowest {} ms",
+                                times[times.len() / 2],
+                                times[times.len() - 1]
+                            );
+                        }
+                    }
+                    _ if step.starts_with("js@") => {
+                        let web = workspace.update(cx, |w, _| w.browser.as_ref().and_then(|b| b.web().cloned()));
+                        web.iter().for_each(|web| web.run(&step["js@".len()..]));
+                    }
+                    _ if step.starts_with("edit@") => {
+                        let text = step["edit@".len()..].replace('_', " ");
+                        workspace.update(cx, |w, _| {
+                            let editor = w.files.as_ref().and_then(crate::files::Files::editor);
+                            let Some(editor) = editor else { return eprintln!("no editor") };
+                            eprintln!("editor had {:?}, keyboard {}", editor.text(), editor.has_keyboard());
+                            editor.set_text(&text);
+                        });
+                    }
+                    _ if step.starts_with("page@") => {
+                        let path = step["page@".len()..].to_owned();
+                        workspace.update(cx, |w, _| {
+                            let Some(web) = w.browser.as_ref().and_then(|browser| browser.web()) else {
+                                return eprintln!("no page");
+                            };
+                            eprintln!("page {:?} {}", web.visit(), web.describe());
+                            web.picture(move |png| std::fs::write(&path, png).expect("it is writable"));
+                        });
+                    }
+                    _ if step.starts_with("drag@") => {
+                        let mut at = step["drag@".len()..].split(',').filter_map(|n| n.parse::<f32>().ok());
+                        let mut next = || px(at.next().unwrap_or(0.));
+                        let from = point(next(), next());
+                        let position = point(next(), from.y);
+                        let button = MouseButton::Left;
+                        let down = MouseDownEvent { button, position: from, click_count: 1, ..Default::default() };
+                        let to = MouseMoveEvent { position, pressed_button: Some(button), ..Default::default() };
+                        let up = MouseUpEvent { button, position, click_count: 1, ..Default::default() };
+                        let events =
+                            [PlatformInput::MouseDown(down), PlatformInput::MouseMove(to), PlatformInput::MouseUp(up)];
+                        for event in events {
+                            // What a drag starts only listens once drawn.
+                            cx.update(|window, cx| {
+                                window.dispatch_event(event, cx);
+                                window.draw(cx).clear(cx);
+                            })
+                            .ok();
+                        }
+                    }
+                    _ if step.starts_with("click@") => {
+                        let mut at = step["click@".len()..].split(',').filter_map(|n| n.parse::<f32>().ok());
+                        let position = point(px(at.next().unwrap_or(0.)), px(at.next().unwrap_or(0.)));
+                        let click_count = if step.ends_with(",twice") { 2 } else { 1 };
+                        let down = MouseDownEvent { position, click_count, ..Default::default() };
+                        let up = MouseUpEvent { position, click_count, ..Default::default() };
+                        cx.update(|window, cx| {
+                            window.dispatch_event(PlatformInput::MouseDown(down), cx);
+                            window.dispatch_event(PlatformInput::MouseUp(up), cx);
+                        })
+                        .ok();
+                    }
+                    _ => {
+                        let handled = cx.update(|window, cx| {
+                            let keystroke = Keystroke::parse_with_os(step, OperatingSystem::Mac);
+                            keystroke.is_ok_and(|keystroke| window.dispatch_keystroke(keystroke, cx))
+                        });
+                        if !handled.unwrap_or(false) {
+                            eprintln!("nothing handled {step}");
+                        }
+                    }
+                }
+            }
+        })
+        .detach();
+}

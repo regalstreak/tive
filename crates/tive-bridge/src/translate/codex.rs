@@ -1,0 +1,447 @@
+//! `codex app-server`.
+
+use std::collections::HashMap;
+
+use serde_json::{Value, json};
+
+use super::{Access, Launch, Out, Tool, Translate, data_url, diff_lines, explain, images, unwrap_shell};
+use crate::transcript::string;
+
+enum Waiting {
+    Initialize,
+    Models,
+    Open,
+    Turn,
+    List,
+    /// Answered only if it fails.
+    Command(Value),
+}
+
+enum Ask {
+    /// For the rest of the chat, or once.
+    Permission,
+    /// The id of the question.
+    Question(String),
+}
+
+pub struct Codex {
+    launch: Launch,
+    thread: Option<String>,
+    turn: Option<String>,
+    calls: u64,
+    waiting: HashMap<u64, Waiting>,
+    held: Vec<Value>,
+    models: Vec<Value>,
+    model: Option<String>,
+    effort: Option<String>,
+    active: bool,
+    tools: HashMap<String, Tool>,
+    asks: HashMap<String, (Value, Ask)>,
+    /// Messages whose text already came in pieces.
+    streamed: Option<String>,
+}
+
+const ONCE: &str = "Allow once";
+const ALWAYS: &str = "Allow for this chat";
+const DENY: &str = "Don't allow";
+
+impl Codex {
+    pub fn new(launch: Launch) -> Self {
+        Self {
+            model: launch.model.clone(),
+            effort: launch.thinking.clone(),
+            launch,
+            thread: None,
+            turn: None,
+            calls: 0,
+            waiting: HashMap::new(),
+            held: Vec::new(),
+            models: Vec::new(),
+            active: false,
+            tools: HashMap::new(),
+            asks: HashMap::new(),
+            streamed: None,
+        }
+    }
+
+    fn call(&mut self, method: &str, params: Value, waiting: Waiting, out: &mut Out) {
+        self.calls += 1;
+        self.waiting.insert(self.calls, waiting);
+        out.write.push(json!({"id": self.calls, "method": method, "params": params}));
+    }
+
+    fn open(&mut self, out: &mut Out) {
+        let (approval, sandbox) = match self.launch.access {
+            Access::Full => ("never", "danger-full-access"),
+            _ => ("untrusted", "workspace-write"),
+        };
+        let mut params = json!({"cwd": self.launch.cwd, "approvalPolicy": approval, "sandbox": sandbox,
+            "developerInstructions": crate::cli::GUIDE});
+        if let Some(model) = &self.model {
+            params["model"] = model.clone().into();
+        }
+        let method = match &self.launch.native {
+            Some(native) => {
+                params["threadId"] = native.clone().into();
+                params["excludeTurns"] = (!self.launch.replay).into();
+                "thread/resume"
+            }
+            None => "thread/start",
+        };
+        self.call(method, params, Waiting::Open, out);
+    }
+
+    fn opened(&mut self, result: &Value, out: &mut Out) {
+        let thread = &result["thread"];
+        self.thread = string(thread, "id").map(str::to_owned);
+        self.model =
+            string(result, "model").or_else(|| string(thread, "model")).map(str::to_owned).or(self.model.take());
+        self.effort = self.effort.take().or_else(|| string(result, "reasoningEffort").map(str::to_owned));
+        if self.launch.replay {
+            for item in
+                thread["turns"].as_array().into_iter().flatten().flat_map(|turn| turn["items"].as_array()).flatten()
+            {
+                if item["type"] == "userMessage" {
+                    let parts =
+                        item["content"].as_array().into_iter().flatten().filter_map(|part| string(part, "text"));
+                    let text = parts.collect::<Vec<_>>().join("\n");
+                    out.end_message();
+                    out.event(json!({"type": "past_prompt", "text": text}));
+                } else {
+                    self.item(item, true, out);
+                }
+            }
+            out.end_message();
+        }
+        self.tell_levels(out);
+        for command in std::mem::take(&mut self.held) {
+            self.command(&command, out);
+        }
+    }
+
+    fn tell_levels(&self, out: &mut Out) {
+        let known = self.models.iter().find(|m| self.model.as_deref() == string(m, "id")).or(self.models.first());
+        let levels = known.and_then(|model| model["supportedReasoningEfforts"].as_array()).into_iter().flatten();
+        let levels = levels.map(|level| level["reasoningEffort"].clone()).collect();
+        out.catalog("get_available_thinking_levels", "levels", levels);
+    }
+
+    fn model_value(&self) -> Value {
+        let Some(id) = &self.model else { return Value::Null };
+        let known = self.models.iter().find(|m| string(m, "id") == Some(id));
+        json!({"id": id, "name": known.map(|m| &m["displayName"]), "provider": self.launch.kind.id})
+    }
+
+    fn input(command: &Value) -> Vec<Value> {
+        let mut input = vec![json!({"type": "text", "text": command["message"], "text_elements": []})];
+        input.extend(images(command).map(|image| json!({"type": "image", "url": data_url(image)})));
+        input
+    }
+
+    fn end_turn(&mut self, error: Option<&Value>, out: &mut Out) {
+        self.active = false;
+        self.turn = None;
+        self.streamed = None;
+        for tool in std::mem::take(&mut self.tools).into_values() {
+            out.end_tool(&tool, true);
+        }
+        if let Some(error) = error {
+            let unauthorized = error["codexErrorInfo"] == "unauthorized";
+            let message = string(error, "message").unwrap_or("The turn failed.");
+            out.end_message();
+            out.say(&explain(self.launch.kind, if unauthorized { "unauthorized" } else { message }));
+        }
+        out.settle();
+    }
+
+    fn item(&mut self, item: &Value, done: bool, out: &mut Out) {
+        let Some(id) = string(item, "id") else { return };
+        let text = |key: &str| string(item, key).unwrap_or_default();
+        let mut tool = Tool { id: id.into(), ..Tool::default() };
+        match string(item, "type").unwrap_or_default() {
+            "agentMessage" | "plan" => {
+                if done {
+                    if self.streamed.take().is_none_or(|streamed| streamed != id) {
+                        out.end_message();
+                        out.say(text("text"));
+                    }
+                    out.end_message();
+                }
+                return;
+            }
+            "reasoning" => {
+                if done && self.streamed.take().is_none_or(|streamed| streamed != id) {
+                    let parts = item["summary"].as_array().into_iter().flatten().filter_map(Value::as_str);
+                    out.think(&parts.collect::<Vec<_>>().join("\n\n"));
+                }
+                return;
+            }
+            "contextCompaction" => {
+                return out.event(json!({"type": if done { "compaction_end" } else { "compaction_start" }}));
+            }
+            "commandExecution" => {
+                tool.name = "bash".into();
+                tool.args = json!({"command": unwrap_shell(text("command"))});
+                tool.result = text("aggregatedOutput").trim_end().to_owned();
+            }
+            "fileChange" => {
+                let changes: Vec<_> = item["changes"].as_array().into_iter().flatten().collect();
+                tool.name = "edit".into();
+                let moved = |change: &&Value| change["kind"]["move_path"].as_str().map(str::to_owned);
+                let paths = changes.iter().filter_map(|change| change["path"].as_str().map(str::to_owned));
+                let paths: Vec<_> = paths.chain(changes.iter().filter_map(moved)).collect();
+                tool.args = json!({"path": paths.first(), "paths": paths});
+                let diffs = changes.iter().map(|change| {
+                    let diff = string(change, "diff").unwrap_or_default();
+                    // New and removed files come as their plain content.
+                    let sign = match string(&change["kind"], "type") {
+                        Some("add") => "+",
+                        Some("delete") => "-",
+                        _ => return diff_lines(diff),
+                    };
+                    diff.lines().map(|line| format!("{sign}{line}")).collect::<Vec<_>>().join("\n")
+                });
+                tool.diff = diffs.collect::<Vec<_>>().join("\n");
+            }
+            "webSearch" => {
+                tool.name = "web search".into();
+                tool.args = json!({"command": text("query")});
+            }
+            "mcpToolCall" | "dynamicToolCall" => {
+                tool.name = text("tool").into();
+                let parts = [&item["result"]["content"], &item["contentItems"]];
+                let parts = parts.into_iter().filter_map(Value::as_array).flatten();
+                tool.result = parts.filter_map(|part| string(part, "text")).collect::<Vec<_>>().join("\n");
+            }
+            "collabAgentToolCall" => {
+                tool.name = "agent".into();
+                tool.result = text("prompt").into();
+            }
+            "imageView" => {
+                tool.name = "read".into();
+                tool.args = json!({"path": text("path")});
+            }
+            _ => return,
+        }
+        if !self.tools.contains_key(id) {
+            out.start_tool(&tool);
+        }
+        if done {
+            self.tools.remove(id);
+            let failed = matches!(string(item, "status"), Some("failed" | "declined"));
+            out.end_tool(&tool, failed);
+        } else {
+            self.tools.insert(id.to_owned(), tool);
+        }
+    }
+
+    fn request(&mut self, id: &Value, method: &str, params: &Value, out: &mut Out) {
+        let is_edit = method == "item/fileChange/requestApproval";
+        let dialog = format!("ask_{id}");
+        match method {
+            "item/fileChange/requestApproval" | "item/commandExecution/requestApproval" => {
+                let item = string(params, "itemId").and_then(|item| self.tools.get(item));
+                let paths = item.and_then(|tool| tool.args["paths"].as_array()).filter(|_| is_edit);
+                let mut files: Vec<_> = paths.into_iter().flatten().filter_map(Value::as_str).collect();
+                // It may ask for a whole folder at once.
+                files.extend(string(params, "grantRoot").filter(|_| !files.is_empty()));
+                if self.launch.allows(false, &files) {
+                    return out.write.push(json!({"id": id, "result": {"decision": "accept"}}));
+                }
+                let tool = string(params, "itemId").and_then(|item| self.tools.get(item));
+                let known = |key: &str| tool.and_then(|tool| string(&tool.args, key)).unwrap_or_default().to_owned();
+                let (title, message) = match string(params, "command") {
+                    Some(command) => ("Run this command?", unwrap_shell(command)),
+                    None if is_edit => ("Change this file?", known("path")),
+                    None => ("Run this command?", known("command")),
+                };
+                out.ask(&dialog, title, &message, &[ONCE, ALWAYS, DENY]);
+                self.asks.insert(dialog, (id.clone(), Ask::Permission));
+            }
+            "item/tool/requestUserInput" => {
+                let question = &params["questions"][0];
+                let (title, text) = (string(question, "header").unwrap_or("Question"), string(question, "question"));
+                let options: Vec<_> =
+                    question["options"].as_array().into_iter().flatten().filter_map(|o| string(o, "label")).collect();
+                if options.is_empty() {
+                    out.ask_text(&dialog, title, text.unwrap_or_default());
+                } else {
+                    out.ask(&dialog, title, text.unwrap_or_default(), &options);
+                }
+                let question = string(question, "id").unwrap_or_default().to_owned();
+                self.asks.insert(dialog, (id.clone(), Ask::Question(question)));
+            }
+            _ => out.write.push(json!({"id": id, "error": {"code": -32601, "message": "not supported"}})),
+        }
+    }
+
+    fn answer(&mut self, command: &Value, out: &mut Out) {
+        let Some((request, ask)) = string(command, "id").and_then(|id| self.asks.remove(id)) else { return };
+        let value = string(command, "value").unwrap_or_default();
+        let result = match ask {
+            Ask::Permission => json!({"decision": match value {
+                ONCE => "accept",
+                ALWAYS => "acceptForSession",
+                DENY => "decline",
+                _ => "cancel",
+            }}),
+            Ask::Question(id) => json!({"answers": {id: {"answers": [value]}}}),
+        };
+        out.write.push(json!({"id": request, "result": result}));
+    }
+}
+
+impl Translate for Codex {
+    fn start(&mut self, out: &mut Out) {
+        let client = json!({"name": "tive", "title": "Tive", "version": env!("CARGO_PKG_VERSION")});
+        let params = json!({"clientInfo": client, "capabilities": {"experimentalApi": true}});
+        self.call("initialize", params, Waiting::Initialize, out);
+    }
+
+    fn command(&mut self, command: &Value, out: &mut Out) {
+        let kind = string(command, "type").unwrap_or_default();
+        let Some(thread) = self.thread.clone() else { return self.held.push(command.clone()) };
+        match kind {
+            "set_access" => {
+                self.launch.access = string(command, "access").and_then(Access::parse).unwrap_or_default();
+            }
+            "get_state" => out
+                .respond(command, json!({"native": thread, "model": self.model_value(), "thinkingLevel": self.effort})),
+            "prompt" => {
+                out.respond(command, Value::Null);
+                let input = Self::input(command);
+                if let Some(turn) = self.turn.clone().filter(|_| self.active) {
+                    let params = json!({"threadId": thread, "input": input, "expectedTurnId": turn});
+                    return self.call("turn/steer", params, Waiting::Command(command.clone()), out);
+                }
+                self.active = true;
+                out.start_turn();
+                let mut params = json!({"threadId": thread, "input": input});
+                if let Some(model) = &self.model {
+                    params["model"] = model.clone().into();
+                }
+                if let Some(effort) = &self.effort {
+                    params["effort"] = effort.clone().into();
+                }
+                self.call("turn/start", params, Waiting::Turn, out);
+            }
+            "abort" => {
+                self.asks.clear();
+                if let Some(turn) = self.turn.clone() {
+                    let params = json!({"threadId": thread, "turnId": turn});
+                    self.call("turn/interrupt", params, Waiting::Command(command.clone()), out);
+                }
+            }
+            // Both go along with the next turn.
+            "set_model" => {
+                self.model = string(command, "modelId").map(str::to_owned);
+                out.respond(command, self.model_value());
+                self.tell_levels(out);
+            }
+            "set_thinking_level" => {
+                self.effort = string(command, "level").map(str::to_owned);
+                out.respond(command, Value::Null);
+            }
+            "compact" => {
+                out.respond(command, Value::Null);
+                let params = json!({"threadId": thread});
+                self.call("thread/compact/start", params, Waiting::Command(command.clone()), out);
+            }
+            "set_session_name" => {
+                let params = json!({"threadId": thread, "name": command["name"]});
+                self.call("thread/name/set", params, Waiting::Command(command.clone()), out);
+            }
+            "list_chats" => self.call("thread/list", json!({"limit": 100}), Waiting::List, out),
+            "extension_ui_response" => self.answer(command, out),
+            _ => out.respond(command, Value::Null),
+        }
+    }
+
+    fn output(&mut self, line: &Value, out: &mut Out) {
+        let params = &line["params"];
+        if let Some(method) = string(line, "method") {
+            if let Some(id) = line.get("id") {
+                return self.request(id, method, params, out);
+            }
+            // Agents that this one started talk in threads of their own.
+            if string(params, "threadId").is_some_and(|thread| Some(thread) != self.thread.as_deref()) {
+                return;
+            }
+            let delta = string(params, "delta").unwrap_or_default();
+            match method {
+                "turn/started" => {
+                    self.turn = string(&params["turn"], "id").map(str::to_owned);
+                    if !std::mem::replace(&mut self.active, true) {
+                        out.start_turn();
+                    }
+                }
+                "turn/completed" => {
+                    let error = Some(&params["turn"]["error"]).filter(|error| error.is_object());
+                    self.end_turn(error, out);
+                }
+                "item/started" => self.item(&params["item"], false, out),
+                "item/completed" => self.item(&params["item"], true, out),
+                "item/agentMessage/delta" | "item/plan/delta" => {
+                    self.streamed = string(params, "itemId").map(str::to_owned);
+                    out.say(delta);
+                }
+                "item/reasoning/summaryTextDelta" => {
+                    self.streamed = string(params, "itemId").map(str::to_owned);
+                    out.think(delta);
+                }
+                "item/reasoning/summaryPartAdded" if params["summaryIndex"].as_u64() > Some(0) => out.think("\n\n"),
+                "item/commandExecution/outputDelta" => {
+                    if let Some(tool) = string(params, "itemId").and_then(|id| self.tools.get_mut(id)) {
+                        tool.result.push_str(delta);
+                        out.update_tool(tool);
+                    }
+                }
+                "thread/tokenUsage/updated" => {
+                    let usage = &params["tokenUsage"];
+                    out.usage(usage["last"]["totalTokens"].as_u64(), usage["modelContextWindow"].as_u64(), None);
+                }
+                "thread/name/updated" => {
+                    if let Some(name) = string(params, "threadName") {
+                        out.event(json!({"type": "session_info_changed", "name": name}));
+                    }
+                }
+                _ => {}
+            }
+            return;
+        }
+        let Some(waiting) = line["id"].as_u64().and_then(|id| self.waiting.remove(&id)) else { return };
+        let error = line.get("error").map(|e| string(e, "message").unwrap_or("unknown error").to_owned());
+        let result = &line["result"];
+        match (waiting, error) {
+            (Waiting::Initialize, None) => {
+                out.write.push(json!({"method": "initialized"}));
+                self.call("model/list", json!({}), Waiting::Models, out);
+            }
+            (Waiting::Models, _) => {
+                let listed = result["data"].as_array().cloned().unwrap_or_default();
+                self.models = listed.into_iter().filter(|model| model["hidden"] != true).collect();
+                let models = self.models.iter();
+                let models =
+                    models.map(|m| json!({"id": m["id"], "name": m["displayName"], "provider": self.launch.kind.id}));
+                out.catalog("get_available_models", "models", models.collect());
+                self.open(out);
+            }
+            (Waiting::Open, None) => self.opened(result, out),
+            (Waiting::Initialize | Waiting::Open, Some(error)) => out.fail(explain(self.launch.kind, &error)),
+            (Waiting::List, _) => {
+                let chats = result["data"].as_array().into_iter().flatten().map(|thread| {
+                    let title = string(thread, "name").or_else(|| string(thread, "preview"));
+                    json!({"native": thread["id"], "cwd": thread["cwd"], "title": title,
+                        "mtime": thread["updatedAt"].as_i64().map(|seconds| seconds * 1000)})
+                });
+                out.event(json!({"type": "chats", "chats": chats.collect::<Vec<_>>()}));
+            }
+            (Waiting::Turn, None) => {
+                self.turn = string(&result["turn"], "id").map(str::to_owned).or(self.turn.take());
+            }
+            (Waiting::Turn, Some(error)) => self.end_turn(Some(&json!({"message": error})), out),
+            (Waiting::Command(command), Some(error)) if command["type"] != "abort" => out.refuse(&command, &error),
+            (Waiting::Command(_), _) => {}
+        }
+    }
+}

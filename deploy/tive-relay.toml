@@ -1,0 +1,16 @@
+# /etc/tive-relay.toml, for iroh-relay behind nginx.
+# It passes on encrypted packets between bridges and phones and can read none.
+enable_relay = true
+http_bind_addr = "127.0.0.1:9011"
+relay_urls = ["https://tive.310898.xyz/"]
+enable_metrics = true
+metrics_bind_addr = "127.0.0.1:9012"
+
+[limits]
+accept_conn_limit = 20.0
+accept_conn_burst = 60
+
+# Enough for a page or a picture, too little to be worth abusing.
+[limits.client.rx]
+bytes_per_second = 2000000
+max_burst_bytes = 8000000

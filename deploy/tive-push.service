@@ -1,0 +1,23 @@
+# /etc/systemd/system/tive-push.service, see docs/ARCHITECTURE.md
+[Unit]
+Description=Wakes phones for Tive
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+ExecStart=/usr/local/bin/tive-push
+Environment=PORT=9010 TIVE_PUSH_ACCOUNT=%d/account
+LoadCredential=account:/etc/tive-push/account.json
+DynamicUser=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateDevices=yes
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+MemoryMax=64M
+Restart=always
+RestartSec=3
+
+[Install]
+WantedBy=multi-user.target

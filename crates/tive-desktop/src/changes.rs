@@ -1,0 +1,771 @@
+//! What agents changed: files, their diffs, and the way from there to a pull
+//! request. A panel at the right of the page.
+
+use std::collections::{HashMap, HashSet};
+use std::path::{Path, PathBuf};
+use std::rc::Rc;
+
+use gpui::{
+    AnyElement, Context, Entity, FontWeight, HighlightStyle, ListAlignment, ListState, MouseButton, SharedString,
+    StyledText, Subscription, Window, div, list, prelude::*, px,
+};
+use serde::Deserialize;
+use serde_json::{Value, json};
+use tive_core::diff::{self, Kind, Line};
+use tive_core::highlight::highlight;
+
+use crate::input::{InputEvent, TextInput};
+use crate::palette::tidy_title;
+use crate::panel::Tool;
+use crate::prefs::Prefs;
+use crate::theme::{MONO, Theme};
+use crate::ui;
+use crate::workspace::Workspace;
+
+#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase", default)]
+struct File {
+    path: String,
+    old_path: Option<String>,
+    status: String,
+    additions: u32,
+    deletions: u32,
+    binary: bool,
+}
+
+/// How the repository stands.
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+struct Standing {
+    is_repo: bool,
+    root: PathBuf,
+    branch: Option<String>,
+    upstream: Option<String>,
+    default_branch: Option<String>,
+    remote: Option<String>,
+    ahead: u32,
+    /// Commits that are on no other branch.
+    own_commits: u32,
+    files: Vec<File>,
+}
+
+#[derive(Clone)]
+enum Row {
+    File(usize),
+    /// A line of the diff of a file.
+    Line(usize, usize),
+    /// Said instead of a diff.
+    Note(&'static str),
+}
+
+pub struct Changes {
+    sid: Option<String>,
+    /// Only what the last turn changed.
+    turn: bool,
+    /// Nothing has arrived yet.
+    loading: bool,
+    standing: Standing,
+    open: HashSet<String>,
+    diffs: HashMap<String, Rc<Vec<Line>>>,
+    rows: Rc<Vec<Row>>,
+    list: ListState,
+    message: Entity<TextInput>,
+    /// The name of a new branch to commit to.
+    branch: Option<Entity<TextInput>>,
+    /// Asked to be sure: this file, or everything if empty.
+    confirming: Option<String>,
+    /// The chat works in a copy of the project.
+    copy: bool,
+    /// A commit, push or pull request is on its way.
+    working: bool,
+    _typed: Subscription,
+}
+
+/// What the one button of the footer does next.
+#[derive(Clone, Copy, PartialEq)]
+enum Next {
+    Commit,
+    Push,
+    PullRequest,
+    /// Bring the branch of a copy into the project.
+    Merge,
+    /// It is in the project, so the copy can go.
+    RemoveCopy,
+}
+
+impl Changes {
+    fn rebuild(&mut self) {
+        let mut rows = Vec::new();
+        for (ix, file) in self.standing.files.iter().enumerate() {
+            rows.push(Row::File(ix));
+            if !self.open.contains(&file.path) {
+                continue;
+            }
+            match self.diffs.get(&file.path) {
+                _ if file.binary => rows.push(Row::Note("Not text, so there is nothing to show")),
+                Some(lines) if lines.is_empty() => rows.push(Row::Note("Only its name or permissions changed")),
+                Some(lines) => rows.extend((0..lines.len()).map(|line| Row::Line(ix, line))),
+                None => rows.push(Row::Note("Loading…")),
+            }
+        }
+        let at = self.list.logical_scroll_top();
+        self.list.reset(rows.len());
+        self.rows = Rc::new(rows);
+        if at.item_ix < self.rows.len() {
+            self.list.scroll_to(at);
+        }
+    }
+
+    /// The keyboard is in the commit message.
+    pub fn is_typing(&self, window: &Window, cx: &gpui::App) -> bool {
+        let fields = [Some(&self.message), self.branch.as_ref()];
+        fields.into_iter().flatten().any(|field| gpui::Focusable::focus_handle(field.read(cx), cx).is_focused(window))
+    }
+
+    fn next(&self) -> Option<Next> {
+        let s = &self.standing;
+        let shares = s.remote.is_some() && s.branch.is_some();
+        let is_side_branch = s.branch.is_some() && s.branch != s.default_branch;
+        match () {
+            () if !s.files.is_empty() && !self.turn => Some(Next::Commit),
+            () if self.copy && s.own_commits == 0 => Some(Next::RemoveCopy),
+            () if self.copy => Some(Next::Merge),
+            () if shares && (s.ahead > 0 || s.upstream.is_none()) => Some(Next::Push),
+            () if shares && is_side_branch => Some(Next::PullRequest),
+            () => None,
+        }
+    }
+}
+
+impl Workspace {
+    pub fn show_changes(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.changes.is_some() {
+            return self.refresh_changes(cx);
+        }
+        let message = cx.new(|cx| TextInput::new("What changed?", "", cx));
+        let typed = cx.subscribe_in(&message, window, |this, _, event, window, cx| match event {
+            InputEvent::Submit => this.git_next(cx),
+            InputEvent::Cancel => this.focus_main(window, cx),
+            _ => cx.notify(),
+        });
+        self.changes = Some(Changes {
+            sid: None,
+            turn: false,
+            loading: true,
+            standing: Standing::default(),
+            open: HashSet::new(),
+            diffs: HashMap::new(),
+            rows: Rc::default(),
+            list: ListState::new(0, ListAlignment::Top, px(400.)),
+            message,
+            branch: None,
+            confirming: None,
+            copy: false,
+            working: false,
+            _typed: typed,
+        });
+        self.refresh_changes(cx);
+        cx.notify();
+    }
+
+    /// Asks again, for the chat that is open now.
+    pub fn refresh_changes(&mut self, cx: &mut Context<Self>) {
+        let sid = self.transcript.read(cx).replica.open.clone();
+        let Some(changes) = self.changes.as_mut().filter(|_| sid.is_some()) else { return };
+        if changes.sid != sid {
+            changes.sid = sid;
+            changes.loading = true;
+            changes.turn = false;
+            changes.working = false;
+            changes.confirming = None;
+            changes.standing = Standing::default();
+            changes.open.clear();
+            changes.diffs.clear();
+            changes.rebuild();
+        }
+        let scope = changes.turn.then_some("turn");
+        self.command("changes", json!({"scope": scope}), cx);
+    }
+
+    /// An answer of the bridge about the open chat.
+    pub fn git_answered(&mut self, frame: &Value, cx: &mut Context<Self>) {
+        let copy = self.transcript.read(cx).replica.meta.worktree.is_some();
+        let Some(changes) = &mut self.changes else { return };
+        changes.copy = copy;
+        let asks_title = changes.next() == Some(Next::PullRequest);
+        let hint = if asks_title { "Title" } else { "Commit message" };
+        changes.message.update(cx, |message, _| message.set_placeholder(hint.into()));
+        match frame["type"].as_str() {
+            Some("changes") => {
+                if (frame["scope"] == "turn") != changes.turn {
+                    return;
+                }
+                changes.loading = false;
+                let before = std::mem::take(&mut changes.standing);
+                changes.standing = Standing::deserialize(frame).unwrap_or_default();
+                // A diff is only out of date if its file changed.
+                let files = &changes.standing.files;
+                changes.diffs.retain(|path, _| {
+                    let of = |files: &[File]| files.iter().find(|file| file.path == *path).cloned();
+                    of(files).is_some() && of(files) == of(&before.files)
+                });
+                changes.open.retain(|path| files.iter().any(|file| file.path == *path));
+                // A short list is best read at once.
+                if before.files.is_empty() && files.len() <= 3 && files.iter().all(|f| f.additions + f.deletions < 200)
+                {
+                    changes.open.extend(files.iter().map(|file| file.path.clone()));
+                }
+                let missing: Vec<_> =
+                    changes.open.iter().filter(|path| !changes.diffs.contains_key(*path)).cloned().collect();
+                if changes.working && !frame["note"].is_null() {
+                    changes.message.update(cx, |message, cx| message.set_text("", cx));
+                    changes.branch = None;
+                }
+                changes.working = false;
+                changes.rebuild();
+                for path in missing {
+                    self.ask_diff(&path, cx);
+                }
+                if let Some(note) = frame["note"].as_str() {
+                    self.show_toast(note.to_owned(), cx);
+                }
+            }
+            Some("diff") => {
+                if (frame["scope"] == "turn") != changes.turn {
+                    return;
+                }
+                let lines = diff::parse(frame["diff"].as_str().unwrap_or_default());
+                changes.diffs.insert(frame["path"].as_str().unwrap_or_default().to_owned(), Rc::new(lines));
+                changes.rebuild();
+            }
+            Some("pull_request") => {
+                changes.working = false;
+                if let Some(url) = frame["url"].as_str().filter(|url| url.starts_with("https://")) {
+                    cx.open_url(url);
+                }
+            }
+            Some("merged") => {
+                let into = frame["into"].as_str().unwrap_or("the project").to_owned();
+                changes.working = false;
+                changes.standing.own_commits = 0;
+                self.show_toast(format!("Merged into {into}"), cx);
+            }
+            _ => changes.working = false,
+        }
+        cx.notify();
+    }
+
+    fn ask_diff(&mut self, path: &str, cx: &mut Context<Self>) {
+        let scope = self.changes.as_ref().is_some_and(|c| c.turn).then_some("turn");
+        self.command("diff", json!({"path": path, "scope": scope}), cx);
+    }
+
+    fn toggle_file(&mut self, path: &str, cx: &mut Context<Self>) {
+        let Some(changes) = &mut self.changes else { return };
+        changes.confirming = None;
+        let opens = !changes.open.remove(path);
+        if opens {
+            changes.open.insert(path.to_owned());
+        }
+        let asks = opens && !changes.diffs.contains_key(path);
+        changes.rebuild();
+        if asks {
+            self.ask_diff(path, cx);
+        }
+        cx.notify();
+    }
+
+    fn show_scope(&mut self, turn: bool, cx: &mut Context<Self>) {
+        let Some(changes) = self.changes.as_mut().filter(|c| c.turn != turn) else { return };
+        changes.turn = turn;
+        changes.loading = true;
+        changes.confirming = None;
+        changes.standing.files.clear();
+        changes.open.clear();
+        changes.diffs.clear();
+        changes.rebuild();
+        self.refresh_changes(cx);
+        cx.notify();
+    }
+
+    /// Takes a file back, or a whole turn, on the second click.
+    fn undo_change(&mut self, path: &str, cx: &mut Context<Self>) {
+        let Some(changes) = &mut self.changes else { return };
+        if changes.confirming.as_deref() != Some(path) {
+            changes.confirming = Some(path.to_owned());
+            return cx.notify();
+        }
+        changes.confirming = None;
+        let (kind, scope) = if changes.turn { ("undo_turn", Some("turn")) } else { ("discard", None) };
+        let path = (!path.is_empty()).then_some(path);
+        self.command(kind, json!({"path": path, "scope": scope}), cx);
+        cx.notify();
+    }
+
+    fn chat_title(&self, cx: &Context<Self>) -> String {
+        let meta = &self.transcript.read(cx).replica.meta;
+        let title = meta.name.as_deref().or(meta.preview.as_deref()).map(tidy_title).unwrap_or_default();
+        subject(&title)
+    }
+
+    /// Commits go to a new branch, named here, until this is chosen again.
+    fn toggle_branch(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(changes) = &mut self.changes else { return };
+        if changes.branch.take().is_none() {
+            let field = cx.new(|cx| TextInput::new("Name a new branch", "", cx));
+            window.focus(&gpui::Focusable::focus_handle(field.read(cx), cx), cx);
+            if let Some(composer) = &self.composer {
+                composer.blur();
+            }
+            changes.branch = Some(field);
+        }
+        cx.notify();
+    }
+
+    /// The next step from here to a pull request.
+    pub fn git_next(&mut self, cx: &mut Context<Self>) {
+        // What a commit is called unless something is typed.
+        let title = self.chat_title(cx);
+        let Some(changes) = self.changes.as_mut().filter(|c| !c.working) else { return };
+        let typed = changes.message.read(cx).text().trim().to_owned();
+        let message = if typed.is_empty() { title } else { typed };
+        let branch = changes.branch.as_ref().map(|branch| branch.read(cx).text().trim().replace(' ', "-"));
+        let Some(next) = changes.next() else { return };
+        changes.working = true;
+        match next {
+            Next::Commit => self.command("commit", json!({"message": message, "branch": branch}), cx),
+            Next::Push => self.command("push", Value::Null, cx),
+            Next::Merge => self.command("merge", Value::Null, cx),
+            Next::RemoveCopy => self.command("remove_worktree", Value::Null, cx),
+            Next::PullRequest => self.command("pull_request", json!({"title": message, "body": ""}), cx),
+        }
+        cx.notify();
+    }
+
+    fn pull_request(&mut self, cx: &mut Context<Self>) {
+        let title = self.chat_title(cx);
+        if let Some(changes) = &mut self.changes {
+            changes.working = true;
+        }
+        self.command("pull_request", json!({"title": title, "body": ""}), cx);
+        cx.notify();
+    }
+
+    /// Opens a file of the project in the editor, at a line.
+    pub fn open_in_editor(&self, path: &str, line: Option<u32>, cx: &mut Context<Self>) {
+        let Some(changes) = &self.changes else { return };
+        open_file(&changes.standing.root.join(path), line, cx);
+    }
+
+    // --- drawing ---
+
+    /// How much is not committed; opens the panel.
+    pub fn render_changes_button(&self, theme: Theme, cx: &Context<Self>) -> Option<AnyElement> {
+        let totals = self.transcript.read(cx).replica.meta.changes.unwrap_or_default();
+        let is_open = self.panel == Some(Tool::Changes);
+        if totals.files == 0 {
+            return None;
+        }
+        let button = div()
+            .id("changes")
+            .flex_none()
+            .h(px(26.))
+            .px(px(8.))
+            .flex()
+            .items_center()
+            .gap(px(6.))
+            .rounded(px(8.))
+            .text_size(px(12.))
+            .cursor_pointer()
+            .when(is_open, |d| d.bg(theme.active))
+            .hover(move |s| s.bg(theme.hover))
+            .tooltip(ui::tip_of(crate::sidebar::tip("changes", cx)))
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .on_click(cx.listener(|this, _, window, cx| this.toggle_tool(Tool::Changes, window, cx)))
+            .child(ui::icon("changes", &theme).size(px(14.)))
+            .children(counts(totals.additions, totals.deletions, &theme));
+        Some(button.into_any_element())
+    }
+
+    pub fn render_changes(&mut self, theme: Theme, cx: &mut Context<Self>) -> AnyElement {
+        let Some(changes) = &self.changes else { return div().into_any_element() };
+        let turn = changes.turn;
+
+        let standing = &changes.standing;
+        let empty = match () {
+            () if changes.loading => Some(("", "")),
+            () if !standing.is_repo => Some(("No git here", "Run `git init` in this folder to see and undo changes")),
+            () if standing.files.is_empty() && turn => Some(("Nothing", "The last turn changed no files")),
+            () if standing.files.is_empty() => Some(("All committed", "Changes show up here as they are made")),
+            () => None,
+        };
+        let body = match empty {
+            Some((title, detail)) => div()
+                .flex_1()
+                .flex()
+                .flex_col()
+                .items_center()
+                .justify_center()
+                .gap(px(4.))
+                .px_6()
+                .text_center()
+                .child(div().font_weight(FontWeight::MEDIUM).text_color(theme.soft).child(title))
+                .child(div().text_size(px(12.5)).text_color(theme.faint).child(detail))
+                .into_any_element(),
+            None => {
+                let row = cx.processor(move |this: &mut Self, ix, _, cx| this.render_change_row(ix, &theme, cx));
+                div().flex_1().min_h_0().child(list(changes.list.clone(), row).size_full()).into_any_element()
+            }
+        };
+        let summary = standing.is_repo.then(|| self.render_change_summary(theme, cx));
+        let foot = standing.is_repo.then(|| self.render_change_foot(theme, cx)).flatten();
+        div().size_full().flex().flex_col().children(summary).child(body).children(foot).into_any_element()
+    }
+
+    fn render_change_summary(&self, theme: Theme, cx: &Context<Self>) -> AnyElement {
+        let Some(changes) = &self.changes else { return div().into_any_element() };
+        let files = &changes.standing.files;
+        let count = if files.len() == 1 { "1 file".into() } else { format!("{} files", files.len()) };
+        let (added, removed) = files.iter().fold((0, 0), |sum, file| (sum.0 + file.additions, sum.1 + file.deletions));
+        let confirming = changes.confirming.as_deref() == Some("");
+        let scope = |id: &'static str, label: &'static str, turn: bool| {
+            let chosen = changes.turn == turn;
+            div()
+                .id(id)
+                .cursor_pointer()
+                .text_color(if chosen { theme.text } else { theme.muted })
+                .hover(move |s| s.text_color(theme.text))
+                .child(label)
+                .on_click(cx.listener(move |this, _, _, cx| this.show_scope(turn, cx)))
+        };
+        div()
+            .flex_none()
+            .h(px(30.))
+            .px(px(14.))
+            .flex()
+            .items_center()
+            .gap(px(8.))
+            .text_size(px(12.))
+            .text_color(theme.faint)
+            .child(scope("scope-all", "Uncommitted", false))
+            .child(scope("scope-turn", "Last turn", true))
+            .child(div().flex_1())
+            .when(!files.is_empty(), |d| d.child(count).children(counts(added, removed, &theme)))
+            .when(changes.turn && !files.is_empty(), |d| {
+                d.child(
+                    div()
+                        .id("undo-turn")
+                        .cursor_pointer()
+                        .text_color(if confirming { theme.removed } else { theme.muted })
+                        .hover(move |s| s.text_color(if confirming { theme.removed } else { theme.text }))
+                        .child(if confirming { "Click again to undo all" } else { "Undo turn" })
+                        .on_click(cx.listener(|this, _, _, cx| this.undo_change("", cx))),
+                )
+            })
+            .into_any_element()
+    }
+
+    fn render_change_row(&mut self, ix: usize, theme: &Theme, cx: &mut Context<Self>) -> AnyElement {
+        let theme = *theme;
+        let Some((changes, row)) = self.changes.as_ref().and_then(|c| Some((c, c.rows.get(ix)?.clone()))) else {
+            return div().into_any_element();
+        };
+        match row {
+            Row::File(at) => {
+                let file = &changes.standing.files[at];
+                let (folder, name) = file.path.rsplit_once('/').unwrap_or(("", &file.path));
+                let is_open = changes.open.contains(&file.path);
+                let confirming = changes.confirming.as_deref() == Some(&*file.path);
+                let color = match &*file.status {
+                    "added" => theme.added,
+                    "deleted" => theme.removed,
+                    _ => theme.muted,
+                };
+                let [toggles, undoes, opens] = [(); 3].map(|()| file.path.clone());
+                let exists = file.status != "deleted";
+                let tool = |id: &'static str, icon: &'static str, tip: &'static str| {
+                    ui::icon_button((id, at), icon, &theme).size(px(22.)).rounded(px(6.)).tooltip(ui::tip_of(tip))
+                };
+                let tools = div()
+                    .flex_none()
+                    .flex()
+                    .when(!confirming, |d| d.invisible().group_hover("file", |s| s.visible()))
+                    .when(exists && !confirming, |d| {
+                        d.child(tool("open", "open", "Open in editor").on_click(cx.listener(move |this, _, _, cx| {
+                            cx.stop_propagation();
+                            this.open_in_editor(&opens, None, cx);
+                        })))
+                    })
+                    .child(match confirming {
+                        true => div()
+                            .id(("undo", at))
+                            .px(px(6.))
+                            .text_size(px(12.))
+                            .text_color(theme.removed)
+                            .child("Click again to undo")
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                cx.stop_propagation();
+                                this.undo_change(&undoes, cx);
+                            })),
+                        false => tool("undo", "undo", "Undo changes to this file").on_click(cx.listener(
+                            move |this, _, _, cx| {
+                                cx.stop_propagation();
+                                this.undo_change(&undoes, cx);
+                            },
+                        )),
+                    });
+                let title = match &file.old_path {
+                    Some(old) => format!("{} → {name}", old.rsplit('/').next().unwrap_or(old)),
+                    None => name.to_owned(),
+                };
+                let line = div()
+                    .id(("file", at))
+                    .group("file")
+                    .mx(px(6.))
+                    .h(px(30.))
+                    .px(px(8.))
+                    .flex()
+                    .items_center()
+                    .gap(px(7.))
+                    .rounded(px(8.))
+                    .cursor_pointer()
+                    .hover(move |s| s.bg(theme.hover))
+                    .on_click(cx.listener(move |this, _, _, cx| this.toggle_file(&toggles, cx)))
+                    .child(
+                        ui::icon(if is_open { "down" } else { "right" }, &theme).size(px(11.)).text_color(theme.faint),
+                    )
+                    .child(div().flex_none().size(px(6.)).rounded_full().bg(color))
+                    .child(div().flex_none().max_w(px(220.)).truncate().child(title))
+                    .child(
+                        div()
+                            .min_w_0()
+                            .flex_1()
+                            .truncate()
+                            .text_size(px(12.))
+                            .text_color(theme.faint)
+                            .child(folder.to_owned()),
+                    )
+                    .child(tools)
+                    .children(counts(file.additions, file.deletions, &theme));
+                div().when(at > 0, |d| d.pt(px(2.))).child(line).into_any_element()
+            }
+            Row::Note(note) => {
+                div().pl(px(32.)).py(px(6.)).text_size(px(12.5)).text_color(theme.faint).child(note).into_any_element()
+            }
+            Row::Line(at, line) => {
+                let file = &changes.standing.files[at];
+                let Some(lines) = changes.diffs.get(&file.path) else { return div().into_any_element() };
+                let is_last = line + 1 == lines.len();
+                let Some(line) = lines.get(line) else { return div().into_any_element() };
+                let language = file.path.rsplit_once('.').map_or("", |(_, extension)| extension);
+                let (path, number) = (file.path.clone(), line.number);
+                render_line(line, language, &theme)
+                    .id(("line", ix))
+                    .when(is_last, |d| d.mb(px(8.)))
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(move |this, event: &gpui::MouseDownEvent, _, cx| {
+                            if event.click_count == 2 {
+                                this.open_in_editor(&path, Some(number), cx);
+                            }
+                        }),
+                    )
+                    .into_any_element()
+            }
+        }
+    }
+
+    /// Where the branch stands, and what to do next.
+    fn render_change_foot(&self, theme: Theme, cx: &Context<Self>) -> Option<AnyElement> {
+        let changes = self.changes.as_ref()?;
+        let next = changes.next();
+        let standing = &changes.standing;
+        let branch = standing.branch.clone().unwrap_or_else(|| "No branch".into());
+        let ahead = (standing.ahead > 0).then(|| format!("{} to push", standing.ahead));
+        let label = match next {
+            _ if changes.working => "Working…",
+            Some(Next::Commit) => "Commit",
+            Some(Next::Push) => "Push",
+            Some(Next::PullRequest) => "Create pull request",
+            Some(Next::Merge) => "Merge",
+            Some(Next::RemoveCopy) => "Remove copy",
+            None => "",
+        };
+        let button = next.map(|_| {
+            ui::primary("git-next", label, &theme)
+                .when(changes.working, |d| d.opacity(0.6))
+                .on_click(cx.listener(|this, _, _, cx| this.git_next(cx)))
+        });
+        let asks = matches!(next, Some(Next::Commit | Next::PullRequest));
+        Some(
+            div()
+                .flex_none()
+                .p(px(12.))
+                .flex()
+                .flex_col()
+                .gap(px(10.))
+                .border_t_1()
+                .border_color(theme.hairline)
+                .when(asks, |d| d.child(ui::field(&changes.message, &theme)))
+                .child(
+                    div()
+                        .h(px(28.))
+                        .flex()
+                        .items_center()
+                        .gap(px(6.))
+                        .text_size(px(12.))
+                        .text_color(theme.muted)
+                        .child(
+                            div()
+                                .id("branch")
+                                .min_w_0()
+                                .h(px(24.))
+                                .px(px(6.))
+                                .ml(px(-6.))
+                                .flex()
+                                .items_center()
+                                .gap(px(6.))
+                                .rounded(px(7.))
+                                .when(next == Some(Next::Commit), |d| {
+                                    d.cursor_pointer()
+                                        .hover(move |s| s.bg(theme.hover).text_color(theme.text))
+                                        .tooltip(ui::tip_of("Commit to a new branch"))
+                                        .on_click(cx.listener(|this, _, window, cx| this.toggle_branch(window, cx)))
+                                })
+                                .child(ui::icon("branch", &theme).size(px(14.)))
+                                .child(div().min_w_0().truncate().child(branch))
+                                .when(changes.branch.is_some(), |d| {
+                                    d.child(ui::icon("right", &theme).size(px(10.)).text_color(theme.faint))
+                                }),
+                        )
+                        .children(
+                            changes
+                                .branch
+                                .clone()
+                                .map(|field| div().flex_1().min_w_0().text_color(theme.text).child(field)),
+                        )
+                        .children(ahead.map(|ahead| div().flex_none().text_color(theme.faint).child(ahead)))
+                        .child(div().flex_1())
+                        // The other way out of a copy.
+                        .when(next == Some(Next::Merge) && standing.remote.is_some() && !changes.working, |d| {
+                            d.child(ui::button("copy-pr", "Pull request", &theme).on_click(cx.listener(
+                                |this, _, _, cx| {
+                                    this.pull_request(cx);
+                                },
+                            )))
+                        })
+                        .children(button),
+                )
+                .into_any_element(),
+        )
+    }
+}
+
+/// A title as the first line of a commit: short, and cut between words.
+fn subject(title: &str) -> String {
+    const MOST: usize = 72;
+    if title.chars().count() <= MOST {
+        return title.to_owned();
+    }
+    let cut: String = title.chars().take(MOST).collect();
+    let cut = cut.rsplit_once(' ').map_or(&*cut, |(words, _)| words);
+    cut.trim_end_matches([',', '.', ':', ';']).to_owned()
+}
+
+/// "+12 −3", without the parts that are zero.
+fn counts(added: u32, removed: u32, theme: &Theme) -> Vec<gpui::Div> {
+    let count = |number: u32, sign: &str, color| {
+        (number > 0).then(|| div().flex_none().text_size(px(11.5)).text_color(color).child(format!("{sign}{number}")))
+    };
+    [count(added, "+", theme.added), count(removed, "−", theme.removed)].into_iter().flatten().collect()
+}
+
+fn render_line(line: &Line, language: &str, theme: &Theme) -> gpui::Div {
+    if line.kind == Kind::Gap {
+        let hidden = if line.number == 1 { "1 line".into() } else { format!("{} lines", line.number) };
+        let rule = || div().flex_1().h(px(1.)).bg(theme.hairline);
+        return div()
+            .h(px(24.))
+            .px(px(14.))
+            .flex()
+            .items_center()
+            .gap(px(8.))
+            .text_size(px(11.))
+            .text_color(theme.faint)
+            .child(rule())
+            .child(hidden)
+            .child(rule());
+    }
+    let (sign, tint, mark) = match line.kind {
+        Kind::Added => ("+", theme.added.opacity(if theme.dark { 0.11 } else { 0.12 }), theme.added),
+        Kind::Removed => ("−", theme.removed.opacity(if theme.dark { 0.11 } else { 0.1 }), theme.removed),
+        _ => ("", gpui::transparent_black(), theme.faint),
+    };
+    // Tabs as wide as most code has them.
+    let text = line.text.replace('\t', "    ");
+    let colors: Vec<_> = highlight(&text, language)
+        .into_iter()
+        .map(|(range, token)| (range, HighlightStyle { color: Some(theme.token(token)), ..HighlightStyle::default() }))
+        .collect();
+    let text: SharedString = if text.is_empty() { " ".into() } else { text.into() };
+    div()
+        .w_full()
+        .flex()
+        .bg(tint)
+        .font_family(MONO)
+        .text_size(px(11.5))
+        .line_height(px(18.))
+        .text_color(theme.soft)
+        .child(
+            div().flex_none().w(px(44.)).pr(px(6.)).text_right().text_color(theme.faint).child(line.number.to_string()),
+        )
+        .child(div().flex_none().w(px(14.)).text_color(mark).child(sign))
+        .child(div().flex_1().min_w_0().pr(px(12.)).child(StyledText::new(text).with_highlights(colors)))
+}
+
+const EDITORS: [(&str, &str); 4] =
+    [("Cursor", "cursor"), ("Zed", "zed"), ("Visual Studio Code", "vscode"), ("Windsurf", "windsurf")];
+
+fn is_installed(editor: &str) -> bool {
+    Path::new(&format!("/Applications/{editor}.app")).exists()
+}
+
+pub fn installed_editors() -> impl Iterator<Item = &'static str> {
+    EDITORS.iter().map(|(name, _)| *name).filter(|name| is_installed(name))
+}
+
+/// Opens a file in the first editor there is, or shows it in the Finder.
+pub fn open_file(path: &Path, line: Option<u32>, cx: &mut gpui::App) {
+    let chosen = cx.global::<Prefs>().editor.clone();
+    let mut editors = EDITORS.iter().filter(|(name, _)| chosen.is_empty() || chosen == *name);
+    let Some((_, scheme)) = editors.find(|(name, _)| is_installed(name)) else {
+        // Shown, not opened: that would run some kinds of files.
+        return cx.reveal_path(path);
+    };
+    let line = line.map_or_else(String::new, |line| format!(":{line}"));
+    // Spaces and the like would end the address.
+    let escaped: String = path.to_string_lossy().split('/').map(escape).collect::<Vec<_>>().join("/");
+    cx.open_url(&format!("{scheme}://file{escaped}{line}"));
+}
+
+fn escape(part: &str) -> String {
+    let plain = |byte: &u8| byte.is_ascii_alphanumeric() || b"-._~".contains(byte);
+    part.bytes().map(|b| if plain(&b) { char::from(b).to_string() } else { format!("%{b:02X}") }).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{escape, subject};
+
+    #[test]
+    fn subjects_end_between_words() {
+        assert_eq!(subject("Fix it"), "Fix it");
+        let long = subject(&"word ".repeat(30));
+        assert!(long.len() <= 72 && long.ends_with("word"), "{long}");
+    }
+
+    #[test]
+    fn addresses_survive_odd_names() {
+        assert_eq!(escape("a b#é.rs"), "a%20b%23%C3%A9.rs");
+    }
+}

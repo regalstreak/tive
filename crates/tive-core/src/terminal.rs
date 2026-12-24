@@ -1,0 +1,336 @@
+//! A terminal of the bridge as an app shows it: bytes in, cells to draw out.
+//! The bridge answers what programs ask the terminal; this never does.
+
+use std::ops::Range;
+use std::sync::{Arc, Mutex};
+
+use alacritty_terminal::event::{Event, EventListener};
+use alacritty_terminal::grid::Dimensions;
+use alacritty_terminal::term::cell::Flags;
+use alacritty_terminal::term::{Config, Term, TermMode};
+use alacritty_terminal::vte::ansi::{Color, CursorShape, NamedColor, Processor};
+use base64::Engine as _;
+use base64::prelude::BASE64_STANDARD;
+use serde_json::{Value, json};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Size {
+    pub columns: usize,
+    pub lines: usize,
+}
+
+impl Dimensions for Size {
+    fn total_lines(&self) -> usize {
+        self.lines
+    }
+
+    fn screen_lines(&self) -> usize {
+        self.lines
+    }
+
+    fn columns(&self) -> usize {
+        self.columns
+    }
+}
+
+/// Keeps what a program wants on the clipboard.
+#[derive(Clone, Default)]
+pub struct Copied(Arc<Mutex<Option<String>>>);
+
+impl EventListener for Copied {
+    fn send_event(&self, event: Event) {
+        if let (Event::ClipboardStore(_, text), Ok(mut copied)) = (event, self.0.lock()) {
+            *copied = Some(text);
+        }
+    }
+}
+
+/// A color that the theme decides on, or one that the program chose.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Ink {
+    Text,
+    Canvas,
+    Selection,
+    /// One of the sixteen.
+    Named(u8),
+    Rgb(u32),
+}
+
+/// Cells next to each other that look the same.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Run {
+    pub line: usize,
+    pub column: usize,
+    pub text: String,
+    pub ink: Ink,
+    pub bold: bool,
+    pub italic: bool,
+    pub underlined: bool,
+    pub dim: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Cursor {
+    Block,
+    Beam,
+    Underline,
+}
+
+/// What is in sight.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Screen {
+    pub runs: Vec<Run>,
+    /// Line, columns and color of backgrounds.
+    pub fills: Vec<(usize, Range<usize>, Ink)>,
+    pub cursor: Option<(usize, usize, Cursor)>,
+}
+
+pub struct Terminal {
+    pub term: Term<Copied>,
+    parser: Processor,
+    copied: Copied,
+    size: Size,
+}
+
+impl Terminal {
+    pub fn new(size: Size) -> Self {
+        let copied = Copied::default();
+        Self { term: Term::new(Config::default(), &size, copied.clone()), parser: Processor::new(), copied, size }
+    }
+
+    /// Takes a `terminal_output`. Returns what a program put on the clipboard.
+    pub fn output(&mut self, frame: &Value) -> Option<String> {
+        if frame["reset"] == true {
+            *self = Self::new(self.size);
+        }
+        let bytes = BASE64_STANDARD.decode(frame["data"].as_str()?).ok()?;
+        self.parser.advance(&mut self.term, &bytes);
+        let copied = self.copied.0.lock().ok()?.take();
+        // From before this app looked, and so done with.
+        copied.filter(|_| frame["old"] != true)
+    }
+
+    pub fn size(&self) -> Size {
+        self.size
+    }
+
+    pub fn resize(&mut self, size: Size) {
+        if self.size != size {
+            self.size = size;
+            self.term.resize(size);
+        }
+    }
+
+    pub fn is_full_screen(&self) -> bool {
+        self.term.mode().contains(TermMode::ALT_SCREEN)
+    }
+
+    /// Text as it has to be sent when pasted.
+    pub fn pasted(&self, text: &str) -> Vec<u8> {
+        let text = text.replace("\r\n", "\r").replace('\n', "\r");
+        match self.term.mode().contains(TermMode::BRACKETED_PASTE) {
+            // Nothing in it may end the paste early and be run.
+            true => format!("\x1b[200~{}\x1b[201~", text.replace('\x1b', "")).into_bytes(),
+            false => text.into_bytes(),
+        }
+    }
+
+    pub fn key(&self, key: &Key) -> Option<Vec<u8>> {
+        key.bytes(self.term.mode().contains(TermMode::APP_CURSOR))
+    }
+
+    pub fn screen(&self) -> Screen {
+        let content = self.term.renderable_content();
+        let offset = content.display_offset as i32;
+        let mut screen = Screen::default();
+        for cell in content.display_iter {
+            let (line, column) = ((cell.point.line.0 + offset) as usize, cell.point.column.0);
+            let has = |flags| cell.flags.intersects(flags);
+            if has(Flags::WIDE_CHAR_SPACER) {
+                continue;
+            }
+            let (mut color, mut back) = (ink(cell.fg, has(Flags::BOLD)), ink(cell.bg, false));
+            if has(Flags::INVERSE) {
+                (color, back) = (back.or(Some(Ink::Canvas)), color.or(Some(Ink::Text)));
+            }
+            if content.selection.is_some_and(|selection| selection.contains(cell.point)) {
+                back = Some(Ink::Selection);
+            }
+            let wide = usize::from(has(Flags::WIDE_CHAR)) + 1;
+            if let Some(back) = back {
+                match screen.fills.last_mut() {
+                    Some((at, columns, last)) if *at == line && columns.end == column && *last == back => {
+                        columns.end += wide;
+                    }
+                    _ => screen.fills.push((line, column..column + wide, back)),
+                }
+            }
+            if has(Flags::HIDDEN) || (cell.c == ' ' && !has(Flags::ALL_UNDERLINES | Flags::STRIKEOUT)) {
+                continue;
+            }
+            let next = Run {
+                line,
+                column,
+                text: std::iter::once(cell.c).chain(cell.zerowidth().into_iter().flatten().copied()).collect(),
+                ink: color.unwrap_or(Ink::Text),
+                bold: has(Flags::BOLD),
+                italic: has(Flags::ITALIC),
+                underlined: has(Flags::ALL_UNDERLINES),
+                dim: has(Flags::DIM),
+            };
+            match screen.runs.last_mut() {
+                Some(run) if wide == 1 && run.goes_on_with(&next) => run.text.push_str(&next.text),
+                _ => screen.runs.push(next),
+            }
+        }
+        let cursor = content.cursor;
+        let line = cursor.point.line.0 + offset;
+        let shape = match cursor.shape {
+            CursorShape::Hidden => None,
+            CursorShape::Beam => Some(Cursor::Beam),
+            CursorShape::Underline => Some(Cursor::Underline),
+            _ => Some(Cursor::Block),
+        };
+        if (0..self.size.lines as i32).contains(&line) {
+            screen.cursor = shape.map(|shape| (line as usize, cursor.point.column.0, shape));
+        }
+        screen
+    }
+}
+
+impl Run {
+    /// Only plain letters, whose number is also their width.
+    fn goes_on_with(&self, next: &Run) -> bool {
+        let looks = |run: &Run| (run.line, run.ink, run.bold, run.italic, run.underlined, run.dim);
+        looks(self) == looks(next)
+            && self.text.is_ascii()
+            && next.text.is_ascii()
+            && self.column + self.text.len() == next.column
+    }
+}
+
+/// None for the usual foreground and background.
+fn ink(color: Color, bold: bool) -> Option<Ink> {
+    let indexed = |index: u8| match index {
+        // Bold text in a plain color is usually meant to be bright.
+        0..8 if bold => Ink::Named(index + 8),
+        0..16 => Ink::Named(index),
+        16..232 => {
+            let index = u32::from(index - 16);
+            let level = |step: u32| if step == 0 { 0 } else { 55 + step * 40 };
+            Ink::Rgb(level(index / 36) << 16 | level(index / 6 % 6) << 8 | level(index % 6))
+        }
+        232.. => Ink::Rgb((8 + 10 * u32::from(index - 232)) * 0x01_01_01),
+    };
+    Some(match color {
+        Color::Named(name) if (name as usize) < 16 => indexed(name as u8),
+        Color::Named(NamedColor::DimBlack) => Ink::Named(0),
+        Color::Named(_) => return None,
+        Color::Spec(color) => Ink::Rgb(u32::from(color.r) << 16 | u32::from(color.g) << 8 | u32::from(color.b)),
+        Color::Indexed(index) => indexed(index),
+    })
+}
+
+/// The command that types these bytes.
+pub fn input(terminal: &str, bytes: &[u8]) -> Value {
+    json!({"type": "terminal_input", "terminal": terminal, "data": BASE64_STANDARD.encode(bytes)})
+}
+
+/// A key that was pressed: its name, such as `up` or `a`, and what it types.
+#[derive(Clone, Debug, Default)]
+pub struct Key {
+    pub name: String,
+    pub text: Option<String>,
+    pub shift: bool,
+    pub alt: bool,
+    pub control: bool,
+    pub command: bool,
+}
+
+impl Key {
+    /// What it sends, as xterm has it. None is for the app.
+    fn bytes(&self, app_cursor: bool) -> Option<Vec<u8>> {
+        if self.command {
+            // The Mac's own ways to move and delete in a line.
+            return match &*self.name {
+                "left" => Some(b"\x01".to_vec()),
+                "right" => Some(b"\x05".to_vec()),
+                "backspace" => Some(b"\x15".to_vec()),
+                _ => None,
+            };
+        }
+        let modifier = 1 + u8::from(self.shift) + 2 * u8::from(self.alt) + 4 * u8::from(self.control);
+        let arrow = |letter: char| match modifier {
+            1 if app_cursor => format!("\x1bO{letter}"),
+            1 => format!("\x1b[{letter}"),
+            _ => format!("\x1b[1;{modifier}{letter}"),
+        };
+        let tilde =
+            |number: u8| if modifier == 1 { format!("\x1b[{number}~") } else { format!("\x1b[{number};{modifier}~") };
+        let text = match &*self.name {
+            "left" if self.alt => "\x1bb".into(),
+            "right" if self.alt => "\x1bf".into(),
+            "backspace" if self.alt => "\x1b\x7f".into(),
+            "up" => arrow('A'),
+            "down" => arrow('B'),
+            "right" => arrow('C'),
+            "left" => arrow('D'),
+            "home" => arrow('H'),
+            "end" => arrow('F'),
+            "pageup" => tilde(5),
+            "pagedown" => tilde(6),
+            "delete" => tilde(3),
+            "enter" => "\r".into(),
+            "tab" if self.shift => "\x1b[Z".into(),
+            "tab" if self.control => return None,
+            "tab" => "\t".into(),
+            "escape" => "\x1b".into(),
+            "backspace" => "\x7f".into(),
+            "space" if self.control => "\0".into(),
+            letter if self.control && letter.len() == 1 => {
+                let code = letter.as_bytes()[0].to_ascii_uppercase();
+                return matches!(code, b'@'..=b'_').then(|| vec![code - b'@']);
+            }
+            _ => self.text.clone()?,
+        };
+        Some(text.into_bytes())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn keys_send_what_programs_expect() {
+        let key = |name: &str| Key { name: name.into(), ..Key::default() };
+        let plain = |key: Key| key.bytes(false).unwrap();
+        assert_eq!(plain(Key { control: true, ..key("c") }), [3]);
+        assert_eq!(plain(key("up")), b"\x1b[A");
+        assert_eq!(plain(Key { shift: true, ..key("right") }), b"\x1b[1;2C");
+        assert_eq!(plain(Key { alt: true, ..key("left") }), b"\x1bb");
+        assert_eq!(plain(Key { command: true, ..key("backspace") }), [0x15]);
+        assert_eq!(Key { command: true, ..key("k") }.bytes(false), None);
+        assert_eq!(key("up").bytes(true).unwrap(), b"\x1bOA");
+    }
+
+    #[test]
+    fn output_becomes_runs_of_one_look() {
+        let mut terminal = Terminal::new(Size { columns: 20, lines: 3 });
+        let frame = |text: &str| json!({"data": BASE64_STANDARD.encode(text)});
+        terminal.output(&frame("ok \x1b[31mred\x1b[0m 漢x\r\n\x1b[7mback"));
+        let screen = terminal.screen();
+        let runs: Vec<_> = screen.runs.iter().map(|run| (run.line, run.column, &*run.text, run.ink)).collect();
+        assert_eq!(runs[0], (0, 0, "ok", Ink::Text));
+        assert_eq!(runs[1], (0, 3, "red", Ink::Named(1)));
+        assert_eq!(runs[2..4], [(0, 7, "漢", Ink::Text), (0, 9, "x", Ink::Text)]);
+        assert_eq!(runs[4], (1, 0, "back", Ink::Canvas));
+        assert_eq!(screen.fills, [(1, 0..4, Ink::Text)]);
+        assert_eq!(screen.cursor, Some((1, 4, Cursor::Block)));
+        // A program's copy counts, an old one that is only shown again does not.
+        let copy = "\x1b]52;c;aGk=\x07";
+        assert_eq!(terminal.output(&frame(copy)).as_deref(), Some("hi"));
+        let old = json!({"old": true, "data": BASE64_STANDARD.encode(copy)});
+        assert_eq!(terminal.output(&old), None);
+    }
+}

@@ -1,0 +1,705 @@
+//! The settings page.
+
+use gpui::{Context, FontWeight, MouseButton, div, prelude::*, px};
+
+use crate::keys;
+use crate::mac;
+use crate::prefs::{Appearance, Prefs};
+use crate::sidebar::drag_window;
+use crate::theme::{ACCENTS, Theme};
+use crate::ui;
+use crate::welcome::Progress;
+use crate::workspace::{HEADER, Workspace};
+
+/// The start of the bridge's key in a pairing link, as the phone shows it.
+fn key_start(link: &str) -> Option<String> {
+    let key = link.split_once("bridge=")?.1.split('&').next()?;
+    let parts: Vec<_> = key.as_bytes().chunks(4).take(4).map(String::from_utf8_lossy).collect();
+    (key.len() >= 16).then(|| parts.join(" "))
+}
+
+impl Prefs {
+    /// Makes the system match the chosen appearance.
+    pub fn show_appearance(&self) {
+        mac::set_appearance(match self.appearance {
+            Appearance::System => None,
+            Appearance::Dark => Some(true),
+            Appearance::Light => Some(false),
+        });
+    }
+}
+
+pub fn choices<T: Copy + PartialEq + 'static>(
+    id: &'static str,
+    options: &[(&'static str, T)],
+    current: T,
+    theme: Theme,
+    choose: fn(T, &mut Prefs),
+) -> impl IntoElement {
+    let options = options.iter().enumerate().map(|(ix, (label, value))| {
+        let value = *value;
+        div()
+            .id((id, ix))
+            .px_3()
+            .h(px(24.))
+            .flex()
+            .items_center()
+            .rounded(px(7.))
+            .text_size(px(12.5))
+            .cursor_pointer()
+            .when(value == current, |d| d.bg(theme.active).font_weight(FontWeight::MEDIUM))
+            .when(value != current, |d| d.text_color(theme.muted))
+            .on_click(move |_, _, cx| {
+                Prefs::change(cx, |prefs| choose(value, prefs));
+                cx.global::<Prefs>().show_appearance();
+            })
+            .child(*label)
+    });
+    div().flex_none().p(px(2.)).flex().rounded(px(9.)).border_1().border_color(theme.hairline).children(options)
+}
+
+/// Black on white whatever the theme, as cameras want it.
+fn qr(link: &str, side: f32) -> gpui::AnyElement {
+    let Ok(code) = qrcode::QrCode::with_error_correction_level(link, qrcode::EcLevel::M) else {
+        return div().into_any_element();
+    };
+    let width = code.width();
+    let dark: Vec<bool> = code.to_colors().into_iter().map(|color| color == qrcode::Color::Dark).collect();
+    let drawing = gpui::canvas(
+        |_, _, _| {},
+        move |bounds, (), window, _| {
+            let cell = bounds.size.width / width as f32;
+            for (row, cells) in dark.chunks(width).enumerate() {
+                // Neighbours are drawn as one, or hairlines show between them.
+                let mut column = 0;
+                while column < width {
+                    let run = cells[column..].iter().take_while(|dark| **dark).count();
+                    if run > 0 {
+                        let at = bounds.origin + gpui::point(cell * column as f32, cell * row as f32);
+                        let area = gpui::size(cell * run as f32 + px(0.3), cell + px(0.3));
+                        window.paint_quad(gpui::fill(gpui::Bounds::new(at, area), gpui::black()));
+                    }
+                    column += run.max(1);
+                }
+            }
+        },
+    );
+    div()
+        .flex_none()
+        .size(px(side))
+        .p(px(14.))
+        .rounded(px(16.))
+        .bg(gpui::white())
+        .child(drawing.size_full())
+        .into_any_element()
+}
+
+fn row(
+    icon: gpui::Svg,
+    name: String,
+    detail: String,
+    control: gpui::AnyElement,
+    ready: bool,
+    theme: Theme,
+) -> gpui::AnyElement {
+    let tile = div()
+        .flex_none()
+        .size(px(32.))
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded(px(9.))
+        .bg(theme.active)
+        .child(icon.size(px(17.)).text_color(if ready { theme.text } else { theme.muted }));
+    div()
+        .px(px(14.))
+        .py(px(10.))
+        .flex()
+        .items_center()
+        .gap(px(12.))
+        .child(tile)
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .child(div().font_weight(FontWeight::MEDIUM).child(name))
+                .child(div().truncate().text_size(px(12.)).text_color(theme.muted).child(detail)),
+        )
+        .child(control)
+        .into_any_element()
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub enum SettingsTab {
+    #[default]
+    General,
+    Agents,
+    Phone,
+    Shortcuts,
+    Bridge,
+    About,
+}
+
+const TABS: [(SettingsTab, &str, &str); 6] = [
+    (SettingsTab::General, "General", "settings"),
+    (SettingsTab::Agents, "Agents", "spark"),
+    (SettingsTab::Phone, "Phone", "phone"),
+    (SettingsTab::Shortcuts, "Shortcuts", "keyboard"),
+    (SettingsTab::Bridge, "Bridge", "terminal"),
+    (SettingsTab::About, "About", "info"),
+];
+
+/// Shortcuts by what they are about.
+const GROUPS: [(&str, &[&str]); 4] = [
+    (
+        "Chats",
+        &[
+            "new-chat",
+            "beside",
+            "chat-left",
+            "chat-right",
+            "new-window",
+            "search",
+            "find",
+            "waiting",
+            "next",
+            "previous",
+            "rename",
+            "compact",
+        ],
+    ),
+    ("Message", &["composer", "add", "attach", "voice", "stop"]),
+    ("Agent", &["model", "thinking", "access", "folder"]),
+    (
+        "Window",
+        &[
+            "commands",
+            "sidebar",
+            "panel",
+            "changes",
+            "files",
+            "browser",
+            "new-tab",
+            "terminal",
+            "terminal-panel",
+            "split-right",
+            "split-down",
+            "schedules",
+            "settings",
+        ],
+    ),
+];
+
+impl Workspace {
+    /// In the place of the chats.
+    pub fn render_settings_list(&self, width: f32, theme: Theme, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let tabs = TABS.into_iter().map(|(tab, label, icon)| {
+            let chosen = self.settings_tab == tab;
+            let color = if chosen { theme.text } else { theme.muted };
+            div()
+                .id(label)
+                .h(px(32.))
+                .px(px(10.))
+                .flex()
+                .items_center()
+                .gap(px(9.))
+                .rounded(px(9.))
+                .cursor_pointer()
+                .text_color(color)
+                .when(chosen, |d| d.bg(theme.active).font_weight(FontWeight::MEDIUM))
+                .when(!chosen, |d| d.hover(move |s| s.bg(theme.hover)))
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.settings_tab = tab;
+                    this.recording = None;
+                    if tab == SettingsTab::Phone {
+                        this.request(serde_json::json!({"type": "devices"}), cx);
+                    } else {
+                        this.stop_pairing(cx);
+                    }
+                    cx.notify();
+                }))
+                .child(ui::icon(icon, &theme).text_color(color))
+                .child(label)
+        });
+        let page_shown = self.page;
+        let back = div()
+            .id("leave-settings")
+            .h(px(26.))
+            .px(px(8.))
+            .flex()
+            .items_center()
+            .gap(px(6.))
+            .rounded(px(8.))
+            .cursor_pointer()
+            .text_color(theme.muted)
+            .hover(move |s| s.bg(theme.hover).text_color(theme.text))
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .on_click(cx.listener(move |this, _, window, cx| this.show_page(page_shown, window, cx)))
+            .child(ui::icon("back", &theme).size(px(14.)))
+            .child("Back");
+        div()
+            .w(px(width))
+            .h_full()
+            .text_size(px(13.))
+            .text_color(theme.text)
+            .child(
+                div()
+                    .h(px(HEADER))
+                    .pl(px(80.))
+                    .flex()
+                    .items_center()
+                    .on_mouse_down(MouseButton::Left, drag_window)
+                    .child(back),
+            )
+            .child(div().px(px(8.)).pt(px(4.)).flex().flex_col().gap(px(2.)).children(tabs))
+    }
+
+    pub fn render_settings(&self, theme: Theme, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let page = match self.settings_tab {
+            SettingsTab::General => self.render_general(theme, cx),
+            SettingsTab::Agents => self.render_agent_settings(theme, cx),
+            SettingsTab::Phone => self.render_phone(theme, cx),
+            SettingsTab::Shortcuts => self.render_shortcuts(theme, cx),
+            SettingsTab::Bridge => self.render_bridge(theme, cx),
+            SettingsTab::About => self.render_about(theme, cx),
+        };
+        div().id("settings-page").size_full().overflow_y_scroll().child(page)
+    }
+
+    fn render_general(&self, theme: Theme, cx: &Context<Self>) -> gpui::Div {
+        let prefs = cx.global::<Prefs>().clone();
+        let appearance = [("System", Appearance::System), ("Dark", Appearance::Dark), ("Light", Appearance::Light)];
+        let sizes = [("Small", 13.), ("Default", 14.), ("Large", 16.)];
+        let looks = [
+            ui::setting(
+                "Appearance",
+                None,
+                choices("appearance", &appearance, prefs.appearance, theme, |v, p| p.appearance = v),
+                &theme,
+            )
+            .into_any_element(),
+            ui::setting("Colour", None, self.render_accents(theme, cx), &theme).into_any_element(),
+            ui::setting(
+                "Text size",
+                None,
+                choices("size", &sizes, prefs.text_size, theme, |v, p| p.text_size = v),
+                &theme,
+            )
+            .into_any_element(),
+        ];
+        let writing = [
+            ui::setting(
+                "Send messages with",
+                Some("The other one starts a new line".into()),
+                choices("send", &[("Return", false), ("⌘ Return", true)], prefs.send_with_command, theme, |v, p| {
+                    p.send_with_command = v;
+                }),
+                &theme,
+            )
+            .into_any_element(),
+            ui::setting(
+                "Notify me when an agent finishes",
+                Some("Only when you are looking at something else".into()),
+                ui::toggle("notifications", prefs.notifications, &theme)
+                    .on_click(|_, _, cx| Prefs::change(cx, |p| p.notifications = !p.notifications)),
+                &theme,
+            )
+            .into_any_element(),
+        ];
+        let editors = std::iter::once("").chain(crate::changes::installed_editors());
+        let editors: Vec<_> = editors
+            .map(|name| {
+                let label = match name {
+                    "" => "Automatic",
+                    "Visual Studio Code" => "VS Code",
+                    name => name,
+                };
+                (label, name)
+            })
+            .collect();
+        let current = editors.iter().find(|(_, name)| *name == prefs.editor).map_or("", |(_, name)| *name);
+        let files = [
+            ui::setting(
+                "Open files in",
+                None,
+                choices("editor", &editors, current, theme, |v, p| p.editor = v.to_owned()),
+                &theme,
+            )
+            .into_any_element(),
+            ui::setting(
+                "Programs in the terminal may copy",
+                Some("Also those on other computers, and files made to do it when shown".into()),
+                ui::toggle("terminals-copy", prefs.terminals_copy, &theme)
+                    .on_click(|_, _, cx| Prefs::change(cx, |p| p.terminals_copy = !p.terminals_copy)),
+                &theme,
+            )
+            .into_any_element(),
+        ];
+        ui::page("General", &theme)
+            .child(ui::card(looks, &theme))
+            .child(div().h(px(14.)))
+            .child(ui::card(writing, &theme))
+            .child(div().h(px(14.)))
+            .child(ui::card(files, &theme))
+    }
+
+    fn render_agent_settings(&self, theme: Theme, cx: &mut Context<Self>) -> gpui::Div {
+        let replica = &self.transcript.read(cx).replica;
+        let (agents, missing) = (replica.agents.clone(), replica.missing.clone());
+        let chosen = cx.global::<Prefs>().agent.clone();
+        let rows: Vec<_> = agents
+            .into_iter()
+            .map(|agent| {
+                let is_chosen = agent.id == chosen;
+                let (id, ready) = (agent.id.clone(), agent.problem.is_none());
+                let detail = match (&agent.problem, agent.models.len()) {
+                    (Some(_), _) if !agent.login.is_empty() => {
+                        format!("Not signed in. Run {} in a terminal", agent.login)
+                    }
+                    (Some(problem), _) => problem.clone(),
+                    (None, 0) => "Asking what it offers…".into(),
+                    (None, 1) => "1 model".into(),
+                    (None, count) => format!("{count} models"),
+                };
+                let login = agent.login.clone();
+                let control = match ready {
+                    true => div()
+                        .id(gpui::ElementId::Name(format!("use {id}").into()))
+                        .flex()
+                        .items_center()
+                        .gap(px(7.))
+                        .cursor_pointer()
+                        .text_color(if is_chosen { theme.text } else { theme.muted })
+                        .on_click(move |_, _, cx| Prefs::change(cx, |prefs| prefs.agent = id.clone()))
+                        .child(if is_chosen { "For new chats" } else { "Use for new chats" })
+                        .when(is_chosen, |d| d.child(ui::icon("check", &theme).size(px(13.)).text_color(theme.accent)))
+                        .into_any_element(),
+                    false => ui::button(gpui::ElementId::Name(format!("login {id}").into()), "Copy command", &theme)
+                        .on_click(move |_, _, cx| {
+                            cx.write_to_clipboard(gpui::ClipboardItem::new_string(login.clone()));
+                        })
+                        .into_any_element(),
+                };
+                row(ui::agent_icon(&agent.id, &theme), agent.name, detail, control, ready, theme)
+            })
+            .collect();
+        let browses = ui::setting(
+            "Agents may use the browser",
+            Some("In tabs beside the chat, with the logins you have there. Each chat asks before it clicks or types, unless it has full access".into()),
+            ui::toggle("agents-browse", cx.global::<Prefs>().agents_browse, &theme).on_click(cx.listener(
+                |this, _, _, cx| {
+                    Prefs::change(cx, |prefs| prefs.agents_browse = !prefs.agents_browse);
+                    this.offer_browser(cx);
+                },
+            )),
+            &theme,
+        )
+        .into_any_element();
+        let others: Vec<_> = missing.into_iter().map(|agent| agent.name).collect();
+        ui::page("Agents", &theme)
+            .child(
+                div()
+                    .mt(px(-8.))
+                    .mb(px(14.))
+                    .text_color(theme.muted)
+                    .child("Tive runs the agents installed on this Mac, with the sign-ins they already have."),
+            )
+            .child(ui::card(rows, &theme))
+            .child(div().h(px(14.)))
+            .child(ui::card([browses], &theme))
+            .child(
+                div()
+                    .mt(px(14.))
+                    .flex()
+                    .items_center()
+                    .gap_4()
+                    .child(div().flex_1().text_size(px(12.)).text_color(theme.faint).child(match others.is_empty() {
+                        true => String::new(),
+                        false => format!("Also works with {}, once installed", others.join(" and ")),
+                    }))
+                    .child(ui::button("check-agents", "Check again", &theme).on_click(cx.listener(
+                        |this, _, _, cx| {
+                            this.request(serde_json::json!({"type": "models", "refresh": true}), cx);
+                            this.show_toast("Asking your agents what they offer…".into(), cx);
+                        },
+                    ))),
+            )
+    }
+
+    fn stop_pairing(&mut self, cx: &mut Context<Self>) {
+        let offered = self.transcript.update(cx, |t, _| t.replica.pairing.take());
+        if offered.is_some() {
+            self.request(serde_json::json!({"type": "unpair"}), cx);
+        }
+    }
+
+    fn render_phone(&self, theme: Theme, cx: &mut Context<Self>) -> gpui::Div {
+        let replica = &self.transcript.read(cx).replica;
+        let (devices, pairing) = (replica.devices.clone(), replica.pairing.clone());
+        let page = ui::page("Phone", &theme).child(
+            div().mt(px(-8.)).mb(px(18.)).text_color(theme.muted).child(
+                "Your chats on your phone, wherever you are. It talks to this Mac directly where it can, and always encrypted.",
+            ),
+        );
+        let pair = match pairing {
+            Some(link) => div().flex().items_center().gap(px(26.)).p(px(20.)).child(qr(&link, 190.)).child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .flex()
+                    .flex_col()
+                    .gap(px(8.))
+                    .child(div().text_size(px(15.)).font_weight(FontWeight::MEDIUM).child("Scan this with Tive"))
+                    .child(
+                        div()
+                            .text_color(theme.muted)
+                            .child("Open Tive on your phone and point it here. The code works once, for five minutes. The phone can then do everything you can do on this Mac, so only connect your own."),
+                    )
+                    .children(key_start(&link).map(|start| {
+                        div()
+                            .text_size(px(12.))
+                            .text_color(theme.faint)
+                            .child(format!("Your phone should show {start}"))
+                    }))
+                    .child(
+                        div()
+                            .flex()
+                            .gap_2()
+                            .mt(px(6.))
+                            .child(ui::button("copy-link", "Copy link", &theme).on_click(move |_, _, cx| {
+                                cx.write_to_clipboard(gpui::ClipboardItem::new_string(link.clone()));
+                            }))
+                            .child(ui::button("stop-pairing", "Cancel", &theme).on_click(cx.listener(
+                                |this, _, _, cx| {
+                                    this.stop_pairing(cx);
+                                    cx.notify();
+                                },
+                            ))),
+                    ),
+            ),
+            None => ui::setting(
+                if devices.is_empty() { "Connect a phone" } else { "Connect another phone" },
+                Some("Until you do, nothing outside this Mac can reach it".into()),
+                ui::primary("pair", "Show code", &theme).on_click(cx.listener(|this, _, _, cx| {
+                    this.request(serde_json::json!({"type": "pair"}), cx);
+                })),
+                &theme,
+            ),
+        };
+        let page = page.child(ui::card([pair.into_any_element()], &theme));
+        if devices.is_empty() {
+            return page;
+        }
+        let rows = devices.into_iter().map(|device| {
+            let detail = match device.online {
+                true => "Connected now".to_owned(),
+                false => {
+                    format!("Last here {} ago", crate::sidebar::ago(device.seen_at)).replace("now ago", "just now")
+                }
+            };
+            let remove = ui::button(gpui::ElementId::Name(format!("remove {}", device.id).into()), "Remove", &theme)
+                .text_color(theme.removed)
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.request(serde_json::json!({"type": "remove_device", "device": device.id}), cx);
+                }));
+            row(ui::icon("phone", &theme), device.name, detail, remove.into_any_element(), device.online, theme)
+        });
+        let rows: Vec<_> = rows.collect();
+        page.child(ui::section("Connected phones", &theme)).child(ui::card(rows, &theme))
+    }
+
+    fn render_shortcuts(&self, theme: Theme, cx: &mut Context<Self>) -> gpui::Div {
+        let prefs = cx.global::<Prefs>().clone();
+        let mut page = ui::page("Shortcuts", &theme)
+            .child(div().mt(px(-8.)).text_color(theme.muted).child("Click one, then press the new keys."));
+        for (title, ids) in GROUPS {
+            let shortcuts = ids.iter().filter_map(|id| keys::find(id));
+            let rows: Vec<_> = shortcuts.map(|shortcut| self.render_shortcut(shortcut, &prefs, theme, cx)).collect();
+            page = page.child(ui::section(title, &theme)).child(ui::card(rows, &theme));
+        }
+        page
+    }
+
+    fn render_accents(&self, theme: Theme, cx: &Context<Self>) -> gpui::Div {
+        let chosen = cx.global::<Prefs>().accent;
+        div().flex().gap(px(6.)).children(ACCENTS.iter().enumerate().map(|(ix, (name, ..))| {
+            let color = Theme::accent_of(ix, theme.dark);
+            div()
+                .id(("colour", ix))
+                .size(px(24.))
+                .p(px(3.))
+                .rounded_full()
+                .border_2()
+                .border_color(if ix == chosen { color } else { gpui::transparent_black() })
+                .cursor_pointer()
+                .tooltip(ui::tip_of(*name))
+                .child(div().size_full().rounded_full().bg(color))
+                .on_click(cx.listener(move |this, _, _, cx| this.choose_accent(ix, cx)))
+        }))
+    }
+
+    fn render_bridge(&self, theme: Theme, cx: &mut Context<Self>) -> gpui::Div {
+        let connected = self.transcript.read(cx).replica.connected;
+        let working = self.progress == Progress::Working;
+        let (color, status) = match () {
+            () if working => (theme.working, "One moment…"),
+            () if connected => (theme.added, "Running"),
+            () if self.bridge_stopped => (theme.faint, "Stopped"),
+            () => (theme.removed, "Does not answer"),
+        };
+        let button =
+            |id: &'static str, label: &'static str| ui::button(id, label, &theme).when(working, |d| d.opacity(0.5));
+        let restart = cx.listener(|this: &mut Self, _: &gpui::ClickEvent, _, cx| this.restart_bridge(cx));
+        let controls = div().flex().gap_2().map(|d| match connected {
+            true => d.child(button("restart-bridge", "Restart").on_click(restart)).child(
+                button("stop-bridge", "Stop")
+                    .text_color(theme.removed)
+                    .on_click(cx.listener(|this, _, _, cx| this.stop_bridge(cx))),
+            ),
+            false => d.child(ui::primary("start-bridge", "Start", &theme).on_click(restart)),
+        });
+        let problem = match &self.progress {
+            Progress::Failed(why) => Some(why.clone()),
+            _ => None,
+        };
+        let rows = [
+            ui::setting(
+                "Status",
+                Some(self.endpoint.clone()),
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .text_color(theme.muted)
+                    .child(div().size(px(7.)).rounded_full().bg(color))
+                    .child(status),
+                &theme,
+            )
+            .into_any_element(),
+            ui::setting(
+                if connected { "Stop or restart" } else { "Start" },
+                Some(problem.unwrap_or_else(|| match connected {
+                    true => "Ends the terminals, and whatever agents are doing. Chats are kept".into(),
+                    false => "Until then no agent works, and your phone cannot connect".into(),
+                })),
+                controls,
+                &theme,
+            )
+            .into_any_element(),
+            ui::setting(
+                "Log",
+                Some("What it has been doing".into()),
+                ui::button("open-log", "Open", &theme).on_click(|_, _, cx| {
+                    cx.open_with_system(&crate::service::Service::of_this_mac().log());
+                }),
+                &theme,
+            )
+            .into_any_element(),
+        ];
+        ui::page("Bridge", &theme)
+            .child(
+                div().mt(px(-8.)).mb(px(14.)).text_color(theme.muted).child(
+                    "The helper that runs your agents, also while this window is closed. It starts with your Mac.",
+                ),
+            )
+            .child(ui::card(rows, &theme))
+    }
+
+    fn render_about(&self, theme: Theme, cx: &mut Context<Self>) -> gpui::Div {
+        let head = div()
+            .pt_4()
+            .pb_6()
+            .flex()
+            .items_center()
+            .gap_4()
+            .child(gpui::img(ui::app_icon()).size(px(64.)))
+            .child(
+                div()
+                    .child(
+                        div().text_size(px(20.)).line_height(px(28.)).font_weight(FontWeight::SEMIBOLD).child("Tive"),
+                    )
+                    .child(div().text_color(theme.muted).child(concat!("Version ", env!("CARGO_PKG_VERSION")))),
+            )
+            .children(self.newer.clone().map(|(version, address)| {
+                div().flex_1().flex().justify_end().child(
+                    ui::primary("update", format!("Get {version}"), &theme)
+                        .on_click(move |_, _, cx| cx.open_url(&address)),
+                )
+            }));
+        let again = ui::setting(
+            "Welcome",
+            Some("The first minutes with Tive, once more".into()),
+            ui::button("welcome-again", "Show", &theme)
+                .on_click(cx.listener(|this, _, _, cx| this.start_onboarding(cx))),
+            &theme,
+        );
+        ui::column(&theme).child(head).child(ui::card([again.into_any_element()], &theme))
+    }
+
+    fn render_shortcut(
+        &self,
+        shortcut: &'static keys::Shortcut,
+        prefs: &Prefs,
+        theme: Theme,
+        cx: &mut Context<Self>,
+    ) -> gpui::AnyElement {
+        let id = shortcut.id;
+        let recording = self.recording == Some(id);
+        let changed = prefs.keys.contains_key(id);
+        let keys = shortcut.display(prefs);
+        let label = match keys.as_str() {
+            _ if recording => "Press keys…".to_owned(),
+            "" => "None".to_owned(),
+            keys => keys.to_owned(),
+        };
+        let control = div()
+            .flex()
+            .items_center()
+            .gap_2()
+            .when(changed, |d| {
+                d.child(ui::button(("reset", id.len() * 31 + id.as_bytes()[0] as usize), "Reset", &theme).on_click(
+                    cx.listener(move |this, _, _, cx| {
+                        this.recording = None;
+                        if let Some(message) = keys::reset(id, cx) {
+                            this.show_toast(message, cx);
+                        }
+                        cx.notify();
+                    }),
+                ))
+            })
+            .child(
+                ui::button(id, label, &theme)
+                    .min_w(px(72.))
+                    .justify_center()
+                    .when(recording, |d| d.border_color(theme.accent))
+                    .when(keys.is_empty() && !recording, |d| d.text_color(theme.faint))
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        this.recording = if this.recording == Some(id) { None } else { Some(id) };
+                        this.focus_main(window, cx);
+                        cx.notify();
+                    })),
+            );
+        div()
+            .px_4()
+            .h(px(42.))
+            .flex()
+            .items_center()
+            .child(div().flex_1().child(shortcut.label))
+            .child(control)
+            .into_any_element()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_shortcut_is_in_one_group() {
+        let grouped: Vec<_> = GROUPS.iter().flat_map(|(_, ids)| ids.iter().copied()).collect();
+        for shortcut in keys::SHORTCUTS {
+            assert_eq!(grouped.iter().filter(|id| **id == shortcut.id).count(), 1, "{}", shortcut.id);
+        }
+        assert_eq!(grouped.len(), keys::SHORTCUTS.len());
+    }
+}

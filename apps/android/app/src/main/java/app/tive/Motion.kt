@@ -1,0 +1,103 @@
+package app.tive
+
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.snapshots.Snapshot
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.composed
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.lerp
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.LayoutCoordinates
+import androidx.compose.ui.layout.layout
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.onPlaced
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import kotlin.math.roundToInt
+import kotlinx.coroutines.launch
+
+/** One page gives way to another beside it: they fade across, and move a little. */
+@Composable
+fun <T> Swap(
+    page: T, modifier: Modifier = Modifier, key: (T) -> Any? = { it }, at: (T) -> Int, content: @Composable (T) -> Unit,
+) {
+    val far = with(LocalDensity.current) { 14.dp.roundToPx() }
+    AnimatedContent(
+        page, modifier,
+        transitionSpec = {
+            val way = if (at(targetState) < at(initialState)) -far else far
+            (fadeIn(glide()) + slideInHorizontally(glide()) { way })
+                .togetherWith(fadeOut(glide()) + slideOutHorizontally(glide()) { -way }) using null
+        },
+        contentKey = key,
+    ) { content(it) }
+}
+
+/** The background of the chosen one of a few, which slides to the next. */
+class Slide {
+    private val places = mutableStateMapOf<Any, Rect>()
+    private var room: LayoutCoordinates? = null
+    private var chosen: Any? = null
+    private var from: Rect? = null
+    private var at = Animatable(1f)
+
+    private fun now(): Rect? {
+        val to = chosen?.let { places[it] } ?: return null
+        return from?.let { lerp(it, to, at.value) } ?: to
+    }
+
+    @Composable
+    fun Follow(next: Any?) {
+        val moving = remember(next) {
+            from = Snapshot.withoutReadObservation { now() }
+            chosen = next
+            Animatable(0f).also { at = it }
+        }
+        LaunchedEffect(moving) { moving.animateTo(1f, glide()) }
+    }
+
+    /** For what holds them all. */
+    fun behind(color: Color, corner: Dp) = Modifier.onPlaced { room = it }.clipToBounds().drawBehind {
+        now()?.let { drawRoundRect(color, it.topLeft, it.size, CornerRadius(corner.toPx())) }
+    }
+
+    /** For each of them. */
+    fun place(key: Any) = Modifier.onGloballyPositioned { here ->
+        room?.takeIf { it.isAttached }?.let { places[key] = it.localBoundingBoxOf(here, clipBounds = false) }
+    }
+}
+
+/** Makes room little by little for what comes to stand in it, and cuts nothing off meanwhile. */
+fun Modifier.grows() = composed {
+    val scope = rememberCoroutineScope()
+    val height = remember { Animatable(0f) }
+    layout { measurable, constraints ->
+        val box = measurable.measure(constraints)
+        if (height.targetValue != box.height.toFloat()) scope.launch { height.animateTo(box.height.toFloat(), glide()) }
+        val now = height.value.roundToInt()
+        layout(box.width, now) { box.place(0, now - box.height) }
+    }
+}
+
+/** Fades in and rises a little when it is first there. */
+fun Modifier.appears() = composed {
+    val at = remember { bounded(0f) }
+    LaunchedEffect(at) { at.animateTo(1f, glide()) }
+    graphicsLayer { alpha = at.value; translationY = 10.dp.toPx() * (1f - at.value) }
+}

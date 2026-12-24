@@ -1,0 +1,52 @@
+[package]
+name = "tive-bridge"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+default-run = "tive-bridge"
+
+[dependencies]
+tive-proto.workspace = true
+anyhow.workspace = true
+base64 = "0.22"
+chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
+chrono-tz = "0.10"
+futures-util = { version = "0.3", default-features = false, features = ["sink"] }
+gethostname = "1"
+iana-time-zone = "0.1"
+memmap2 = "0.9"
+notify = "8"
+percent-encoding = "2"
+serde.workspace = true
+serde_json.workspace = true
+sha1 = "0.10"
+tokio = { version = "1", features = ["fs", "io-util", "macros", "net", "process", "rt-multi-thread", "signal", "sync", "time"] }
+tokio-tungstenite = { version = "0.30", default-features = false, features = ["handshake"] }
+uuid = { version = "1", features = ["v4"] }
+iroh = { version = "1.7", default-features = false, features = ["tls-ring", "portmapper"] }
+portable-pty = "0.9.0"
+reqwest = { version = "0.13", default-features = false, features = ["json", "rustls-no-provider"] }
+rustls = { version = "0.23", default-features = false, features = ["ring"] }
+alacritty_terminal = "0.26.0"
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
+[dev-dependencies]
+tive-core = { workspace = true, features = ["remote"] }
+
+[[bin]]
+name = "tive-bridge"
+path = "src/main.rs"
+
+# Stands in for pi in the tests, which need it as a program of its own.
+[[bin]]
+name = "fakepi"
+path = "tests/support/fakepi.rs"
+test = false
+
+# And for an agent that speaks the Agent Client Protocol.
+[[bin]]
+name = "fakeacp"
+path = "tests/support/fakeacp.rs"
+test = false

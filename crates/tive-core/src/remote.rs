@@ -1,0 +1,480 @@
+//! A phone's side of the connection to a bridge somewhere else.
+
+use std::net::{Ipv4Addr, SocketAddr};
+use std::time::{Duration, SystemTime};
+
+use futures_util::StreamExt as _;
+use iroh::endpoint::{Connection, RecvStream, SendStream, presets};
+use iroh::{Endpoint, EndpointAddr, EndpointId, SecretKey, TransportAddr};
+use serde_json::{Value, json};
+use tive_proto::link::{self, ALPN};
+use tokio::io::AsyncReadExt as _;
+use tokio::net::{TcpListener, TcpStream};
+use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
+use tokio::sync::watch;
+use tokio::task::{JoinHandle, JoinSet};
+use tokio::time::{Instant, timeout};
+
+use crate::client::{Client, Event};
+
+const CONNECT_TIMEOUT: Duration = Duration::from_secs(20);
+const RETRY: (Duration, Duration) = (Duration::from_millis(500), Duration::from_secs(20));
+/// Older than this, an attempt to connect starts over when the phone wakes.
+const HANGS_AFTER: Duration = Duration::from_secs(1);
+/// What was on its way while the phone slept has arrived after this.
+const SETTLES: Duration = Duration::from_millis(300);
+/// Quiet for this long after that, and the connection is gone.
+const QUIET: Duration = Duration::from_millis(1200);
+
+/// Where a bridge is and who asks.
+#[derive(Clone, Debug)]
+pub struct Bridge {
+    /// Its public key.
+    pub id: String,
+    /// A server it was once met at. It is looked up as well.
+    pub relay: Option<String>,
+    /// This phone's secret key, 32 bytes.
+    pub key: [u8; 32],
+    /// What the bridge calls this phone.
+    pub name: String,
+    /// The code that was scanned, until it has worked once.
+    pub code: Option<String>,
+}
+
+/// Enough of a bridge's key to compare by eye. None if it is not a key.
+pub fn fingerprint(id: &str) -> Option<String> {
+    let key = id.parse::<EndpointId>().ok()?.to_string();
+    let parts: Vec<_> = key.as_bytes().chunks(4).take(4).map(String::from_utf8_lossy).collect();
+    Some(parts.join(" "))
+}
+
+/// A new key for this phone. It is its name to every bridge, so it is kept.
+pub fn new_key() -> [u8; 32] {
+    SecretKey::generate().to_bytes()
+}
+
+enum Ended {
+    /// Nobody wants the connection any more.
+    Finished,
+    /// The bridge does not let this phone in; asking again is no use.
+    Refused(String),
+    Lost(String),
+    /// Found dead when the phone woke: worth trying again at once.
+    Stale(&'static str),
+}
+
+/// Connects, and keeps reconnecting, until `commands` is dropped. Sending on
+/// `wake` is for when the phone is back in someone's hand: it tries again at
+/// once, or asks an open connection whether it still is one. That is answered
+/// with the frame `pong`, or with `Disconnected` and a new connection.
+pub fn connect(bridge: Bridge) -> (Client, UnboundedSender<()>, Tunnels) {
+    connect_from(bridge, None)
+}
+
+fn connect_from(bridge: Bridge, mut endpoint: Option<Endpoint>) -> (Client, UnboundedSender<()>, Tunnels) {
+    let (commands, mut outgoing) = unbounded_channel();
+    let (events, incoming) = unbounded_channel();
+    let (wake, mut woken) = unbounded_channel::<()>();
+    let tunnels = Tunnels::default();
+    let current = tunnels.0.clone();
+    tokio::spawn(async move {
+        let mut bridge = bridge;
+        let mut wait = RETRY.0;
+        // Where it was met without a relay. The endpoint forgets that after a
+        // minute, and to find out again takes seconds.
+        let mut direct = Vec::new();
+        loop {
+            let started = Instant::now();
+            let ended =
+                session(&mut bridge, &mut endpoint, &mut direct, &mut outgoing, &mut woken, &events, &current).await;
+            current.send_replace(None);
+            let at_once = matches!(ended, Ended::Stale(_));
+            match ended {
+                Ended::Finished => break,
+                Ended::Refused(why) => {
+                    events.send(Event::Refused(why)).ok();
+                    break;
+                }
+                Ended::Lost(why) => {
+                    if events.send(Event::Disconnected(why)).is_err() {
+                        break;
+                    }
+                }
+                Ended::Stale(why) => {
+                    if events.send(Event::Disconnected(why.into())).is_err() {
+                        break;
+                    }
+                }
+            }
+            if at_once {
+                wait = RETRY.0;
+                while outgoing.try_recv().is_ok() {}
+                continue;
+            }
+            if started.elapsed() > RETRY.1 {
+                wait = RETRY.0;
+            }
+            tokio::select! {
+                () = tokio::time::sleep(wait) => wait = (wait * 2).min(RETRY.1),
+                Some(()) = woken.recv() => {
+                    wait = RETRY.0;
+                    if let Some(endpoint) = &endpoint {
+                        endpoint.network_change().await;
+                    }
+                }
+            }
+            while outgoing.try_recv().is_ok() {}
+        }
+        if let Some(endpoint) = endpoint {
+            Endpoint::close(&endpoint).await;
+        }
+    });
+    (Client { commands, events: incoming }, wake, tunnels)
+}
+
+type Streams = (Connection, SendStream, RecvStream, Value);
+
+/// Connects and is let in. Returns the first frame as well.
+async fn enter(bridge: &Bridge, endpoint: &mut Option<Endpoint>, direct: &[SocketAddr]) -> Result<Streams, Ended> {
+    let lost = |error: &dyn std::fmt::Display| Ended::Lost(error.to_string());
+    let id = bridge.id.parse::<EndpointId>().map_err(|_| Ended::Refused("the code is damaged".into()))?;
+    let endpoint = match endpoint {
+        Some(endpoint) => endpoint,
+        None => {
+            let key = SecretKey::from_bytes(&bridge.key);
+            let bound = Endpoint::builder(presets::N0).secret_key(key).bind().await.map_err(|error| lost(&error))?;
+            endpoint.insert(bound)
+        }
+    };
+    let mut address = EndpointAddr::new(id);
+    if let Some(relay) = bridge.relay.as_ref().and_then(|relay| relay.parse().ok()) {
+        address = address.with_relay_url(relay);
+    }
+    for known in direct {
+        address = address.with_ip_addr(*known);
+    }
+    let late = |_| lost(&"the computer does not answer");
+    let connecting = timeout(CONNECT_TIMEOUT, endpoint.connect(address, ALPN));
+    let connection = connecting.await.map_err(late)?.map_err(|error| lost(&error))?;
+    let (mut send, mut receive) = connection.open_bi().await.map_err(|error| lost(&error))?;
+    let hello = json!({"name": bridge.name, "code": bridge.code});
+    write(&mut send, &hello).await.map_err(|error| lost(&error))?;
+    let first = timeout(CONNECT_TIMEOUT, read(&mut receive)).await.map_err(late)?.map_err(|error| lost(&error))?;
+    if first["type"] == "refused" {
+        return Err(Ended::Refused(first["message"].as_str().unwrap_or("not allowed").to_owned()));
+    }
+    Ok((connection, send, receive, first))
+}
+
+async fn session(
+    bridge: &mut Bridge,
+    endpoint: &mut Option<Endpoint>,
+    direct: &mut Vec<SocketAddr>,
+    outgoing: &mut UnboundedReceiver<Value>,
+    woken: &mut UnboundedReceiver<()>,
+    events: &UnboundedSender<Event>,
+    current: &watch::Sender<Option<Connection>>,
+) -> Ended {
+    // Unlike `Instant`, this goes on while the phone sleeps.
+    let started = SystemTime::now();
+    let entered = {
+        let entering = enter(bridge, endpoint, direct);
+        tokio::pin!(entering);
+        loop {
+            tokio::select! {
+                entered = &mut entering => break Some(entered),
+                Some(()) = woken.recv() => {
+                    if started.elapsed().is_ok_and(|age| age < HANGS_AFTER) {
+                        continue;
+                    }
+                    break None;
+                }
+            }
+        }
+    };
+    let (connection, mut send, mut receive, first) = match entered {
+        Some(Ok(streams)) => streams,
+        Some(Err(ended)) => return ended,
+        None => {
+            if let Some(endpoint) = endpoint {
+                endpoint.network_change().await;
+            }
+            return Ended::Stale("connecting took too long");
+        }
+    };
+    bridge.code = None;
+    current.send_replace(Some(connection.clone()));
+    if events.send(Event::Connected).is_err() || events.send(Event::Frame(first)).is_err() {
+        return Ended::Finished;
+    }
+    let (answered, mut answers) = watch::channel(());
+    let (ask, mut asked) = unbounded_channel();
+    // Reading must not be cut short by something to write, or the next message
+    // would start in the middle of this one.
+    let events = events.clone();
+    let reading = async move {
+        loop {
+            match read(&mut receive).await {
+                Ok(frame) => {
+                    if frame["type"] == "pong" {
+                        answered.send_replace(());
+                    }
+                    if events.send(Event::Frame(frame)).is_err() {
+                        return Ended::Finished;
+                    }
+                }
+                Err(error) => return Ended::Lost(error.to_string()),
+            }
+        }
+    };
+    let writing = async {
+        loop {
+            let command = tokio::select! {
+                command = outgoing.recv() => command,
+                Some(ping) = asked.recv() => Some(ping),
+            };
+            let Some(command) = command else { return Ended::Finished };
+            if let Err(error) = write(&mut send, &command).await {
+                return Ended::Lost(error.to_string());
+            }
+        }
+    };
+    // A connection that died while the phone slept does not say so itself for
+    // half a minute.
+    let checking = async {
+        while let Some(()) = woken.recv().await {
+            while woken.try_recv().is_ok() {}
+            if let Some(endpoint) = endpoint.as_ref() {
+                endpoint.network_change().await;
+            }
+            answers.mark_unchanged();
+            ask.send(json!({"type": "ping"})).ok();
+            if !answers_in_time(&mut answers, || connection.stats().udp_rx.datagrams).await {
+                return Ended::Stale("the connection was gone");
+            }
+        }
+        // Nobody is left to wake it.
+        std::future::pending().await
+    };
+    let remembering = async {
+        let mut paths = connection.paths_stream();
+        while let Some(paths) = paths.next().await {
+            let met = paths.iter().filter_map(|path| match path.remote_addr() {
+                TransportAddr::Ip(address) => Some(*address),
+                _ => None,
+            });
+            let met: Vec<_> = met.collect();
+            if !met.is_empty() {
+                *direct = met;
+            }
+        }
+        std::future::pending().await
+    };
+    let ended = tokio::select! {
+        ended = remembering => ended,
+        ended = reading => ended,
+        ended = writing => ended,
+        ended = checking => ended,
+    };
+    connection.close(0u32.into(), b"");
+    ended
+}
+
+/// Waits for the answer as long as anything at all arrives: it can be behind
+/// something large.
+async fn answers_in_time(answers: &mut watch::Receiver<()>, arrived: impl Fn() -> u64) -> bool {
+    loop {
+        // What was sent before proves nothing, and is all here soon.
+        if let Ok(answer) = timeout(SETTLES, answers.changed()).await {
+            return answer.is_ok();
+        }
+        let before = arrived();
+        if let Ok(answer) = timeout(QUIET, answers.changed()).await {
+            return answer.is_ok();
+        }
+        if arrived() == before {
+            return false;
+        }
+    }
+}
+
+/// Ways to the servers on the machine of the bridge.
+#[derive(Clone, Default)]
+pub struct Tunnels(watch::Sender<Option<Connection>>);
+
+impl Tunnels {
+    /// Makes a port of that machine a port of this one: the same if it is free,
+    /// as pages link to themselves with it. Closed when the task is aborted.
+    /// Whoever finds the port can use it; see [`Tunnels::open_for`].
+    pub async fn open(&self, port: u16) -> std::io::Result<(u16, JoinHandle<()>)> {
+        self.open_for(port, |mut stream, way| async move {
+            let (mut receive, mut send) = way.open().await?;
+            let mut remote = tokio::io::join(&mut receive, &mut send);
+            tokio::io::copy_bidirectional(&mut remote, &mut stream).await?;
+            send.finish().ok();
+            Ok(())
+        })
+        .await
+    }
+
+    /// The same, but `serve` decides what becomes of each connection.
+    pub async fn open_for<F>(
+        &self,
+        port: u16,
+        serve: impl Fn(TcpStream, Way) -> F + Send + 'static,
+    ) -> std::io::Result<(u16, JoinHandle<()>)>
+    where
+        F: Future<Output = std::io::Result<()>> + Send + 'static,
+    {
+        let listener = match TcpListener::bind((Ipv4Addr::LOCALHOST, port)).await {
+            Ok(listener) => listener,
+            Err(_) => TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await?,
+        };
+        let here = listener.local_addr()?.port();
+        let way = Way { connection: self.0.clone(), port };
+        let serving = tokio::spawn(async move {
+            // With it, all that goes through ends.
+            let mut open = JoinSet::new();
+            loop {
+                tokio::select! {
+                    Ok((stream, _)) = listener.accept() => {
+                        // What goes wrong is told by the browser's own error page.
+                        open.spawn(serve(stream, way.clone()));
+                    }
+                    Some(_) = open.join_next() => {}
+                }
+            }
+        });
+        Ok((here, serving))
+    }
+}
+
+/// The way to one port of the machine of the bridge.
+#[derive(Clone)]
+pub struct Way {
+    connection: watch::Sender<Option<Connection>>,
+    pub port: u16,
+}
+
+impl Way {
+    pub async fn open(&self) -> std::io::Result<(RecvStream, SendStream)> {
+        let connection = self.connection.borrow().clone();
+        let connection = connection.ok_or_else(|| std::io::Error::other("not connected"))?;
+        let (mut send, receive) = connection.open_bi().await.map_err(std::io::Error::other)?;
+        write(&mut send, &json!({"port": self.port})).await?;
+        Ok((receive, send))
+    }
+}
+
+async fn read(stream: &mut RecvStream) -> std::io::Result<Value> {
+    let header = stream.read_u32().await?;
+    let mut body = vec![0; link::length(header)?];
+    stream.read_exact(&mut body).await.map_err(std::io::Error::other)?;
+    serde_json::from_slice(&link::unpack(header, body)?).map_err(std::io::Error::other)
+}
+
+async fn write(stream: &mut SendStream, message: &Value) -> std::io::Result<()> {
+    stream.write_all(&link::pack(message.to_string().as_bytes())?).await.map_err(std::io::Error::other)
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    use iroh::address_lookup::MemoryLookup;
+
+    use super::*;
+
+    /// A computer on this machine that lets everyone in if it is told to, and
+    /// answers pings as long as it is. And a phone that knows the way to it.
+    async fn pair(lets_in: bool, answers: Arc<AtomicBool>) -> (Endpoint, Client, UnboundedSender<()>) {
+        let here = || Endpoint::builder(presets::N0DisableRelay).clear_address_lookup();
+        let computer = here().alpns(vec![ALPN.to_vec()]).bind().await.unwrap();
+        let accepting = computer.clone();
+        tokio::spawn(async move {
+            while let Some(incoming) = accepting.accept().await {
+                let Ok(connection) = incoming.await else { continue };
+                let answers = answers.clone();
+                tokio::spawn(async move {
+                    let (mut send, mut receive) = connection.accept_bi().await.unwrap();
+                    read(&mut receive).await.unwrap();
+                    if lets_in {
+                        write(&mut send, &json!({"type": "hello"})).await.unwrap();
+                    }
+                    while let Ok(command) = read(&mut receive).await {
+                        if command["type"] == "ping" && answers.load(Ordering::SeqCst) {
+                            write(&mut send, &json!({"type": "pong"})).await.unwrap();
+                        }
+                    }
+                });
+            }
+        });
+        let port = computer.bound_sockets().iter().find(|socket| socket.is_ipv4()).unwrap().port();
+        let address = EndpointAddr::new(computer.id()).with_ip_addr((Ipv4Addr::LOCALHOST, port).into());
+        let phone = here().address_lookup(MemoryLookup::from_endpoint_info([address])).bind().await.unwrap();
+        let id = computer.id().to_string();
+        let bridge = Bridge { id, relay: None, key: new_key(), name: "Pixel".into(), code: None };
+        let (client, wake, _) = connect_from(bridge, Some(phone));
+        (computer, client, wake)
+    }
+
+    async fn next(client: &mut Client) -> String {
+        let event = timeout(Duration::from_secs(10), client.events.recv()).await.expect("something happens");
+        match event.expect("the connection goes on") {
+            Event::Connected => "connected".into(),
+            Event::Disconnected(why) => why,
+            Event::Refused(why) => panic!("refused: {why}"),
+            Event::Frame(frame) => frame["type"].as_str().unwrap_or_default().to_owned(),
+        }
+    }
+
+    #[test]
+    fn a_fingerprint_is_the_start_of_a_real_key() {
+        let key = SecretKey::from_bytes(&[7; 32]).public().to_string();
+        let shown = fingerprint(&key).unwrap();
+        assert_eq!((shown.len(), shown.replace(' ', "")), (19, key[..16].to_owned()));
+        assert_eq!(fingerprint("zz"), None);
+    }
+
+    #[tokio::test]
+    async fn waking_checks_the_connection_and_replaces_a_dead_one() {
+        let answers = Arc::new(AtomicBool::new(true));
+        let (_computer, mut client, wake) = pair(true, answers.clone()).await;
+        assert_eq!([next(&mut client).await, next(&mut client).await], ["connected", "hello"]);
+        wake.send(()).unwrap();
+        assert_eq!(next(&mut client).await, "pong");
+
+        answers.store(false, Ordering::SeqCst);
+        let asked = Instant::now();
+        wake.send(()).unwrap();
+        assert_eq!(next(&mut client).await, "the connection was gone");
+        assert!(asked.elapsed() >= SETTLES + QUIET);
+        let ended = Instant::now();
+        assert_eq!([next(&mut client).await, next(&mut client).await], ["connected", "hello"]);
+        assert!(ended.elapsed() < RETRY.0, "it does not wait before it connects again");
+    }
+
+    #[tokio::test]
+    async fn waking_starts_an_attempt_over_that_hangs() {
+        let (_computer, mut client, wake) = pair(false, Arc::default()).await;
+        wake.send(()).unwrap();
+        tokio::time::sleep(HANGS_AFTER + Duration::from_millis(200)).await;
+        assert!(client.events.try_recv().is_err(), "a young attempt goes on");
+        wake.send(()).unwrap();
+        assert_eq!(next(&mut client).await, "connecting took too long");
+    }
+
+    #[tokio::test]
+    async fn an_answer_may_be_late_as_long_as_something_arrives() {
+        let (answered, mut answers) = watch::channel(());
+        let started = Instant::now();
+        let arriving = || started.elapsed().as_millis() as u64;
+        let late = async {
+            tokio::time::sleep(2 * (SETTLES + QUIET)).await;
+            answered.send_replace(());
+        };
+        let (alive, ()) = tokio::join!(answers_in_time(&mut answers, arriving), late);
+        assert!(alive);
+    }
+}

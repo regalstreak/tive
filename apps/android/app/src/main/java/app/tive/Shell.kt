@@ -1,0 +1,369 @@
+package app.tive
+
+import android.content.Intent
+import androidx.activity.BackEventCompat
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.PredictiveBackHandler
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.gestures.Orientation
+import androidx.compose.foundation.gestures.draggable
+import androidx.compose.foundation.gestures.rememberDraggableState
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.min
+import androidx.compose.ui.unit.sp
+import kotlin.coroutines.cancellation.CancellationException
+import kotlin.math.abs
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlin.math.roundToInt
+
+/** Full pages that slide over the chat. */
+sealed interface Place {
+    data class Tools(val tool: Tool) : Place
+    data object Settings : Place
+    data object Schedules : Place
+    data object Pair : Place
+}
+
+/** What rises from the bottom. */
+sealed interface Sheet {
+    data object Models : Sheet
+    data object Thinking : Sheet
+    data object Access : Sheet
+    data object Add : Sheet
+    data object Folders : Sheet
+    data object Usage : Sheet
+    data class Chat(val session: Session) : Sheet
+    data class Said(val message: Message) : Sheet
+    data class Project(val folder: String) : Sheet
+}
+
+class Navigator {
+    var place by mutableStateOf<Place?>(null)
+    var sheet by mutableStateOf<Sheet?>(null)
+
+    /** The tool last looked at, which a swipe brings back. */
+    var tool by mutableStateOf(Tool.Changes)
+
+    /** Searching in the open chat. */
+    var finding by mutableStateOf(false)
+
+    fun show(tool: Tool) {
+        this.tool = tool
+        place = Place.Tools(tool)
+    }
+
+    /** The earlier message being written again. */
+    var editing by mutableStateOf<Message?>(null)
+}
+
+/** The chat, with the sidebar beneath it at the left. The chat slides aside, as a page would. */
+@Composable
+fun Shell(store: Store, shared: Intent?, onShared: () -> Unit, askToNotify: () -> Unit) {
+    val nav = remember { Navigator() }
+    if (store.computers.isEmpty()) {
+        Box(Modifier.fillMaxSize().background(colors.canvas)) {
+            PairPage(store, null) {}
+            Toast(store)
+        }
+        return
+    }
+    val scope = rememberCoroutineScope()
+    val focus = LocalFocusManager.current
+    BoxWithConstraints(Modifier.fillMaxSize().background(colors.frame)) {
+        val sidebar = min(maxWidth * 0.84f, 360.dp)
+        val travel = with(LocalDensity.current) { sidebar.toPx() }
+        // 0 is the chat, 1 the sidebar.
+        val open = remember { bounded(0f) }
+        fun show(sidebar: Boolean, speed: Float = 0f) = scope.launch {
+            if (sidebar) focus.clearFocus()
+            open.animateTo(if (sidebar) 1f else 0f, glide(), speed / travel)
+        }
+        val side = remember { Side(nav.place) }
+        val wide = constraints.maxWidth.toFloat()
+        // From 1, the sidebar, by way of 0, the chat, to -1, the tools: where a finger has it.
+        var spot by remember { mutableFloatStateOf(0f) }
+        var least by remember { mutableFloatStateOf(0f) }
+        fun hold(at: Float) {
+            spot = at.coerceIn(least, 1f)
+            if (spot < 0f && side.shown == null) {
+                side.shown = Place.Tools(nav.tool)
+                focus.clearFocus()
+            }
+            val (sidebar, tools) = spot.coerceAtLeast(0f) to 1f + spot.coerceAtMost(0f)
+            scope.launch { open.snapTo(sidebar) }
+            if (side.shown != null) scope.launch { side.at.snapTo(tools) }
+        }
+        fun letGo(opens: Boolean, speed: Float = 0f) {
+            if (spot >= 0f) {
+                // Pulled out and pushed back in one go.
+                side.shown = null
+                show(opens, speed)
+            } else if (opens) {
+                side.speed = speed / wide
+                nav.show(nav.tool)
+            } else {
+                scope.launch { side.leave(speed / wide) }
+            }
+        }
+        // Set with the first move, as word of a start can come after it.
+        var moving by remember { mutableStateOf(false) }
+        // The system can take a finger away, and nobody says that it was let go.
+        LaunchedEffect(nav.place) { moving = false }
+        val drag = rememberDraggableState { by ->
+            if (!moving) {
+                moving = true
+                spot = open.value
+                // From the sidebar, it goes no further than the chat.
+                least = if (spot > 0f) 0f else -1f
+            }
+            hold(spot + by / if (spot > 0f || (spot == 0f && by > 0f)) travel else wide)
+        }
+        // The chats are what lies behind a chat; behind them is the way out. A swipe
+        // from the edge of the screen belongs to the system, which tells of it here:
+        // from the right, it is for the tools.
+        var held by remember { mutableStateOf(false) }
+        PredictiveBackHandler(held || open.targetValue == 0f) { swipe ->
+            held = true
+            moving = false
+            least = -1f
+            spot = 0f
+            var right = false
+            try {
+                swipe.collect { event ->
+                    right = event.swipeEdge == BackEventCompat.EDGE_RIGHT
+                    if (event.touchX.isFinite() && event.progress > 0f) hold(if (right) event.touchX / wide - 1f else event.touchX / travel)
+                }
+                if (right) nav.show(nav.tool) else show(true)
+            } catch (gone: CancellationException) {
+                letGo(false)
+                throw gone
+            } finally {
+                held = false
+                moving = false
+            }
+        }
+        Box(
+            Modifier.fillMaxSize().draggable(
+                drag, Orientation.Horizontal, enabled = nav.place == null,
+                onDragStopped = { speed ->
+                    if (!moving) return@draggable
+                    moving = false
+                    val toTools = spot < 0f
+                    val opens = if (abs(speed) > 600f) speed > 0 != toTools else abs(spot) > if (toTools) 0.35f else 0.5f
+                    letGo(opens, speed)
+                },
+            ),
+        ) {
+            Box(
+                Modifier.width(sidebar).graphicsLayer {
+                    translationX = -travel * 0.22f * (1f - open.value)
+                    alpha = open.value
+                },
+            ) { Sidebar(store, nav) { show(false) } }
+            val corner = RoundedCornerShape(34.dp * open.value)
+            Box(
+                Modifier
+                    .offset { IntOffset((travel * open.value).roundToInt(), 0) }
+                    .fillMaxSize()
+                    .then(if (open.value > 0f) Modifier.shadow(24.dp, corner, clip = false) else Modifier)
+                    .clip(corner)
+                    .background(colors.canvas)
+                    .then(if (open.value > 0f) Modifier.border(1.dp, colors.hairline, corner) else Modifier),
+            ) {
+                ChatPage(store, nav, shared, onShared) { show(true) }
+                // Beside the open sidebar, the chat only brings itself back.
+                if (open.value > 0f) {
+                    Box(
+                        Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.35f * open.value))
+                            .tap(shrink = 1f, label = "Back to the chat") { show(false) },
+                    )
+                }
+            }
+        }
+        // Another computer is connected from the settings.
+        val back = { nav.place = if (nav.place == Place.Pair) Place.Settings else null }
+        SlideOver(side, nav.place, back) { place ->
+            when (place) {
+                is Place.Tools -> ToolsPage(store, nav, place.tool) { nav.place = null }
+                Place.Settings -> SettingsPage(store, nav, askToNotify) { nav.place = null }
+                Place.Schedules -> SchedulesPage(store, { nav.place = null }) { nav.place = null; show(false) }
+                Place.Pair -> PairPage(store, back) { nav.place = null }
+            }
+        }
+        val pickers = rememberPickers(store)
+        SheetHost(nav.sheet, { nav.sheet = null }) { sheet -> Sheets(store, nav, pickers, sheet) }
+        Toast(store)
+        Offered(store)
+    }
+}
+
+/** Where the page at the right is: at 0 in place, at 1 out of sight. */
+private class Side(place: Place?) {
+    var shown by mutableStateOf(place)
+    val at = bounded(if (place == null) 1f else 0f)
+
+    /** Of the finger that let go of it. */
+    var speed = 0f
+
+    suspend fun come(place: Place) {
+        shown = place
+        at.animateTo(0f, glide(), speed.also { speed = 0f })
+    }
+
+    suspend fun leave(speed: Float = 0f) {
+        at.animateTo(1f, glide(), speed)
+        shown = null
+    }
+}
+
+/** A page that comes from the right and can be dragged back there. */
+@Composable
+private fun SlideOver(side: Side, place: Place?, onClose: () -> Unit, content: @Composable (Place) -> Unit) {
+    val scope = rememberCoroutineScope()
+    val at = side.at
+    LaunchedEffect(place) { if (place != null) side.come(place) else side.leave(side.speed.also { side.speed = 0f }) }
+    BackHandler(place != null, onClose)
+    val page = side.shown ?: return
+    BoxWithConstraints(Modifier.fillMaxSize()) {
+        val width = constraints.maxWidth.toFloat()
+        val drag = rememberDraggableState { by -> scope.launch { at.snapTo((at.value + by / width).coerceIn(0f, 1f)) } }
+        Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.4f * (1f - at.value))))
+        Box(
+            Modifier
+                .graphicsLayer { translationX = width * at.value }
+                .fillMaxSize()
+                .background(colors.canvas)
+                .solid()
+                .draggable(
+                    drag, Orientation.Horizontal,
+                    onDragStopped = { speed ->
+                        if (speed > 600f || (speed > -600f && at.value > 0.4f)) {
+                            side.speed = speed / width
+                            onClose()
+                        } else {
+                            scope.launch { at.animateTo(0f, glide(), speed / width) }
+                        }
+                    },
+                ),
+        ) { content(page) }
+    }
+}
+
+@Composable
+private fun Toast(store: Store) {
+    val text = store.toast
+    var shown by remember { mutableStateOf("") }
+    val at = remember { bounded(0f) }
+    LaunchedEffect(text) {
+        if (text != null) {
+            shown = text
+            at.animateTo(1f, glide())
+            delay(3000L + text.length * 25L)
+            store.toast = null
+        } else {
+            at.animateTo(0f, glide())
+        }
+    }
+    if (at.value == 0f) return
+    Raised(at.value, { store.toast = null }) {
+        Txt(shown, Modifier.padding(horizontal = 16.dp, vertical = 11.dp), size = 14.sp, lines = 8)
+    }
+}
+
+/** A program may not touch the clipboard by itself, but someone may want what it has. */
+@Composable
+private fun Offered(store: Store) {
+    val offer = store.offered
+    var shown by remember { mutableStateOf(offer) }
+    val at = remember { bounded(0f) }
+    val ready = settled(offer)
+    LaunchedEffect(offer) {
+        if (offer != null) {
+            shown = offer
+            at.animateTo(1f, glide())
+            delay(12_000)
+            store.offered = null
+        } else {
+            at.animateTo(0f, glide())
+        }
+    }
+    val text = shown?.text ?: return
+    if (at.value == 0f) return
+    val lines = text.trimEnd().count { it == '\n' } + 1
+    Raised(at.value, { store.offered = null }) {
+        Row(Modifier.padding(start = 16.dp, end = 8.dp, top = 8.dp, bottom = 8.dp), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Txt(if (lines > 1) "A program wants to copy $lines lines" else "A program wants to copy", size = 14.sp)
+                Txt(plain(text.replace("\n", " ⏎ "), 200), size = 13.sp, color = colors.muted, family = Mono, lines = 3)
+            }
+            Pill("Copy", primary = true, enabled = ready, height = 38.dp) {
+                if (store.offered === offer && offer != null) {
+                    store.copy(offer.text)
+                    store.offered = null
+                }
+            }
+        }
+    }
+}
+
+/** What comes down from the top, over everything, and goes when tapped. */
+@Composable
+private fun Raised(at: Float, onTap: () -> Unit, content: @Composable () -> Unit) =
+    Box(Modifier.fillMaxSize().statusBarsPadding().imePadding().padding(top = 60.dp), Alignment.TopCenter) {
+        val shape = RoundedCornerShape(16.dp)
+        Box(
+            Modifier
+                .graphicsLayer { alpha = at; translationY = -12.dp.toPx() * (1f - at) }
+                .padding(horizontal = 20.dp)
+                .widthIn(max = 480.dp)
+                .shadow(16.dp, shape)
+                .tap(onTap = onTap)
+                .background(colors.popover, shape)
+                .border(1.dp, colors.hairline, shape),
+        ) { content() }
+    }
+
+/** A page's top line. */
+@Composable
+fun PageHead(title: String, onBack: () -> Unit, end: @Composable () -> Unit = {}) = androidx.compose.foundation.layout.Row(
+    Modifier.fillMaxWidth().statusBarsPadding().padding(start = 6.dp, end = 10.dp, top = 6.dp, bottom = 6.dp),
+    verticalAlignment = Alignment.CenterVertically,
+) {
+    RoundButton("back", "Back", size = 44.dp, onTap = onBack)
+    Txt(title, Modifier.padding(start = 4.dp), size = 18.sp, weight = androidx.compose.ui.text.font.FontWeight.SemiBold, lines = 1)
+    Gap()
+    end()
+}

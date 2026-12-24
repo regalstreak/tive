@@ -1,0 +1,359 @@
+//! Keyboard shortcuts and the menu bar, which shows them.
+
+use gpui::{Action, App, KeyBinding, Keystroke, Menu, MenuItem, OperatingSystem, OsAction, actions};
+
+use crate::prefs::Prefs;
+
+actions!(
+    tive,
+    [
+        Quit,
+        Hide,
+        Minimize,
+        Copy,
+        Cut,
+        Paste,
+        SelectAll,
+        Undo,
+        Redo,
+        NewChat,
+        SearchChats,
+        CommandPalette,
+        AddToMessage,
+        ToggleChanges,
+        ToggleTerminal,
+        TogglePanel,
+        ShowFiles,
+        ShowBrowser,
+        ShowTerminalPanel,
+        SaveFile,
+        CloseWindow,
+        ReloadPage,
+        ZoomIn,
+        ZoomOut,
+        ZoomReset,
+        NewTab,
+        SplitRight,
+        SplitDown,
+        FocusLeft,
+        FocusRight,
+        FocusUp,
+        FocusDown,
+        NewWindow,
+        ChatBeside,
+        ChatRight,
+        ChatLeft,
+        Dictate,
+        FindInChat,
+        NextWaiting,
+        ChooseModel,
+        ChooseThinking,
+        ChooseAccess,
+        ChooseFolder,
+        RenameChat,
+        CompactChat,
+        AttachFiles,
+        Stop,
+        FocusComposer,
+        NextChat,
+        PreviousChat,
+        ToggleSidebar,
+        OpenSchedules,
+        OpenSettings,
+        Dismiss,
+        Send,
+    ]
+);
+
+/// Opens the nth chat in the sidebar.
+#[derive(Clone, PartialEq, Debug, serde::Deserialize, gpui::Action)]
+#[action(namespace = tive, no_json)]
+pub struct OpenChat(pub usize);
+
+pub struct Shortcut {
+    pub id: &'static str,
+    pub label: &'static str,
+    keys: &'static str,
+    /// What typing `/name` in the composer calls it.
+    pub slash: Option<&'static str>,
+    pub action: fn() -> Box<dyn Action>,
+}
+
+macro_rules! shortcuts {
+    ($($id:literal, $label:literal, $keys:literal, $slash:expr, $action:ident;)*) => {
+        pub const SHORTCUTS: &[Shortcut] = &[$(Shortcut {
+            id: $id, label: $label, keys: $keys, slash: $slash, action: || Box::new($action),
+        }),*];
+    };
+}
+
+shortcuts! {
+    "new-chat", "New chat", "cmd-n", Some("new"), NewChat;
+    "new-window", "New window", "cmd-shift-n", None, NewWindow;
+    "beside", "New chat beside this one", "cmd-\\", Some("split"), ChatBeside;
+    "chat-right", "Go to the chat at the right", "alt-cmd-right", None, ChatRight;
+    "chat-left", "Go to the chat at the left", "alt-cmd-left", None, ChatLeft;
+    "search", "Search chats", "cmd-k", Some("resume"), SearchChats;
+    "find", "Find in chat", "cmd-f", Some("find"), FindInChat;
+    "waiting", "Next chat that needs you", "cmd-j", Some("next"), NextWaiting;
+    "commands", "All commands", "cmd-shift-p", None, CommandPalette;
+    "add", "Add files, skills and commands", "cmd-/", None, AddToMessage;
+    "model", "Choose model", "cmd-shift-m", Some("model"), ChooseModel;
+    "thinking", "Choose thinking level", "cmd-shift-t", Some("thinking"), ChooseThinking;
+    "access", "Choose what the agent may do", "cmd-shift-a", Some("access"), ChooseAccess;
+    "folder", "Choose folder", "cmd-o", Some("folder"), ChooseFolder;
+    "attach", "Attach files", "cmd-u", None, AttachFiles;
+    "changes", "Show changes", "cmd-shift-g", Some("changes"), ToggleChanges;
+    "panel", "Show or hide the side panel", "cmd-b", None, TogglePanel;
+    "files", "Show files", "cmd-shift-e", Some("files"), ShowFiles;
+    "browser", "Show browser", "cmd-shift-l", Some("browser"), ShowBrowser;
+    "new-tab", "New browser or terminal tab", "cmd-t", None, NewTab;
+    "terminal-panel", "Show terminal beside the chat", "ctrl-shift-`", None, ShowTerminalPanel;
+    "terminal", "Show terminal", "ctrl-`", Some("terminal"), ToggleTerminal;
+    "split-right", "Split terminal to the right", "cmd-d", None, SplitRight;
+    "split-down", "Split terminal downwards", "cmd-shift-d", None, SplitDown;
+    "voice", "Dictate", "cmd-shift-v", None, Dictate;
+    "stop", "Stop the agent", "cmd-.", Some("stop"), Stop;
+    "compact", "Compact conversation", "", Some("compact"), CompactChat;
+    "rename", "Rename chat", "cmd-shift-r", Some("name"), RenameChat;
+    "composer", "Go to message box", "cmd-l", None, FocusComposer;
+    "next", "Next chat", "ctrl-tab", None, NextChat;
+    "previous", "Previous chat", "ctrl-shift-tab", None, PreviousChat;
+    "sidebar", "Show or hide sidebar", "cmd-s", None, ToggleSidebar;
+    "schedules", "Schedules", "cmd-shift-s", Some("schedules"), OpenSchedules;
+    "settings", "Settings", "cmd-,", Some("settings"), OpenSettings;
+}
+
+/// Shortcuts the system or text editing owns.
+const FIXED: &[&str] = &[
+    "cmd-q",
+    "cmd-h",
+    "cmd-w",
+    "cmd-m",
+    "cmd-c",
+    "cmd-x",
+    "cmd-v",
+    "cmd-a",
+    "cmd-z",
+    "cmd-shift-z",
+    "cmd-enter",
+    "cmd-r",
+    "cmd-=",
+    "cmd--",
+    "cmd-0",
+    "cmd-1",
+    "cmd-2",
+    "cmd-3",
+    "cmd-4",
+    "cmd-5",
+    "cmd-6",
+    "cmd-7",
+    "cmd-8",
+    "cmd-9",
+];
+
+impl Shortcut {
+    pub fn icon(&self) -> &'static str {
+        match self.id {
+            "new-chat" | "beside" => "compose",
+            "search" => "search",
+            "model" | "thinking" => "sliders",
+            "folder" => "folder",
+            "attach" => "clip",
+            "access" => "shield",
+            "find" => "search",
+            "waiting" => "question",
+            "voice" => "mic",
+            "changes" => "changes",
+            "panel" => "panel",
+            "files" => "folder",
+            "browser" => "globe",
+            "terminal-panel" => "terminal",
+            "add" | "new-tab" => "plus",
+            "stop" => "close",
+            "rename" => "edit",
+            "next" | "previous" => "right",
+            "sidebar" => "sidebar",
+            "schedules" => "clock",
+            "settings" => "settings",
+            _ => "command",
+        }
+    }
+
+    pub fn keys<'a>(&'a self, prefs: &'a Prefs) -> &'a str {
+        prefs.keys.get(self.id).map_or(self.keys, String::as_str)
+    }
+
+    /// The keys as printed on a Mac keyboard.
+    pub fn display(&self, prefs: &Prefs) -> String {
+        let keys = self.keys(prefs);
+        let parsed = Keystroke::parse_with_os(keys, OperatingSystem::Mac);
+        parsed.map(|k| k.display(OperatingSystem::Mac).to_string()).unwrap_or_default()
+    }
+}
+
+pub fn find(id: &str) -> Option<&'static Shortcut> {
+    SHORTCUTS.iter().find(|s| s.id == id)
+}
+
+/// Gives a shortcut new keys. Returns what to tell the user, if anything.
+pub fn assign(id: &'static str, keystroke: &Keystroke, cx: &mut App) -> Result<Option<String>, String> {
+    let m = keystroke.modifiers;
+    let is_function_key = keystroke.key.len() > 1 && keystroke.key.starts_with('f');
+    if !(m.platform || m.control || m.alt || is_function_key) {
+        return Err("Use ⌘, ⌃ or ⌥ with a key".into());
+    }
+    let keys = keystroke.unparse(OperatingSystem::Mac);
+    if FIXED.contains(&keys.as_str()) {
+        return Err(format!("{} belongs to the system", keystroke.display(OperatingSystem::Mac)));
+    }
+    let prefs = cx.global::<Prefs>();
+    let taken = SHORTCUTS.iter().find(|s| s.id != id && s.keys(prefs) == keys);
+    Prefs::change(cx, |prefs| {
+        if let Some(other) = taken {
+            prefs.keys.insert(other.id.into(), String::new());
+        }
+        prefs.keys.insert(id.into(), keys);
+    });
+    apply(cx);
+    Ok(taken.map(|other| format!("“{}” no longer has a shortcut", other.label)))
+}
+
+pub fn reset(id: &'static str, cx: &mut App) -> Option<String> {
+    let default = find(id)?.keys;
+    let prefs = cx.global::<Prefs>();
+    let taken = SHORTCUTS.iter().find(|s| s.id != id && !default.is_empty() && s.keys(prefs) == default);
+    Prefs::change(cx, |prefs| {
+        if let Some(other) = taken {
+            prefs.keys.insert(other.id.into(), String::new());
+        }
+        prefs.keys.remove(id);
+    });
+    apply(cx);
+    taken.map(|other| format!("“{}” no longer has a shortcut", other.label))
+}
+
+/// Binds every shortcut as configured and rebuilds the menus to match.
+pub fn apply(cx: &mut App) {
+    cx.clear_key_bindings();
+    cx.bind_keys([
+        KeyBinding::new("cmd-q", Quit, None),
+        KeyBinding::new("cmd-h", Hide, None),
+        KeyBinding::new("cmd-w", CloseWindow, None),
+        KeyBinding::new("cmd-m", Minimize, None),
+        KeyBinding::new("cmd-c", Copy, None),
+        KeyBinding::new("cmd-x", Cut, None),
+        KeyBinding::new("cmd-v", Paste, None),
+        KeyBinding::new("cmd-a", SelectAll, None),
+        KeyBinding::new("cmd-z", Undo, None),
+        KeyBinding::new("cmd-shift-z", Redo, None),
+        KeyBinding::new("cmd-r", ReloadPage, None),
+        KeyBinding::new("cmd-=", ZoomIn, None),
+        KeyBinding::new("cmd-+", ZoomIn, None),
+        KeyBinding::new("cmd--", ZoomOut, None),
+        KeyBinding::new("cmd-0", ZoomReset, None),
+        KeyBinding::new("escape", Dismiss, None),
+        KeyBinding::new("cmd-enter", Send, None),
+    ]);
+    let numbers = ["cmd-1", "cmd-2", "cmd-3", "cmd-4", "cmd-5", "cmd-6", "cmd-7", "cmd-8", "cmd-9"];
+    cx.bind_keys(numbers.into_iter().enumerate().map(|(ix, keys)| KeyBinding::new(keys, OpenChat(ix), None)));
+    crate::input::bind_keys(cx);
+    let prefs = cx.global::<Prefs>().clone();
+    let bindings: Vec<_> = SHORTCUTS
+        .iter()
+        .filter(|s| !s.keys(&prefs).is_empty())
+        .filter_map(|s| KeyBinding::load(s.keys(&prefs), (s.action)(), None, false, None, cx).ok())
+        .collect();
+    cx.bind_keys(bindings);
+    // Last, as those go first.
+    cx.bind_keys([
+        // Programs in the terminal need it more.
+        KeyBinding::new("escape", gpui::NoAction, Some("Terminal")),
+        KeyBinding::new("cmd-alt-left", FocusLeft, Some("Terminal")),
+        KeyBinding::new("cmd-alt-right", FocusRight, Some("Terminal")),
+        KeyBinding::new("cmd-alt-up", FocusUp, Some("Terminal")),
+        KeyBinding::new("cmd-alt-down", FocusDown, Some("Terminal")),
+    ]);
+    cx.set_menus([
+        Menu::new("Tive").items([
+            MenuItem::action("Settings…", OpenSettings),
+            MenuItem::separator(),
+            MenuItem::action("Hide Tive", Hide),
+            MenuItem::action("Quit Tive", Quit),
+        ]),
+        Menu::new("Chat").items([
+            MenuItem::action("New Chat", NewChat),
+            MenuItem::action("New Chat Beside", ChatBeside),
+            MenuItem::action("New Window", NewWindow),
+            MenuItem::action("Search Chats…", SearchChats),
+            MenuItem::action("All Commands…", CommandPalette),
+            MenuItem::separator(),
+            MenuItem::action("Add to Message…", AddToMessage),
+            MenuItem::action("Choose Model…", ChooseModel),
+            MenuItem::action("Choose Thinking Level…", ChooseThinking),
+            MenuItem::action("Choose Folder…", ChooseFolder),
+            MenuItem::action("Choose Access…", ChooseAccess),
+            MenuItem::action("Attach Files…", AttachFiles),
+            MenuItem::action("Dictate", Dictate),
+            MenuItem::separator(),
+            MenuItem::action("Rename…", RenameChat),
+            MenuItem::action("Compact Conversation", CompactChat),
+            MenuItem::action("Stop", Stop),
+        ]),
+        Menu::new("Edit").items([
+            MenuItem::action("Undo", Undo),
+            MenuItem::action("Redo", Redo),
+            MenuItem::separator(),
+            MenuItem::os_action("Cut", Cut, OsAction::Cut),
+            MenuItem::os_action("Copy", Copy, OsAction::Copy),
+            MenuItem::os_action("Paste", Paste, OsAction::Paste),
+            MenuItem::os_action("Select All", SelectAll, OsAction::SelectAll),
+            MenuItem::separator(),
+            MenuItem::action("Save File", SaveFile),
+            MenuItem::action("Find in Chat…", FindInChat),
+        ]),
+        Menu::new("View").items([
+            MenuItem::action("Show or Hide Sidebar", ToggleSidebar),
+            MenuItem::action("Show or Hide Side Panel", TogglePanel),
+            MenuItem::separator(),
+            MenuItem::action("Changes", ToggleChanges),
+            MenuItem::action("Files", ShowFiles),
+            MenuItem::action("Browser", ShowBrowser),
+            MenuItem::action("Terminal Beside the Chat", ShowTerminalPanel),
+            MenuItem::action("Terminal", ToggleTerminal),
+            MenuItem::action("New Tab", NewTab),
+            MenuItem::separator(),
+            MenuItem::action("Reload Page", ReloadPage),
+            MenuItem::action("Zoom Page In", ZoomIn),
+            MenuItem::action("Zoom Page Out", ZoomOut),
+            MenuItem::action("Actual Page Size", ZoomReset),
+            MenuItem::separator(),
+            MenuItem::action("Next Chat That Needs You", NextWaiting),
+            MenuItem::action("Next Chat", NextChat),
+            MenuItem::action("Previous Chat", PreviousChat),
+            MenuItem::action("Go to Message Box", FocusComposer),
+            MenuItem::separator(),
+            MenuItem::action("Schedules", OpenSchedules),
+        ]),
+        Menu::new("Window").items([MenuItem::action("Minimize", Minimize), MenuItem::action("Close", CloseWindow)]),
+    ]);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn defaults_parse_and_do_not_collide() {
+        let prefs = Prefs::default();
+        let mut seen: Vec<&str> = FIXED.to_vec();
+        for shortcut in SHORTCUTS.iter().filter(|s| !s.keys.is_empty()) {
+            assert!(!shortcut.display(&prefs).is_empty(), "{} does not parse", shortcut.id);
+            let parsed = Keystroke::parse_with_os(shortcut.keys, OperatingSystem::Mac).unwrap();
+            // What recording these keys would store.
+            assert_eq!(parsed.unparse(OperatingSystem::Mac), shortcut.keys);
+            assert!(!seen.contains(&shortcut.keys), "{} is taken", shortcut.keys);
+            seen.push(shortcut.keys);
+        }
+    }
+}

@@ -1,0 +1,395 @@
+//! The controls every screen is made of.
+
+use std::borrow::Cow;
+use std::cell::Cell;
+use std::time::Duration;
+
+use gpui::{
+    Animation, AnimationExt as _, App, AssetSource, ClickEvent, Context, Div, ElementId, Entity, FontWeight, Render,
+    Result, ScrollHandle, SharedString, Stateful, Svg, Window, div, linear_color_stop, linear_gradient, prelude::*, px,
+    svg,
+};
+
+use crate::input::TextInput;
+use crate::theme::Theme;
+
+/// Outline icons on a 24 point grid.
+pub struct Icons;
+
+const ICONS: &[(&str, &str)] = &[
+    ("plus", "M12 5v14M5 12h14"),
+    ("search", "M11 4a7 7 0 1 0 0 14 7 7 0 0 0 0-14zM20 20l-4-4"),
+    ("clock", "M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM12 7.5V12l3 2"),
+    (
+        "settings",
+        "M4 7h9M19 7h1M4 17h1M11 17h9M16 4.5a2.5 2.5 0 1 0 0 5 2.5 2.5 0 0 0 0-5zM8 14.5a2.5 2.5 0 1 0 0 5 2.5 2.5 0 0 0 0-5z",
+    ),
+    ("sidebar", "M6 4h12a3 3 0 0 1 3 3v10a3 3 0 0 1-3 3H6a3 3 0 0 1-3-3V7a3 3 0 0 1 3-3zM9 4v16"),
+    (
+        "copy",
+        "M10 9h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2h-8a2 2 0 0 1-2-2v-8a2 2 0 0 1 2-2zM5 15H4a1 1 0 0 1-1-1V5a2 2 0 0 1 2-2h9a1 1 0 0 1 1 1v1",
+    ),
+    ("clip", "M20 11.5l-8.5 8.5a5 5 0 0 1-7-7L13 4.5a3.3 3.3 0 0 1 4.7 4.7L9.4 17.5a1.7 1.7 0 0 1-2.4-2.4L14.5 7.6"),
+    ("down", "M6 9l6 6 6-6"),
+    (
+        "folder-open",
+        "M3 17V7a2 2 0 0 1 2-2h4l2 2.5h7a2 2 0 0 1 2 2V11M3.4 18.6 6 12.4A2 2 0 0 1 7.8 11H21a1 1 0 0 1 .9 1.4l-2.4 5.4A2 2 0 0 1 17.7 19H4.5a1 1 0 0 1-1.1-.4z",
+    ),
+    ("sliders", "M5 5v14M12 5v14M19 5v14M3 9h4M10 15h4M17 8h4"),
+    ("command", "M15 6v12a3 3 0 1 0 3-3H6a3 3 0 1 0 3 3V6a3 3 0 1 0-3 3h12a3 3 0 1 0-3-3"),
+    ("spark", "M12 4v16M5.1 8l13.8 8M18.9 8L5.1 16"),
+    ("question", "M8.5 9a3.5 3.5 0 1 1 5 3.2c-1 .5-1.5 1.2-1.5 2.3M12 18.5v.1"),
+    (
+        "folder-plus",
+        "M3 7a2 2 0 0 1 2-2h4l2 2.5h8a2 2 0 0 1 2 2V17a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2zM12 10.5v5.5M9.2 13.2h5.6",
+    ),
+    ("right", "M9 6l6 6-6 6"),
+    ("folder", "M3 7a2 2 0 0 1 2-2h4l2 2.5h8a2 2 0 0 1 2 2V17a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"),
+    ("close", "M6 6l12 12M18 6L6 18"),
+    ("check", "M5 12.5l4.5 4.5L19 7.5"),
+    ("file", "M7 3h7l5 5v11a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2zM14 3v5h5"),
+    ("arrow-down", "M12 5v14M6 13l6 6 6-6"),
+    (
+        "compose",
+        "M11 5H7a3 3 0 0 0-3 3v9a3 3 0 0 0 3 3h9a3 3 0 0 0 3-3v-4M18 3.6a1.7 1.7 0 0 1 2.4 2.4L12.5 14 9 15l1-3.5z",
+    ),
+    ("terminal", "M5 7l5 5-5 5M12 18h7"),
+    ("edit", "M4 20h4L19 9a2.1 2.1 0 0 0-3-3L5 17zM14 8l3 3"),
+    ("globe", "M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM3 12h18M12 3c5 5 5 13 0 18M12 3c-5 5-5 13 0 18"),
+    ("tool", "M12 3l8 4.5v9L12 21l-8-4.5v-9zM4 7.5l8 4.5 8-4.5M12 12v9"),
+    ("thought", "M9.5 17.5h5M10.5 20.5h3M9 14.5c-1.8-1.1-3-3-3-5.1a6 6 0 0 1 12 0c0 2.1-1.2 4-3 5.1z"),
+    ("code", "M8 7l-5 5 5 5M16 7l5 5-5 5"),
+    ("home", "M4 11l8-7 8 7v8a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1zM10 20v-6h4v6"),
+    ("chat", "M5 5h14a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2h-7l-4.5 3.5V17H5a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2z"),
+    ("chart", "M4 20h16M7 16v-5M12 16V6M17 16V9"),
+    ("cart", "M3 4h2.5l2.2 11h9.8l2-8H6.3M9 19.5v.1M16.5 19.5v.1"),
+    (
+        "camera",
+        "M4 8h3l1.5-2.5h7L17 8h3a1 1 0 0 1 1 1v9a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V9a1 1 0 0 1 1-1zM12 10a3.2 3.2 0 1 0 0 6.4 3.2 3.2 0 0 0 0-6.4z",
+    ),
+    ("music", "M9 18V6l10-2v12M9 18a2.5 2.5 0 1 1-5 0 2.5 2.5 0 0 1 5 0zM19 16a2.5 2.5 0 1 1-5 0 2.5 2.5 0 0 1 5 0z"),
+    // Marks of agents, drawn by us.
+    ("agent-pi", "M5 7h14M9 7v11M15.5 7v8.5a2.5 2.5 0 0 0 3 2.4"),
+    ("agent-claude", "M12 3.5v17M3.5 12h17M6 6l12 12M18 6L6 18"),
+    (
+        "agent-codex",
+        "M7 4h10a4 4 0 0 1 4 4v8a4 4 0 0 1-4 4H7a4 4 0 0 1-4-4V8a4 4 0 0 1 4-4zM8 9.5l2.5 2.5L8 14.5M13 15h3.5",
+    ),
+    ("agent-opencode", "M6 3.5h12v17H6zM10 8h4v8h-4z"),
+    ("agent-cursor", "M12 3l8 4.5v9L12 21l-8-4.5v-9zM4 7.5l8 4.5 8-4.5M12 12v9"),
+    ("agent-gemini", "M12 3c.8 5.5 3.5 8.2 9 9-5.5.8-8.2 3.5-9 9-.8-5.5-3.5-8.2-9-9 5.5-.8 8.2-3.5 9-9z"),
+    ("agent-copilot", "M4 13a8 6 0 0 1 16 0v3a3 3 0 0 1-3 3H7a3 3 0 0 1-3-3zM9.5 13.5v2.5M14.5 13.5v2.5"),
+    ("changes", "M12 4.5v9M7.5 9h9M7.5 19.5h9"),
+    (
+        "branch",
+        "M7 8.5v7M7 3.5a2.5 2.5 0 1 0 0 5 2.5 2.5 0 0 0 0-5zM7 15.5a2.5 2.5 0 1 0 0 5 2.5 2.5 0 0 0 0-5zM17 3.5a2.5 2.5 0 1 0 0 5 2.5 2.5 0 0 0 0-5zM17 8.5c0 4-4 4.5-8 5",
+    ),
+    (
+        "fork",
+        "M7 8.5v7M7 3.5a2.5 2.5 0 1 0 0 5 2.5 2.5 0 0 0 0-5zM7 15.5a2.5 2.5 0 1 0 0 5 2.5 2.5 0 0 0 0-5zM9.5 6H14a3 3 0 0 1 3 3v6M13.5 12l3.5 3.5 3.5-3.5",
+    ),
+    ("send", "M12 19V5M6 11l6-6 6 6"),
+    ("mic", "M12 3.5a3 3 0 0 1 3 3V11a3 3 0 0 1-6 0V6.5a3 3 0 0 1 3-3zM5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21"),
+    ("pin", "M9 3.5h6l-.8 6 3.3 3.5H6.5L9.8 9.5zM12 13v7.5"),
+    ("archive", "M4 5h16v4H4zM5.5 9v9a1.5 1.5 0 0 0 1.5 1.5h10a1.5 1.5 0 0 0 1.5-1.5V9M10 13h4"),
+    ("up", "M6 15l6-6 6 6"),
+    ("phone", "M8.5 3h7a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-7a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2zM11 18h2"),
+    ("play", "M8 5.5v13l10.5-6.5z"),
+    ("trash", "M4.5 7h15M9.5 7V4.5h5V7M6.5 7l1 12.5h9L17.5 7M10.5 11v5M13.5 11v5"),
+    (
+        "keyboard",
+        "M4.5 6h15a1.5 1.5 0 0 1 1.5 1.5v9a1.5 1.5 0 0 1-1.5 1.5h-15A1.5 1.5 0 0 1 3 16.5v-9A1.5 1.5 0 0 1 4.5 6zM7 10h.1M10.3 10h.1M13.6 10h.1M17 10h.1M8 14h8",
+    ),
+    ("info", "M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM12 11v5M12 7.8v.1"),
+    ("back", "M15 5l-7 7 7 7"),
+    ("undo", "M9 14L4 9l5-5M4 9h10a6 6 0 0 1 0 12h-3"),
+    ("open", "M10 5H6a2 2 0 0 0-2 2v11a2 2 0 0 0 2 2h11a2 2 0 0 0 2-2v-4M14 4h6v6M20 4l-9 9"),
+    ("shield", "M12 3l7.5 3v5.5c0 4.5-3 7.8-7.5 9.5-4.5-1.7-7.5-5-7.5-9.5V6z"),
+    ("star", "M12 3.5l2.6 5.4 5.9.8-4.3 4.1 1 5.9-5.2-2.8-5.2 2.8 1-5.9L3.5 9.7l5.9-.8z"),
+    ("heart", "M12 20s-7.5-4.6-7.5-10.2A4.3 4.3 0 0 1 12 7.2a4.3 4.3 0 0 1 7.5 2.6C19.5 15.4 12 20 12 20z"),
+    ("bolt", "M13 3L5 13.5h6L10.5 21 19 10.5h-6z"),
+    // Only on phones.
+    (
+        "image",
+        "M6 4h12a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2zM4 16l4.5-4.5 8 8M13.5 15.5l2.5-2.5 4 4M15.5 8v.1",
+    ),
+    ("at", "M12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8zM16 8v5a2.5 2.5 0 0 0 5 0v-1a9 9 0 1 0-3.5 7.1"),
+    ("laptop", "M7 5h10a2 2 0 0 1 2 2v8H5V7a2 2 0 0 1 2-2zM2.5 19h19"),
+    ("panel", "M6 4h12a3 3 0 0 1 3 3v10a3 3 0 0 1-3 3H6a3 3 0 0 1-3-3V7a3 3 0 0 1 3-3zM15 4v16"),
+    ("split-right", "M6 4h12a3 3 0 0 1 3 3v10a3 3 0 0 1-3 3H6a3 3 0 0 1-3-3V7a3 3 0 0 1 3-3zM12 4v16"),
+    ("split-down", "M6 4h12a3 3 0 0 1 3 3v10a3 3 0 0 1-3 3H6a3 3 0 0 1-3-3V7a3 3 0 0 1 3-3zM3 12h18"),
+    ("grow", "M14 5h5v5M10 19H5v-5M19 5l-6 6M5 19l6-6"),
+    ("shrink", "M19 10h-5V5M5 14h5v5M14 10l6-6M10 14l-6 6"),
+    ("reload", "M19.5 12a7.5 7.5 0 1 1-2.2-5.3L20 9.4M20 4.5v4.9h-4.9"),
+];
+
+impl AssetSource for Icons {
+    fn load(&self, path: &str) -> Result<Option<Cow<'static, [u8]>>> {
+        let icon = ICONS.iter().find(|(name, _)| *name == path);
+        Ok(icon.map(|(_, d)| {
+            let svg = format!(
+                r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="black" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="{d}"/></svg>"#
+            );
+            Cow::Owned(svg.into_bytes())
+        }))
+    }
+
+    fn list(&self, _: &str) -> Result<Vec<SharedString>> {
+        Ok(ICONS.iter().map(|(name, _)| (*name).into()).collect())
+    }
+}
+
+pub fn app_icon() -> std::sync::Arc<gpui::Image> {
+    let bytes = include_bytes!("../assets/app-icon.png").to_vec();
+    static ICON: std::sync::OnceLock<std::sync::Arc<gpui::Image>> = std::sync::OnceLock::new();
+    ICON.get_or_init(|| gpui::Image::from_bytes(gpui::ImageFormat::Png, bytes).into()).clone()
+}
+
+/// The mark of an agent.
+pub fn agent_icon(id: &str, theme: &Theme) -> Svg {
+    let name = ICONS.iter().map(|(name, _)| *name).find(|name| name.strip_prefix("agent-") == Some(id));
+    icon(name.unwrap_or("terminal"), theme)
+}
+
+pub fn icon(name: &'static str, theme: &Theme) -> Svg {
+    svg().path(name).flex_none().size(px(15.)).text_color(theme.muted)
+}
+
+pub fn button(id: impl Into<ElementId>, label: impl Into<SharedString>, theme: &Theme) -> Stateful<Div> {
+    let theme = *theme;
+    div()
+        .id(id)
+        .flex_none()
+        .px_3()
+        .h(px(28.))
+        .flex()
+        .items_center()
+        .rounded(px(8.))
+        .bg(theme.raised)
+        .border_1()
+        .border_color(theme.hairline)
+        .text_size(px(12.5))
+        .cursor_pointer()
+        .hover(move |s| s.bg(theme.active))
+        .child(label.into())
+}
+
+pub fn primary(id: impl Into<ElementId>, label: impl Into<SharedString>, theme: &Theme) -> Stateful<Div> {
+    let accent = theme.accent;
+    button(id, label, theme)
+        .bg(accent)
+        .border_color(accent)
+        .text_color(gpui::white())
+        .font_weight(FontWeight::MEDIUM)
+        .hover(move |s| s.bg(accent.opacity(0.85)))
+}
+
+pub fn icon_button(id: impl Into<ElementId>, name: &'static str, theme: &Theme) -> Stateful<Div> {
+    let hover = theme.hover;
+    div()
+        .id(id)
+        .flex_none()
+        .size(px(28.))
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded(px(8.))
+        .cursor_pointer()
+        .hover(move |s| s.bg(hover))
+        .child(icon(name, theme))
+}
+
+/// An icon in the window's frame, which otherwise moves the window. Its name
+/// shows on hover.
+pub fn tool(id: &'static str, name: &'static str, tip: String, active: bool, theme: &Theme) -> Stateful<Div> {
+    icon_button(id, name, theme)
+        .size(px(30.))
+        .when(active, |d| d.bg(theme.active))
+        .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
+        .tooltip(move |_, cx| cx.new(|_| Tip(tip.clone().into())).into())
+}
+
+/// For `tooltip`: a few words that show on hover.
+pub fn tip_of(text: impl Into<SharedString>) -> impl Fn(&mut Window, &mut gpui::App) -> gpui::AnyView {
+    let text = text.into();
+    move |_, cx| cx.new(|_| Tip(text.clone())).into()
+}
+
+struct Tip(SharedString);
+
+impl Render for Tip {
+    fn render(&mut self, window: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        let theme = Theme::new(window.appearance());
+        div()
+            .px_2()
+            .py(px(3.))
+            .rounded(px(7.))
+            .bg(theme.popover)
+            .border_1()
+            .border_color(theme.hairline)
+            .font_family(".SystemUIFont")
+            .text_size(px(12.))
+            .text_color(theme.soft)
+            .child(self.0.clone())
+    }
+}
+
+/// What is chosen: a piece of glass with light on its rim.
+pub fn glass(theme: &Theme) -> Div {
+    let (top, bottom, rim) = if theme.dark { (0.15, 0.08, 0.13) } else { (0.75, 0.5, 0.) };
+    let white = gpui::white();
+    div()
+        .bg(linear_gradient(
+            180.,
+            linear_color_stop(white.opacity(top), 0.),
+            linear_color_stop(white.opacity(bottom), 1.),
+        ))
+        .border_1()
+        .border_color(if theme.dark { white.opacity(rim) } else { theme.hairline })
+        .when(!theme.dark, |d| d.shadow_sm())
+}
+
+/// Something is happening: three dots that light up in turn.
+pub fn working(id: &'static str, theme: &Theme) -> impl IntoElement + use<> {
+    const STEPS: usize = 12;
+    let color = theme.text;
+    // Every step redraws the window, for as long as an agent works.
+    let wave = Animation::new(Duration::from_millis(1200)).repeat_synced().with_steps(STEPS);
+    div().flex_none().flex().items_center().gap(px(3.)).with_animation(id, wave, move |dots, t| {
+        dots.children([0., 0.16, 0.32].map(|delay| {
+            let height = ((t - delay) * std::f32::consts::TAU).sin().max(0.);
+            div().size(px(4.)).rounded_full().bg(color.opacity(0.28 + 0.62 * height))
+        }))
+    })
+}
+
+pub fn toggle(id: impl Into<ElementId>, on: bool, theme: &Theme) -> Stateful<Div> {
+    div()
+        .id(id)
+        .flex_none()
+        .w(px(38.))
+        .h(px(22.))
+        .p(px(2.))
+        .flex()
+        .rounded_full()
+        .cursor_pointer()
+        .bg(if on { theme.accent } else { theme.active })
+        .when(on, |d| d.justify_end())
+        .child(div().size(px(18.)).rounded_full().bg(gpui::white()))
+}
+
+pub fn field(input: &Entity<TextInput>, theme: &Theme) -> Div {
+    div()
+        .w_full()
+        .px_3()
+        .py(px(7.))
+        .rounded(px(10.))
+        .bg(theme.code)
+        .border_1()
+        .border_color(theme.hairline)
+        .text_size(px(13.))
+        .line_height(px(20.))
+        .child(input.clone())
+}
+
+/// What a page is written in.
+pub fn column(theme: &Theme) -> Div {
+    div().w_full().max_w(px(640.)).mx_auto().px_6().pb_8().text_size(px(13.)).text_color(theme.text)
+}
+
+/// A page that takes the place of the transcript.
+pub fn page(title: &'static str, theme: &Theme) -> Div {
+    column(theme).child(
+        div().pt_2().pb_4().text_size(px(22.)).line_height(px(30.)).font_weight(FontWeight::SEMIBOLD).child(title),
+    )
+}
+
+pub fn section(title: &'static str, theme: &Theme) -> Div {
+    div().mt_6().mb_2().text_size(px(12.)).font_weight(FontWeight::MEDIUM).text_color(theme.muted).child(title)
+}
+
+/// A rounded box holding rows separated by lines.
+pub fn card(rows: impl IntoIterator<Item = gpui::AnyElement>, theme: &Theme) -> Div {
+    let theme = *theme;
+    div().rounded(px(12.)).bg(theme.code).border_1().border_color(theme.hairline).children(
+        rows.into_iter()
+            .enumerate()
+            .map(move |(ix, row)| div().when(ix > 0, |d| d.border_t_1().border_color(theme.hairline)).child(row)),
+    )
+}
+
+pub fn setting(label: &'static str, detail: Option<String>, control: impl IntoElement, theme: &Theme) -> Div {
+    div()
+        .px_4()
+        .py(px(10.))
+        .min_h(px(48.))
+        .flex()
+        .items_center()
+        .gap_4()
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .child(label)
+                .children(detail.map(|detail| div().text_size(px(12.)).text_color(theme.muted).child(detail))),
+        )
+        .child(control)
+}
+
+/// Where a row of tabs is scrolled to.
+#[derive(Default)]
+pub struct Strip {
+    scroll: ScrollHandle,
+    /// The chosen tab and how many there were, when it last came into sight.
+    seen: Cell<(usize, usize)>,
+}
+
+/// A row of tabs that scrolls when there are more than fit, to the chosen one
+/// whenever that is another.
+pub fn tabs(id: &'static str, strip: &Strip, chosen: usize, tabs: Vec<Stateful<Div>>) -> Stateful<Div> {
+    let now = (chosen, tabs.len());
+    if strip.seen.replace(now) != now {
+        strip.scroll.scroll_to_item(chosen);
+    }
+    div()
+        .id(id)
+        .min_w_0()
+        .flex()
+        .items_center()
+        .gap(px(2.))
+        .overflow_x_scroll()
+        .track_scroll(&strip.scroll)
+        .children(tabs)
+}
+
+/// One of several things open in a tool, with a button to close it.
+pub fn tab(
+    id: impl Into<ElementId>,
+    name: impl Into<SharedString>,
+    chosen: bool,
+    tip: &'static str,
+    on_close: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+    theme: &Theme,
+) -> Stateful<Div> {
+    let (text, active, hover) = (theme.text, theme.active, theme.hover);
+    let close =
+        icon_button("close-tab", "close", theme).size(px(18.)).rounded(px(5.)).tooltip(tip_of(tip)).on_click(on_close);
+    div()
+        .id(id)
+        .group("tab")
+        .flex_none()
+        .h(px(24.))
+        .max_w(px(170.))
+        .pl(px(9.))
+        .pr(px(3.))
+        .flex()
+        .items_center()
+        .gap(px(3.))
+        .rounded(px(7.))
+        .cursor_pointer()
+        .text_color(if chosen { text } else { theme.muted })
+        .when(chosen, |d| d.bg(active))
+        .when(!chosen, |d| d.hover(move |s| s.bg(hover)))
+        .child(div().min_w_0().truncate().child(name.into()))
+        .child(div().flex_none().when(!chosen, |d| d.invisible().group_hover("tab", |s| s.visible())).child(close))
+}

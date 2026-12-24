@@ -1,0 +1,939 @@
+//! The client's copy of what the bridge knows.
+//!
+//! The bridge decides; this only applies what it says, and turns each frame
+//! into the smallest [`Change`] a UI has to redraw. The one thing shown before
+//! the bridge confirms it is the prompt just sent, under an id the bridge
+//! adopts, so the two can never become different messages.
+
+use std::collections::{HashMap, VecDeque};
+
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use tive_proto::{ChatMessage, Role};
+
+use crate::client::Event;
+
+pub const PAGE: usize = 80;
+
+/// Messages of the open chat that are kept for the next start.
+const KEPT: usize = 30;
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum Change {
+    /// Connection state, models or folders.
+    Status,
+    Sessions,
+    Meta,
+    /// The open transcript is a different one.
+    Reset,
+    Inserted {
+        at: usize,
+        count: usize,
+    },
+    Updated(usize),
+    Removed(usize),
+    Toast(String),
+    Schedules,
+    /// An answer about git: `changes`, `diff`, `pull_request`, or an error.
+    Git(Value),
+    /// Chats in which `query` was said; more may come unless `complete`.
+    Found {
+        query: String,
+        chats: Vec<Found>,
+        complete: bool,
+    },
+    /// Messages of the open chat that say `query`, by their number.
+    Matches {
+        query: String,
+        at: Vec<usize>,
+    },
+    /// Files that fit what follows an `@`.
+    Files {
+        query: String,
+        files: Vec<String>,
+    },
+    /// The list of terminals.
+    Terminals,
+    /// An agent wants something of the browser.
+    BrowserAsk(Value),
+    /// `terminal_started`, `terminal_output` or `terminal_size`.
+    Terminal(Value),
+    /// What serves something on the machine of the bridge.
+    Servers(Value),
+    /// `folder`, `file` or `file_saved`, for the open chat.
+    File(Value),
+    /// The bridge stored the schedule just sent.
+    ScheduleSaved,
+    /// An attachment asked for with `blob` arrived: its id, type and base64.
+    Blob {
+        blob: String,
+        mime: String,
+        data: String,
+    },
+    /// A turn finished somewhere: chat id, title, last words.
+    Done {
+        sid: String,
+        title: String,
+        snippet: String,
+    },
+}
+
+#[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct SessionRow {
+    pub sid: String,
+    pub name: Option<String>,
+    pub preview: Option<String>,
+    pub mtime: f64,
+    pub cwd: Option<String>,
+    pub busy: bool,
+    /// It waits for an answer from the user.
+    pub blocked: bool,
+    /// What it is doing or asking, in a few words.
+    pub activity: String,
+    /// The id of the agent that runs it.
+    pub agent: String,
+    pub pinned: bool,
+    pub archived: bool,
+    /// The project it belongs to, and its branch, if it works in a copy.
+    pub project: Option<String>,
+    pub worktree: Option<String>,
+}
+
+/// A chat in which something was said.
+#[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq)]
+#[serde(default)]
+pub struct Found {
+    pub sid: String,
+    pub snippet: String,
+}
+
+impl SessionRow {
+    pub fn title(&self) -> &str {
+        let title = self.name.as_deref().or(self.preview.as_deref()).unwrap_or_default();
+        title.lines().next().filter(|t| !t.trim().is_empty()).unwrap_or("New chat")
+    }
+}
+
+#[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Model {
+    /// The id of the agent that offers it.
+    pub agent: String,
+    pub provider: String,
+    pub model_id: String,
+    pub label: String,
+}
+
+/// An agent installed next to the bridge, and what it offers.
+#[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Agent {
+    pub id: String,
+    pub name: String,
+    pub models: Vec<Model>,
+    pub thinking_levels: Vec<String>,
+    pub commands: Vec<SlashCommand>,
+    pub default_model: Option<Model>,
+    /// Why it cannot be used, such as not being signed in.
+    pub problem: Option<String>,
+    /// What signs in, in a terminal.
+    pub login: String,
+}
+
+/// A message for when the agent is done with what it is doing.
+#[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq)]
+#[serde(default)]
+pub struct Queued {
+    pub id: String,
+    pub text: String,
+    /// How many files go along.
+    pub attachments: usize,
+}
+
+/// What is not committed where a chat works.
+#[derive(Clone, Copy, Debug, Default, Deserialize, Serialize, PartialEq)]
+#[serde(default)]
+pub struct Totals {
+    pub files: u32,
+    pub additions: u32,
+    pub deletions: u32,
+}
+
+/// How full the context is, and what the chat has cost.
+#[derive(Clone, Copy, Debug, Default, Deserialize, Serialize, PartialEq)]
+#[serde(default)]
+pub struct Usage {
+    pub used: Option<u64>,
+    pub size: Option<u64>,
+    pub cost: Option<f64>,
+}
+
+/// Something `/name` can run: an extension command, prompt template or skill.
+#[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq)]
+#[serde(default)]
+pub struct SlashCommand {
+    pub name: String,
+    pub description: String,
+    pub source: String,
+}
+
+#[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Schedule {
+    pub id: String,
+    pub name: String,
+    pub prompt: String,
+    pub cron: String,
+    pub cadence_label: String,
+    pub cwd: Option<String>,
+    pub model: Option<Model>,
+    pub enabled: bool,
+    pub next_run_at: Option<f64>,
+    pub last_run_at: Option<f64>,
+    pub last_status: Option<String>,
+    pub last_sid: Option<String>,
+}
+
+#[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Dialog {
+    pub id: String,
+    pub method: String,
+    pub title: String,
+    pub message: String,
+    pub options: Vec<String>,
+    pub prefill: String,
+}
+
+#[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Meta {
+    pub cwd: Option<String>,
+    pub name: Option<String>,
+    pub preview: Option<String>,
+    pub model: Option<Model>,
+    pub thinking_level: Option<String>,
+    pub busy: bool,
+    pub note: Option<String>,
+    /// Why the last turn ended early.
+    pub problem: Option<Problem>,
+    pub dialog: Option<Dialog>,
+    /// A terminal runs this chat; the bridge only relays to it.
+    pub attached: bool,
+    pub agent: String,
+    /// `ask`, `edits` or `full`; nothing for an agent that never asks.
+    pub access: Option<String>,
+    pub usage: Option<Usage>,
+    /// Nothing outside of a git repository.
+    pub changes: Option<Totals>,
+    pub queue: Vec<Queued>,
+    pub worktree: Option<Worktree>,
+    /// The chat this one goes on from, until its agent has been told.
+    pub carried_from: Option<String>,
+}
+
+#[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq)]
+#[serde(default)]
+pub struct Problem {
+    pub title: String,
+    pub advice: String,
+    /// What the agent said.
+    pub detail: String,
+}
+
+/// A phone that may connect to the bridge.
+#[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Device {
+    pub id: String,
+    pub name: String,
+    pub seen_at: f64,
+    pub online: bool,
+}
+
+/// The copy of a project that a chat works in.
+#[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq)]
+#[serde(default)]
+pub struct Worktree {
+    /// None until the first message makes the copy.
+    pub branch: Option<String>,
+    pub project: String,
+}
+
+/// What a new chat starts with. Anything left out is the agent's default.
+#[derive(Clone, Debug, Default)]
+pub struct Start {
+    pub cwd: Option<String>,
+    pub agent: String,
+    pub model: Option<Model>,
+    pub thinking: Option<String>,
+    pub access: Option<String>,
+}
+
+/// A terminal of a project, by the folder it was started in.
+#[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq)]
+#[serde(default)]
+pub struct Shell {
+    pub id: String,
+    pub folder: String,
+    pub number: usize,
+    pub name: Option<String>,
+}
+
+impl Shell {
+    pub fn title(&self) -> String {
+        match &self.name {
+            Some(name) => name.clone(),
+            None if self.number < 2 => "Terminal".into(),
+            None => format!("Terminal {}", self.number),
+        }
+    }
+}
+
+/// How the terminals of one tab share its room.
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+#[serde(untagged)]
+pub enum Pane {
+    Shell {
+        terminal: String,
+    },
+    /// Side by side, or with `column` one above the other. The first part gets
+    /// `ratio` of the room.
+    Split {
+        split: usize,
+        column: bool,
+        ratio: f32,
+        parts: Vec<Pane>,
+    },
+}
+
+impl Pane {
+    fn resize(&mut self, wanted: usize, to: f32) {
+        if let Pane::Split { split, ratio, parts, .. } = self {
+            if *split == wanted {
+                *ratio = to;
+            }
+            parts.iter_mut().for_each(|part| part.resize(wanted, to));
+        }
+    }
+
+    pub fn shells(&self) -> Vec<&str> {
+        match self {
+            Pane::Shell { terminal } => vec![terminal],
+            Pane::Split { parts, .. } => parts.iter().flat_map(Pane::shells).collect(),
+        }
+    }
+}
+
+#[derive(Default)]
+pub struct Replica {
+    pub connected: bool,
+    pub sessions: Vec<SessionRow>,
+    pub agents: Vec<Agent>,
+    /// Agents that Tive knows but this machine does not have.
+    pub missing: Vec<Agent>,
+    pub devices: Vec<Device>,
+    /// What a phone has to scan, while one is being paired.
+    pub pairing: Option<String>,
+    pub schedules: Vec<Schedule>,
+    pub terminals: Vec<Shell>,
+    pub terminal_tabs: Vec<Pane>,
+    pub default_cwd: String,
+    pub open: Option<String>,
+    pub meta: Meta,
+    pub messages: Vec<ChatMessage>,
+    /// Messages before the first one we hold.
+    pub earlier: usize,
+    by_id: HashMap<String, usize>,
+    seq: u64,
+    /// The snapshot of the open chat hasn't arrived.
+    loading: bool,
+    loading_earlier: bool,
+    /// `new` was sent; its id answers with `created`.
+    creating: Option<String>,
+    /// Prompts the bridge has not acknowledged, oldest first.
+    unsent: VecDeque<Value>,
+    outbox: Vec<Value>,
+}
+
+impl Replica {
+    /// Commands to put on the wire. Only taken while connected.
+    pub fn take_outbox(&mut self) -> Vec<Value> {
+        if self.connected { std::mem::take(&mut self.outbox) } else { Vec::new() }
+    }
+
+    pub fn is_loading(&self) -> bool {
+        self.loading
+    }
+
+    /// A new chat was asked for and has no id yet.
+    pub fn is_creating(&self) -> bool {
+        self.creating.is_some()
+    }
+
+    /// What to show the next time, until the bridge answers.
+    pub fn keep(&self) -> Value {
+        let from = self.messages.len().saturating_sub(KEPT);
+        let mut messages = self.messages[from..].to_vec();
+        messages.iter_mut().flat_map(|message| &mut message.attachments).for_each(|file| file.data.clear());
+        json!({"agents": self.agents, "missing": self.missing, "defaultCwd": self.default_cwd,
+            "sessions": self.sessions, "schedules": self.schedules, "sid": self.open, "meta": self.meta,
+            "start": self.earlier + from, "messages": messages})
+    }
+
+    /// Takes back what was kept. Nothing in it is happening any more.
+    pub fn restore(&mut self, kept: Value) {
+        self.agents = parse(&kept["agents"]);
+        self.missing = parse(&kept["missing"]);
+        self.default_cwd = parse(&kept["defaultCwd"]);
+        self.sessions = parse(&kept["sessions"]);
+        self.sessions.iter_mut().for_each(|session| session.busy = false);
+        self.schedules = parse(&kept["schedules"]);
+        self.open = parse(&kept["sid"]);
+        self.snapshot(kept);
+        self.meta = Meta { busy: false, dialog: None, queue: Vec::new(), ..std::mem::take(&mut self.meta) };
+    }
+
+    // --- what the user does ---
+
+    pub fn open(&mut self, sid: &str) -> Vec<Change> {
+        if self.open.as_deref() == Some(sid) {
+            return Vec::new();
+        }
+        self.open = Some(sid.to_owned());
+        self.creating = None;
+        self.clear();
+        let row = self.sessions.iter().find(|s| s.sid == sid).cloned().unwrap_or_default();
+        self.meta = Meta {
+            cwd: row.cwd,
+            name: row.name,
+            preview: row.preview,
+            busy: row.busy,
+            agent: row.agent,
+            ..Meta::default()
+        };
+        self.request_open();
+        vec![Change::Reset, Change::Meta]
+    }
+
+    pub fn new_chat(&mut self, start: Start) -> Vec<Change> {
+        let command = json!({"type": "new", "cwd": start.cwd, "agent": start.agent, "model": wire(&start.model),
+            "thinking": start.thinking, "access": start.access});
+        self.create(command, start)
+    }
+
+    /// Goes on with the open chat in a new one, with another agent.
+    pub fn hand_over(&mut self, agent: &str, model: Option<Model>) -> Vec<Change> {
+        let command = json!({"type": "hand_over", "sid": self.open, "agent": agent, "model": wire(&model)});
+        let start = Start { cwd: self.meta.cwd.clone(), agent: agent.to_owned(), model, ..Start::default() };
+        self.create(command, start)
+    }
+
+    /// Goes on from a message in a new chat: after its turn, or, to `edit` it,
+    /// from just before it.
+    pub fn branch(&mut self, message: &str, edit: bool) -> Vec<Change> {
+        let command = json!({"type": "branch", "sid": self.open, "message": message, "edit": edit});
+        let meta = &self.meta;
+        let start = Start {
+            cwd: meta.cwd.clone(),
+            agent: meta.agent.clone(),
+            model: meta.model.clone(),
+            thinking: meta.thinking_level.clone(),
+            access: meta.access.clone(),
+        };
+        let at = self.by_id.get(message).copied().unwrap_or(self.messages.len());
+        let kept: Vec<_> = self.messages.iter().take(at + usize::from(!edit)).cloned().collect();
+        let (name, preview) = (meta.name.clone(), meta.preview.clone());
+        let changes = self.create(command, start);
+        // Until the bridge has made the copy.
+        self.set_messages(kept);
+        (self.meta.name, self.meta.preview) = (name, preview);
+        changes
+    }
+
+    fn create(&mut self, mut command: Value, start: Start) -> Vec<Change> {
+        let local = uuid::Uuid::new_v4().to_string();
+        command["localId"] = json!(local);
+        self.outbox.push(command);
+        self.open = None;
+        self.creating = Some(local);
+        self.clear();
+        self.meta = Meta {
+            cwd: start.cwd,
+            agent: start.agent,
+            model: start.model,
+            thinking_level: start.thinking,
+            access: start.access,
+            ..Meta::default()
+        };
+        vec![Change::Reset, Change::Meta]
+    }
+
+    pub fn agent(&self, id: &str) -> Option<&Agent> {
+        self.agents.iter().find(|agent| agent.id == id)
+    }
+
+    /// Before the bridge says the same.
+    pub fn resize_split(&mut self, split: usize, ratio: f32) {
+        self.terminal_tabs.iter_mut().for_each(|tab| tab.resize(split, ratio));
+    }
+
+    /// The agent of the open chat.
+    pub fn current_agent(&self) -> Option<&Agent> {
+        self.agent(if self.meta.agent.is_empty() { "pi" } else { &self.meta.agent })
+    }
+
+    pub fn send(&mut self, text: &str, attachments: Vec<Value>) -> Vec<Change> {
+        if self.open.is_none() && self.creating.is_none() {
+            return Vec::new();
+        }
+        let id = uuid::Uuid::new_v4().to_string();
+        // While the agent works, this waits for it; the bridge decides, as it
+        // may have finished in the meantime.
+        let waits = self.meta.busy && self.open.is_some();
+        let count = attachments.len();
+        let prompt = json!({"type": "prompt", "sid": self.open, "localId": id, "text": text,
+            "attachments": attachments, "whenDone": waits});
+        self.unsent.push_back(prompt.clone());
+        if self.open.is_some() {
+            self.outbox.push(prompt);
+        }
+        if waits {
+            self.meta.queue.push(Queued { id, text: text.to_owned(), attachments: count });
+            return vec![Change::Meta];
+        }
+        let mut message = ChatMessage::new(id, Role::User);
+        message.text = text.to_owned();
+        self.meta.busy = true;
+        vec![self.upsert(message), Change::Meta]
+    }
+
+    /// Terminals of the open chat's folder.
+    pub fn shells(&self) -> impl Iterator<Item = &Shell> {
+        self.terminals.iter().filter(|shell| Some(&shell.folder) == self.meta.cwd.as_ref())
+    }
+
+    /// Sends a command that is not about the open chat.
+    pub fn request(&mut self, command: Value) {
+        self.outbox.push(command);
+    }
+
+    /// Sends a command about the open chat.
+    pub fn command(&mut self, kind: &str, fields: Value) {
+        let mut command = json!({"type": kind, "sid": self.open});
+        if let (Some(command), Value::Object(fields)) = (command.as_object_mut(), fields) {
+            command.extend(fields);
+        }
+        self.outbox.push(command);
+    }
+
+    /// Asks for everything from message number `at` on. Returns whether it had to.
+    pub fn load_back_to(&mut self, at: usize) -> bool {
+        let asks = at < self.earlier && !self.loading && !std::mem::replace(&mut self.loading_earlier, true);
+        if asks {
+            // A few more, so that it does not end up at the very top.
+            let limit = self.earlier - at.saturating_sub(10);
+            self.command("history", json!({"before": self.earlier, "limit": limit}));
+        }
+        asks
+    }
+
+    /// Asks for the page before the first message. Returns whether it had to.
+    pub fn load_earlier(&mut self) -> bool {
+        let asks = self.earlier > 0 && !self.loading && !std::mem::replace(&mut self.loading_earlier, true);
+        if asks {
+            let before = self.earlier;
+            self.command("history", json!({"before": before, "limit": PAGE}));
+        }
+        asks
+    }
+
+    // --- what the bridge says ---
+
+    pub fn set_connected(&mut self, connected: bool) -> Vec<Change> {
+        self.connected = connected;
+        if connected {
+            // Opening again brings whatever was missed; prompts nobody
+            // acknowledged go out once more, and the bridge drops repeats.
+            self.outbox.retain(|c| !matches!(c["type"].as_str(), Some("open" | "prompt" | "history")));
+            self.loading_earlier = false;
+            if self.open.is_some() {
+                self.request_open();
+            }
+            self.outbox.push(json!({"type": "list_schedules"}));
+            self.outbox.push(json!({"type": "terminals"}));
+            self.outbox.extend(self.unsent.iter().filter(|p| p["sid"].is_string()).cloned());
+        }
+        vec![Change::Status]
+    }
+
+    /// Whatever comes from the connection.
+    pub fn hear(&mut self, event: Event) -> Vec<Change> {
+        match event {
+            Event::Connected => self.set_connected(true),
+            Event::Disconnected(_) | Event::Refused(_) => self.set_connected(false),
+            Event::Frame(frame) => self.apply(frame),
+        }
+    }
+
+    pub fn apply(&mut self, frame: Value) -> Vec<Change> {
+        let sid = frame["sid"].as_str();
+        let ours = sid.is_some() && sid == self.open.as_deref();
+        match frame["type"].as_str().unwrap_or_default() {
+            kind @ ("hello" | "models") => {
+                self.agents = parse(&frame["agents"]);
+                self.missing = parse(&frame["missing"]);
+                if kind == "hello" {
+                    self.default_cwd = parse(&frame["defaultCwd"]);
+                }
+                vec![Change::Status]
+            }
+            "sessions" => {
+                self.sessions = parse(&frame["sessions"]);
+                vec![Change::Sessions]
+            }
+            "devices" => {
+                let before = self.devices.len();
+                self.devices = parse(&frame["devices"]);
+                // The code has been used.
+                if self.devices.len() > before {
+                    self.pairing = None;
+                }
+                vec![Change::Status]
+            }
+            "pairing" => {
+                self.pairing = parse(&frame["link"]);
+                vec![Change::Status]
+            }
+            "status" => self.status(&frame),
+            "schedules" => {
+                self.schedules = parse(&frame["schedules"]);
+                vec![Change::Schedules]
+            }
+            "terminals" => {
+                self.terminals = parse(&frame["terminals"]);
+                self.terminal_tabs = parse(&frame["tabs"]);
+                vec![Change::Terminals]
+            }
+            "terminal_started" | "terminal_output" | "terminal_size" => vec![Change::Terminal(frame)],
+            "browser_ask" => vec![Change::BrowserAsk(frame)],
+            "servers" if ours => vec![Change::Servers(frame)],
+            "folder" | "file" | "file_saved" if ours => vec![Change::File(frame)],
+            "schedule_saved" => vec![Change::ScheduleSaved],
+            "schedule_ran" => {
+                let why = frame["skipped"].as_str().or(frame["error"].as_str());
+                why.map(|why| Change::Toast(format!("Did not run: {why}"))).into_iter().collect()
+            }
+            "blob" if ours => {
+                vec![Change::Blob {
+                    blob: parse(&frame["blob"]),
+                    mime: parse(&frame["mimeType"]),
+                    data: parse(&frame["data"]),
+                }]
+            }
+            "created" if self.creating.is_some() && frame["localId"].as_str() == self.creating.as_deref() => {
+                self.creating = None;
+                self.open = frame["sid"].as_str().map(str::to_owned);
+                self.seq = 0;
+                // Typed before the chat had an id.
+                for prompt in self.unsent.iter_mut().filter(|p| p["sid"].is_null()) {
+                    prompt["sid"] = json!(self.open);
+                    self.outbox.push(prompt.clone());
+                }
+                vec![Change::Status]
+            }
+            "session" if ours => self.snapshot(frame),
+            "history" if ours => self.history(frame),
+            "m" | "a" | "d" | "meta" if ours && !self.loading => self.sequenced(frame),
+            "ack" => {
+                self.unsent.retain(|p| p["localId"] != frame["localId"]);
+                Vec::new()
+            }
+            "found" => vec![Change::Found {
+                query: parse(&frame["query"]),
+                chats: parse(&frame["chats"]),
+                complete: frame["complete"] == true,
+            }],
+            "matches" if ours => vec![Change::Matches { query: parse(&frame["query"]), at: parse(&frame["at"]) }],
+            "files" if ours => vec![Change::Files { query: parse(&frame["query"]), files: parse(&frame["files"]) }],
+            "changes" | "diff" | "pull_request" | "merged" if ours => vec![Change::Git(frame)],
+            "toast" if ours => vec![Change::Toast(parse(&frame["text"]))],
+            "error" => {
+                self.unsent.retain(|p| p["localId"] != frame["localId"]);
+                let toast = Change::Toast(parse(&frame["message"]));
+                let is_git =
+                    matches!(frame["cmd"].as_str(), Some("commit" | "push" | "pull_request" | "undo_turn" | "merge"));
+                if is_git { vec![toast, Change::Git(frame)] } else { vec![toast] }
+            }
+            _ => Vec::new(),
+        }
+    }
+
+    fn status(&mut self, frame: &Value) -> Vec<Change> {
+        let sid: String = parse(&frame["sid"]);
+        let busy = frame["busy"] == true;
+        let mut changes = Vec::new();
+        if let Some(row) = self.sessions.iter_mut().find(|s| s.sid == sid) {
+            row.busy = busy;
+            row.blocked = frame["blocked"] == true;
+            row.activity = parse(&frame["activity"]);
+            changes.push(Change::Sessions);
+        }
+        if frame["done"] == true {
+            changes.push(Change::Done { title: parse(&frame["name"]), snippet: parse(&frame["snippet"]), sid });
+        }
+        changes
+    }
+
+    fn snapshot(&mut self, mut frame: Value) -> Vec<Change> {
+        self.loading = false;
+        self.seq = frame["seq"].as_u64().unwrap_or(0);
+        self.meta = parse(&frame["meta"]);
+        self.earlier = frame["start"].as_u64().unwrap_or(0) as usize;
+        self.set_messages(serde_json::from_value(frame["messages"].take()).unwrap_or_default());
+        // A prompt the bridge hasn't seen yet stays on screen.
+        let unseen: Vec<_> = self
+            .unsent
+            .iter()
+            .filter(|p| p["sid"].as_str() == self.open.as_deref() && p["whenDone"] != true)
+            .filter_map(|p| Some((p["localId"].as_str()?.to_owned(), parse::<String>(&p["text"]))))
+            .filter(|(id, _)| !self.by_id.contains_key(id))
+            .collect();
+        for (id, text) in unseen {
+            let mut message = ChatMessage::new(id, Role::User);
+            message.text = text;
+            self.upsert(message);
+        }
+        vec![Change::Reset, Change::Meta]
+    }
+
+    fn history(&mut self, mut frame: Value) -> Vec<Change> {
+        self.loading_earlier = false;
+        let mut page: Vec<ChatMessage> = serde_json::from_value(frame["messages"].take()).unwrap_or_default();
+        let start = frame["start"].as_u64().unwrap_or(0) as usize;
+        if start + page.len() != self.earlier {
+            return Vec::new();
+        }
+        self.earlier = start;
+        let count = page.len();
+        page.append(&mut self.messages);
+        self.set_messages(page);
+        vec![Change::Inserted { at: 0, count }]
+    }
+
+    fn sequenced(&mut self, mut frame: Value) -> Vec<Change> {
+        let seq = frame["seq"].as_u64().unwrap_or(0);
+        if seq != self.seq + 1 {
+            // Behind the snapshot means already included; ahead means we missed
+            // something, and only the bridge knows what.
+            if seq > self.seq {
+                self.request_open();
+            }
+            return Vec::new();
+        }
+        self.seq = seq;
+        match frame["type"].as_str().unwrap_or_default() {
+            "m" => match serde_json::from_value(frame["msg"].take()) {
+                Ok(message) => vec![self.upsert(message)],
+                Err(_) => Vec::new(),
+            },
+            "a" => {
+                let Some(&at) = frame["id"].as_str().and_then(|id| self.by_id.get(id)) else { return Vec::new() };
+                let message = &mut self.messages[at];
+                message.text.push_str(frame["text"].as_str().unwrap_or_default());
+                message.thinking.push_str(frame["thinking"].as_str().unwrap_or_default());
+                vec![Change::Updated(at)]
+            }
+            "d" => {
+                let Some(at) = frame["id"].as_str().and_then(|id| self.by_id.remove(id)) else { return Vec::new() };
+                self.messages.remove(at);
+                for ix in self.by_id.values_mut().filter(|ix| **ix > at) {
+                    *ix -= 1;
+                }
+                vec![Change::Removed(at)]
+            }
+            _ => {
+                self.meta = parse(&frame["meta"]);
+                vec![Change::Meta]
+            }
+        }
+    }
+
+    // --- helpers ---
+
+    fn request_open(&mut self) {
+        self.loading = true;
+        // Everything we hold, so a reconnect doesn't shorten the chat on screen.
+        let limit = PAGE.max(self.messages.len());
+        self.outbox.push(json!({"type": "open", "sid": self.open, "limit": limit}));
+    }
+
+    fn clear(&mut self) {
+        self.set_messages(Vec::new());
+        self.earlier = 0;
+        self.seq = 0;
+        self.loading = false;
+        self.loading_earlier = false;
+    }
+
+    fn set_messages(&mut self, messages: Vec<ChatMessage>) {
+        self.by_id = messages.iter().enumerate().map(|(ix, m)| (m.id.clone(), ix)).collect();
+        self.messages = messages;
+    }
+
+    fn upsert(&mut self, message: ChatMessage) -> Change {
+        if let Some(&at) = self.by_id.get(&message.id) {
+            self.messages[at] = message;
+            return Change::Updated(at);
+        }
+        let at = self.messages.len();
+        self.by_id.insert(message.id.clone(), at);
+        self.messages.push(message);
+        Change::Inserted { at, count: 1 }
+    }
+}
+
+fn wire(model: &Option<Model>) -> Value {
+    model.as_ref().map_or(
+        Value::Null,
+        |m| json!({"agent": m.agent, "provider": m.provider, "modelId": m.model_id, "label": m.label}),
+    )
+}
+
+/// Reads a value, falling back to the default for anything unexpected: one odd
+/// field from a newer bridge must not take the chat down.
+fn parse<T: for<'de> Deserialize<'de> + Default>(value: &Value) -> T {
+    T::deserialize(value).unwrap_or_default()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn message(id: &str, text: &str) -> Value {
+        json!({"id": id, "role": "assistant", "text": text})
+    }
+
+    fn opened(messages: Value, start: usize) -> Replica {
+        let mut r = Replica::default();
+        r.set_connected(true);
+        r.open("s");
+        r.take_outbox();
+        r.apply(json!({"type": "session", "sid": "s", "seq": 5, "meta": {}, "start": start, "messages": messages}));
+        r
+    }
+
+    #[test]
+    fn a_gap_opens_again_and_ignores_changes_until_then() {
+        let mut r = opened(json!([message("a", "x")]), 0);
+        assert_eq!(r.apply(json!({"type": "a", "sid": "s", "seq": 6, "id": "a", "text": "y"})), [Change::Updated(0)]);
+        assert_eq!(r.apply(json!({"type": "a", "sid": "s", "seq": 9, "id": "a", "text": "lost"})), []);
+        assert_eq!(r.take_outbox()[0]["type"], "open");
+        assert_eq!(r.apply(json!({"type": "a", "sid": "s", "seq": 7, "id": "a", "text": "z"})), []);
+        assert_eq!(r.messages[0].text, "xy");
+    }
+
+    #[test]
+    fn changes_for_another_chat_are_dropped() {
+        let mut r = opened(json!([]), 0);
+        assert_eq!(r.apply(json!({"type": "m", "sid": "other", "seq": 6, "msg": message("b", "")})), []);
+        assert!(r.messages.is_empty());
+    }
+
+    #[test]
+    fn a_prompt_survives_a_lost_connection_without_doubling() {
+        let mut r = opened(json!([]), 0);
+        r.send("hi", Vec::new());
+        let sent = r.take_outbox();
+        r.set_connected(false);
+        r.set_connected(true);
+        let again = r.take_outbox();
+        assert_eq!(
+            again.iter().map(|c| c["type"].as_str().unwrap()).collect::<Vec<_>>(),
+            ["open", "list_schedules", "terminals", "prompt"]
+        );
+        assert_eq!(again[3]["localId"], sent[0]["localId"]);
+        // The bridge did get it the first time.
+        let echoed = json!({"id": sent[0]["localId"], "role": "user", "text": "hi"});
+        r.apply(json!({"type": "session", "sid": "s", "seq": 8, "meta": {}, "messages": [echoed]}));
+        assert_eq!(r.messages.len(), 1);
+        r.apply(json!({"type": "ack", "localId": sent[0]["localId"]}));
+        r.set_connected(true);
+        assert_eq!(r.take_outbox().len(), 3);
+    }
+
+    #[test]
+    fn a_prompt_during_a_turn_waits_in_line() {
+        let mut r = opened(json!([]), 0);
+        r.apply(json!({"type": "meta", "sid": "s", "seq": 6, "meta": {"busy": true}}));
+        assert_eq!(r.send("next", Vec::new()), [Change::Meta]);
+        assert!(r.messages.is_empty());
+        assert_eq!(r.meta.queue[0].text, "next");
+        assert_eq!(r.take_outbox()[0]["whenDone"], true);
+    }
+
+    #[test]
+    fn a_branch_keeps_what_came_before() {
+        let mut r = opened(json!([message("a", "1"), message("b", "2"), message("c", "3")]), 0);
+        r.branch("b", true);
+        let sent = r.take_outbox();
+        assert_eq!((&sent[0]["type"], &sent[0]["edit"]), (&json!("branch"), &json!(true)));
+        assert_eq!(r.messages.len(), 1);
+        r.send("2, better", Vec::new());
+        assert!(r.take_outbox().is_empty());
+        r.apply(json!({"type": "created", "localId": sent[0]["localId"], "sid": "n"}));
+        assert_eq!(r.take_outbox()[0]["text"], "2, better");
+    }
+
+    #[test]
+    fn a_prompt_typed_before_the_chat_exists_waits_for_its_id() {
+        let mut r = Replica::default();
+        r.set_connected(true);
+        r.take_outbox();
+        r.new_chat(Start::default());
+        let local = r.take_outbox()[0]["localId"].clone();
+        r.send("first", Vec::new());
+        assert_eq!(r.take_outbox(), Vec::<Value>::new());
+        r.apply(json!({"type": "created", "localId": local, "sid": "n"}));
+        assert_eq!(r.take_outbox()[0]["sid"], "n");
+        assert_eq!(r.messages.len(), 1);
+    }
+
+    #[test]
+    fn a_new_chat_describes_itself_before_anything_is_known() {
+        let mut r = opened(json!([]), 0);
+        let meta = json!({"cwd": "/w", "agent": "codex", "access": "edits", "usage": null, "model": null,
+            "dialog": null, "name": null, "carriedFrom": null});
+        r.apply(json!({"type": "meta", "sid": "s", "seq": 6, "meta": meta}));
+        assert_eq!((r.meta.cwd.as_deref(), &*r.meta.agent, r.meta.usage), (Some("/w"), "codex", None));
+    }
+
+    #[test]
+    fn what_was_kept_shows_until_the_bridge_answers() {
+        let messages: Vec<_> = (0..40).map(|ix| message(&format!("m{ix}"), "x")).collect();
+        let mut before = opened(json!(messages), 5);
+        before.meta.busy = true;
+        let mut replica = Replica::default();
+        replica.restore(before.keep());
+        assert_eq!((replica.messages.len(), replica.earlier), (30, 15));
+        assert_eq!(replica.open, before.open);
+        assert!(!replica.meta.busy && !replica.is_loading());
+        replica.set_connected(true);
+        assert!(replica.take_outbox().iter().any(|command| command["type"] == "open"));
+    }
+
+    #[test]
+    fn earlier_pages_go_in_front() {
+        let mut r = opened(json!([message("c", "")]), 2);
+        r.load_earlier();
+        r.load_earlier();
+        assert_eq!(r.take_outbox().len(), 1);
+        let page = json!([message("a", ""), message("b", "")]);
+        let changes = r.apply(json!({"type": "history", "sid": "s", "start": 0, "messages": page}));
+        assert_eq!(changes, [Change::Inserted { at: 0, count: 2 }]);
+        assert_eq!(r.messages.iter().map(|m| m.id.as_str()).collect::<String>(), "abc");
+        r.apply(json!({"type": "a", "sid": "s", "seq": 6, "id": "c", "text": "!"}));
+        assert_eq!(r.messages[2].text, "!");
+    }
+}

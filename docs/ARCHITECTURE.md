@@ -1,0 +1,331 @@
+# TiveCode architecture
+
+Living document. Last verified: 2026-12-24. Change it in the same commit as
+anything it describes. `RUST_REWRITE.md` holds the decisions and the roadmap.
+
+## 1. What it is
+
+A Mac app and an Android app for coding agents (`pi`, Claude Code, Codex and
+others). A background **bridge** on the Mac runs the agents and owns every chat;
+the apps hold a copy and draw it.
+
+```
+Tive.app (tive-desktop) ── ws://127.0.0.1:8787 ──► tive-bridge ── stdin/stdout ──► pi --mode rpc, one per recent chat
+Tive on Android (tive-mobile) ─── iroh, encrypted ─────┘
+                                                       ▲
+pi in a terminal (tivecode-live) ── ~/.tivecode/live.sock
+                                                       └── reads ~/.pi/agent/sessions/*/*.jsonl
+```
+
+No server of ours sees a chat. See §5a for how a phone gets through.
+
+## 2. Repository map
+
+| Path | Role |
+|---|---|
+| `crates/tive-bridge/` | The bridge. `hub.rs` owns all state in one task; `transcript.rs` is the only code that knows pi's message shapes. |
+| `crates/tive-bridge/src/translate/` | Agents other than pi, one file per protocol, turned into what `hub.rs` knows from pi. No I/O; tested against recordings of the real programs. |
+| `crates/tive-core/` | Client logic: connection, replica, markdown, highlighting. |
+| `crates/tive-proto/` | Message types shared by both ends. |
+| `crates/tive-desktop/` | The Mac app (GPUI, with AppKit parts in `mac.rs`). |
+| `crates/tive-push/` | Wakes phones through Google. The only part that runs on a server. |
+| `crates/tive-mobile/` | The core for phones: `tive-core` behind two functions, JSON in and out. `android.rs` is the JNI side, `tools.rs` terminals and tunnels. |
+| `apps/android/` | The Android app, Kotlin and Compose. Draws what the core tells and holds no logic about chats. |
+| `apps/pi-extension/tivecode-live/` | pi extension that attaches a terminal session to the bridge. See §4. |
+| `scripts/` | `install-bridge.sh` (launchd service), `build-mac-app.sh` (`/Applications/Tive.app`), `build-android.sh` (core and APK), `share-icons.py` (the Mac app's icons for Android). |
+| `crates/tive-bridge/tests/` | Drive a real bridge over its socket against `support/fakepi.rs`, a stand-in for pi. |
+| `docs/LIVE_PI_SESSION_ATTACH_PLAN.md`, `docs/PI_SESSION_IMPORT_PLAN.md` | Older design notes. They mention the removed Node bridge and phone app. |
+
+## 3. The bridge
+
+Service: `~/Library/LaunchAgents/com.tivecode.bridge.plist`, binary
+`~/.tivecode/bin/tive-bridge`, log `~/.tivecode/bridge.log`. It listens on
+127.0.0.1 only. The app reads the token and port from `~/.tivecode/config.json`.
+
+Env: `PORT`, `PI_TOKEN` (comma-separated allowlist), `PI_CWD`, `PI_BIN`,
+`PI_SESSIONS_DIR`, `PI_MAX_PROCS` (4), `PI_IDLE_MINUTES` (5),
+`TIVECODE_STATE_DIR`, `TIVECODE_SCHEDULES`,
+`TIVECODE_LIVE_SOCK`, `TIVECODE_LIVE_TOKEN`, `TIVECODE_OWNER` (a label).
+
+- **Identity.** A chat is its pi session uuid, chosen by the bridge before pi
+  starts (`--session-id`), so ids never change.
+- **Processes.** pi gets one `get_state` ping at boot and commands wait for the
+  answer, because pi accepts a prompt while starting and then never runs it. The
+  least recently used idle process is stopped at the limit.
+- **Ops and `seq`.** Every op carries the chat's own rising `seq`. A client that
+  sees a gap opens the chat again; there is no replay buffer.
+- **Turn watchdog.** A prompt with no `agent_start` in 30 s restarts pi and is
+  retried once. A slash command pi reports as `handled` ends its turn instead.
+- **Steering.** A prompt sent during a turn is written as a steer.
+- **One bridge per state directory**, not per port: `bridge.lock` holds a
+  heartbeat. A second bridge stands by, answers `/health` with 409, and takes
+  over when the owner dies.
+
+## 4. Terminal sessions (`attach.rs`, `apps/pi-extension/tivecode-live/`)
+
+A `pi` started in a terminal with the extension loaded shows up in the app and
+can be driven from it, without a second pi writing to the same session file.
+
+- **Transport.** The extension dials the Unix socket `~/.tivecode/live.sock`,
+  newline-delimited JSON. Its first frame is `attach {token, sid, path, cwd,
+  pid}`; the token is in `live.token` (0600). Frames are in the extension's README.
+- **One writer per chat.** The bridge will not start pi for an attached chat, and
+  refuses to attach one it already runs, unless that agent was only started
+  ahead of time and never told anything. A new attach for the same chat replaces
+  the old one.
+- **Events** are pi's own, so they go through the same reduction as a process the
+  bridge started. `meta.attached` says a terminal runs the chat.
+- **Limits.** Model and thinking changes are refused with an error.
+- **Commands.** Prompts go with `expandPromptTemplates`, so commands of extensions,
+  skills and templates run. `/reload`, `/compact` and `/name` belong to pi's editor;
+  the extension does them another way (reloading from a command of its own, once the
+  agent is idle) and refuses the others. Its `ack` says `handled` when no turn follows.
+  In a chat without a terminal, `/reload` ends the agent, which starts anew.
+- **Detach** never touches the terminal's pi.
+- pi processes started by the bridge get `TIVECODE_LIVE_DISABLE=1`, so a globally
+  installed extension does not attach them back.
+
+## 5. Wire protocol (client ↔ bridge)
+
+Transport: WS text frames, one JSON object each. Auth via `?token=`.
+`sid` is the pi session uuid and identifies a chat everywhere.
+
+**Client → bridge**
+
+| Command | Meaning |
+|---|---|
+| `open {sid, limit?}` | View this chat: replies with a `session` snapshot. Also the recovery path. With `limit`, only the last messages plus `start` and `total`. |
+| `warm {sid}` | Someone is typing in this chat: start its agent, so the reply comes sooner. Nothing else starts one before a prompt. |
+| `history {before, limit}` / `blob {blob}` | Earlier messages; an attachment, which paged clients get by reference. |
+| `compact {sid}` | Compact the context. |
+| `new {localId, cwd?, agent?, model?, thinking?, access?}` | Create a chat; replies `created {localId, sid}`. `agent` is an id from `agents`, `pi` if left out. |
+| `hand_over {sid, agent, model?}` | Go on in a new chat with another agent, which is told what was said with its first prompt. Replies `created`. |
+| `set_access {sid, access}` | `ask`, `edits` (files freely, asks before commands; the default) or `full`. Not for pi, which never asks. |
+| `prompt {sid, text, attachments?, localId, whenDone?}` | Send a message; steering is decided by the bridge. With `whenDone` it waits until the agent is done, if it is busy. |
+| `unqueue {sid, message}` / `send_queued {sid, message}` | Drop a waiting message, or send it now. They are in `meta.queue`, survive a restart, and are held after a stop. |
+| `branch {sid, message, edit?}` | A new chat with everything up to the end of that message's turn, or with `edit` up to just before it. Replies `created`. |
+| `files {sid, query}` | Files of the project that fit, best first. |
+| `list_files {sid, path}` / `read_file {sid, path}` / `write_file {sid, path, text, modified}` | Files of the project, and nothing outside of it. Answered with `folder`, `file` and `file_saved`, with a `problem` if it did not work. Saving needs the `modified` that reading gave, so that no other change is lost. |
+| `servers {sid}` | What listens on a port of this machine, that of the project first (`servers.rs`). |
+| `terminals`, `terminal_new {sid, columns?, lines?}`, `terminal_view`, `terminal_resize {terminal, columns, lines}`, `terminal_input {terminal, data}`, `terminal_got`, `terminal_leave`, `terminal_close` | See §5b. |
+| `changes {sid, scope?}` / `diff {sid, path, scope?}` | What is not committed, or with `scope: "turn"` what the last turn changed. |
+| `discard {sid, path}` / `undo_turn {sid, path?}` | Take a file, or a turn, back. Files changed since the turn are left alone. |
+| `commit {sid, message, paths?, branch?, push?}` / `push {sid}` / `pull_request {sid, title, body}` | Answered with `changes` and a `note`, or the address of the pull request. |
+| `abort {sid, id}` | Stop the current turn; replies `aborted {id, sid, busy}`. |
+| `set_model {sid, provider, modelId, label}` / `set_thinking {sid, level}` | Applied live, or at next spawn if no pi is running. |
+| `set_cwd {sid, cwd}` | Move a chat with no messages to another folder. Refused once it has messages: pi binds cwd at session creation. |
+| `ui_response {sid, id, value\|confirmed\|cancelled}` | Answer an extension dialog. |
+| `list_sessions`, `models`, `list_dir {sid?, path?}` | Sidebar, catalog, folder picker. |
+| `set_session_name {sid, name}` | Rename a chat; forwarded to Pi when a process is live. |
+| `delete_session {sid}` | Hide from Tive’s list (tombstone in `~/.tivecode/hidden-sessions.json`). Refused while busy. Does not unlink Pi’s jsonl. |
+| `list_schedules` / `save_schedule {schedule}` / `delete_schedule {scheduleId}` / `run_schedule {scheduleId}` | Schedules. `save_schedule` answers `schedule_saved` or an `error` carrying a message meant for the user. |
+| `models {refresh?}` | The catalog again; with `refresh`, looks for installed agents and asks each what it offers. |
+| `ping` | Heartbeat; replies `pong`. |
+
+**Bridge → client**
+
+| Frame | Meaning |
+|---|---|
+| `hello {instanceId, defaultCwd, protocol, paging, models, thinkingLevels, commands, defaultModel}` | On connect. |
+| `sessions {sessions[]}` | Sidebar list (pushed on change). |
+| `session {sid, seq, meta, messages}` | Full snapshot; resets the client's cursor. |
+| `m {sid, seq, msg}` / `a {sid, seq, id, text?, thinking?}` / `d {sid, seq, id}` | Message upsert / streamed append / delete. |
+| `meta {sid, seq, meta}` | Session meta changed (busy, model, name, dialog). |
+| `status {sid, busy, blocked, activity, done?, name?, snippet?}` | Broadcast to every client for every chat; drives the sidebar and notifications. `blocked` means it waits for an answer; `activity` says in a few words what it is doing or asking. Rows in `sessions` carry both too. |
+| `schedules {schedules[]}` | The schedule list, pushed on every change. |
+| `created`, `ack`, `aborted`, `toast`, `error`, `dir_listing`, `schedule_saved`, `schedule_deleted`, `schedule_ran` | Command results. |
+
+`ChatMessage`: `{id, role: "user"|"assistant"|"tool", text, thinking,
+attachments[], toolName, toolPath, toolCommand, toolDiff, toolResult,
+isStreaming}` — the same shape the UI draws.
+
+Multiple clients are supported: each `open`s whatever it is viewing, `status`
+goes to everyone, and content ops go to that session's viewers.
+
+## 5a. Phones (`remote.rs` in the bridge and in the core, `link.rs`)
+
+- **Connection.** iroh: QUIC between two public keys, straight through when the
+  networks allow it and otherwise by a relay, which sees only encrypted bytes: ours
+  or a public one of n0, whichever answers the bridge fastest. `TIVE_RELAYS` names
+  others to add, or with `only ` before them to use alone. The bridge does not listen
+  for phones until one is paired.
+- **Our relay** is `iroh-relay`, unchanged, on neil: `tive-relay.service` with
+  `/etc/tive-relay.toml` behind the nginx of `tive-push` (`deploy/`). It is open to
+  anyone, with a limit of 2 MB/s for each. `curl 127.0.0.1:9012/metrics` there says how
+  much it is used. UDP 7842, for finding direct ways, is closed by the host of the
+  server; those of n0 do that.
+- **Pairing.** `pair`, only from the Mac itself, answers with a link that is shown
+  as a QR code: `tive://pair?bridge=<key>&code=<secret>&name=&relay=`. The code
+  works once and for 5 minutes. After that the phone's own key is what lets it
+  in (`~/.tivecode/devices.json`) until it is removed in the settings.
+  The phone shows the name and the start of the key before it connects, and the Mac
+  shows the same start under the code.
+- **Messages** are those of §5, each after a header of four bytes: the length, and
+  in the top bit whether it is deflated. A change to this needs a new `ALPN`.
+- **Tunnels.** Every further stream of the connection starts with `{"port": n}` and
+  is then joined with that port of the Mac. The phone's browser uses it: the core
+  listens on the same port of the phone while the browser is open, so pages of
+  `localhost` work unchanged, with whatever other ports they ask for. `guard.rs` in
+  `tive-mobile` looks at every request before it gets a tunnel: only the app itself may
+  ask, and in its browser only pages of the Mac and addresses the user typed. Any other
+  site asks the user, for each port. A page of the Mac reaches every port there but the
+  one of the bridge.
+- **Waking.** A phone that sleeps loses connections without hearing of it. When the app
+  is back on screen the core sends a `ping`; without an answer within a second and a
+  half it connects anew at once, to the direct address it had before if there was one.
+- **Start.** When the app leaves the screen, the core writes the lists and the end
+  of the open chat to `kept-<computer>.json`, which is shown until the bridge
+  answers.
+- **Notifications** ("Tell me when an agent is done") reach a phone whose app is
+  closed. The phone sends `register_push {token, key}` on every connection, without a
+  token to stop; `remote.rs` handles it and keeps both in `devices.json`. When a chat
+  is done or starts to wait for an answer, the bridge seals `{sid, title, text,
+  blocked}` with that key (AES-256-GCM, `tive-proto/seal.rs`) and posts it to
+  `tive-push`, which passes it to Google. Neither can read it. 410 means the phone is
+  gone, and its token is forgotten. The phone shows nothing while the app is on screen.
+  Without Google's services, or in a build without `TIVE_FIREBASE`, a foreground service
+  keeps the connection instead.
+- **`tive-push`** holds the key of the service account, so that nobody else needs one.
+  It runs on neil as `tive-push.service` behind nginx at `https://tive.310898.xyz`
+  (`deploy/`), keeps nothing, and allows a phone 60 notifications in ten minutes.
+  `TIVE_PUSH_URL` points a bridge elsewhere.
+
+## 5b. Terminals (`shells.rs` in the bridge, `terminal.rs` in the core)
+
+Terminals belong to the bridge and to a folder. They go on when an app closes, end
+with the bridge, and are the same on every device. The bridge keeps the last
+512 KB of output and sends it to whoever looks, marked `old`.
+
+- **Flow.** An app confirms each piece with `terminal_got` and has at most six on
+  the way. One too slow for the output starts over with what is kept (`reset`).
+- **Answers.** Programs ask the terminal things (fish waits ten seconds for it). The
+  bridge follows along with an emulator of its own and answers, once. Apps never do.
+- **Size.** There is one, set by who last viewed, resized or typed.
+- **Tabs and splits** belong to the bridge as well: `terminals` carries `tabs`, trees of
+  `{terminal}` and `{split, column, ratio, parts}`. `terminal_new` with `beside` splits
+  the room of another one, `terminal_split {split, ratio}` moves what is between them.
+  Phones show them one by one. Opening and closing them moves as in Rex, measured from a
+  recording at 120 Hz (`motion.rs`, and the constants in `terminal.rs`). `terminal_rename {terminal, name}` names the tab it is in.
+
+Tabs of the browser belong to the app and the folder, not to the bridge: each device
+has its own (`browser.rs`, `Web.kt`). A page may open others only on a click; they
+become tabs that still know their opener, which logins rely on. Pages are told
+that they are in Safari, or Chrome on the phone: many sites send an app's web view a
+page for old browsers. `Opener` in `panes.rs` answers what a page asks of a browser:
+dialogs, files to upload, downloads, ⌘-click, links into other apps, failures. The phone keeps the
+addresses but frees the pages when the browser is left.
+
+## 5c. `tive`, for agents (`cli.rs` in the bridge, `agents.rs` and `agents.js` in the app)
+
+A command with which agents use the terminals and the browser that the user sees. It is
+the bridge's program under another name (`~/.tivecode/bin/tive`, linked at every start),
+and asks the running bridge over its socket with the token of `config.json`. Being a
+shell command, it falls under whatever the agent has to ask for before it runs one.
+
+- **Who knows of it.** `GUIDE` is added to the system prompt of pi, Claude Code and Codex,
+  by `tivecode-live` for a pi in a terminal. ACP has no place for it, so with those agents
+  the user has to mention `tive`. `TIVE_CHAT` says which chat asks, `TIVE_HOME` where the
+  bridge keeps its state; the folder is on their `PATH`.
+- **Terminals** are the bridge's: `terminal_text`, `terminal_type`, `project`.
+- **The browser** is the Mac app's. It says `browser_host {on}` as its settings have it;
+  the bridge passes `browser` from a connection on this machine on as `browser_ask`, and
+  `browser_answer` back. Phones cannot ask. Every project has its own tabs, but logins are
+  those of the user. Passwords that were typed are never read back.
+
+- **What it may do.** It reaches past the limits of an agent, so the bridge asks once per
+  chat before the agent types into a terminal, or clicks, types or runs scripts in the
+  browser. Not for pi and with full access, which never ask. An agent that hides which
+  chat it is (`TIVE_CHAT`) gets around this; it is a guard against mistakes and pages that
+  talk an agent into something, not a sandbox.
+- **Pages** cannot change what an agent reads: scripts of ours run in a world of their own.
+  Only `eval` runs in that of the page.
+
+## 5d. When a turn breaks off (`problems.rs`)
+
+An agent reports a lost connection, a limit or an expired login as an empty message with
+`stopReason: "error"`. While it tries again, `meta.note` says so. When it gives up,
+`meta.problem {title, advice, detail}` stays until the next turn, also after a restart, and
+the apps show it with a button that goes on.
+
+## 5e. Several chats in one window
+
+`beside.rs` in the desktop app. Each has a connection and a `Transcript` of its own, so
+all of them are live without the bridge knowing about it. One is looked at (`active`);
+`Workspace::transcript` is its, and the message box, the panel and the shortcuts go by
+that. Terminals and the browser stay with one connection (`home`), whichever chat is
+looked at. Columns under 300 points make way for a while.
+
+## 5f. Who is let in
+
+- **Websites** never: the bridge refuses every request with an `Origin`, or for a host that
+  is not this computer by name. There always is a token (`Config::with_token`).
+- **Folders** (`trust.rs`). A project can make git and agents run things by settings it
+  brings. So before either starts in a folder, the chat asks "Do you trust this folder?";
+  messages wait until then. `trusted.json` keeps the answers, which hold for folders further
+  down unless those are projects of their own. Folders with chats from before this existed
+  count as trusted. `TIVE_TRUSTED` names more. Files can be looked at without.
+- **Git** always runs through `git::git`, which turns off what it can of the above.
+- **Edits.** With the usual access an agent changes files of the project without asking, but
+  not outside of it, through links, or files that make something run later (`RUNS`).
+- **Phones** can do everything the user can, terminals included, and nothing takes back what
+  one did before it was removed. Tunnels lead to any port but that of the bridge.
+
+## 6. Schedules
+
+`schedules.rs` + `cron.rs`. A schedule is "at this cadence,
+start a fresh chat in this folder and send this prompt". The bridge is the only
+always-on part of the system, so it owns them; a scheduled run is exactly what
+`new` + `prompt` do, minus a client, which is why everything downstream
+(transcript, `status` broadcast, the app's completion notification) works with
+no extra code. The run's chat carries `origin: {kind:"schedule", id, name}`, so
+the sidebar can mark it, and pi is told the name too (`set_session_name`) so it
+survives on disk.
+
+- **Cron.** `cron.rs` matches on wall-clock fields in the
+  schedule's timezone, which is what cron means: "daily at 09:00
+  local" stays 09:00 across a daylight-saving change, an hour that does not
+  exist that day is skipped rather than invented, and an ambiguous autumn hour
+  fires once. Presets (`5m`, `2h`, `daily@09:00`, `weekdays@07:15`) compile to
+  cron; cron is the stored form.
+- **State** is `~/.tivecode/schedules.json` (`TIVECODE_STATE_DIR`), written atomically. A corrupt file
+  starts empty rather than taking the bridge down.
+- **Limits, because every run costs money.** A schedule may not run more often
+  than every 5 minutes. At most 2 scheduled runs are active at once so 09:00
+  does not starve interactive chat, and at most 4 including manual runs, with a
+  10 s cooldown on run-now: a client looping on `run_schedule` must not be able
+  to start agents without bound.
+- **Missed runs.** A run missed while the bridge was down still happens if it
+  was due within the last 30 minutes; older ones are skipped, not replayed.
+- **Overlap.** A scheduled run is skipped, and recorded as skipped, while that
+  schedule's previous run is still going.
+
+The wire object is round-trippable: the bridge sends `cron` plus a display-only
+`cadenceLabel`, and reads the write-only `cadence`, so an editor can send back
+the object it was given.
+
+## 7. Client contract
+
+`crates/tive-core` implements it.
+
+- `seq` must be exactly `last + 1`. On anything else, `open` the chat again.
+- A new chat may be drawn before `created` arrives. Hold its prompts until then.
+- Show the chat's own `meta.cwd`. A chat with messages cannot change folder.
+- Notify only for a chat that is not on screen.
+
+## 8. Tests
+
+    cargo test                                              # everything
+    cargo test -p tive-bridge --test remote -- --ignored    # a phone, over the internet
+    REAL_PI=1 cargo test -p tive-bridge --test chats        # against the real pi; uses its default model
+
+A failing bridge test prints that bridge's log.
+
+## 9. Removed on 2026-12-23
+
+In git history before that date (`main` still has them): the Node bridge with
+Whisper dictation, the relay with FCM and APNs push, the `tivecode` CLI with QR
+pairing, the first Android app, and the Swift and Compose desktop apps.
+
+The Android signing files are in `~/.tivecode-keys/android-build-files/` and must
+be reused for `com.tivecode.app` to update installed copies. The old server's settings and FCM
+service account are in `~/.tivecode-keys/neil-backup-*/`.

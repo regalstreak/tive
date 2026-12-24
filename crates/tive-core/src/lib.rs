@@ -1,0 +1,10 @@
+//! Client logic shared by every UI: what to draw, never how to draw it.
+
+pub mod client;
+pub mod diff;
+pub mod highlight;
+pub mod markdown;
+#[cfg(feature = "remote")]
+pub mod remote;
+pub mod replica;
+pub mod terminal;

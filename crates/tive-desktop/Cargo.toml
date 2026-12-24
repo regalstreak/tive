@@ -1,0 +1,39 @@
+[package]
+name = "tive-desktop"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "tivecode"
+path = "src/main.rs"
+
+[features]
+# Lets `TIVE_KEYS` take pictures of the window, even while the screen is locked.
+pictures = ["gpui/test-support", "gpui_platform/test-support"]
+
+[dependencies]
+tive-proto.workspace = true
+tive-core.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+base64 = "0.22"
+chrono = { version = "0.4", default-features = false, features = ["clock"] }
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp", "gif", "ico"] }
+unicode-segmentation = "1"
+uuid = { version = "1", features = ["v4"] }
+tokio.workspace = true
+futures = "0.3"
+gpui = "0.3"
+gpui_platform = { version = "0.3", features = ["font-kit", "runtime_shaders", "wayland", "x11"] }
+qrcode = { version = "0.15.0", default-features = false }
+alacritty_terminal = "0.26.0"
+
+[target.'cfg(target_os = "macos")'.dependencies]
+block2 = "0.6"
+objc2 = "0.6"
+objc2-app-kit = "0.3"
+objc2-foundation = "0.3"
+objc2-quartz-core = "0.3"
+objc2-web-kit = "0.3"
+raw-window-handle = "0.6"

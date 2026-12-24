@@ -1,0 +1,1651 @@
+//! The window: which chat is open, what floats over it, and what every
+//! shortcut does.
+
+use std::collections::{HashMap, HashSet};
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::time::Duration;
+
+use base64::Engine as _;
+use futures::StreamExt as _;
+use gpui::{
+    AnimationExt as _, Bounds, ClipboardEntry, Context, Entity, ExternalPaths, FocusHandle, FontWeight, Image,
+    ImageFormat, KeyDownEvent, MouseButton, ObjectFit, PathPromptOptions, Render, ScrollHandle, Subscription,
+    SystemNotification, Window, div, img, point, prelude::*, px, size,
+};
+use serde_json::{Value, json};
+use tive_core::client::{Client, Event};
+use tive_core::replica::{Change, Found, Model, Replica, Start, Totals};
+
+use crate::beside::{Column, fades};
+use crate::browser::Browser;
+use crate::changes::Changes;
+use crate::files::Files;
+use crate::find::Find;
+use crate::input::{InputEvent, TextInput};
+use crate::keys::{self, *};
+use crate::mac::{self, ComposerEvent, Control, MenuKey};
+use crate::motion::{self, Glide, between};
+use crate::onboarding::Onboarding;
+use crate::palette::{
+    Kind, Palette, SlashMenu, access_label, capitalized, folder_name, own_command, short_model, tidy_title,
+};
+use crate::panel::{self, Tool};
+use crate::panes::Web;
+use crate::prefs::{self, Prefs};
+use crate::projects::{IconPanel, Logos};
+use crate::schedules::ScheduleForm;
+use crate::settings::SettingsTab;
+use crate::sidebar::{self, Listed, Mark, RowMenu, ago, drag_window};
+use crate::terminal::Terminals;
+use crate::theme::{COLUMN, Theme};
+use crate::transcript::Transcript;
+use crate::ui;
+use crate::welcome::Progress;
+
+pub const HEADER: f32 = 52.;
+/// Largest file attached to a message.
+const MAX_ATTACHMENT: u64 = 12 * 1024 * 1024;
+const MAX_TEXT_ATTACHMENT: u64 = 512 * 1024;
+/// Between the page and the edge of the window.
+const GAP: f32 = 8.;
+pub const RADIUS: f32 = 12.;
+/// The line at the top of the page.
+pub const TITLE: f32 = 36.;
+const LONGEST_TITLE: f32 = 340.;
+/// What the buttons of the window and ours take up when there is no sidebar.
+const BUTTONS: f32 = 140.;
+/// Below the composer.
+pub const MARGIN: f32 = 14.;
+/// Chats offered below the composer of a new one.
+const RECENT: usize = 3;
+
+#[derive(Clone, Copy, PartialEq)]
+pub enum Page {
+    Chat,
+    Schedules,
+    Settings,
+}
+
+pub struct Attachment {
+    name: String,
+    mime: &'static str,
+    /// Base64 for an image, the text itself for a text file.
+    data: String,
+    preview: Option<Arc<Image>>,
+}
+
+pub struct Workspace {
+    pub transcript: Entity<Transcript>,
+    /// The chats on screen, from left to right.
+    pub columns: Vec<Column>,
+    /// The one looked at, whose `transcript` this is.
+    pub active: u64,
+    /// The one whose connection has the terminals and the browser.
+    pub home: u64,
+    pub columns_made: u64,
+    pub page: Page,
+    pub palette: Option<Palette>,
+    pub slash: Option<SlashMenu>,
+    pub row_menu: Option<RowMenu>,
+    pub settings_tab: SettingsTab,
+    pub progress: Progress,
+    /// Since when the bridge does not answer.
+    pub lost_since: Option<std::time::Instant>,
+    /// By the user, who then knows why nothing works.
+    pub bridge_stopped: bool,
+    /// The bridge was compared with the one in the app.
+    pub checked_bridge: bool,
+    /// While the first start is on screen.
+    pub onboarding: Option<Onboarding>,
+    /// A newer version of the app, and where to get it.
+    pub newer: Option<(String, String)>,
+    pub terminals: Terminals,
+    /// How tall the terminal is while its edge is being dragged.
+    resizing_terminal: Option<f32>,
+    terminal_shown: Glide,
+    /// The earlier message being written again.
+    pub editing: Option<String>,
+    pub usage_open: bool,
+    /// What the panel at the right shows, if it is open.
+    pub panel: Option<Tool>,
+    pub last_tool: Tool,
+    /// It covers the chat.
+    pub panel_full: bool,
+    /// How wide it is while its edge is being dragged.
+    pub resizing_panel: Option<f32>,
+    /// 1 while it shows.
+    panel_shown: Glide,
+    pub turn: crate::panel::Turn,
+    pub changes: Option<Changes>,
+    pub files: Option<Files>,
+    pub browser: Option<Browser>,
+    /// Chat, totals and whether it was busy when they were last asked for.
+    changes_seen: (Option<String>, Option<Totals>, bool),
+    pub icon_panel: Option<IconPanel>,
+    pub logos: Logos,
+    pub form: Option<ScheduleForm>,
+    /// The schedule whose Delete was clicked once.
+    pub deleting: Option<String>,
+    /// The shortcut waiting for new keys.
+    pub recording: Option<&'static str>,
+    /// Only chats that work, or only those that wait.
+    pub filter: Option<Mark>,
+    pub show_archived: bool,
+    /// Chats in which the search was said, and what was searched.
+    pub heard: (String, Vec<Found>),
+    pub find: Option<Find>,
+    /// Projects whose every chat is listed.
+    pub unfolded: HashSet<String>,
+    pub show_older: bool,
+    /// How wide the sidebar is while its edge is being dragged.
+    pub resizing: Option<f32>,
+    pub sidebar_scroll: ScrollHandle,
+    pub listed: Listed,
+    /// What is typed above the list of chats, and which result is chosen.
+    pub search: Entity<TextInput>,
+    pub found: usize,
+    /// Chats that finished while nobody was looking.
+    pub unseen: HashSet<String>,
+    pub attachments: Vec<Attachment>,
+    /// The bridge knows that something is being typed in this chat.
+    warmed: bool,
+    /// What was typed but not sent, by chat.
+    pub drafts: HashMap<String, String>,
+    saving_draft: Option<gpui::Task<()>>,
+    toast: Option<(u64, String)>,
+    toasts: u64,
+    focus: FocusHandle,
+    pub composer: Option<mac::Composer>,
+    pub composer_at: ComposerAt,
+    /// 1 while the sidebar shows, and 1 while a new chat waits for its first
+    /// message; in between on the way there.
+    sidebar_shown: Glide,
+    welcoming: Glide,
+    pub sidebar_glass: Option<gpui::NativeView>,
+    pub endpoint: String,
+    /// The chat to start with.
+    wanted: Option<String>,
+    /// The first window speaks for all: only it notifies.
+    is_first: bool,
+    _recorder: Subscription,
+    _search: Subscription,
+}
+
+/// Where the composer is in the window.
+#[derive(Clone, Copy, Default)]
+pub struct ComposerAt {
+    pub left: f32,
+    pub top: f32,
+    pub width: f32,
+}
+
+impl Workspace {
+    pub fn new(
+        client: Client,
+        endpoint: String,
+        wanted: Option<String>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let transcript = cx.new(Transcript::new);
+        cx.observe_window_appearance(window, |_, _, cx| cx.notify()).detach();
+        cx.observe_window_activation(window, |this, window, cx| {
+            if window.is_window_active() {
+                this.mark_seen(cx);
+            }
+            cx.notify();
+        })
+        .detach();
+        let column = Self::new_column(0, transcript.clone(), client, window, cx);
+        let (composer_events, received) = futures::channel::mpsc::unbounded();
+        Self::listen(received, window, cx, Self::composer_event);
+        let (tapped, taps) = futures::channel::mpsc::unbounded();
+        cx.on_system_notification_response(move |response, cx| {
+            cx.activate(true);
+            tapped.unbounded_send(response.tag.to_string()).ok();
+        });
+        Self::listen(taps, window, cx, |this, sid: String, window, cx| this.open(&sid, window, cx));
+
+        let this = cx.weak_entity();
+        let ours = window.window_handle();
+        let recorder = cx.intercept_keystrokes(move |event, window, cx| {
+            if window.window_handle() != ours {
+                return;
+            }
+            this.update(cx, |this, cx| match this.onboarding_key(&event.keystroke, window, cx) {
+                true => cx.stop_propagation(),
+                false => this.record(&event.keystroke, cx),
+            })
+            .ok();
+        });
+        let search = cx.new(|cx| TextInput::new("Search chats", "", cx));
+        let searches = cx.subscribe_in(&search, window, |this, _, event: &InputEvent, window, cx| {
+            this.search_event(event, window, cx);
+        });
+        let focus = cx.focus_handle();
+        window.focus(&focus, cx);
+        let composer = mac::Composer::new(window, composer_events);
+        if let Some(composer) = &composer {
+            composer.focus();
+        }
+        let mut this = Self {
+            transcript,
+            columns: vec![column],
+            active: 0,
+            home: 0,
+            columns_made: 0,
+            page: Page::Chat,
+            palette: None,
+            slash: None,
+            row_menu: None,
+            settings_tab: SettingsTab::default(),
+            progress: Progress::default(),
+            lost_since: None,
+            bridge_stopped: false,
+            checked_bridge: false,
+            onboarding: None,
+            newer: None,
+            terminals: Terminals::default(),
+            resizing_terminal: None,
+            terminal_shown: Glide::default(),
+            editing: None,
+            usage_open: false,
+            panel: None,
+            last_tool: Tool::Changes,
+            panel_full: false,
+            resizing_panel: None,
+            panel_shown: Glide::default(),
+            turn: Default::default(),
+            changes: None,
+            files: None,
+            browser: None,
+            changes_seen: Default::default(),
+            icon_panel: None,
+            logos: Logos::default(),
+            form: None,
+            deleting: None,
+            recording: None,
+            filter: None,
+            show_archived: false,
+            heard: Default::default(),
+            find: None,
+            unfolded: HashSet::new(),
+            show_older: false,
+            resizing: None,
+            sidebar_scroll: ScrollHandle::new(),
+            listed: Listed::default(),
+            search,
+            found: 0,
+            unseen: HashSet::new(),
+            attachments: Vec::new(),
+            warmed: false,
+            drafts: prefs::load_drafts(),
+            saving_draft: None,
+            toast: None,
+            toasts: 0,
+            focus,
+            composer,
+            composer_at: ComposerAt::default(),
+            sidebar_shown: Glide::default(),
+            welcoming: Glide::default(),
+            sidebar_glass: mac::sidebar_glass(window, cx),
+            endpoint,
+            wanted,
+            is_first: cx.windows().len() <= 1,
+            _recorder: recorder,
+            _search: searches,
+        };
+        this.onboarding = this.is_first_start().then(|| Onboarding::new(cx));
+        let looking = cx.background_executor().spawn(async { crate::service::newer_version() });
+        cx.spawn(async move |this, cx| {
+            let newer = looking.await;
+            this.update(cx, |this, cx| {
+                this.newer = newer;
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+        this
+    }
+
+    pub fn listen<T: 'static>(
+        mut events: impl futures::Stream<Item = T> + Unpin + 'static,
+        window: &Window,
+        cx: &mut Context<Self>,
+        mut handle: impl FnMut(&mut Self, T, &mut Window, &mut Context<Self>) + 'static,
+    ) {
+        cx.spawn_in(window, async move |this, cx| {
+            while let Some(event) = events.next().await {
+                if this.update_in(cx, |this, window, cx| handle(this, event, window, cx)).is_err() {
+                    break;
+                }
+            }
+        })
+        .detach();
+    }
+
+    // --- the bridge ---
+
+    /// Something for the chat looked at.
+    pub fn bridge_event(&mut self, event: Event, window: &mut Window, cx: &mut Context<Self>) {
+        let had_question = self.transcript.read(cx).answer_field().is_some();
+        match &event {
+            Event::Connected => {
+                if self.active == self.home {
+                    self.forget_terminals();
+                    self.offer_browser(cx);
+                }
+                self.connection_changed(true, cx);
+            }
+            Event::Disconnected(_) | Event::Refused(_) => self.connection_changed(false, cx),
+            Event::Frame(_) => {}
+        }
+        let changes = self.replica(cx, |replica| replica.hear(event));
+        let mut stale = false;
+        for change in changes {
+            match change {
+                Change::Toast(text) => self.show_toast(text, cx),
+                Change::Sessions => {
+                    self.meet_projects(window, cx);
+                    self.update_bridge(cx);
+                    self.open_first(window, cx);
+                }
+                Change::Found { query, chats, .. } => {
+                    if self.search.read(cx).text().trim() == query {
+                        self.heard = (query, chats);
+                    }
+                }
+                Change::Matches { query, at } => self.found_matches(query, at, cx),
+                Change::Inserted { at: 0, .. } if self.find.is_some() => self.show_match(cx),
+                Change::Files { query, files } => {
+                    self.files_found(&query, &files, cx);
+                    self.show_files(&query, files, cx);
+                }
+                Change::File(frame) => self.file_answered(&frame, cx),
+                Change::Servers(frame) => self.servers_found(&frame, cx),
+                Change::BrowserAsk(frame) if self.active == self.home => self.browser_asked(frame, window, cx),
+                Change::Terminals => self.terminals_listed(window, cx),
+                // One just started answers whoever asked for it.
+                Change::Terminal(frame) if self.active == self.home || frame["type"] == "terminal_started" => {
+                    self.terminal_said(&frame, cx);
+                }
+                Change::Git(frame) => self.git_answered(&frame, cx),
+                // The bridge has just counted, so a turn is over or a file changed.
+                Change::Meta => stale = true,
+                Change::Reset => stale = true,
+                Change::ScheduleSaved => self.schedule_saved(cx),
+                Change::Done { sid, title, snippet } => self.finished(sid, title, snippet, window, cx),
+                _ => {}
+            }
+        }
+        if stale && self.panel.is_some() {
+            let replica = &self.transcript.read(cx).replica;
+            let now = (replica.open.clone(), replica.meta.changes, replica.meta.busy);
+            if now.0.is_some() && self.changes_seen != now {
+                self.changes_seen = now;
+                self.refresh_panel(cx);
+            }
+        }
+        if !had_question
+            && self.page == Page::Chat
+            && let Some(field) = self.transcript.read(cx).answer_field()
+        {
+            if let Some(composer) = &self.composer {
+                composer.blur();
+            }
+            window.focus(&gpui::Focusable::focus_handle(field.read(cx), cx), cx);
+        }
+        self.flush(cx);
+    }
+
+    /// Another chat is looked at, which nothing is known about yet.
+    pub fn chat_changed(&mut self) {
+        self.changes_seen = Default::default();
+        self.warmed = false;
+    }
+
+    pub fn refresh_panel(&mut self, cx: &mut Context<Self>) {
+        match self.panel {
+            Some(Tool::Changes) => self.refresh_changes(cx),
+            Some(Tool::Files) => self.refresh_files(cx),
+            Some(Tool::Browser) => self.refresh_browser(cx),
+            _ => {}
+        }
+    }
+
+    /// Runs something against the replica; the transcript redraws the result.
+    pub fn replica(&mut self, cx: &mut Context<Self>, run: impl FnOnce(&mut Replica) -> Vec<Change>) -> Vec<Change> {
+        self.transcript.update(cx, |t, cx| t.update(run, cx))
+    }
+
+    /// At launch, the latest chat, or the one this window was opened for.
+    fn open_first(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let replica = &self.transcript.read(cx).replica;
+        if replica.open.is_some() || replica.is_loading() || replica.is_creating() || !replica.messages.is_empty() {
+            return;
+        }
+        let wanted = self.wanted.take().or_else(|| std::env::var("TIVE_OPEN").ok()).unwrap_or_default();
+        let found = replica.sessions.iter().find(|s| !wanted.is_empty() && s.sid.contains(&wanted));
+        if let Some(sid) = found.or(replica.sessions.first()).map(|s| s.sid.clone()) {
+            let page = self.page;
+            self.open(&sid, window, cx);
+            self.page = page;
+        }
+    }
+
+    fn finished(&mut self, sid: String, title: String, snippet: String, window: &Window, cx: &mut Context<Self>) {
+        if self.is_shown(&sid, cx) && self.page == Page::Chat && window.is_window_active() {
+            return;
+        }
+        self.unseen.insert(sid.clone());
+        // The notification system only accepts a real app.
+        let bundled = std::env::current_exe().is_ok_and(|path| path.to_string_lossy().contains(".app/Contents/"));
+        if bundled && self.is_first && cx.global::<Prefs>().notifications {
+            let title = title.lines().next().filter(|t| !t.is_empty()).unwrap_or("Chat finished").to_owned();
+            let body = snippet.into();
+            cx.show_system_notification(SystemNotification {
+                tag: sid.into(),
+                title: title.into(),
+                body,
+                actions: Vec::new(),
+            });
+        }
+    }
+
+    pub fn mark_seen(&mut self, cx: &mut Context<Self>) {
+        let open = self.transcript.read(cx).replica.open.clone();
+        if self.page == Page::Chat && open.is_some_and(|sid| self.unseen.remove(&sid)) {
+            cx.notify();
+        }
+    }
+
+    /// Hands whatever the replica wants to say to the connection.
+    pub fn flush(&mut self, cx: &mut Context<Self>) {
+        self.flush_column(self.active, cx);
+        cx.notify();
+    }
+
+    /// Sends a command about the open chat.
+    pub fn command(&mut self, kind: &str, fields: Value, cx: &mut Context<Self>) {
+        self.transcript.update(cx, |t, _| t.replica.command(kind, fields));
+        self.flush(cx);
+    }
+
+    pub fn request(&mut self, command: Value, cx: &mut Context<Self>) {
+        self.transcript.update(cx, |t, _| t.replica.request(command));
+        self.flush(cx);
+    }
+
+    pub fn show_toast(&mut self, text: String, cx: &mut Context<Self>) {
+        self.toasts += 1;
+        let id = self.toasts;
+        // Long ones take longer to read.
+        let seconds = 4 + text.len() as u64 / 40;
+        self.toast = Some((id, text));
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(Duration::from_secs(seconds.min(20))).await;
+            this.update(cx, |this, cx| {
+                this.toast.take_if(|(shown, _)| *shown == id);
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+        cx.notify();
+    }
+
+    // --- chats ---
+
+    /// Keeps what is typed with the chat it was typed in.
+    pub fn stash_draft(&mut self, cx: &Context<Self>) {
+        let Some(composer) = &self.composer else { return };
+        if let Some(sid) = self.transcript.read(cx).replica.open.clone() {
+            match composer.text() {
+                text if text.trim().is_empty() => self.drafts.remove(&sid),
+                text => self.drafts.insert(sid, text),
+            };
+            prefs::save_drafts(&self.drafts);
+        }
+    }
+
+    /// Saves what is typed once nothing was typed for a moment.
+    fn save_draft_soon(&mut self, cx: &mut Context<Self>) {
+        self.saving_draft = Some(cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(Duration::from_millis(800)).await;
+            this.update(cx, |this, cx| this.stash_draft(cx)).ok();
+        }));
+    }
+
+    pub fn open(&mut self, sid: &str, window: &mut Window, cx: &mut Context<Self>) {
+        self.page = Page::Chat;
+        self.recording = None;
+        self.unseen.remove(sid);
+        if self.look_at_chat(sid, window, cx) {
+            return self.clear_search(cx);
+        }
+        if self.transcript.read(cx).replica.open.as_deref() != Some(sid) {
+            self.stash_draft(cx);
+            self.drop_attachments(cx);
+            self.warmed = false;
+            self.editing = None;
+            self.find = None;
+            self.transcript.update(cx, |t, _| t.finding.clear());
+            self.usage_open = false;
+            self.replica(cx, |r| r.open(sid));
+            if let Some(composer) = &self.composer {
+                composer.set_text(self.drafts.get(sid).map_or("", String::as_str));
+            }
+        }
+        self.flush(cx);
+        self.clear_search(cx);
+        self.reveal_open(cx);
+        self.focus_main(window, cx);
+    }
+
+    pub fn new_chat(&mut self, cwd: Option<String>, window: &mut Window, cx: &mut Context<Self>) {
+        self.stash_draft(cx);
+        self.page = Page::Chat;
+        self.drop_attachments(cx);
+        // In the same folder as the chat being looked at.
+        let cwd = cwd.or_else(|| self.transcript.read(cx).replica.meta.cwd.clone());
+        let start = self.chat_start(cwd, cx);
+        self.replica(cx, |r| r.new_chat(start));
+        self.flush(cx);
+        if let Some(composer) = &self.composer {
+            composer.set_text("");
+        }
+        self.focus_main(window, cx);
+    }
+
+    /// The agent used last, set up as it was.
+    pub fn chat_start(&self, cwd: Option<String>, cx: &Context<Self>) -> Start {
+        let prefs = cx.global::<Prefs>();
+        let agents = &self.transcript.read(cx).replica.agents;
+        let agent = agents.iter().find(|a| a.id == prefs.agent && a.problem.is_none()).map_or("pi", |a| &a.id);
+        let choices = prefs.choices.get(agent).cloned().unwrap_or_default();
+        let model = choices.model.map(|(provider, model_id, label)| Model {
+            agent: agent.to_owned(),
+            provider,
+            model_id,
+            label,
+        });
+        let access = (agent != "pi").then(|| choices.access.unwrap_or_else(|| "edits".into()));
+        Start { cwd, agent: agent.to_owned(), model, thinking: choices.thinking, access }
+    }
+
+    pub fn hand_over(&mut self, model: Model, window: &mut Window, cx: &mut Context<Self>) {
+        self.stash_draft(cx);
+        self.drop_attachments(cx);
+        self.replica(cx, |r| r.hand_over(&model.agent.clone(), Some(model)));
+        self.flush(cx);
+        self.focus_main(window, cx);
+    }
+
+    /// Puts the keyboard where typing makes sense on this page.
+    pub fn focus_main(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        window.focus(&self.focus, cx);
+        if let Some(composer) = &self.composer {
+            if self.page == Page::Chat {
+                composer.set_visible(true);
+                composer.focus();
+            } else {
+                composer.blur();
+            }
+        }
+    }
+
+    pub fn send(&mut self, text: &str, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(command) = text.strip_prefix('/') {
+            let (name, rest) = command.split_once(char::is_whitespace).unwrap_or((command, ""));
+            if name == "compact" {
+                return self.command("compact", json!({"instructions": rest.trim()}), cx);
+            }
+            if let Some(shortcut) = own_command(name) {
+                return window.dispatch_action((shortcut.action)(), cx);
+            }
+        }
+        if text.is_empty() && self.attachments.is_empty() {
+            return;
+        }
+        let attachments = self
+            .attachments
+            .iter()
+            .map(|a| json!({"name": a.name, "mimeType": a.mime, "data": a.data, "isText": a.preview.is_none()}))
+            .collect();
+        self.drop_attachments(cx);
+        self.warmed = false;
+        if let Some(message) = self.editing.take() {
+            self.replica(cx, |r| r.branch(&message, true));
+        }
+        self.replica(cx, |r| r.send(text, attachments));
+        self.transcript.update(cx, |t, _| t.list.scroll_to_end());
+        self.flush(cx);
+    }
+
+    pub fn set_folder(&mut self, path: &str, window: &mut Window, cx: &mut Context<Self>) {
+        // A chat stays where it started; another folder means another chat.
+        if self.transcript.read(cx).is_empty() && self.transcript.read(cx).replica.open.is_some() {
+            self.command("set_cwd", json!({"cwd": path}), cx);
+        } else {
+            self.new_chat(Some(path.to_owned()), window, cx);
+        }
+    }
+
+    pub fn browse_folders(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let options =
+            PathPromptOptions { files: false, directories: true, multiple: false, prompt: Some("Choose".into()) };
+        let chosen = cx.prompt_for_paths(options);
+        cx.spawn_in(window, async move |this, cx| {
+            if let Ok(Ok(Some(paths))) = chosen.await
+                && let Some(path) = paths.first()
+            {
+                let path = path.to_string_lossy().into_owned();
+                this.update_in(cx, |this, window, cx| this.set_folder(&path, window, cx)).ok();
+            }
+        })
+        .detach();
+    }
+
+    // --- attachments ---
+
+    /// Forgets the attachments, and the pictures decoded to show them.
+    fn drop_attachments(&mut self, cx: &mut Context<Self>) {
+        for preview in self.attachments.drain(..).filter_map(|a| a.preview) {
+            preview.remove_asset(cx);
+        }
+    }
+
+    fn choose_files(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let options =
+            PathPromptOptions { files: true, directories: false, multiple: true, prompt: Some("Attach".into()) };
+        let chosen = cx.prompt_for_paths(options);
+        cx.spawn_in(window, async move |this, cx| {
+            if let Ok(Ok(Some(paths))) = chosen.await {
+                this.update(cx, |this, cx| this.attach(&paths, cx)).ok();
+            }
+        })
+        .detach();
+    }
+
+    pub fn attach(&mut self, paths: &[PathBuf], cx: &mut Context<Self>) {
+        for path in paths {
+            match read_attachment(path) {
+                Ok(attachment) => self.attachments.push(attachment),
+                Err(why) => {
+                    let name = path.file_name().unwrap_or_default().to_string_lossy().into_owned();
+                    self.show_toast(format!("Could not attach {name}: {why}"), cx);
+                }
+            }
+        }
+        cx.notify();
+    }
+
+    fn paste_files(&mut self, cx: &mut Context<Self>) {
+        for entry in cx.read_from_clipboard().map(|item| item.into_entries().collect::<Vec<_>>()).unwrap_or_default() {
+            match entry {
+                ClipboardEntry::Image(image) => match image_attachment("Pasted image", image.format, image.bytes) {
+                    Ok(attachment) => self.attachments.push(attachment),
+                    Err(why) => self.show_toast(format!("Could not attach the image: {why}"), cx),
+                },
+                ClipboardEntry::ExternalPaths(paths) => self.attach(paths.paths(), cx),
+                ClipboardEntry::String(text) => {
+                    if let Some(composer) = &self.composer {
+                        composer.insert(text.text());
+                    }
+                }
+            }
+        }
+        cx.notify();
+    }
+
+    // --- input ---
+
+    fn composer_event(&mut self, event: ComposerEvent, window: &mut Window, cx: &mut Context<Self>) {
+        match event {
+            ComposerEvent::Changed => {
+                let types = self.composer.as_ref().is_some_and(|c| c.is_focused() && !c.text().is_empty());
+                if types && !self.warmed && self.transcript.read(cx).replica.open.is_some() {
+                    self.warmed = true;
+                    self.command("warm", Value::Null, cx);
+                }
+                self.update_slash_menu(cx);
+                self.save_draft_soon(cx);
+            }
+            ComposerEvent::Send(text) => self.send(&text, window, cx),
+            ComposerEvent::Stop => self.command("abort", Value::Null, cx),
+            // So that Copy means the text here, not a selection above.
+            ComposerEvent::Focused => {
+                // Old news if something was opened since.
+                if self.composer.as_ref().is_some_and(mac::Composer::is_focused) {
+                    self.palette = None;
+                    window.focus(&self.focus, cx);
+                    cx.notify();
+                }
+            }
+            ComposerEvent::Control(Control::Add) => self.show_palette(Kind::Add, window, cx),
+            ComposerEvent::Control(Control::Model) => self.show_palette(Kind::Models, window, cx),
+            ComposerEvent::Control(Control::Thinking) => self.show_palette(Kind::Thinking, window, cx),
+            ComposerEvent::Control(Control::Voice) => self.composer.iter().for_each(mac::Composer::dictate),
+            ComposerEvent::Control(Control::Access) => self.show_palette(Kind::Access, window, cx),
+            ComposerEvent::Menu(MenuKey::Up) => self.move_slash_menu(-1, cx),
+            ComposerEvent::Menu(MenuKey::Down) => self.move_slash_menu(1, cx),
+            ComposerEvent::Menu(MenuKey::Choose) => self.accept_slash_menu(true, window, cx),
+            ComposerEvent::Menu(MenuKey::Complete) => self.accept_slash_menu(false, window, cx),
+            ComposerEvent::Menu(MenuKey::Close) => self.close_slash_menu(cx),
+            ComposerEvent::PasteFiles => self.paste_files(cx),
+        }
+    }
+
+    /// While a shortcut is being changed, the next keys pressed become it.
+    fn record(&mut self, keystroke: &gpui::Keystroke, cx: &mut Context<Self>) {
+        let Some(id) = self.recording else { return };
+        cx.stop_propagation();
+        if keystroke.key == "escape" {
+            self.recording = None;
+            return cx.notify();
+        }
+        match keys::assign(id, keystroke, cx) {
+            Ok(message) => {
+                self.recording = None;
+                if let Some(message) = message {
+                    self.show_toast(message, cx);
+                }
+            }
+            Err(message) => self.show_toast(message, cx),
+        }
+        cx.notify();
+    }
+
+    /// Typing anywhere in a chat goes to the composer.
+    fn key_down(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        let keys = &event.keystroke;
+        let searching = gpui::Focusable::focus_handle(self.search.read(cx), cx).is_focused(window);
+        let elsewhere = self.page != Page::Chat
+            || searching
+            || self.palette.is_some()
+            || self.icon_panel.is_some()
+            || self.find.is_some()
+            || self.changes.as_ref().is_some_and(|changes| changes.is_typing(window, cx))
+            || self.files.as_ref().is_some_and(|files| files.is_typing(window, cx))
+            || self.browser.as_ref().is_some_and(|browser| browser.is_typing(window, cx))
+            || self.transcript.read(cx).answer_field().is_some();
+        if elsewhere || keys.modifiers.platform || keys.modifiers.control || keys.modifiers.function {
+            return;
+        }
+        let typed = keys.key_char.as_deref().filter(|text| !text.chars().any(char::is_control));
+        if let Some((text, composer)) = typed.zip(self.composer.as_ref()).filter(|(_, c)| !c.is_focused()) {
+            composer.focus();
+            composer.insert(text);
+            window.focus(&self.focus, cx);
+            cx.stop_propagation();
+        }
+    }
+
+    fn render_bottom(&self, height: f32, theme: Theme, cx: &mut Context<Self>) -> gpui::AnyElement {
+        let edge = div()
+            .id("terminal-edge")
+            .absolute()
+            .left_0()
+            .right_0()
+            .top(px(-4.))
+            .h(px(8.))
+            .occlude()
+            .cursor(gpui::CursorStyle::ResizeUpDown)
+            .on_mouse_down(MouseButton::Left, cx.listener(move |this, _, _, _| this.resizing_terminal = Some(height)));
+        let panel = div().relative().h(px(height)).w_full().border_t_1().border_color(theme.hairline);
+        panel.child(self.render_terminal(theme, cx)).child(edge).into_any_element()
+    }
+
+    /// While the edge of the terminal is dragged, all of the window listens.
+    fn render_terminal_drag(&self, cx: &mut Context<Self>) -> Option<impl IntoElement + use<>> {
+        self.resizing_terminal?;
+        Some(
+            div()
+                .absolute()
+                .inset_0()
+                .occlude()
+                .cursor(gpui::CursorStyle::ResizeUpDown)
+                .on_mouse_move(cx.listener(|this, event: &gpui::MouseMoveEvent, window, cx| {
+                    let height = f32::from(window.viewport_size().height - event.position.y) - GAP;
+                    this.resizing_terminal = Some(height);
+                    cx.notify();
+                }))
+                .on_mouse_up(
+                    MouseButton::Left,
+                    cx.listener(|this, _, _, cx| {
+                        if let Some(height) = this.resizing_terminal.take() {
+                            Prefs::change(cx, |prefs| prefs.terminal_height = height.clamp(100., 900.));
+                        }
+                    }),
+                ),
+        )
+    }
+
+    /// The chat that has waited longest for an answer, or else the next one that
+    /// finished unseen.
+    fn next_waiting(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let replica = &self.transcript.read(cx).replica;
+        let others = replica.sessions.iter().filter(|s| replica.open.as_ref() != Some(&s.sid) && !s.archived);
+        let next = others.filter(|s| s.blocked || self.unseen.contains(&s.sid));
+        let next = next.min_by_key(|s| (!s.blocked, s.mtime as i64)).map(|s| s.sid.clone());
+        match next {
+            Some(sid) => self.open(&sid, window, cx),
+            None => self.show_toast("Nothing needs you".into(), cx),
+        }
+    }
+
+    fn step_chat(&mut self, by: isize, window: &mut Window, cx: &mut Context<Self>) {
+        let chats = self.listed_chats(cx);
+        let open = self.transcript.read(cx).replica.open.clone();
+        let at = chats.iter().position(|sid| Some(sid) == open.as_ref());
+        let next = at.map_or(0, |at| (at as isize + by).rem_euclid(chats.len() as isize) as usize);
+        if let Some(sid) = chats.get(next).cloned() {
+            self.open(&sid, window, cx);
+        }
+    }
+
+    pub fn show_page(&mut self, page: Page, window: &mut Window, cx: &mut Context<Self>) {
+        self.page = if self.page == page { Page::Chat } else { page };
+        self.recording = None;
+        self.form = None;
+        self.palette = None;
+        self.close_slash_menu(cx);
+        if self.page == Page::Chat {
+            self.mark_seen(cx);
+        }
+        self.focus_main(window, cx);
+        cx.notify();
+    }
+
+    fn dismiss(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.palette.is_some() {
+            self.close_palette(window, cx);
+        } else if self.find.is_some() {
+            self.close_find(window, cx);
+        } else if self.editing.is_some() {
+            self.stop_editing(cx);
+        } else if std::mem::take(&mut self.usage_open)
+            || self.row_menu.take().is_some()
+            || self.icon_panel.take().is_some()
+            || self.form.take().is_some()
+        {
+            cx.notify();
+        } else if self.page != Page::Chat {
+            self.show_page(self.page, window, cx);
+        } else {
+            self.focus_main(window, cx);
+        }
+    }
+
+    /// Puts the keyboard in the search field of the sidebar.
+    fn search_chats(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.palette = None;
+        if cx.global::<Prefs>().sidebar_hidden {
+            Prefs::change(cx, |prefs| prefs.sidebar_hidden = false);
+        }
+        if let Some(composer) = &self.composer {
+            composer.blur();
+        }
+        window.focus(&gpui::Focusable::focus_handle(self.search.read(cx), cx), cx);
+        cx.notify();
+    }
+
+    // --- rendering ---
+
+    /// The top of the page: the chat's title and where it runs.
+    fn render_header(
+        &self,
+        theme: Theme,
+        welcome: bool,
+        beside_buttons: f32,
+        is_last: bool,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement + use<> {
+        let is_split = self.is_split();
+        let close = is_split.then(|| self.render_close_column(self.active, theme, cx));
+        let meta = &self.transcript.read(cx).replica.meta;
+        let title = meta.name.as_deref().or(meta.preview.as_deref()).map(tidy_title).unwrap_or_default();
+        let place = meta.worktree.as_ref().map(|tree| tree.project.clone()).or(meta.cwd.clone());
+        let branch = meta.worktree.as_ref().and_then(|tree| tree.branch.clone());
+        let folder = place.as_deref().map(folder_name).unwrap_or_default().to_owned();
+        let attached = meta.attached;
+        let agent = self.transcript.read(cx).replica.current_agent().filter(|agent| agent.id != "pi");
+        let agent = agent.map(|agent| (agent.id.clone(), agent.name.clone()));
+        let icon = place.as_deref().map(|cwd| self.project_icon(cwd, 16., cx));
+        let bar = div()
+            .flex_none()
+            .h(px(TITLE))
+            .pl(px(16. + beside_buttons))
+            .pr(px(4.))
+            .flex()
+            .items_center()
+            .gap_2()
+            .text_size(px(13.))
+            .text_color(theme.text)
+            .on_mouse_down(MouseButton::Left, drag_window);
+        if self.page != Page::Chat {
+            let page = self.page;
+            if page == Page::Settings {
+                return bar;
+            }
+            let close = ui::icon_button("close-page", "close", &theme)
+                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                .on_click(cx.listener(move |this, _, window, cx| this.show_page(page, window, cx)));
+            return bar.justify_end().child(close);
+        }
+        // A new chat says where it is in its headline.
+        if welcome {
+            return bar.justify_end().children(close);
+        }
+        let name = div().min_w_0().max_w(px(LONGEST_TITLE)).truncate().font_weight(FontWeight::MEDIUM).child(title);
+        bar.child(
+            div()
+                .flex_none()
+                .flex()
+                .items_center()
+                .gap(px(6.))
+                .text_color(theme.faint)
+                .children(icon)
+                .child(div().max_w(px(200.)).truncate().child(folder)),
+        )
+        .child(name)
+        .children(branch.filter(|_| !is_split).map(|branch| {
+            div()
+                .flex_none()
+                .pl_1()
+                .flex()
+                .items_center()
+                .gap(px(5.))
+                .text_color(theme.faint)
+                .child(ui::icon("branch", &theme).size(px(13.)).text_color(theme.faint))
+                .child(branch.strip_prefix("tive/").unwrap_or(&branch).to_owned())
+        }))
+        .children(agent.filter(|_| !is_split).map(|(id, name)| {
+            div()
+                .flex_none()
+                .pl_1()
+                .flex()
+                .items_center()
+                .gap(px(5.))
+                .text_color(theme.faint)
+                .child(ui::agent_icon(&id, &theme).size(px(13.)).text_color(theme.faint))
+                .child(name)
+        }))
+        .child(div().flex_1())
+        .when(attached, |d| {
+            d.child(div().flex_none().pr(px(10.)).text_size(px(12.)).text_color(theme.faint).child("In terminal"))
+        })
+        .children(self.render_usage_button(theme, cx))
+        .children(self.render_changes_button(theme, cx))
+        .children(close)
+        .children(is_last.then(|| self.render_panel_button(theme, cx)))
+    }
+
+    /// Above the composer of a new chat: what this is, and in which folder.
+    fn render_headline(&self, theme: Theme, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let replica = &self.transcript.read(cx).replica;
+        let cwd = replica.meta.cwd.clone().unwrap_or_default();
+        let name = sidebar::project(&cwd).to_owned();
+        if let Some(from) = replica.meta.carried_from.clone() {
+            let agent = replica.current_agent().map(|agent| (agent.id.clone(), agent.name.clone()));
+            let (id, agent) = agent.unwrap_or_default();
+            let headline = div()
+                .flex()
+                .items_center()
+                .gap(px(9.))
+                .child("Go on with")
+                .child(ui::agent_icon(&id, &theme).size(px(22.)).text_color(theme.text))
+                .child(agent);
+            let detail = format!("It will be told what was said in “{}”", tidy_title(&from));
+            return div()
+                .pb(px(18.))
+                .flex()
+                .flex_col()
+                .items_center()
+                .gap(px(4.))
+                .text_size(px(24.))
+                .line_height(px(32.))
+                .font_weight(FontWeight::MEDIUM)
+                .text_color(theme.text)
+                .child(headline)
+                .child(div().max_w_full().truncate().text_size(px(13.)).text_color(theme.muted).child(detail));
+        }
+        // Nothing is known of changes outside of a repository.
+        let can_copy = replica.meta.changes.is_some() && replica.open.is_some();
+        let copies = replica.meta.worktree.is_some();
+        let place = can_copy.then(|| {
+            div()
+                .id("place")
+                .occlude()
+                .h(px(26.))
+                .px(px(10.))
+                .flex()
+                .items_center()
+                .gap(px(6.))
+                .rounded_full()
+                .cursor_pointer()
+                .bg(if copies { theme.active } else { gpui::transparent_black() })
+                .text_size(px(12.5))
+                .line_height(px(18.))
+                .font_weight(FontWeight::NORMAL)
+                .text_color(if copies { theme.text } else { theme.muted })
+                .hover(move |s| s.text_color(theme.text).bg(theme.hover))
+                .tooltip(ui::tip_of("A copy on its own branch keeps agents out of each other's way"))
+                .on_click(cx.listener(move |this, _, _, cx| this.command("set_worktree", json!({"on": !copies}), cx)))
+                .child(ui::icon("branch", &theme).size(px(13.)))
+                .child(if copies { "Works in its own copy" } else { "Works in the project" })
+        });
+        let line = div()
+            .flex()
+            .justify_center()
+            .items_center()
+            .gap(px(8.))
+            .text_size(px(24.))
+            .line_height(px(32.))
+            .font_weight(FontWeight::MEDIUM)
+            .text_color(theme.text)
+            .child("What should we build in")
+            .child(
+                div()
+                    .id("headline-folder")
+                    .occlude()
+                    .flex()
+                    .items_center()
+                    .gap(px(6.))
+                    .cursor_pointer()
+                    .text_color(theme.muted)
+                    .hover(move |s| s.text_color(theme.text))
+                    .on_click(cx.listener(|this, _, window, cx| this.show_palette(Kind::Folders, window, cx)))
+                    .child(self.project_icon(&cwd, 26., cx))
+                    .child(name)
+                    .child(ui::icon("down", &theme).size(px(15.)).mt(px(3.))),
+            );
+        div().pb(px(18.)).flex().flex_col().items_center().gap(px(8.)).child(line).children(place)
+    }
+
+    /// Below it: chats to go on with instead, those from the same folder first.
+    fn render_recent(&self, theme: Theme, cx: &mut Context<Self>) -> Option<impl IntoElement + use<>> {
+        let replica = &self.transcript.read(cx).replica;
+        let mut chats: Vec<_> =
+            replica.sessions.iter().filter(|s| s.name.is_some() || s.preview.is_some()).cloned().collect();
+        chats.sort_by_key(|s| s.cwd != replica.meta.cwd);
+        chats.truncate(RECENT);
+        let rows: Vec<_> = chats
+            .into_iter()
+            .enumerate()
+            .map(|(ix, chat)| {
+                let cwd = chat.cwd.clone().unwrap_or_default();
+                let place = sidebar::project(&cwd).to_owned();
+                let sid = chat.sid.clone();
+                div()
+                    .id(("recent", ix))
+                    .h(px(34.))
+                    .px(px(14.))
+                    .flex()
+                    .items_center()
+                    .gap_3()
+                    .rounded(px(9.))
+                    .cursor_pointer()
+                    .text_color(theme.soft)
+                    .hover(move |s| s.bg(theme.hover).text_color(theme.text))
+                    .on_click(cx.listener(move |this, _, window, cx| this.open(&sid, window, cx)))
+                    .child(
+                        div()
+                            .flex_none()
+                            .max_w(px(150.))
+                            .flex()
+                            .items_center()
+                            .gap(px(8.))
+                            .child(self.project_icon(&cwd, 18., cx))
+                            .child(div().min_w_0().truncate().text_color(theme.faint).child(place)),
+                    )
+                    .child(div().min_w_0().max_w(px(320.)).truncate().child(tidy_title(chat.title())))
+                    .child(div().flex_1())
+                    .child(
+                        div()
+                            .flex_none()
+                            .w(px(28.))
+                            .text_right()
+                            .text_size(px(12.))
+                            .text_color(theme.faint)
+                            .child(ago(chat.mtime)),
+                    )
+            })
+            .collect();
+        (!rows.is_empty()).then(|| {
+            let label = div()
+                .px(px(14.))
+                .pb(px(6.))
+                .text_size(px(12.))
+                .text_color(theme.faint)
+                .child("Pick up where you left off");
+            div().text_size(px(13.)).child(label).children(rows)
+        })
+    }
+
+    /// Chips for what goes along with the next message.
+    fn render_attachments(&self, theme: Theme, cx: &mut Context<Self>) -> Option<impl IntoElement + use<>> {
+        let chips: Vec<_> = self
+            .attachments
+            .iter()
+            .enumerate()
+            .map(|(ix, attachment)| {
+                let picture = attachment.preview.clone().map(|image| {
+                    img(image).size(px(32.)).rounded(px(6.)).object_fit(ObjectFit::Cover).into_any_element()
+                });
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .p(px(5.))
+                    .pl_2()
+                    .rounded(px(12.))
+                    .bg(theme.popover)
+                    .border_1()
+                    .border_color(theme.hairline)
+                    .text_size(px(12.))
+                    .text_color(theme.text)
+                    .child(picture.unwrap_or_else(|| ui::icon("file", &theme).into_any_element()))
+                    .child(div().max_w(px(180.)).truncate().child(attachment.name.clone()))
+                    .child(ui::icon_button(("detach", ix), "close", &theme).size(px(22.)).on_click(cx.listener(
+                        move |this, _, _, cx| {
+                            let removed = this.attachments.remove(ix);
+                            if let Some(preview) = removed.preview {
+                                preview.remove_asset(cx);
+                            }
+                            cx.notify();
+                        },
+                    )))
+            })
+            .collect();
+        (!chips.is_empty()).then(|| div().occlude().flex().flex_wrap().gap_2().children(chips))
+    }
+
+    fn undo(&self, redo: bool) {
+        match self.files.as_ref().and_then(Files::editor).filter(|editor| editor.has_keyboard()) {
+            Some(editor) => editor.undo(redo),
+            None => self.composer.iter().for_each(|composer| composer.undo(redo)),
+        }
+    }
+
+    fn is_in_browser(&self, window: &Window, cx: &Context<Self>) -> bool {
+        self.panel == Some(Tool::Browser) && self.browser.as_ref().is_some_and(|browser| browser.is_typing(window, cx))
+    }
+
+    /// Of the tool that has the keyboard, or else of the one in sight.
+    fn new_tab(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let has_terminal = self.panel == Some(Tool::Terminal) || self.panel.is_none() && self.terminals.open;
+        if self.page == Page::Chat && (self.has_terminal_focus(window, cx) || has_terminal) {
+            self.new_terminal(cx);
+        } else {
+            self.new_page(window, cx);
+        }
+    }
+
+    /// Closes the tab that has the keyboard, if one has.
+    fn close_tab(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        if self.has_terminal_focus(window, cx) {
+            self.end_this_terminal(cx);
+        } else if self.is_in_browser(window, cx) {
+            self.close_this_page(window, cx);
+        } else {
+            return false;
+        }
+        true
+    }
+
+    /// To the next tab where the keyboard is in one, and else to the next chat.
+    fn step(&mut self, by: isize, window: &mut Window, cx: &mut Context<Self>) {
+        if self.has_terminal_focus(window, cx) {
+            self.step_terminal(by, cx);
+        } else if self.is_in_browser(window, cx) {
+            self.step_page(by, cx);
+        } else {
+            self.step_chat(by, window, cx);
+        }
+    }
+
+    fn with_actions(&self, root: gpui::Div, cx: &mut Context<Self>) -> gpui::Div {
+        root.on_action(cx.listener(|this, _: &NewChat, window, cx| this.new_chat(None, window, cx)))
+            .on_action(cx.listener(|this, _: &SearchChats, window, cx| this.search_chats(window, cx)))
+            .on_action(cx.listener(|this, _: &CommandPalette, window, cx| {
+                this.show_palette(Kind::Commands, window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &AddToMessage, window, cx| this.show_palette(Kind::Add, window, cx)))
+            .on_action(|_: &NewWindow, _, cx| crate::open_window(None, cx))
+            .on_action(cx.listener(|this, _: &ChatBeside, window, cx| this.open_beside(None, window, cx)))
+            .on_action(cx.listener(|this, _: &ChatRight, window, cx| this.step_column(1, window, cx)))
+            .on_action(cx.listener(|this, _: &ChatLeft, window, cx| this.step_column(-1, window, cx)))
+            .on_action(cx.listener(|this, _: &CloseWindow, window, cx| {
+                if this.close_tab(window, cx) || this.page == Page::Chat && this.close_column(this.active, window, cx) {
+                    return;
+                }
+                // The last one only hides, so that notifications go on.
+                if cx.windows().len() > 1 {
+                    window.remove_window();
+                } else {
+                    cx.hide();
+                }
+            }))
+            .on_action(cx.listener(|this, _: &SplitRight, _, cx| this.split_terminal(false, cx)))
+            .on_action(cx.listener(|this, _: &SplitDown, _, cx| this.split_terminal(true, cx)))
+            .on_action(cx.listener(|this, _: &NewTab, window, cx| this.new_tab(window, cx)))
+            .on_action(cx.listener(|this, _: &ToggleTerminal, window, cx| this.toggle_terminal(window, cx)))
+            .on_action(cx.listener(|this, _: &FindInChat, window, cx| this.show_find(window, cx)))
+            .on_action(cx.listener(|this, _: &NextWaiting, window, cx| this.next_waiting(window, cx)))
+            .on_action(cx.listener(|this, _: &Dictate, _, _| this.composer.iter().for_each(mac::Composer::dictate)))
+            .on_action(cx.listener(|this, _: &ToggleChanges, window, cx| this.toggle_tool(Tool::Changes, window, cx)))
+            .on_action(cx.listener(|this, _: &ShowFiles, window, cx| this.toggle_tool(Tool::Files, window, cx)))
+            .on_action(cx.listener(|this, _: &ShowBrowser, window, cx| this.toggle_tool(Tool::Browser, window, cx)))
+            .on_action(cx.listener(|this, _: &ShowTerminalPanel, window, cx| {
+                this.toggle_tool(Tool::Terminal, window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &TogglePanel, window, cx| this.toggle_panel(window, cx)))
+            .on_action(cx.listener(|this, _: &SaveFile, _, cx| this.save_file(cx)))
+            .on_action(cx.listener(|this, _: &ChooseModel, window, cx| this.show_palette(Kind::Models, window, cx)))
+            .on_action(cx.listener(|this, _: &ChooseThinking, window, cx| {
+                this.show_palette(Kind::Thinking, window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &ChooseAccess, window, cx| this.show_palette(Kind::Access, window, cx)))
+            .on_action(cx.listener(|this, _: &ChooseFolder, window, cx| this.show_palette(Kind::Folders, window, cx)))
+            .on_action(cx.listener(|this, _: &RenameChat, window, cx| {
+                if let Some(sid) = this.transcript.read(cx).replica.open.clone() {
+                    this.show_palette(Kind::Rename(sid), window, cx);
+                }
+            }))
+            .on_action(cx.listener(|this, _: &CompactChat, _, cx| this.command("compact", Value::Null, cx)))
+            .on_action(cx.listener(|this, _: &AttachFiles, window, cx| this.choose_files(window, cx)))
+            .on_action(cx.listener(|this, _: &keys::Stop, _, cx| this.command("abort", Value::Null, cx)))
+            .on_action(cx.listener(|this, _: &ReloadPage, window, cx| this.with_page(window, cx, Web::reload)))
+            .on_action(cx.listener(|this, _: &ZoomIn, window, cx| this.with_page(window, cx, |web| web.zoom(1.15))))
+            .on_action(cx.listener(|this, _: &ZoomOut, window, cx| {
+                this.with_page(window, cx, |web| web.zoom(1. / 1.15));
+            }))
+            .on_action(cx.listener(|this, _: &ZoomReset, window, cx| this.with_page(window, cx, |web| web.zoom(0.))))
+            .on_action(cx.listener(|this, _: &FocusComposer, window, cx| {
+                if this.is_in_browser(window, cx) {
+                    return this.focus_address(window, cx);
+                }
+                this.page = Page::Chat;
+                this.focus_main(window, cx);
+                cx.notify();
+            }))
+            .on_action(cx.listener(|this, _: &NextChat, window, cx| this.step(1, window, cx)))
+            .on_action(cx.listener(|this, _: &PreviousChat, window, cx| this.step(-1, window, cx)))
+            .on_action(cx.listener(|this, OpenChat(ix): &OpenChat, window, cx| {
+                if let Some(sid) = this.listed_chats(cx).get(*ix).cloned() {
+                    this.open(&sid, window, cx);
+                }
+            }))
+            .on_action(cx.listener(|this, _: &ToggleSidebar, window, cx| {
+                if this.page == Page::Settings {
+                    return this.show_page(Page::Settings, window, cx);
+                }
+                // In a file, the same keys save it, as everywhere else.
+                if this.files.as_ref().and_then(|files| files.editor()).is_some_and(|editor| editor.has_keyboard()) {
+                    return this.save_file(cx);
+                }
+                Prefs::change(cx, |prefs| prefs.sidebar_hidden = !prefs.sidebar_hidden);
+            }))
+            .on_action(cx.listener(|this, _: &OpenSchedules, window, cx| this.show_page(Page::Schedules, window, cx)))
+            .on_action(cx.listener(|this, _: &OpenSettings, window, cx| this.show_page(Page::Settings, window, cx)))
+            .on_action(cx.listener(|this, _: &Dismiss, window, cx| this.dismiss(window, cx)))
+            .on_action(cx.listener(|this, _: &keys::Send, _, cx| match &this.composer {
+                Some(composer) if this.page == Page::Chat => composer.submit(),
+                _ => cx.propagate(),
+            }))
+            .on_action(cx.listener(|this, _: &Undo, _, _| this.undo(false)))
+            .on_action(cx.listener(|this, _: &Redo, _, _| this.undo(true)))
+            .on_action(|_: &Minimize, window, _| window.minimize_window())
+    }
+}
+
+impl Render for Workspace {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let theme = Theme::new(window.appearance());
+        let prefs = cx.global::<Prefs>();
+        let (sidebar_hidden, return_sends) = (prefs.sidebar_hidden, !prefs.send_with_command);
+        let viewport = window.viewport_size();
+        let panel_width = prefs.changes_width;
+        let terminal_height = prefs.terminal_height;
+        let sidebar_width = sidebar::fitting(self.resizing.unwrap_or(prefs.sidebar_width), viewport.width);
+        // How much of the sidebar shows; 0 or 1 except while it moves.
+        // The settings have a list of their own there.
+        let settings = self.page == Page::Settings;
+        let shown = self.sidebar_shown.to(if sidebar_hidden && !settings { 0. } else { 1. }, window, cx);
+        // The page is a card, with a border, set into the window's frame.
+        let card_left = between(GAP, sidebar_width, shown);
+        let card_top = GAP;
+        // Without the sidebar, the title makes room for the buttons of the window.
+        let beside_buttons = between(BUTTONS, 0., shown);
+        let page_left = card_left + 1.;
+        let room = f32::from(viewport.width) - page_left - GAP - 1.;
+        // The panel pushes the page aside rather than cover it, unless asked to.
+        let shows_panel = self.panel.is_some() && self.page == Page::Chat;
+        let panel_shown = self.panel_shown.to(if shows_panel { 1. } else { 0. }, window, cx);
+        let full = self.panel_full && shows_panel;
+        let panel_width = if full { room } else { panel::fitting(self.resizing_panel.unwrap_or(panel_width), room) };
+        let available = room - panel_width * panel_shown;
+        let places = self.place_columns(available, window, cx);
+        let at = places.iter().position(|place| place.id == self.active).unwrap_or(0);
+        let (place, is_last) = (places[at], at + 1 == places.len());
+        let column_width = place.width.max(place.resting);
+        // Its text lines up with the messages above.
+        let width = (column_width - 48.).min(COLUMN + 34.);
+        let left = (column_width - width) / 2.;
+        let transcript = self.transcript.read(cx);
+        // A new chat starts with the composer in the middle; it moves down with
+        // the first message.
+        let welcome = self.page == Page::Chat && transcript.is_empty() && transcript.replica.connected;
+        let meta = &transcript.replica.meta;
+        let busy = meta.busy;
+        let model = meta.model.as_ref().map_or_else(|| "Model".into(), |m| short_model(&m.label));
+        let thinking = meta.thinking_level.as_deref().map(capitalized).unwrap_or_default();
+        let access = meta.access.as_deref().map_or("", access_label);
+        let welcoming = self.welcoming.to(if welcome { 1. } else { 0. }, window, cx);
+        self.prepare_terminal(window, cx);
+        // Views of the system are above all of ours, so they make way.
+        let covered = self.palette.is_some()
+            || self.row_menu.is_some()
+            || self.icon_panel.is_some()
+            || self.usage_open
+            || self.is_onboarding()
+            || panel_shown < 1.;
+        let shows = |tool| shows_panel && !covered && self.panel == Some(tool);
+        if let Some(browser) = &self.browser {
+            browser.show(shows(Tool::Browser));
+        }
+        if let Some(files) = &self.files {
+            files.show_editor(shows(Tool::Files));
+        }
+        let wanted = self.resizing_terminal.unwrap_or(terminal_height);
+        let terminal_height = wanted.clamp(100., (f32::from(viewport.height) - 320.).max(100.));
+        let shows_terminal = self.terminals.open && self.page == Page::Chat;
+        let terminal_shown = self.terminal_shown.to(if shows_terminal { 1. } else { 0. }, window, cx);
+        // Where the page ends.
+        let bottom = f32::from(viewport.height) - terminal_height * terminal_shown;
+        let mut composer_height = 0.;
+        let mut below = MARGIN;
+        if let Some(composer) = &self.composer {
+            composer.set_dark(theme.dark);
+            // It is always on top, so it makes room for a list in the middle.
+            let covered =
+                welcome && self.palette.as_ref().is_some_and(|p| matches!(p.kind, Kind::Commands | Kind::Rename(_)));
+            composer.set_visible(self.page == Page::Chat && !covered && !(full && panel_shown > 0.));
+            composer.set_return_sends(return_sends);
+            composer.set_labels(&model, &thinking, access);
+            composer_height = composer.height(width);
+            let middle = (bottom * 0.54 - composer_height / 2. - GAP).max(MARGIN);
+            below = between(MARGIN, middle, welcoming);
+            let top = bottom - (composer_height + below + GAP + 1.);
+            self.composer_at = ComposerAt { left: page_left + place.left + left, top, width };
+            let origin = point(px(page_left + place.left + left), px(top));
+            composer.place(Bounds::new(origin, size(px(width), px(composer_height))), window);
+            composer.set_busy(busy && self.attachments.is_empty());
+        }
+        let above_composer = composer_height + below + 10.;
+        let chips = self.render_attachments(theme, cx);
+        let waiting = self.render_waiting(theme, cx);
+        let chip_room = if chips.is_some() { 54. } else { 0. } + self.waiting_height(cx);
+        // Where it will be once at rest: no use in moving messages meanwhile.
+        let resting = composer_height + MARGIN + 10. + chip_room + 14.;
+        self.transcript.update(cx, |t, _| t.set_bottom_inset(px(resting)));
+
+        let page = match self.page {
+            Page::Chat => {
+                let transcript = self.transcript.read(cx);
+                let away = transcript.list.is_scrolled_to_end() == Some(false) && !transcript.list.is_following_tail();
+                let greets = welcome && self.slash.is_none() && self.palette.is_none();
+                let headline = greets.then(|| self.render_headline(theme, cx).into_any_element());
+                let asks = self.transcript.read(cx).replica.meta.dialog.is_some();
+                let recent = if greets && !asks { self.render_recent(theme, cx) } else { None };
+                let recent = recent.map(|recent| {
+                    let top = bottom - below - GAP - card_top - TITLE + 22.;
+                    div().absolute().left(px(left)).w(px(width)).top(px(top)).opacity(welcoming).child(recent)
+                });
+                let floating = div()
+                    .absolute()
+                    .left(px(left))
+                    .w(px(width))
+                    .bottom(px(above_composer))
+                    .flex()
+                    .flex_col()
+                    .gap_2()
+                    .children(headline.map(|headline| div().opacity(welcoming).child(headline)))
+                    .when(away && self.slash.is_none(), |d| {
+                        let jump = ui::icon_button("jump", "arrow-down", &theme)
+                            .occlude()
+                            .size(px(32.))
+                            .rounded_full()
+                            .bg(theme.popover)
+                            .border_1()
+                            .border_color(theme.hairline)
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.transcript.update(cx, |t, cx| {
+                                    t.list.set_follow_mode(gpui::FollowMode::Tail);
+                                    t.list.scroll_to_end();
+                                    cx.notify();
+                                });
+                            }));
+                        let jump = jump.with_animation("jump-in", motion::fade(), |d, t| d.opacity(t));
+                        d.child(div().flex().justify_center().child(jump))
+                    })
+                    .children(self.render_slash_menu(theme, cx))
+                    .children(waiting)
+                    .children(chips);
+                div()
+                    .relative()
+                    .size_full()
+                    .child(self.transcript.clone())
+                    .children(fades(&theme))
+                    .children(recent)
+                    .child(floating)
+                    .into_any_element()
+            }
+            Page::Settings => self.render_settings(theme, cx).into_any_element(),
+            Page::Schedules => self.render_schedules(theme, cx).into_any_element(),
+        };
+        let toast = self.toast.as_ref().map(|(_, text)| {
+            div()
+                .id("toast")
+                .absolute()
+                .top(px(HEADER + 8.))
+                .right(px(20.))
+                .max_w(px(440.))
+                .max_h(px(320.))
+                .overflow_y_scroll()
+                .occlude()
+                .px_4()
+                .py_3()
+                .rounded(px(14.))
+                .bg(theme.popover)
+                .border_1()
+                .border_color(theme.hairline)
+                .shadow_lg()
+                .text_size(px(13.))
+                .line_height(px(19.))
+                .text_color(theme.text)
+                .cursor_pointer()
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.toast = None;
+                    cx.notify();
+                }))
+                .child(text.clone())
+        });
+        // The sidebar slides out to the left as the page takes its place.
+        let sidebar = (shown > 0.).then(|| {
+            let sidebar = match settings {
+                true => self.render_settings_list(sidebar_width, theme, cx).into_any_element(),
+                false => self.render_sidebar(sidebar_width, theme, cx).into_any_element(),
+            };
+            let left = px(sidebar_width * (shown - 1.));
+            div().absolute().top_0().bottom_0().left(left).opacity(shown).child(sidebar)
+        });
+        let top_bar = (shown < 1. && !settings).then(|| {
+            div()
+                .absolute()
+                .top_0()
+                .left_0()
+                .w(px(GAP + BUTTONS))
+                .h(px(HEADER))
+                .pl(px(80.))
+                .flex()
+                .items_center()
+                .gap_1()
+                .opacity(1. - shown)
+                .on_mouse_down(MouseButton::Left, drag_window)
+                .child(self.render_toggle(theme, cx))
+                .child(self.render_new_chat(theme, cx))
+        });
+        let header = self.render_header(theme, welcome, if at == 0 { beside_buttons } else { 0. }, is_last, cx);
+        let terminal = (terminal_shown > 0. && self.panel != Some(Tool::Terminal))
+            .then(|| self.render_bottom(terminal_height, theme, cx));
+        let looked_at = div()
+            .w(px(column_width))
+            .h_full()
+            .flex()
+            .flex_col()
+            .relative()
+            .child(header)
+            .child(div().flex_1().min_h_0().child(page))
+            .children(self.render_usage(theme, cx))
+            .children(self.render_find(theme, cx))
+            .into_any_element();
+        let mut looked_at = Some(looked_at);
+        let mut columns = Vec::new();
+        for (ix, other) in places.iter().enumerate() {
+            let content = match other.id == self.active {
+                true => looked_at.take(),
+                false => {
+                    let beside_buttons = if ix == 0 { beside_buttons } else { 0. };
+                    self.render_column(*other, beside_buttons, ix + 1 == places.len(), theme, cx)
+                }
+            };
+            let edge = (ix > 0).then(|| div().absolute().left_0().top_0().bottom_0().w(px(1.)).bg(theme.hairline));
+            columns.push(
+                div()
+                    .id(("column", other.id))
+                    .absolute()
+                    .top_0()
+                    .bottom_0()
+                    .left(px(other.left))
+                    .w(px(other.width))
+                    .overflow_hidden()
+                    .children(content)
+                    .children(edge),
+            );
+        }
+        let drop = (self.page == Page::Chat).then(|| self.render_drop(theme, cx));
+        let panel = (panel_shown > 0.)
+            .then(|| self.render_panel(panel_width, if full { beside_buttons } else { 0. }, theme, window, cx));
+        let panel = panel.map(|panel| div().absolute().top_0().bottom_0().left(px(available)).child(panel));
+        let main = div()
+            .absolute()
+            .left(px(card_left))
+            .top(px(card_top))
+            .right(px(GAP))
+            .bottom(px(GAP))
+            .flex()
+            .flex_col()
+            .rounded(px(RADIUS))
+            .bg(theme.canvas)
+            .border_1()
+            .border_color(theme.hairline)
+            .overflow_hidden()
+            .child(
+                div()
+                    .w(px(available))
+                    .h_full()
+                    .flex()
+                    .flex_col()
+                    .relative()
+                    .child(div().flex_1().min_h_0().relative().children(columns).children(drop))
+                    .children(
+                        terminal
+                            .map(|terminal| div().flex_none().h(px(terminal_height * terminal_shown)).child(terminal)),
+                    )
+                    .children(self.render_lost(theme, cx)),
+            )
+            .children(panel);
+        let glass = self.sidebar_glass.clone().map(|glass| div().absolute().inset_0().child(glass));
+        let root = div()
+            .size_full()
+            .relative()
+            .font_family(".SystemUIFont")
+            .key_context("Workspace")
+            .track_focus(&self.focus)
+            .on_key_down(cx.listener(Self::key_down))
+            .on_drop(cx.listener(|this, paths: &ExternalPaths, _, cx| this.attach(paths.paths(), cx)));
+        let onboarding = self.render_onboarding(theme, window, cx);
+        if self.is_onboarding() {
+            if let Some(composer) = &self.composer {
+                composer.set_visible(false);
+                composer.blur();
+            }
+            return root.children(onboarding);
+        }
+        self.with_actions(root, cx)
+            .children(glass)
+            // The glass would otherwise swallow scrolling.
+            .child(div().absolute().inset_0().occlude().bg(theme.frame))
+            .children(sidebar)
+            .child(main)
+            .children(top_bar)
+            .children((shown == 1.).then(|| self.render_edge(sidebar_width, cx)))
+            .children((panel_shown == 1. && !full).then(|| self.render_panel_edge(page_left + available, cx)))
+            .children(self.render_terminal_drag(cx))
+            .children(self.render_split_drag(cx))
+            .children(self.render_palette(theme, window, cx))
+            .children(self.render_row_menu(theme, cx))
+            .children(self.render_icon_panel(theme, window, cx))
+            .children(toast)
+            .children(onboarding)
+    }
+}
+
+pub fn image_attachment(name: &str, format: ImageFormat, bytes: Vec<u8>) -> Result<Attachment, &'static str> {
+    let mime = match format {
+        ImageFormat::Png => "image/png",
+        ImageFormat::Jpeg => "image/jpeg",
+        ImageFormat::Webp => "image/webp",
+        ImageFormat::Gif => "image/gif",
+        _ => return Err("use PNG, JPEG, WebP or GIF"),
+    };
+    if bytes.len() as u64 > MAX_ATTACHMENT {
+        return Err("it is larger than 12 MB");
+    }
+    let data = base64::engine::general_purpose::STANDARD.encode(&bytes);
+    Ok(Attachment { name: name.into(), mime, data, preview: Some(Arc::new(Image::from_bytes(format, bytes))) })
+}
+
+fn read_attachment(path: &std::path::Path) -> Result<Attachment, &'static str> {
+    let info = std::fs::metadata(path).map_err(|_| "it cannot be read")?;
+    if !info.is_file() {
+        return Err("it is not a file");
+    }
+    let name = path.file_name().unwrap_or_default().to_string_lossy().into_owned();
+    let extension = path.extension().unwrap_or_default().to_string_lossy().to_lowercase();
+    let format = match extension.as_str() {
+        "png" => Some(ImageFormat::Png),
+        "jpg" | "jpeg" => Some(ImageFormat::Jpeg),
+        "webp" => Some(ImageFormat::Webp),
+        "gif" => Some(ImageFormat::Gif),
+        _ => None,
+    };
+    if format.is_none() && info.len() > MAX_TEXT_ATTACHMENT {
+        return Err("text files can be up to 512 KB");
+    }
+    if info.len() > MAX_ATTACHMENT {
+        return Err("it is larger than 12 MB");
+    }
+    let bytes = std::fs::read(path).map_err(|_| "it cannot be read")?;
+    match format {
+        Some(format) => image_attachment(&name, format, bytes),
+        None => {
+            let data = String::from_utf8(bytes).map_err(|_| "only images and text files work")?;
+            Ok(Attachment { name, mime: "text/plain", data, preview: None })
+        }
+    }
+}

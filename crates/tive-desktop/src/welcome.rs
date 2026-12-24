@@ -1,0 +1,163 @@
+//! The first start, and what to do when the bridge does not answer.
+
+use std::time::{Duration, Instant};
+
+use gpui::{AnimationExt as _, AnyElement, Context, FontWeight, div, prelude::*, px};
+
+use crate::motion;
+use crate::service::{self, Service};
+use crate::theme::Theme;
+use crate::ui;
+use crate::workspace::{Page, Workspace};
+
+/// How long the bridge may be quiet before the app says so.
+const PATIENCE: Duration = Duration::from_secs(4);
+
+/// What setting up or restarting the bridge has come to.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub enum Progress {
+    #[default]
+    Idle,
+    Working,
+    Failed(String),
+}
+
+impl Workspace {
+    /// Nothing is set up on this Mac, and the app can do it.
+    pub fn is_first_start(&self) -> bool {
+        std::env::var_os("TIVE_WELCOME").is_some()
+            || (std::env::var_os("TIVE_URL").is_none()
+                && !Service::of_this_mac().is_set_up()
+                && service::bundled().is_some())
+    }
+
+    /// Brings the bridge up to the version in the app, once nobody needs it.
+    pub fn update_bridge(&mut self, cx: &mut Context<Self>) {
+        let working = self.transcript.read(cx).replica.sessions.iter().any(|session| session.busy);
+        let ours = std::env::var_os("TIVE_URL").is_none() && std::env::var_os("TIVE_BACKGROUND").is_none();
+        // Terminals end with the bridge, whatever runs in them.
+        if working || self.has_terminals(cx) || !ours || self.checked_bridge {
+            return;
+        }
+        self.checked_bridge = true;
+        cx.background_executor()
+            .spawn(async move {
+                let service = Service::of_this_mac();
+                if let Some(bundled) = service::bundled().filter(|_| service.is_outdated())
+                    && let Err(error) = service.install(&bundled)
+                {
+                    eprintln!("could not update the bridge: {error}");
+                }
+            })
+            .detach();
+    }
+
+    /// On purpose, so nothing complains that it is gone.
+    pub fn stop_bridge(&mut self, cx: &mut Context<Self>) {
+        self.progress = Progress::Working;
+        self.bridge_stopped = true;
+        cx.notify();
+        let stopping = cx.background_executor().spawn(async move { Service::of_this_mac().stop() });
+        cx.spawn(async move |this, cx| {
+            let stopped = stopping.await;
+            this.update(cx, |this, cx| {
+                this.bridge_stopped = stopped.is_ok();
+                this.progress = stopped.map_or_else(Progress::Failed, |()| Progress::Idle);
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    pub fn restart_bridge(&mut self, cx: &mut Context<Self>) {
+        self.progress = Progress::Working;
+        self.bridge_stopped = false;
+        cx.notify();
+        let restarting = cx.background_executor().spawn(async move { Service::of_this_mac().restart() });
+        cx.spawn(async move |this, cx| {
+            let restarted = restarting.await;
+            this.update(cx, |this, cx| {
+                this.progress = restarted.map_or_else(Progress::Failed, |()| Progress::Idle);
+                // Time to come up before anything is said again.
+                this.lost_since = Some(Instant::now());
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// Follows the connection, to notice when it is gone for good.
+    pub fn connection_changed(&mut self, connected: bool, cx: &mut Context<Self>) {
+        if connected {
+            self.lost_since = None;
+            self.bridge_stopped = false;
+            self.progress = Progress::Idle;
+        } else if self.lost_since.is_none() {
+            self.lost_since = Some(Instant::now());
+            cx.spawn(async move |this, cx| {
+                cx.background_executor().timer(PATIENCE).await;
+                this.update(cx, |_, cx| cx.notify()).ok();
+            })
+            .detach();
+        }
+    }
+
+    /// Says that the bridge is gone, and offers a way back.
+    pub fn render_lost(&self, theme: Theme, cx: &mut Context<Self>) -> Option<AnyElement> {
+        // The settings say so in their own way.
+        self.lost_since.filter(|since| self.page != Page::Settings && since.elapsed() >= PATIENCE)?;
+        let ours = std::env::var_os("TIVE_URL").is_none();
+        let working = self.progress == Progress::Working;
+        let detail = match &self.progress {
+            Progress::Failed(error) => error.clone(),
+            _ => "Chats are safe, but nothing can be sent until it is back".into(),
+        };
+        let strip = div().absolute().top(px(42.)).left_0().right_0().flex().justify_center().child(
+            div()
+                .occlude()
+                .max_w(px(620.))
+                .pl(px(14.))
+                .pr(px(8.))
+                .py(px(8.))
+                .flex()
+                .items_center()
+                .gap(px(12.))
+                .rounded(px(13.))
+                .bg(theme.popover)
+                .border_1()
+                .border_color(theme.hairline)
+                .shadow_lg()
+                .text_size(px(12.5))
+                .text_color(theme.text)
+                .child(div().flex_none().size(px(7.)).rounded_full().bg(theme.working))
+                .child(
+                    div()
+                        .min_w_0()
+                        .child(div().font_weight(FontWeight::MEDIUM).text_color(theme.text).child(
+                            if self.bridge_stopped { "The bridge is stopped" } else { "The bridge does not answer" },
+                        ))
+                        .child(div().text_color(theme.muted).child(detail)),
+                )
+                .when(ours, |d| {
+                    d.child(ui::button("bridge-log", "Log", &theme).on_click(|_, _, cx| {
+                        cx.open_with_system(&Service::of_this_mac().log());
+                    }))
+                    .child(
+                        ui::button(
+                            "bridge-restart",
+                            match () {
+                                () if working => "Starting…",
+                                () if self.bridge_stopped => "Start",
+                                () => "Restart",
+                            },
+                            &theme,
+                        )
+                        .when(!working, |d| d.on_click(cx.listener(|this, _, _, cx| this.restart_bridge(cx)))),
+                    )
+                }),
+        );
+        Some(strip.with_animation("lost", motion::fade(), |d, t| d.opacity(t)).into_any_element())
+    }
+}

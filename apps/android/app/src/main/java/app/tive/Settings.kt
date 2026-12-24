@@ -1,0 +1,142 @@
+package app.tive
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+
+@Composable
+private fun Heading(text: String) {
+    val edge = Modifier.padding(start = 6.dp, top = 24.dp, bottom = 9.dp)
+    Txt(text, edge, size = 14.sp, color = colors.muted, weight = FontWeight.Medium)
+}
+
+@Composable
+private fun Line(
+    title: String, detail: String = "", icon: String? = null, dim: Boolean = false, onTap: (() -> Unit)? = null,
+    end: @Composable () -> Unit = {},
+) = Row(
+    Modifier.fillMaxWidth().then(if (onTap != null) Modifier.press(RoundedCornerShape(0.dp), onTap = onTap) else Modifier)
+        .heightIn(min = 60.dp).padding(horizontal = 16.dp, vertical = 10.dp),
+    Arrangement.spacedBy(13.dp), Alignment.CenterVertically,
+) {
+    if (icon != null) {
+        Box(Modifier.size(36.dp).clip(RoundedCornerShape(11.dp)).background(colors.active), Alignment.Center) {
+            Icon(icon, size = 19.dp, color = if (dim) colors.muted else colors.text)
+        }
+    }
+    Column(Modifier.weight(1f)) {
+        Txt(title, size = 16.sp, color = if (dim) colors.soft else colors.text)
+        if (detail.isNotEmpty()) Txt(detail, size = 13.5.sp, color = colors.muted)
+    }
+    end()
+}
+
+private val INSET = 65.dp
+
+@Composable
+fun SettingsPage(store: Store, nav: Navigator, askToNotify: () -> Unit, onBack: () -> Unit) = Column(Modifier.fillMaxSize()) {
+    PageHead("Settings", onBack)
+    Column(Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 16.dp).navigationBarsPadding().padding(bottom = 24.dp)) {
+        Computers(store, nav)
+
+        Heading("New chats start with")
+        Card(Modifier.fillMaxWidth()) {
+            Column {
+                var chosen by remember { mutableStateOf(store.prefs.agent) }
+                store.agents.forEachIndexed { ix, agent ->
+                    if (ix > 0) Rule(INSET)
+                    val ready = agent.problem == null
+                    val pick = { chosen = agent.id; store.prefs.agent = agent.id }
+                    val detail = if (ready) "${agent.models.size} models" else "Not ready on your computer"
+                    Line(agent.name, detail, "agent-${agent.id}", !ready, pick.takeIf { ready }) {
+                        if (chosen == agent.id) Icon("check", size = 19.dp, color = colors.accent)
+                    }
+                }
+                if (store.agents.isEmpty()) Line("Not connected", "Your agents show up here once it is")
+            }
+        }
+
+        Heading("This phone")
+        Card(Modifier.fillMaxWidth()) {
+            Column {
+                val what = "Tell me when an agent is done"
+                Line(what, if (Push.isPossible) "Also when it needs you, even with Tive closed" else "Stays connected in the background, which keeps a small notification there") {
+                    Toggle(store.prefs.stay, what) {
+                        store.prefs.stay = it
+                        store.registerPush()
+                        if (it) askToNotify()
+                    }
+                }
+                Rule(16.dp)
+                val context = LocalContext.current
+                Line("Lock Tive", "Asks for your fingerprint, face or code. Whoever opens Tive can use your computer. Notifications then leave out what was said.") {
+                    Toggle(store.prefs.lock, "Lock Tive") { on ->
+                        when {
+                            on && !canLock(context) -> store.toast = "Set a screen lock on your phone first"
+                            // Off only for who could open it.
+                            else -> askWhoItIs(context) {
+                                store.prefs.lock = on
+                                // What is there already says too much.
+                                if (on) store.notices.clearAll()
+                            }
+                        }
+                    }
+                }
+                Rule(16.dp)
+                Line("Programs may copy", "Lets what runs in a terminal change your clipboard. Otherwise Tive shows it and you decide.") {
+                    Toggle(store.prefs.programsCopy, "Programs may copy") { store.prefs.programsCopy = it }
+                }
+                Rule(16.dp)
+                val looks = listOf("system", "light", "dark")
+                Line("Appearance") {
+                    Choices(listOf("Auto", "Light", "Dark"), looks.indexOf(store.prefs.appearance).coerceAtLeast(0)) {
+                        store.prefs.appearance = looks[it]
+                    }
+                }
+            }
+        }
+        val version = "Tive 3.4. Connects straight to your computer when it can, and is always encrypted."
+        Txt(version, Modifier.padding(horizontal = 6.dp, vertical = 18.dp), size = 13.sp, color = colors.faint)
+    }
+}
+
+@Composable
+private fun Computers(store: Store, nav: Navigator) {
+    var leaving by remember { mutableStateOf<String?>(null) }
+    Heading("Computers")
+    Card(Modifier.fillMaxWidth()) {
+        Column {
+            store.computers.forEach { computer ->
+                val current = computer.id == store.current
+                val asks = leaving == computer.id
+                val detail = when {
+                    asks -> "Tap again to forget it"
+                    !current -> "Tap to switch"
+                    store.refused != null -> store.refused!!
+                    store.connected -> "Connected"
+                    else -> "Connecting…"
+                }
+                val pick = { store.select(computer.id) }
+                Line(computer.name, detail, "laptop", !current, pick.takeIf { !current }) {
+                    if (current) Dot(if (store.connected) colors.added else colors.working, 8.dp)
+                    val color = if (asks) colors.removed else colors.faint
+                    RoundButton("trash", "Forget ${computer.name}", glyph = 17.dp, color = color) {
+                        if (asks) store.forget(computer.id) else leaving = computer.id
+                    }
+                }
+                Rule(INSET)
+            }
+            Line("Connect another computer", icon = "plus", onTap = { nav.place = Place.Pair })
+        }
+    }
+}

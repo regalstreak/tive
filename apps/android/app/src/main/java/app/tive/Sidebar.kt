@@ -1,0 +1,336 @@
+package app.tive
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.delay
+import kotlinx.serialization.json.JsonPrimitive
+
+private const val PER_PROJECT = 5
+private const val RECENT = 7 * 86_400_000.0
+
+/** What a chat has to say for itself, most urgent first. */
+enum class Mark { Blocked, Working, Unseen }
+
+fun Store.markOf(session: Session): Mark? = when {
+    session.blocked -> Mark.Blocked
+    session.busy -> Mark.Working
+    unseen[session.sid] == true -> Mark.Unseen
+    else -> null
+}
+
+private sealed interface Row {
+    val key: String
+
+    data class Label(val text: String) : Row {
+        override val key get() = "label $text"
+    }
+
+    data class Project(val folder: String, val folded: Boolean, val more: Int?, val mark: Mark?) : Row {
+        override val key get() = "project $folder"
+    }
+
+    /** With its project in front when it stands away from it. */
+    data class Chat(val session: Session, val away: Boolean, val snippet: String? = null) : Row {
+        override val key get() = session.sid
+    }
+
+    data class Rest(val name: String, val count: Int) : Row {
+        override val key get() = "rest $name"
+    }
+}
+
+/** The same list as on the Mac: pinned, then projects by their latest chat. */
+@Composable
+fun Sidebar(store: Store, nav: Navigator, onOpened: () -> Unit) {
+    var query by remember { mutableStateOf("") }
+    var filter by remember { mutableStateOf<Mark?>(null) }
+    var older by remember { mutableStateOf(false) }
+    var archived by remember { mutableStateOf(false) }
+    val unfolded = remember { mutableStateMapOf<String, Boolean>() }
+
+    LaunchedEffect(query) {
+        if (query.trim().length > 1) {
+            delay(180)
+            store.request("search", "query" to JsonPrimitive(query.trim()))
+        }
+    }
+    val rows by remember {
+        derivedStateOf { rows(store, query.trim(), filter, older, archived, unfolded) }
+    }
+    val waiting = store.sessions.count { store.markOf(it) == Mark.Blocked }
+    val working = store.sessions.count { store.markOf(it) == Mark.Working }
+    if (filter == Mark.Blocked && waiting == 0 || filter == Mark.Working && working == 0) filter = null
+
+    Column(Modifier.fillMaxHeight().statusBarsPadding().navigationBarsPadding()) {
+        Row(Modifier.padding(start = 20.dp, end = 12.dp, top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+            Txt("Tive", size = 24.sp, weight = FontWeight.SemiBold)
+            Gap()
+            RoundButton("compose", "New chat", size = 44.dp, glyph = 21.dp, color = colors.text) {
+                store.newChat()
+                onOpened()
+            }
+        }
+        Search(query, Modifier.padding(horizontal = 14.dp, vertical = 8.dp)) { query = it }
+        if (query.isEmpty() && waiting + working > 0) {
+            Row(Modifier.padding(start = 14.dp, bottom = 2.dp), Arrangement.spacedBy(8.dp)) {
+                if (waiting > 0) {
+                    Count(if (waiting == 1) "1 needs you" else "$waiting need you", colors.working, filter == Mark.Blocked) {
+                        filter = if (filter == Mark.Blocked) null else Mark.Blocked
+                    }
+                }
+                if (working > 0) {
+                    Count("$working working", colors.muted, filter == Mark.Working) {
+                        filter = if (filter == Mark.Working) null else Mark.Working
+                    }
+                }
+            }
+        }
+        LazyColumn(Modifier.weight(1f).padding(horizontal = 8.dp)) {
+            items(rows, { it.key }) { row ->
+                Box(Modifier.animateItem(placementSpec = glide(), fadeInSpec = glide(), fadeOutSpec = glide())) {
+                    when (row) {
+                        is Row.Label -> Txt(
+                            row.text, Modifier.padding(start = 12.dp, top = 16.dp, bottom = 6.dp),
+                            size = 13.sp, color = colors.muted, weight = FontWeight.Medium,
+                        )
+                        is Row.Project -> ProjectRow(store, nav, row, unfolded) { store.newChat(row.folder); onOpened() }
+                        is Row.Chat -> ChatRow(store, nav, row) { store.open(row.session.sid); query = ""; onOpened() }
+                        is Row.Rest -> Txt(
+                            when {
+                                row.name == "older" -> if (older) "Hide older projects" else "${row.count} older projects"
+                                archived -> "Hide archived"
+                                else -> "${row.count} archived"
+                            },
+                            Modifier.fillMaxWidth()
+                                .press { if (row.name == "older") older = !older else archived = !archived }
+                                .padding(horizontal = 12.dp, vertical = 12.dp),
+                            size = 13.sp, color = colors.muted, weight = FontWeight.Medium,
+                        )
+                    }
+                }
+            }
+            if (rows.isEmpty()) {
+                item {
+                    val text = when {
+                        query.isNotEmpty() -> "No chats found"
+                        !store.connected -> "Connecting to your computer…"
+                        else -> "No chats yet"
+                    }
+                    Txt(text, Modifier.padding(12.dp), color = colors.muted)
+                }
+            }
+        }
+        Row(Modifier.padding(horizontal = 10.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+            RoundButton("settings", "Settings", size = 44.dp) { nav.place = Place.Settings }
+            RoundButton("clock", "Schedules", size = 44.dp) { nav.place = Place.Schedules }
+            Gap()
+            val computer = store.computers.firstOrNull { it.id == store.current }?.name
+            if (computer != null) {
+                Row(
+                    Modifier.tap { nav.place = Place.Settings }.padding(8.dp),
+                    Arrangement.spacedBy(7.dp), Alignment.CenterVertically,
+                ) {
+                    Dot(if (store.connected) colors.added else colors.working)
+                    Txt(computer, Modifier.widthIn(max = 150.dp), size = 13.sp, color = colors.muted, lines = 1)
+                }
+            }
+        }
+    }
+}
+
+private fun rows(
+    store: Store, query: String, filter: Mark?, older: Boolean, archived: Boolean, unfolded: Map<String, Boolean>,
+): List<Row> {
+    val all = store.sessions.filter { !it.isDraft || it.sid == store.open }
+    if (query.isNotEmpty()) {
+        val words = query.lowercase().split(' ').filter { it.isNotEmpty() }
+        fun rank(session: Session): Int? {
+            val title = session.title.lowercase()
+            val folder = projectName(session.folder).lowercase()
+            fun begins(text: String, word: String) = Regex("(^|[^\\p{L}\\p{N}])" + Regex.escape(word)).containsMatchIn(text)
+            return when {
+                title.startsWith(query.lowercase()) -> 0
+                words.all { begins(title, it) } -> 1
+                words.all { begins(title, it) || begins(folder, it) } -> 2
+                words.all { it in title || it in folder } -> 3
+                else -> null
+            }
+        }
+        val named = all.mapNotNull { session -> rank(session)?.let { it to session } }.sortedBy { it.first }.map { it.second }
+        val (asked, found) = store.found
+        val ids = named.map { it.sid }.toSet()
+        val heard = if (asked != query) emptyList() else found.filter { it.sid !in ids }.mapNotNull { hit ->
+            all.firstOrNull { it.sid == hit.sid }?.let { Row.Chat(it, true, hit.snippet) }
+        }
+        return named.take(60).map { Row.Chat(it, true) } +
+            if (heard.isEmpty()) emptyList() else listOf(Row.Label("In messages")) + heard
+    }
+    if (filter != null) return all.filter { store.markOf(it) == filter }.map { Row.Chat(it, true) }
+    fun matters(session: Session) = session.sid == store.open || store.markOf(session) != null
+    val (away, here) = all.partition { it.archived && !matters(it) }
+    val (pinned, others) = here.partition { it.pinned }
+    val rows = mutableListOf<Row>()
+    if (pinned.isNotEmpty()) {
+        rows += Row.Label("Pinned")
+        rows += pinned.map { Row.Chat(it, true) }
+    }
+    val now = System.currentTimeMillis()
+    fun recent(session: Session) = now - session.mtime < RECENT
+    var hidden = 0
+    val late = mutableListOf<Row>()
+    for ((folder, chats) in others.groupBy { if (projectName(it.folder) == "Scratch") "" else it.folder }) {
+        val lately = chats.any { recent(it) || matters(it) }
+        if (!lately) {
+            hidden++
+            if (!older) continue
+        }
+        val into = if (lately) rows else late
+        val folded = store.prefs.folded[folder] == true
+        val brief = chats.filterIndexed { ix, chat -> matters(chat) || (ix < PER_PROJECT && (recent(chat) || !lately)) }
+        val whole = unfolded[folder] == true
+        val more = if (brief.size < chats.size && !folded) (if (whole) 0 else chats.size - brief.size) else null
+        into += Row.Project(folder, folded, more, if (folded) chats.mapNotNull { store.markOf(it) }.minOrNull() else null)
+        if (!folded) into += (if (whole) chats else brief).map { Row.Chat(it, false) }
+    }
+    if (hidden > 0) rows += Row.Rest("older", hidden)
+    rows += late
+    if (away.isNotEmpty()) {
+        rows += Row.Rest("archived", away.size)
+        if (archived) rows += away.map { Row.Chat(it, true) }
+    }
+    return rows
+}
+
+@Composable
+fun Search(
+    query: String, modifier: Modifier = Modifier, hint: String = "Search chats", focus: FocusRequester? = null, onChange: (String) -> Unit,
+) = Row(
+    modifier.fillMaxWidth().height(42.dp).clip(RoundedCornerShape(13.dp)).background(colors.active).padding(start = 12.dp, end = 4.dp),
+    Arrangement.spacedBy(9.dp), Alignment.CenterVertically,
+) {
+    Icon("search", size = 17.dp)
+    Box(Modifier.weight(1f)) {
+        if (query.isEmpty()) Txt(hint, color = colors.faint, size = 15.sp)
+        BasicTextField(
+            query, onChange, Modifier.fillMaxWidth().then(if (focus != null) Modifier.focusRequester(focus) else Modifier), singleLine = true,
+            textStyle = TextStyle(color = colors.text, fontSize = 15.sp), cursorBrush = SolidColor(colors.accent),
+        )
+    }
+    if (query.isNotEmpty()) RoundButton("close", "Clear", size = 36.dp, glyph = 16.dp) { onChange("") }
+}
+
+@Composable
+private fun Count(text: String, color: androidx.compose.ui.graphics.Color, on: Boolean, onTap: () -> Unit) = Row(
+    Modifier.tap(onTap = onTap).height(30.dp).clip(CircleShape).background(if (on) colors.active else colors.hover)
+        .padding(horizontal = 12.dp),
+    Arrangement.spacedBy(7.dp), Alignment.CenterVertically,
+) {
+    Dot(color)
+    Txt(text, size = 13.sp, color = if (on) colors.text else colors.soft)
+}
+
+@Composable
+private fun ProjectRow(
+    store: Store, nav: Navigator, row: Row.Project, unfolded: MutableMap<String, Boolean>, onNew: () -> Unit,
+) = Row(
+    Modifier.padding(top = 10.dp).fillMaxWidth()
+        .press(onHold = { nav.sheet = Sheet.Project(row.folder) }) { store.prefs.fold(row.folder) }
+        .padding(start = 12.dp),
+    Arrangement.spacedBy(10.dp), Alignment.CenterVertically,
+) {
+    ProjectTile(row.folder, store.prefs)
+    Row(Modifier.weight(1f), Arrangement.spacedBy(6.dp), Alignment.CenterVertically) {
+        val name = Modifier.weight(1f, fill = false)
+        Txt(projectName(row.folder), name, size = 14.sp, color = colors.soft, weight = FontWeight.Medium, lines = 1)
+        if (row.folded) Icon("right", size = 13.dp, color = colors.faint)
+    }
+    row.mark?.let { MarkView(it) }
+    if (row.more != null) {
+        Txt(
+            if (row.more == 0) "Less" else "${row.more} more",
+            Modifier.tap { if (row.more == 0) unfolded.remove(row.folder) else unfolded[row.folder] = true }.padding(6.dp),
+            size = 13.sp, color = colors.faint,
+        )
+    }
+    RoundButton("plus", "New chat in ${projectName(row.folder)}", size = 40.dp, glyph = 17.dp, color = colors.muted, onTap = onNew)
+}
+
+@Composable
+private fun ChatRow(store: Store, nav: Navigator, row: Row.Chat, onTap: () -> Unit) {
+    val session = row.session
+    val mark = store.markOf(session)
+    val isOpen = store.open == session.sid
+    val shape = CircleShape
+    Row(
+        Modifier.fillMaxWidth()
+            .then(if (isOpen) Modifier.background(colors.active, shape).border(1.dp, rim(), shape) else Modifier)
+            .press(shape, onHold = { nav.sheet = Sheet.Chat(session) }, onTap = onTap)
+            .heightIn(min = 42.dp)
+            .padding(horizontal = 14.dp, vertical = 8.dp),
+        Arrangement.spacedBy(10.dp), Alignment.CenterVertically,
+    ) {
+        if (row.away) ProjectTile(session.folder, store.prefs)
+        Column(Modifier.weight(1f)) {
+            Txt(session.title, color = if (isOpen || mark != null) colors.text else colors.soft, lines = 1)
+            val detail = row.snippet ?: doing(session).takeIf { mark == Mark.Blocked || mark == Mark.Working }
+            if (detail != null) {
+                Txt(detail, size = 12.5.sp, color = if (mark == Mark.Blocked) colors.working else colors.faint, lines = 1)
+            }
+        }
+        if (session.worktree != null) Icon("branch", size = 14.dp, color = colors.faint)
+        if (session.agent != "pi") Icon("agent-${session.agent}", size = 14.dp, color = colors.faint)
+        if (mark != null) MarkView(mark) else Txt(ago(session.mtime), size = 12.5.sp, color = colors.faint)
+    }
+}
+
+@Composable
+fun MarkView(mark: Mark) = when (mark) {
+    Mark.Blocked -> Dot(colors.working, 8.dp)
+    Mark.Working -> Working(dot = 4.dp)
+    Mark.Unseen -> Dot(colors.accent, 8.dp)
+}
+
+/** Commands tend to start by going somewhere, which says nothing about what they do. */
+private fun doing(session: Session): String {
+    var rest = session.activity.trim()
+    while (rest.startsWith("cd ") || rest.startsWith("export ")) {
+        val cut = Regex("&&|;|\n").find(rest) ?: return "Running a command"
+        rest = rest.substring(cut.range.last + 1).trim()
+    }
+    return rest.ifEmpty { "Working" }
+}

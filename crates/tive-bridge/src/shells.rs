@@ -1,0 +1,422 @@
+//! Terminals of projects. They belong to the bridge, so that they go on when an
+//! app is closed and look the same on every device. The apps get the bytes and
+//! draw them. Programs also ask the terminal things and wait for the answer;
+//! that comes from here, once, however many apps are looking.
+
+use std::collections::HashMap;
+use std::io::{Read as _, Write as _};
+use std::path::{Path, PathBuf};
+use std::sync::mpsc;
+
+use alacritty_terminal::event::{Event, EventListener};
+use alacritty_terminal::grid::Dimensions;
+use alacritty_terminal::index::{Column, Point};
+use alacritty_terminal::term::{Config, Term};
+use alacritty_terminal::vte::ansi::Processor;
+use base64::Engine as _;
+use base64::prelude::BASE64_STANDARD;
+use portable_pty::{ChildKiller, CommandBuilder, MasterPty, PtySize, native_pty_system};
+use serde_json::{Value, json};
+
+use crate::hub::{Hub, Msg};
+
+/// Output kept for whoever looks next.
+const KEPT: usize = 512 * 1024;
+/// Sent at once.
+const PIECE: usize = 64 * 1024;
+/// Pieces an app may have before it says that it got them. More output waits
+/// here, where it is bounded, and not on the way to a slow phone.
+const AHEAD: u32 = 6;
+const MOST: usize = 24;
+/// Lines an agent can read back.
+const HISTORY: usize = 2000;
+
+/// Passes on what the terminal has to say to the program in it.
+struct Answers(mpsc::Sender<Vec<u8>>);
+
+impl EventListener for Answers {
+    fn send_event(&self, event: Event) {
+        if let Event::PtyWrite(text) = event {
+            self.0.send(text.into_bytes()).ok();
+        }
+    }
+}
+
+struct Cells(PtySize);
+
+impl Dimensions for Cells {
+    fn total_lines(&self) -> usize {
+        self.screen_lines()
+    }
+
+    fn screen_lines(&self) -> usize {
+        self.0.rows.into()
+    }
+
+    fn columns(&self) -> usize {
+        self.0.cols.into()
+    }
+}
+
+struct Viewer {
+    /// Counts all bytes there ever were.
+    sent: u64,
+    ahead: u32,
+    /// Where it started to look; what is before that happened earlier.
+    since: u64,
+}
+
+struct Shell {
+    folder: PathBuf,
+    number: usize,
+    /// Given by the user; all in a tab get the same.
+    name: Option<String>,
+    size: PtySize,
+    master: Box<dyn MasterPty + Send>,
+    input: mpsc::Sender<Vec<u8>>,
+    /// Follows along, to know the answers.
+    term: Term<Answers>,
+    parser: Processor,
+    killer: Box<dyn ChildKiller + Send + Sync>,
+    kept: Vec<u8>,
+    /// Where `kept` starts.
+    start: u64,
+    viewers: HashMap<u64, Viewer>,
+}
+
+/// Frames, and the connections they are for.
+pub type Outgoing = Vec<(u64, Value)>;
+
+/// How the terminals of one tab share its room.
+enum Pane {
+    Shell(String),
+    Split { id: usize, column: bool, ratio: f64, parts: Box<[Pane; 2]> },
+}
+
+impl Pane {
+    fn has(&self, shell: &str) -> bool {
+        match self {
+            Pane::Shell(id) => id == shell,
+            Pane::Split { parts, .. } => parts.iter().any(|part| part.has(shell)),
+        }
+    }
+
+    /// Puts `new` beside `shell`.
+    fn split(self, shell: &str, column: bool, id: usize, new: &str) -> Self {
+        match self {
+            Pane::Shell(at) if at == shell => {
+                let parts = Box::new([Pane::Shell(at), Pane::Shell(new.into())]);
+                Pane::Split { id, column, ratio: 0.5, parts }
+            }
+            Pane::Split { id: own, column: way, ratio, parts } => {
+                let parts = Box::new(parts.map(|part| part.split(shell, column, id, new)));
+                Pane::Split { id: own, column: way, ratio, parts }
+            }
+            other => other,
+        }
+    }
+
+    /// Without `shell`, whose room goes to the one beside it.
+    fn without(self, shell: &str) -> Option<Self> {
+        match self {
+            Pane::Shell(id) => (id != shell).then_some(Pane::Shell(id)),
+            Pane::Split { id, column, ratio, parts } => {
+                let [first, second] = parts.map(|part| part.without(shell));
+                match (first, second) {
+                    (Some(a), Some(b)) => Some(Pane::Split { id, column, ratio, parts: Box::new([a, b]) }),
+                    (first, second) => first.or(second),
+                }
+            }
+        }
+    }
+
+    fn resize(&mut self, split: usize, to: f64) {
+        if let Pane::Split { id, ratio, parts, .. } = self {
+            if *id == split {
+                *ratio = to.clamp(0.1, 0.9);
+            }
+            parts.iter_mut().for_each(|part| part.resize(split, to));
+        }
+    }
+
+    fn wire(&self) -> Value {
+        match self {
+            Pane::Shell(id) => json!({"terminal": id}),
+            Pane::Split { id, column, ratio, parts } => {
+                json!({"split": id, "column": column, "ratio": ratio, "parts": [parts[0].wire(), parts[1].wire()]})
+            }
+        }
+    }
+}
+
+#[derive(Default)]
+pub struct Shells {
+    all: HashMap<String, Shell>,
+    /// In the order they were opened.
+    tabs: Vec<Pane>,
+    splits: usize,
+}
+
+fn size(command: &Value) -> PtySize {
+    let read = |key: &str, usual: u16| command[key].as_u64().map_or(usual, |n| n.clamp(2, 1000) as u16);
+    PtySize { cols: read("columns", 80), rows: read("lines", 24), pixel_width: 0, pixel_height: 0 }
+}
+
+impl Shell {
+    /// What a viewer lacks, as far as it may have it now.
+    fn next(&mut self, id: &str, conn: u64, out: &mut Outgoing) {
+        let end = self.start + self.kept.len() as u64;
+        let Some(viewer) = self.viewers.get_mut(&conn) else { return };
+        while viewer.ahead < AHEAD && viewer.sent < end {
+            // Too slow for this much: it starts over with what is left.
+            let reset = viewer.sent < self.start;
+            let from = viewer.sent.max(self.start);
+            let at = (from - self.start) as usize;
+            let old = from < viewer.since;
+            // Old and new never in one piece.
+            let until = if old { viewer.since } else { end }.min(from + PIECE as u64);
+            let piece = &self.kept[at..(until - self.start) as usize];
+            viewer.sent = from + piece.len() as u64;
+            viewer.ahead += 1;
+            let data = BASE64_STANDARD.encode(piece);
+            out.push((
+                conn,
+                json!({"type": "terminal_output", "terminal": id, "data": data, "reset": reset, "old": old}),
+            ));
+        }
+    }
+}
+
+impl Shells {
+    pub fn wire(&self) -> Value {
+        let mut shells: Vec<_> = self.all.iter().collect();
+        shells.sort_by_key(|(_, shell)| (&shell.folder, shell.number));
+        let shells = shells
+            .into_iter()
+            .map(|(id, shell)| json!({"id": id, "folder": shell.folder, "number": shell.number, "name": shell.name}));
+        let tabs: Vec<_> = self.tabs.iter().map(Pane::wire).collect();
+        json!({"type": "terminals", "terminals": shells.collect::<Vec<_>>(), "tabs": tabs})
+    }
+
+    pub fn resize_split(&mut self, split: usize, ratio: f64) {
+        self.tabs.iter_mut().for_each(|tab| tab.resize(split, ratio));
+    }
+
+    /// Names the tab a terminal is in. An empty name takes it away.
+    pub fn rename(&mut self, id: &str, name: &str) {
+        let name: String = name.trim().chars().filter(|c| !c.is_control()).take(60).collect();
+        let name = (!name.is_empty()).then_some(name);
+        let Some(tab) = self.tabs.iter().find(|tab| tab.has(id)) else { return };
+        for (_, shell) in self.all.iter_mut().filter(|(id, _)| tab.has(id)) {
+            shell.name.clone_from(&name);
+        }
+    }
+
+    /// The folders with a terminal in them.
+    pub fn folders(&self) -> impl Iterator<Item = &Path> {
+        self.all.values().map(|shell| &*shell.folder)
+    }
+
+    /// The last lines of what it shows and showed, without colors.
+    pub fn text(&self, id: &str, lines: usize) -> Option<String> {
+        let term = &self.all.get(id)?.term;
+        let (last, first) = (term.bottommost_line(), term.topmost_line());
+        let text = term.bounds_to_string(Point::new(first, Column(0)), Point::new(last, term.last_column()));
+        let rows: Vec<_> = text.trim_end().lines().collect();
+        Some(rows[rows.len().saturating_sub(lines)..].join("\n"))
+    }
+
+    /// Types something.
+    pub fn write(&self, id: &str, bytes: &[u8]) -> bool {
+        self.all.get(id).is_some_and(|shell| shell.input.send(bytes.to_vec()).is_ok())
+    }
+
+    pub fn start(&mut self, folder: &Path, command: &Value, state: &Path, hub: &Hub) -> anyhow::Result<String> {
+        anyhow::ensure!(self.all.len() < MOST, "{MOST} terminals are open; close one first");
+        let size = size(command);
+        let pair = native_pty_system().openpty(size)?;
+        let shell = std::env::var("SHELL").unwrap_or_else(|_| "/bin/zsh".into());
+        let mut program = CommandBuilder::new(shell);
+        // As a login shell: a service has none of the PATH set up for one.
+        program.arg("-l");
+        program.cwd(folder);
+        for (name, value) in [("TERM", "xterm-256color"), ("COLORTERM", "truecolor"), ("TERM_PROGRAM", "Tive")] {
+            program.env(name, value);
+        }
+        program.env("PATH", crate::cli::path(state));
+        program.env("TIVE_HOME", state);
+        for name in crate::config::SECRETS {
+            program.env_remove(name);
+        }
+        let mut child = pair.slave.spawn_command(program)?;
+        drop(pair.slave);
+        let killer = child.clone_killer();
+        let mut reader = pair.master.try_clone_reader()?;
+        let mut writer = pair.master.take_writer()?;
+        let id = uuid::Uuid::new_v4().to_string();
+        let (input, typed) = mpsc::channel::<Vec<u8>>();
+        // Writing blocks while the program does not read.
+        std::thread::spawn(move || {
+            while let Ok(bytes) = typed.recv() {
+                if writer.write_all(&bytes).and_then(|()| writer.flush()).is_err() {
+                    break;
+                }
+            }
+        });
+        let (sender, name) = (hub.clone(), id.clone());
+        std::thread::spawn(move || {
+            let mut buffer = vec![0; PIECE];
+            // One at a time: the program waits while the hub is busy.
+            let (taken, wait) = mpsc::channel();
+            while let Ok(count @ 1..) = reader.read(&mut buffer) {
+                sender.send(Msg::ShellOutput {
+                    id: name.clone(),
+                    bytes: buffer[..count].to_vec(),
+                    taken: taken.clone(),
+                });
+                if wait.recv().is_err() {
+                    break;
+                }
+            }
+            child.wait().ok();
+            sender.send(Msg::ShellEnded(name));
+        });
+        let taken: Vec<_> = self.all.values().filter(|s| s.folder == folder).map(|s| s.number).collect();
+        let number = (1..).find(|n| !taken.contains(n)).unwrap_or(1);
+        let shell = Shell {
+            folder: folder.to_owned(),
+            number,
+            name: None,
+            size,
+            master: pair.master,
+            term: Term::new(
+                Config { scrolling_history: HISTORY, ..Config::default() },
+                &Cells(size),
+                Answers(input.clone()),
+            ),
+            parser: Processor::new(),
+            input,
+            killer,
+            kept: Vec::new(),
+            start: 0,
+            viewers: HashMap::new(),
+        };
+        self.all.insert(id.clone(), shell);
+        let beside = command["beside"].as_str().unwrap_or_default();
+        match self.tabs.iter().position(|tab| tab.has(beside)) {
+            Some(at) => {
+                self.splits += 1;
+                let name = self.all.get(beside).and_then(|shell| shell.name.clone());
+                self.all.entry(id.clone()).and_modify(|shell| shell.name = name);
+                let tab = self.tabs.remove(at).split(beside, command["column"] == true, self.splits, &id);
+                self.tabs.insert(at, tab);
+            }
+            None => self.tabs.push(Pane::Shell(id.clone())),
+        }
+        Ok(id)
+    }
+
+    /// Shows a terminal to an app, from as far back as there is.
+    pub fn view(&mut self, id: &str, conn: u64) -> Outgoing {
+        let mut out = Vec::new();
+        if let Some(shell) = self.all.get_mut(id) {
+            shell
+                .viewers
+                .insert(conn, Viewer { sent: shell.start, ahead: 0, since: shell.start + shell.kept.len() as u64 });
+            shell.next(id, conn, &mut out);
+        }
+        out
+    }
+
+    pub fn leave(&mut self, id: &str, conn: u64) {
+        if let Some(shell) = self.all.get_mut(id) {
+            shell.viewers.remove(&conn);
+        }
+    }
+
+    pub fn disconnected(&mut self, conn: u64) {
+        self.all.values_mut().for_each(|shell| {
+            shell.viewers.remove(&conn);
+        });
+    }
+
+    /// An app got a piece and can have another.
+    pub fn got(&mut self, id: &str, conn: u64) -> Outgoing {
+        let mut out = Vec::new();
+        if let Some(shell) = self.all.get_mut(id) {
+            if let Some(viewer) = shell.viewers.get_mut(&conn) {
+                viewer.ahead = viewer.ahead.saturating_sub(1);
+            }
+            shell.next(id, conn, &mut out);
+        }
+        out
+    }
+
+    pub fn output(&mut self, id: &str, bytes: &[u8]) -> Outgoing {
+        let mut out = Vec::new();
+        let Some(shell) = self.all.get_mut(id) else { return out };
+        shell.parser.advance(&mut shell.term, bytes);
+        shell.kept.extend_from_slice(bytes);
+        // Now and then rather than with every byte.
+        if shell.kept.len() > KEPT * 2 {
+            let mut extra = shell.kept.len() - KEPT;
+            // From the start of a line, not the middle of a color.
+            extra += shell.kept[extra..].iter().take(4096).position(|byte| *byte == b'\n').map_or(0, |at| at + 1);
+            shell.kept.drain(..extra);
+            shell.start += extra as u64;
+        }
+        for conn in shell.viewers.keys().copied().collect::<Vec<_>>() {
+            shell.next(id, conn, &mut out);
+        }
+        out
+    }
+
+    pub fn input(&self, id: &str, data: &str) {
+        if let (Some(shell), Ok(bytes)) = (self.all.get(id), BASE64_STANDARD.decode(data)) {
+            shell.input.send(bytes).ok();
+        }
+    }
+
+    /// The last app to say so decides; there is only one size.
+    pub fn resize(&mut self, id: &str, command: &Value) -> Outgoing {
+        let size = size(command);
+        let Some(shell) = self.all.get_mut(id).filter(|shell| shell.size != size) else { return Vec::new() };
+        shell.size = size;
+        shell.master.resize(size).ok();
+        shell.term.resize(Cells(size));
+        let frame = json!({"type": "terminal_size", "terminal": id, "columns": size.cols, "lines": size.rows});
+        shell.viewers.keys().map(|conn| (*conn, frame.clone())).collect()
+    }
+
+    pub fn close(&mut self, id: &str) {
+        if let Some(shell) = self.all.get_mut(id) {
+            shell.killer.kill().ok();
+        }
+    }
+
+    pub fn ended(&mut self, id: &str) {
+        self.all.remove(id);
+        self.tabs = std::mem::take(&mut self.tabs).into_iter().filter_map(|tab| tab.without(id)).collect();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Pane;
+    use serde_json::json;
+
+    #[test]
+    fn panes_split_and_close_up_again() {
+        let tab = Pane::Shell("a".into()).split("a", false, 1, "b").split("b", true, 2, "c");
+        let mut tab = tab.split("nobody", true, 3, "d");
+        tab.resize(1, 2.);
+        assert_eq!(
+            tab.wire(),
+            json!({"split": 1, "column": false, "ratio": 0.9, "parts": [{"terminal": "a"},
+                {"split": 2, "column": true, "ratio": 0.5, "parts": [{"terminal": "b"}, {"terminal": "c"}]}]})
+        );
+        let tab = tab.without("b").unwrap().without("a").unwrap();
+        assert_eq!(tab.wire(), json!({"terminal": "c"}));
+        assert!(tab.without("c").is_none());
+    }
+}

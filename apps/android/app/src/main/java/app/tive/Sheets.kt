@@ -1,0 +1,341 @@
+package app.tive
+
+import android.content.ClipData
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.ClipEntry
+import androidx.compose.ui.platform.LocalClipboard
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.launch
+import kotlinx.serialization.json.JsonPrimitive
+
+/** What an agent may do: id, name, and what it means. */
+val ACCESS = listOf(
+    Triple("ask", "Ask first", "Before every edit and command"),
+    Triple("edits", "Allow edits", "Asks before running commands"),
+    Triple("full", "Full access", "Never asks"),
+)
+
+/** `/Users/me/dev/x` is `~/dev/x`. */
+private fun shortPath(path: String) = path.replace(Regex("^/(Users|home)/[^/]+"), "~")
+
+@Composable
+fun Sheets(store: Store, nav: Navigator, pickers: Pickers, sheet: Sheet) {
+    val close = { nav.sheet = null }
+    when (sheet) {
+        Sheet.Models -> Models(store, close)
+        Sheet.Thinking -> Thinking(store, close)
+        Sheet.Access -> Column(Modifier.padding(8.dp)) {
+            SheetTitle("What the agent may do")
+            ACCESS.forEach { (id, name, detail) ->
+                Option(name, detail, chosen = id == store.meta.access) {
+                    store.prefs.remember(store.meta.agent) { it.copy(access = id) }
+                    store.command("set_access", "access" to JsonPrimitive(id))
+                    close()
+                }
+            }
+        }
+        Sheet.Add -> Add(store, nav, pickers, close)
+        Sheet.Folders -> Folders(store, close)
+        Sheet.Usage -> UsageSheet(store, close)
+        is Sheet.Chat -> ChatMenu(store, sheet.session, { nav.finding = true }, close)
+        is Sheet.Said -> SaidMenu(sheet.message, nav, close)
+        is Sheet.Project -> ProjectMenu(store, sheet.folder, close)
+    }
+}
+
+@Composable
+private fun SheetTitle(text: String) {
+    val edge = Modifier.padding(start = 14.dp, end = 14.dp, top = 4.dp, bottom = 8.dp)
+    Txt(text, edge, size = 18.sp, weight = FontWeight.SemiBold, lines = 1)
+}
+
+@Composable
+private fun Option(
+    name: String, detail: String = "", icon: String? = null, chosen: Boolean = false, onTap: () -> Unit,
+) = Row(
+    Modifier.fillMaxWidth().press(RoundedCornerShape(14.dp), onTap = onTap).heightIn(min = 50.dp)
+        .padding(horizontal = 14.dp, vertical = 9.dp),
+    Arrangement.spacedBy(14.dp), Alignment.CenterVertically,
+) {
+    if (icon != null) Icon(icon, size = 20.dp, color = colors.soft)
+    Column(Modifier.weight(1f)) {
+        Txt(name, size = 16.sp, lines = 1)
+        if (detail.isNotEmpty()) Txt(detail, size = 13.5.sp, color = colors.muted, lines = 1)
+    }
+    if (chosen) Icon("check", size = 19.dp, color = colors.accent)
+}
+
+@Composable
+private fun Thinking(store: Store, close: () -> Unit) = Column(Modifier.padding(8.dp)) {
+    SheetTitle("Thinking")
+    val meta = store.meta
+    val offered = store.agents.firstOrNull { it.id == meta.agent }?.thinkingLevels.orEmpty()
+    val usual = if (meta.agent == "pi") listOf("off", "low", "medium", "high") else emptyList()
+    listOf("off", "minimal", "low", "medium", "high", "xhigh", "max")
+        .filter { it in usual || it in offered || it == meta.thinkingLevel }
+        .forEach { level ->
+            Option(level.replaceFirstChar { it.uppercase() }, chosen = level == meta.thinkingLevel) {
+                if (meta.agent != "pi") store.prefs.remember(meta.agent) { it.copy(thinking = level) }
+                store.command("set_thinking", "level" to JsonPrimitive(level))
+                close()
+            }
+        }
+}
+
+/** Agents along the top, and the models of the one chosen below. */
+@Composable
+private fun Models(store: Store, close: () -> Unit) {
+    var agent by remember { mutableStateOf(store.meta.agent) }
+    var query by remember { mutableStateOf("") }
+    val offered = store.agents.firstOrNull { it.id == agent }
+    Column(Modifier.fillMaxHeight(0.86f).padding(horizontal = 8.dp)) {
+        Row(Modifier.horizontalScroll(rememberScrollState()).padding(bottom = 10.dp), Arrangement.spacedBy(4.dp)) {
+            store.agents.forEach { one ->
+                val chosen = one.id == agent
+                val color = if (chosen) colors.text else if (one.problem != null) colors.faint else colors.muted
+                Row(
+                    Modifier.tap { agent = one.id; query = "" }.height(40.dp).clip(RoundedCornerShape(13.dp))
+                        .background(if (chosen) colors.active else Color.Transparent).padding(horizontal = 13.dp),
+                    Arrangement.spacedBy(8.dp), Alignment.CenterVertically,
+                ) {
+                    Icon("agent-${one.id}", size = 18.dp, color = color)
+                    Txt(one.name, color = color, weight = if (chosen) FontWeight.Medium else FontWeight.Normal)
+                }
+            }
+        }
+        val problem = offered?.problem
+        if (problem != null) {
+            Column(Modifier.padding(14.dp), Arrangement.spacedBy(14.dp)) {
+                Txt(problem.replace("in a terminal", "on your computer"), color = colors.muted)
+                Pill("Check again") {
+                    store.request("models", "refresh" to JsonPrimitive(true))
+                    store.toast = "Asking your agents again…"
+                }
+            }
+            return@Column
+        }
+        Search(query, hint = "Search models") { query = it }
+        if (agent != store.meta.agent && store.messages.isNotEmpty()) {
+            val edge = Modifier.padding(start = 14.dp, end = 14.dp, top = 10.dp)
+            Txt("Starts a new chat that is told what was said in this one", edge, size = 13.sp, color = colors.muted)
+        }
+        val now = store.meta.model
+        fun chosen(model: Model) = model.modelId == now?.modelId && model.provider == now.provider
+        val words = query.lowercase().split(' ').filter { it.isNotEmpty() }
+        val models = offered?.models.orEmpty()
+            .filter { model -> words.all { it in model.label.lowercase() || it in model.provider.lowercase() } }
+            .sortedByDescending { chosen(it) }
+        LazyColumn(Modifier.padding(top = 6.dp)) {
+            items(models, { "${it.provider}/${it.modelId}" }) { model ->
+                val detail = if (model.provider == model.agent) "" else model.provider
+                Option(model.label.substringAfterLast(": "), detail, chosen = chosen(model)) { store.choose(model); close() }
+            }
+        }
+    }
+}
+
+@Composable
+private fun Add(store: Store, nav: Navigator, pickers: Pickers, close: () -> Unit) {
+    var query by remember { mutableStateOf("") }
+    val commands = store.agents.firstOrNull { it.id == store.meta.agent }?.commands.orEmpty()
+    Column(Modifier.padding(horizontal = 8.dp)) {
+        Row(Modifier.padding(6.dp).fillMaxWidth(), Arrangement.spacedBy(10.dp)) {
+            val ways = listOf(
+                Triple("Photos", "image", pickers.photos),
+                Triple("Camera", "camera", pickers.camera),
+                Triple("Files", "file", pickers.files),
+            )
+            ways.forEach { (name, icon, pick) ->
+                Column(
+                    Modifier.weight(1f).tap { close(); pick() }.clip(RoundedCornerShape(18.dp)).background(colors.active)
+                        .padding(vertical = 17.dp),
+                    Arrangement.spacedBy(8.dp), Alignment.CenterHorizontally,
+                ) {
+                    Icon(icon, size = 23.dp, color = colors.text)
+                    Txt(name, size = 13.5.sp, color = colors.soft)
+                }
+            }
+        }
+        Option("Mention a file", "Type @ and part of its name", "at") {
+            val typed = draft.value.text.trimEnd()
+            draft.put(if (typed.isEmpty()) "@" else "$typed @")
+            close()
+        }
+        Option("Work in another folder", icon = "folder") { nav.sheet = Sheet.Folders }
+        if (commands.isEmpty()) return@Column
+        Search(query, Modifier.padding(6.dp), "Search skills and commands") { query = it }
+        fun isSkill(command: Command) = command.name.startsWith("skill:") || command.source == "skill"
+        val wanted = query.lowercase()
+        val found = commands.filter { wanted in it.name.lowercase() || wanted in it.description.lowercase() }
+            .sortedBy { !isSkill(it) }
+        LazyColumn(Modifier.heightIn(max = 340.dp)) {
+            items(found, { it.name }) { command ->
+                val icon = if (isSkill(command)) "spark" else "terminal"
+                Option(command.name.removePrefix("skill:"), command.description.lineSequence().first(), icon) {
+                    draft.put("/${command.name} ${draft.value.text}".trimEnd() + " ")
+                    close()
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun Folders(store: Store, close: () -> Unit) {
+    var query by remember { mutableStateOf("") }
+    val all = (listOf(store.defaultCwd) + store.sessions.map { it.folder }).distinct()
+    val folders = all.filter { it.isNotEmpty() && "/." !in it && query.lowercase() in it.lowercase() }
+    // A chat stays where it started; another folder means another chat.
+    fun choose(folder: String) {
+        val fresh = store.messages.isEmpty() && store.open != null
+        if (fresh) store.command("set_cwd", "cwd" to JsonPrimitive(folder)) else store.newChat(folder)
+        close()
+    }
+    Column(Modifier.fillMaxHeight(0.7f).padding(horizontal = 8.dp)) {
+        SheetTitle("Work in")
+        Search(query, Modifier.padding(6.dp), "Search folders, or type a path") { query = it }
+        val typed = query.trim().takeIf { it.startsWith("/") }
+        LazyColumn {
+            if (typed != null) item { Option(projectName(typed), typed, "folder") { choose(typed) } }
+            items(folders, { it }) { folder ->
+                Row(
+                    Modifier.fillMaxWidth().press { choose(folder) }.padding(horizontal = 14.dp, vertical = 9.dp),
+                    Arrangement.spacedBy(13.dp), Alignment.CenterVertically,
+                ) {
+                    ProjectTile(folder, store.prefs, 30.dp)
+                    Column(Modifier.weight(1f)) {
+                        Txt(projectName(folder), size = 16.sp, lines = 1)
+                        Txt(shortPath(folder), size = 13.sp, color = colors.muted, lines = 1)
+                    }
+                    if (folder == store.meta.folder) Icon("check", size = 19.dp, color = colors.accent)
+                }
+            }
+        }
+    }
+}
+
+private fun thousands(count: Long?) = when {
+    count == null -> "?"
+    count < 1000 -> "$count"
+    count < 1_000_000 -> "${(count + 500) / 1000}k"
+    else -> "%.1fM".format(count / 1e6).replace(".0M", "M")
+}
+
+@Composable
+private fun UsageSheet(store: Store, close: () -> Unit) {
+    val usage = store.meta.usage ?: return
+    val share = usage.share ?: 0f
+    Column(Modifier.padding(start = 22.dp, end = 22.dp, bottom = 16.dp), Arrangement.spacedBy(14.dp)) {
+        Txt("Context", size = 18.sp, weight = FontWeight.SemiBold)
+        val color = if (share > 0.8f) colors.working else colors.accent
+        Box(Modifier.fillMaxWidth().height(7.dp).clip(CircleShape).background(colors.active)) {
+            Box(Modifier.fillMaxWidth(share.coerceAtLeast(0.015f)).fillMaxHeight().clip(CircleShape).background(color))
+        }
+        val cost = usage.cost?.takeIf { it > 0 }?.let { if (it < 0.01) "under $0.01" else "$%.2f".format(it) }
+        val lines = listOf(
+            "Used" to "${thousands(usage.used)} of ${thousands(usage.size)}",
+            "Left" to "${((1 - share) * 100).toInt()}%",
+            "Cost" to cost,
+        )
+        lines.forEach { (name, value) -> if (value != null) Row { Txt(name, color = colors.muted); Gap(); Txt(value) } }
+        Pill("Compact", Modifier.fillMaxWidth(), enabled = !store.meta.busy) { store.command("compact"); close() }
+        Txt("Sums the conversation up to make room", size = 13.sp, color = colors.faint)
+    }
+}
+
+@Composable
+private fun rememberCopy(): (String) -> Unit {
+    val clipboard = LocalClipboard.current
+    val scope = rememberCoroutineScope()
+    return { text -> scope.launch { clipboard.setClipEntry(ClipEntry(ClipData.newPlainText("Tive", text))) } }
+}
+
+@Composable
+private fun ChatMenu(
+    store: Store, session: Session, onFind: () -> Unit, close: () -> Unit,
+) = Column(Modifier.padding(horizontal = 8.dp)) {
+    var renaming by remember { mutableStateOf<String?>(null) }
+    val copy = rememberCopy()
+    val sid = "sid" to JsonPrimitive(session.sid)
+    fun mark(what: String, on: Boolean) {
+        store.request("mark", sid, what to JsonPrimitive(on))
+        close()
+    }
+    SheetTitle(session.title)
+    val name = renaming
+    if (name != null) {
+        Column(Modifier.padding(8.dp), Arrangement.spacedBy(12.dp)) {
+            Field(name, "Name") { renaming = it }
+            Pill("Rename", Modifier.fillMaxWidth(), primary = true, enabled = name.isNotBlank()) {
+                store.request("set_session_name", sid, "name" to JsonPrimitive(name.trim()))
+                close()
+            }
+        }
+        return@Column
+    }
+    Option(if (session.pinned) "Unpin" else "Pin", icon = "pin") { mark("pinned", !session.pinned) }
+    Option("Rename", icon = "edit") { renaming = session.title }
+    if (session.sid == store.open) {
+        Option("Find in chat", icon = "search") { onFind(); close() }
+        Option("Copy the last answer", icon = "copy") {
+            copy(store.messages.lastOrNull { it.role == "assistant" && it.text.isNotBlank() }?.text.orEmpty())
+            close()
+        }
+    }
+    if (session.worktree != null) {
+        Option("Remove its copy of the project", "Kept while it has anything that is nowhere else", "trash") {
+            store.request("remove_worktree", sid)
+            close()
+        }
+    }
+    Option(if (session.archived) "Unarchive" else "Archive", icon = "archive") { mark("archived", !session.archived) }
+}
+
+@Composable
+private fun SaidMenu(message: Message, nav: Navigator, close: () -> Unit) = Column(Modifier.padding(horizontal = 8.dp)) {
+    val copy = rememberCopy()
+    Option("Copy", icon = "copy") { copy(message.text); close() }
+    Option("Edit and send again", "In a new chat, from this point", "edit") { nav.editing = message; close() }
+}
+
+@Composable
+private fun ProjectMenu(store: Store, folder: String, close: () -> Unit) = Column(Modifier.padding(horizontal = 8.dp)) {
+    Row(Modifier.padding(14.dp), Arrangement.spacedBy(14.dp), Alignment.CenterVertically) {
+        ProjectTile(folder, store.prefs, 46.dp)
+        Column {
+            Txt(projectName(folder), size = 18.sp, weight = FontWeight.SemiBold, lines = 1)
+            Txt(shortPath(folder), size = 13.sp, color = colors.muted, lines = 1)
+        }
+    }
+    Column(Modifier.padding(horizontal = 10.dp, vertical = 6.dp), Arrangement.spacedBy(10.dp)) {
+        TILES.indices.chunked(6).forEach { row ->
+            Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween) {
+                row.forEach { ix ->
+                    val rim = if (store.prefs.colors[folder] == ix) colors.text else Color.Transparent
+                    val fill = Brush.verticalGradient(TILES[ix].toList())
+                    Box(
+                        Modifier.size(46.dp).tap(label = "Colour ${ix + 1}") { store.prefs.setColor(folder, ix) }
+                            .border(2.dp, rim, CircleShape).padding(5.dp).clip(CircleShape).background(fill),
+                    )
+                }
+            }
+        }
+    }
+    Option("New chat here", icon = "compose") { store.newChat(folder); close() }
+}
