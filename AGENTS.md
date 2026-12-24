@@ -20,7 +20,11 @@ bridge, or in the background, while testing.
 
 For a signed APK, set `TIVE_KEYSTORE` to the key in the table below and
 `TIVE_KEYSTORE_PASSWORD` to `KS_PASS` from `~/.tivecode-keys/signing.env`.
-Set `TIVE_FIREBASE` to `google-services.json`, or it has no push. Raise `versionCode` in `apps/android/app/build.gradle.kts` every time.
+Set `TIVE_FIREBASE` to `google-services.json`, or it has no push.
+
+Leave the version alone, in `Cargo.toml` and in `apps/android/app/build.gradle.kts`
+(`versionName` and `versionCode`), until the user says to raise it. Android installs a
+build over another with the same `versionCode`.
 
 ## Secrets
 
