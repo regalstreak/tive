@@ -5,6 +5,8 @@
 
 #[cfg(target_os = "android")]
 mod android;
+#[cfg(target_os = "ios")]
+mod apple;
 mod draw;
 mod guard;
 mod tools;
@@ -80,6 +82,8 @@ pub struct App {
     name: String,
     told: Told,
     guard: Arc<Guard>,
+    /// See `guard.rs`. Another one each time the app starts.
+    browser_key: Option<String>,
     state: Mutex<State>,
     runtime: tokio::runtime::Runtime,
 }
@@ -118,10 +122,13 @@ impl App {
         stored.key.get_or_insert_with(remote::new_key);
         let runtime = tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build();
         let told: Told = Arc::new(told);
+        let hex = |key: [u8; 32]| key.iter().map(|byte| format!("{byte:02x}")).collect::<String>();
+        let browser_key = cfg!(target_os = "ios").then(|| hex(remote::new_key()));
         let app = Arc::new(Self {
             folder,
             name,
-            guard: Arc::new(Guard::new(told.clone())),
+            guard: Arc::new(Guard::new(told.clone(), browser_key.clone())),
+            browser_key,
             told,
             state: Mutex::new(State { stored, ..State::default() }),
             runtime: runtime.expect("the system can start threads"),
@@ -393,6 +400,7 @@ impl App {
                 return json!({"port": here}).to_string();
             }
             "reach" => self.guard.answer(call["id"].as_u64().unwrap_or(0), call["allow"] == true),
+            "browser_key" => return json!(self.browser_key).to_string(),
             "stop_forwarding" => self.stop_forwarding(),
             "diff" => return draw::diff(&text("diff"), &text("path")).to_string(),
             _ => self.act(&call),

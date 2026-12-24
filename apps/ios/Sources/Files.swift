@@ -1,0 +1,177 @@
+import QuickLook
+import SwiftUI
+
+/// A text field holds all of it at once, which phones are slow at.
+private let editable = 120_000
+
+struct FilesPage: View {
+    @Environment(Store.self) private var store
+    @Environment(Navigator.self) private var nav
+    @State private var opened: Set<String> = []
+    @State private var query = ""
+
+    private struct Row: Identifiable { let id: String, entry: Entry, depth: Int }
+
+    var body: some View {
+        Group {
+            if let file = store.file { FilePage(file: file).id(file.path) } else { tree }
+        }
+        .onChange(of: [store.open, "\(store.connected)", "\(String(describing: store.meta.changes))"], initial: true) {
+            store.listFolder("")
+            opened.forEach(store.listFolder)
+            if let file = store.file { store.readFile(file.path) }
+        }
+        .onChange(of: store.meta.cwd) { opened = [] }
+    }
+
+    private var tree: some View {
+        VStack(spacing: 0) {
+            Search(query: $query, hint: "Find a file").padding(.horizontal, 14).padding(.vertical, 4)
+            ScrollView {
+                LazyVStack(spacing: 0) { ForEach(rows) { row in view(row) } }.padding(.horizontal, 8).padding(.bottom, 40)
+            }.scrollDismissesKeyboard(.immediately)
+        }.onChange(of: query) { if !query.allSatisfy(\.isWhitespace) { store.command("files", ["query": query.trimmingCharacters(in: .whitespaces)]) } }
+    }
+
+    private func view(_ row: Row) -> some View {
+        HStack(spacing: 9) {
+            if row.entry.isDir { Icon(opened.contains(row.id) ? "down" : "right", 12, .faint) } else { Color.clear.frame(width: 12, height: 12) }
+            Icon(row.entry.isDir ? "folder" : "file", 17, .faint)
+            Text(row.entry.name).type(15, row.entry.ignored ? .faint : .ink).lineLimit(1).frame(maxWidth: .infinity, alignment: .leading)
+        }.padding(.leading, 10 + 18 * CGFloat(row.depth)).padding(.trailing, 10).frame(minHeight: 44)
+            .press(onHold: { store.draft.put("\(store.draft.text)@\(row.id) "); nav.leave() }) {
+                if !row.entry.isDir { store.readFile(row.id) } else if opened.remove(row.id) == nil { opened.insert(row.id); store.listFolder(row.id) }
+            }
+    }
+
+    private var rows: [Row] {
+        if !query.allSatisfy(\.isWhitespace) { return store.files.paths.map { Row(id: $0, entry: Entry(name: $0, isDir: false, ignored: false), depth: 0) } }
+        var rows: [Row] = []
+        func add(_ folder: String, _ depth: Int) {
+            for entry in store.folders[folder] ?? [] {
+                let path = folder.isEmpty ? entry.name : folder + "/" + entry.name
+                rows.append(Row(id: path, entry: entry, depth: depth))
+                if opened.contains(path) { add(path, depth + 1) }
+            }
+        }
+        add("", 0)
+        return rows
+    }
+}
+
+private struct FilePage: View {
+    @Environment(Store.self) private var store
+    @Environment(Navigator.self) private var nav
+    let file: Opened
+    @State private var writing: String?
+    /// The first and last chosen line.
+    @State private var chosen: (Int, Int)?
+    /// As it was when the writing began: what is on disk may move on.
+    @State private var before = 0
+    @State private var shown: URL?
+
+    var body: some View {
+        VStack(spacing: 0) {
+            head
+            if writing != nil {
+                TextEditor(text: Binding { writing ?? "" } set: { writing = $0 }).type(13, mono: true).scrollContentBackground(.hidden).tint(.accent)
+                    .autocorrectionDisabled().textInputAutocapitalization(.never).keyboardType(.asciiCapable).padding(.horizontal, 12)
+            } else if let problem = file.problem { note("Cannot show it: \(problem)") } else if let data = file.data {
+                if let bytes = Data(base64Encoded: data, options: .ignoreUnknownCharacters), let image = UIImage(data: bytes) {
+                    Image(uiImage: image).resizable().scaledToFit().padding(16).frame(maxWidth: .infinity, maxHeight: .infinity).accessibilityLabel(file.path)
+                } else { note("The picture is damaged") }
+            } else if file.text != nil { Code(lines: file.lines, chosen: chosen, onChoose: choose) } else if file.modified == 0 {
+                Working().frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else {
+                VStack(spacing: 14) {
+                    Icon("file", 40, .faint)
+                    Text("Cannot be shown here · \(megabytes(file.size))").type(15, .muted)
+                    Pill(save == nil ? "Save to Files" : save?.saved == nil ? "Stop" : "Open", primary: save == nil || save?.saved != nil, onTap: act)
+                }.frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
+        }.quickLookPreview($shown)
+    }
+
+    private var save: Save? { store.saves.of(file.path) }
+
+    private func act() {
+        guard let save else { return store.saves.start(file.path) }
+        if let saved = save.saved { shown = saved } else { store.saves.cancel(save) }
+    }
+
+    private var head: some View {
+        HStack(spacing: 6) {
+            RoundButton(writing != nil ? "close" : "back", "Back to the files") { if writing != nil { writing = nil } else { store.file = nil } }
+            VStack(alignment: .leading, spacing: 1) {
+                Text(fileName(file.path)).type(15, .ink, .medium).lineLimit(1)
+                if !under.isEmpty { Text(under).type(12.5, save == nil ? .faint : .accent).lineLimit(1) }
+            }.frame(maxWidth: .infinity, alignment: .leading)
+            if let written = writing {
+                Pill("Save", primary: true, height: 36) {
+                    store.command("write_file", ["path": file.path, "text": written, "modified": before])
+                    writing = nil
+                }
+            } else {
+                if file.modified != 0 {
+                    let (icon, label) = save == nil ? ("download", "Save to Files") : save?.saved == nil ? ("close", "Stop saving") : ("open", "Open")
+                    RoundButton(icon, label, onTap: act)
+                }
+                if let text = file.text, text.utf8.count < editable { Pill("Edit", height: 36) { before = file.modified; writing = text } }
+                Pill("Add", height: 36, onTap: add)
+            }
+        }.padding(.leading, 6).padding(.trailing, 12)
+    }
+
+    private var under: String {
+        guard let save else { return folderName(file.path) }
+        if save.saved != nil { return "In Files, under Tive" }
+        return save.size == 0 ? "Saving…" : "Saving \(save.got * 100 / save.size)% of \(megabytes(save.size))"
+    }
+
+    private func choose(_ line: Int, _ extends: Bool) {
+        store.feel(.step)
+        if extends, let now = chosen { chosen = (now.0, line) } else if let now = chosen, now == (line, line) { chosen = nil } else { chosen = (line, line) }
+    }
+
+    private func add() {
+        if let chosen, file.text != nil {
+            let (first, last) = (min(chosen.0, chosen.1), min(max(chosen.0, chosen.1), file.lines.count - 1))
+            let place = first == last ? "line \(first + 1)" : "lines \(first + 1)–\(last + 1)"
+            store.draft.quote("From `\(file.path)`, \(place):", (file.path as NSString).pathExtension, file.lines[first...last].map(\.text).joined(separator: "\n"))
+        } else {
+            store.draft.put("\(store.draft.text)@\(file.path) ")
+        }
+        store.file = nil
+        nav.leave()
+    }
+
+    private func note(_ text: String) -> some View { Text(text).type(15, .muted).multilineTextAlignment(.center).padding(32).frame(maxWidth: .infinity, maxHeight: .infinity) }
+}
+
+/// Tap a line to choose it, and hold another to choose all between.
+private struct Code: View {
+    let lines: [Opened.Line], chosen: (Int, Int)?, onChoose: (Int, Bool) -> Void
+    @ScaledMetric(relativeTo: .body) private var scale = 1.0
+
+    var body: some View {
+        let lit = chosen.map { min($0.0, $0.1)...max($0.0, $0.1) }
+        let gutter = CGFloat(max("\(lines.count)".count, 2)) * 8 + 18
+        // All lines go sideways together, so there has to be room for the longest.
+        let longest = CGFloat(min(lines.map(\.text.count).max() ?? 0, 2000)) * 7.8 * scale + 40
+        GeometryReader { room in
+            ScrollView([.vertical, .horizontal]) {
+                LazyVStack(alignment: .leading, spacing: 0) {
+                    ForEach(lines.indices, id: \.self) { ix in
+                        HStack(alignment: .firstTextBaseline, spacing: 0) {
+                            Text("\(ix + 1)").type(12, .faint, mono: true).lineLimit(1).frame(width: gutter * scale, alignment: .trailing).padding(.trailing, 10)
+                            Text(coloured(lines[ix].text.isEmpty ? " " : lines[ix].text, lines[ix].tokens)).type(12.5, .soft, mono: true).lineLimit(1).fixedSize()
+                            Spacer(minLength: 0)
+                        }
+                        .padding(.vertical, 2).background(lit?.contains(ix) == true ? Color.accent.opacity(0.22) : .clear).contentShape(Rectangle())
+                        .onTapGesture { onChoose(ix, false) }.onLongPressGesture { onChoose(ix, true) }
+                    }
+                }.frame(width: max(longest + gutter, room.size.width), alignment: .leading).frame(minHeight: room.size.height, alignment: .top).padding(.top, 6).padding(.bottom, 60)
+            }.defaultScrollAnchor(.topLeading)
+        }
+    }
+}

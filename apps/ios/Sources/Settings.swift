@@ -1,0 +1,114 @@
+import SwiftUI
+
+private struct Heading: View {
+    let text: String
+
+    var body: some View {
+        Text(text).type(14, .muted, .medium).padding(EdgeInsets(top: 24, leading: 6, bottom: 9, trailing: 0)).accessibilityAddTraits(.isHeader)
+    }
+}
+
+private struct Line<End: View>: View {
+    let title: String
+    var detail = "", icon: String?, dim = false, onTap: (() -> Void)?
+    @ViewBuilder let end: End
+
+    var body: some View {
+        let row = HStack(spacing: 13) {
+            if let icon { Icon(icon, 19, dim ? .muted : .ink).frame(width: 36, height: 36).background(Color.active, in: RoundedRectangle(cornerRadius: 11)) }
+            VStack(alignment: .leading, spacing: 1) {
+                Text(title).type(16, dim ? .soft : .ink)
+                if !detail.isEmpty { Text(detail).type(13.5, .muted) }
+            }.frame(maxWidth: .infinity, alignment: .leading)
+            end
+        }.padding(.horizontal, 16).padding(.vertical, 10).frame(minHeight: 60)
+        if let onTap { row.press(0, onTap: onTap) } else { row }
+    }
+}
+
+private struct Switch: View {
+    let title: String, detail: String
+    @Binding var on: Bool
+
+    var body: some View {
+        Toggle(isOn: $on) {
+            VStack(alignment: .leading, spacing: 1) {
+                Text(title).type(16)
+                Text(detail).type(13.5, .muted)
+            }
+        }.tint(.accent).padding(.horizontal, 16).padding(.vertical, 10).frame(minHeight: 60)
+    }
+}
+
+struct SettingsPage: View {
+    @Environment(Store.self) private var store
+    @Environment(Navigator.self) private var nav
+    @State private var leaving: String?
+
+    var body: some View {
+        @Bindable var prefs = store.prefs
+        VStack(spacing: 0) {
+            PageHead(title: "Settings", onBack: nav.leave) {}
+            ScrollView {
+                VStack(alignment: .leading, spacing: 0) {
+                    Heading(text: "Computers")
+                    computers
+                    Heading(text: "New chats start with")
+                    Card {
+                        ForEach(store.agents) { agent in
+                            let ready = agent.problem == nil
+                            if agent.id != store.agents.first?.id { Rule(inset: 65) }
+                            Line(title: agent.name, detail: ready ? "\(agent.models.count) models" : "Not ready on your computer", icon: "agent-" + agent.id, dim: !ready, onTap: ready ? { prefs.agent = agent.id } : nil) {
+                                if prefs.agent == agent.id { Icon("check", 19, .accent) }
+                            }
+                        }
+                        if store.agents.isEmpty { Line(title: "Not connected", detail: "Your agents show up here once it is") {} }
+                    }
+                    Heading(text: "This phone")
+                    Card {
+                        Switch(title: "Tell me when an agent is done", detail: "For a short while after you leave Tive, as iOS then puts it to sleep", on: Binding { prefs.stay } set: { on in
+                            prefs.stay = on
+                            if on { Notices.ask { if !$0 { prefs.stay = false; store.toast = "Allow notifications for Tive in your phone's settings" } } }
+                        })
+                        Rule(inset: 16)
+                        Switch(title: "Lock Tive", detail: "Asks for your face, finger or code. Whoever opens Tive can use your computer. Notifications then leave out what was said.", on: Binding { prefs.lock } set: { on in
+                            if !canLock() { store.toast = "Set a code on your phone first"; return }
+                            // Off only for who could open it.
+                            askWhoItIs {
+                                prefs.lock = on
+                                // What is there already says too much.
+                                if on { Notices.clearAll() }
+                            }
+                        })
+                        Rule(inset: 16)
+                        Switch(title: "Vibration", detail: "When an agent is done or asks, and for what you send, answer and swipe", on: Binding { prefs.vibrates } set: { prefs.vibrates = $0; store.feel(.yes) })
+                        Rule(inset: 16)
+                        Switch(title: "Programs may copy", detail: "Lets what runs in a terminal change your clipboard. Otherwise Tive shows it and you decide.", on: $prefs.programsCopy)
+                        Rule(inset: 16)
+                        let looks = ["system", "light", "dark"]
+                        Line(title: "Appearance") { Choices(names: ["Auto", "Light", "Dark"], chosen: looks.firstIndex(of: prefs.appearance) ?? 0) { prefs.appearance = looks[$0] } }
+                    }
+                    let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? ""
+                    Text("Tive \(version). Connects straight to your computer when it can, and is always encrypted.").type(13, .faint).padding(.horizontal, 6).padding(.vertical, 18)
+                }.padding(.horizontal, 16).padding(.bottom, 24).column()
+            }
+        }
+    }
+
+    private var computers: some View {
+        Card {
+            ForEach(store.computers) { computer in
+                let isCurrent = computer.id == store.current, asks = leaving == computer.id
+                let detail = asks ? "Tap again to forget it" : !isCurrent ? "Tap to switch" : store.refused ?? (store.connected ? "Connected" : "Connecting…")
+                Line(title: computer.name, detail: detail, icon: "laptop", dim: !isCurrent, onTap: isCurrent ? nil : { store.select(computer.id) }) {
+                    if isCurrent { Dot(store.connected ? .added : .working, 8) }
+                    RoundButton("trash", "Forget \(computer.name)", glyph: 17, color: asks ? .removed : .faint) {
+                        if asks { store.forget(computer.id) } else { leaving = computer.id }
+                    }
+                }
+                Rule(inset: 65)
+            }
+            Line(title: "Connect another computer", icon: "plus", onTap: { withAnimation(.glide) { nav.place = .pair } }) {}
+        }
+    }
+}

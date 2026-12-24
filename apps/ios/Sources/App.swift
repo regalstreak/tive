@@ -1,0 +1,105 @@
+import LocalAuthentication
+import Network
+import SwiftUI
+import UserNotifications
+
+@main
+struct TiveApp: App {
+    @UIApplicationDelegateAdaptor private var delegate: Delegate
+    @Environment(\.scenePhase) private var phase
+
+    var body: some Scene {
+        WindowGroup {
+            Root().environment(delegate.store).environment(delegate.nav)
+                .preferredColorScheme(delegate.store.prefs.scheme)
+                // From any website or app, and so only a question.
+                .onOpenURL { url in if let problem = delegate.store.askToPair(url.absoluteString) { delegate.store.toast = problem } }
+        }
+        .onChange(of: phase) { _, phase in delegate.changed(phase) }
+    }
+}
+
+final class Delegate: NSObject, UIApplicationDelegate, UNUserNotificationCenterDelegate {
+    let store = Store(), nav = Navigator()
+    private let network = NWPathMonitor()
+    private var left: Date?
+    private var staying = UIBackgroundTaskIdentifier.invalid
+
+    func application(_ application: UIApplication, didFinishLaunchingWithOptions options: [UIApplication.LaunchOptionsKey: Any]? = nil) -> Bool {
+        nav.locked = store.prefs.lock && canLock()
+        store.start()
+        UNUserNotificationCenter.current().delegate = self
+        // Coming back to a network is the moment to try again, not some seconds later.
+        network.pathUpdateHandler = { [store] path in if path.status == .satisfied && store.visible { store.wake() } }
+        network.start(queue: .main)
+        return true
+    }
+
+    func changed(_ phase: ScenePhase) {
+        switch phase {
+        case .active:
+            nav.covered = false
+            if store.visible { return }
+            store.visible = true
+            // A look at another app does not lock it.
+            if let left, left.timeIntervalSinceNow < -60, store.prefs.lock, canLock() { nav.locked = true }
+            release()
+            store.wake()
+            if let open = store.open { store.unseen.remove(open) }
+        case .inactive:
+            // The picture that the system takes for its list of apps says as little as the lock does.
+            nav.covered = store.prefs.lock
+        case .background:
+            store.visible = false
+            left = .now
+            store.keep()
+            // The system lets it go on for half a minute, in which an agent may well finish.
+            staying = UIApplication.shared.beginBackgroundTask { [weak self] in self?.release() }
+        @unknown default: break
+        }
+    }
+
+    private func release() {
+        if staying == .invalid { return }
+        UIApplication.shared.endBackgroundTask(staying)
+        staying = .invalid
+    }
+
+    func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse, withCompletionHandler done: @escaping () -> Void) {
+        let about = response.notification.request.content.userInfo
+        if let sid = about["sid"] as? String { store.show(sid, of: about["computer"] as? String) }
+        done()
+    }
+}
+
+/// Without a code on the phone there is nothing to ask for.
+func canLock() -> Bool { LAContext().canEvaluatePolicy(.deviceOwnerAuthentication, error: nil) }
+
+func askWhoItIs(_ onKnown: @escaping () -> Void) {
+    LAContext().evaluatePolicy(.deviceOwnerAuthentication, localizedReason: "Open Tive") { known, _ in
+        if known { DispatchQueue.main.async(execute: onKnown) }
+    }
+}
+
+/// Nothing is behind the lock that could still be typed into.
+struct Root: View {
+    @Environment(Store.self) private var store
+    @Environment(Navigator.self) private var nav
+
+    var body: some View {
+        ZStack {
+            if nav.locked {
+                VStack(spacing: 4) {
+                    Text("Tive").type(30, .ink, .semibold)
+                    Text("Locked").type(15, .muted).padding(.bottom, 20)
+                    Pill("Unlock", primary: true, onTap: unlock)
+                }.frame(maxWidth: .infinity, maxHeight: .infinity).background(Color.canvas).onAppear(perform: unlock)
+            } else {
+                Main()
+            }
+            if nav.covered && !nav.locked { Color.canvas.ignoresSafeArea() }
+        }
+    }
+
+    private func unlock() { askWhoItIs { nav.locked = false } }
+}

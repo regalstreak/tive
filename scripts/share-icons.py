@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Copies the icons of the Mac app into the Android app, so that both draw the same."""
+"""Copies the icons of the Mac app into the apps for phones, so that all draw the same."""
 import pathlib
 import re
 
@@ -13,4 +13,9 @@ lines = "".join(f'    "{name}" to "{path}",\n' for name, path in icons)
     "package app.tive\n\n"
     "/** Outlines on a 24 point grid. Written by `scripts/share-icons.py` from the Mac app's. */\n"
     f"val ICONS: Map<String, String> = mapOf(\n{lines})\n"
+)
+lines = "".join(f'    "{name}": "{path}",\n' for name, path in icons)
+(root / "apps/ios/Sources/Icons.swift").write_text(
+    "/// Outlines on a 24 point grid. Written by `scripts/share-icons.py` from the Mac app's.\n"
+    f"let icons: [String: String] = [\n{lines}]\n"
 )

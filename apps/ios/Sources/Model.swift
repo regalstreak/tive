@@ -1,0 +1,235 @@
+import Foundation
+
+struct Computer: Identifiable, Equatable {
+    let id: String, name: String
+
+    init(_ j: J) { id = j["id"].str; name = j["name"].str }
+}
+
+struct Session: Identifiable, Equatable {
+    var sid: String, name: String?, preview: String?, mtime: Double, cwd: String?, busy: Bool, blocked: Bool
+    var activity: String, agent: String, pinned: Bool, archived: Bool, project: String?, worktree: String?
+
+    /// Worked out once, as lists ask for it again and again.
+    let title: String
+    var id: String { sid }
+    var folder: String { project ?? cwd ?? "" }
+    var isDraft: Bool { name == nil && preview == nil }
+
+    init(_ j: J) {
+        sid = j["sid"].str; name = j["name"].text; preview = j["preview"].text; mtime = j["mtime"].number ?? 0
+        cwd = j["cwd"].text; busy = j["busy"].flag; blocked = j["blocked"].flag; activity = j["activity"].str
+        agent = j["agent"].text ?? "pi"; pinned = j["pinned"].flag; archived = j["archived"].flag
+        project = j["project"].text; worktree = j["worktree"].text
+        let said = (name ?? preview ?? "").split(whereSeparator: \.isNewline).first { !$0.allSatisfy(\.isWhitespace) }
+        title = tidyTitle(said.map(String.init) ?? "New chat")
+    }
+}
+
+struct Model: Equatable, Identifiable {
+    var agent = "pi", provider = "", modelId = "", label = ""
+    var id: String { "\(provider)/\(modelId)" }
+
+    /// "Anthropic: Claude Opus 5 (latest)" is just "Opus 5" once chosen.
+    var short: String {
+        var text = label.components(separatedBy: ": ").last ?? label
+        text = text.components(separatedBy: " (").first ?? text
+        return text.hasPrefix("Claude ") ? String(text.dropFirst(7)) : text
+    }
+    var fields: [String: Any] { ["agent": agent, "provider": provider, "modelId": modelId, "label": label] }
+
+    init?(_ j: J) {
+        guard j.isThere else { return nil }
+        agent = j["agent"].text ?? "pi"; provider = j["provider"].str; modelId = j["modelId"].str; label = j["label"].str
+    }
+}
+
+struct Command: Equatable, Identifiable {
+    let name: String, description: String, source: String
+    var id: String { name }
+    var isSkill: Bool { name.hasPrefix("skill:") || source == "skill" }
+    var brief: String { description.split(whereSeparator: \.isNewline).first.map(String.init) ?? "" }
+
+    init(_ j: J) { name = j["name"].str; description = j["description"].str; source = j["source"].str }
+}
+
+struct Agent: Equatable, Identifiable {
+    let id: String, name: String, models: [Model], thinkingLevels: [String], commands: [Command], problem: String?
+
+    init(_ j: J) {
+        id = j["id"].str; name = j["name"].str; models = j["models"].list.compactMap(Model.init)
+        thinkingLevels = j["thinkingLevels"].list.map(\.str); commands = j["commands"].list.map(Command.init)
+        problem = j["problem"].text
+    }
+}
+
+struct Dialog: Equatable {
+    let id: String, method: String, title: String, message: String, options: [String], prefill: String
+
+    init?(_ j: J) {
+        guard j.isThere else { return nil }
+        id = j["id"].str; method = j["method"].str; title = j["title"].str; message = j["message"].str
+        options = j["options"].list.map(\.str); prefill = j["prefill"].str
+    }
+}
+
+struct Usage: Equatable {
+    let used: Double?, size: Double?, cost: Double?
+    var share: Double? {
+        guard let used, let size, size > 0 else { return nil }
+        return min(used / size, 1)
+    }
+}
+
+struct Totals: Equatable { let files: Int, additions: Int, deletions: Int }
+
+struct Queued: Equatable, Identifiable { let id: String, text: String }
+
+struct Meta: Equatable {
+    var cwd: String?, name: String?, preview: String?, model: Model?, thinkingLevel: String?, busy = false, note: String?
+    var dialog: Dialog?, agent = "pi", access: String?, usage: Usage?, carriedFrom: String?, changes: Totals?
+    var queue: [Queued] = [], branch: String?, isCopy = false, project = ""
+
+    var folder: String { project.isEmpty ? cwd ?? "" : project }
+    var title: String { tidyTitle(name ?? preview ?? "New chat") }
+
+    init() {}
+
+    init(_ j: J) {
+        cwd = j["cwd"].text; name = j["name"].text; preview = j["preview"].text; model = Model(j["model"])
+        thinkingLevel = j["thinkingLevel"].text; busy = j["busy"].flag; note = j["note"].text; dialog = Dialog(j["dialog"])
+        agent = j["agent"].text ?? "pi"; access = j["access"].text; carriedFrom = j["carriedFrom"].text
+        let u = j["usage"], c = j["changes"], w = j["worktree"]
+        if u.isThere { usage = Usage(used: u["used"].number, size: u["size"].number, cost: u["cost"].number) }
+        if c.isThere { changes = Totals(files: c["files"].int, additions: c["additions"].int, deletions: c["deletions"].int) }
+        queue = j["queue"].list.map { Queued(id: $0["id"].str, text: $0["text"].str) }
+        isCopy = w.isThere; branch = w["branch"].text; project = w["project"].str
+    }
+}
+
+/// Where something in a text starts and ends, in UTF-16, and what is special there.
+struct Span: Equatable { let start: Int, end: Int, style: String, link: String? }
+
+private func spans(_ j: J) -> [Span] {
+    j.list.map { Span(start: $0[0].int, end: $0[1].int, style: $0[2].str, link: $0[3].text) }
+}
+
+struct Block: Equatable {
+    let kind: String, text: String, spans: [Span], level: Int, depth: Int, marker: String, language: String
+    let tokens: [Span], rows: [[Block]]
+
+    init(_ j: J) {
+        kind = j["k"].str; text = j["text"].str; spans = Tive.spans(j["spans"]); level = j["level"].int; depth = j["depth"].int
+        marker = j["marker"].str; language = j["language"].str; tokens = Tive.spans(j["tokens"])
+        rows = j["rows"].list.map { $0.list.map(Block.init) }
+    }
+}
+
+struct Attached: Equatable {
+    let name: String, mime: String, blob: String, isText: Bool, data: String
+
+    init(_ j: J) {
+        name = j["name"].str; mime = j["mime"].str; blob = j["blob"].str; isText = j["isText"].flag; data = j["data"].str
+    }
+}
+
+struct Message: Equatable, Identifiable {
+    let id: String, role: String, text: String, thinking: String, streaming: Bool, blocks: [Block], files: [Attached]
+    let tool: String?, path: String?, command: String?, diff: String, result: String, added: Int, removed: Int
+
+    /// Work on the way to an answer, rather than something said.
+    let isActivity: Bool
+
+    init(_ j: J) {
+        id = j["id"].str; role = j["role"].str; text = j["text"].str; thinking = j["thinking"].str; streaming = j["streaming"].flag
+        blocks = j["blocks"].list.map(Block.init); files = j["files"].list.map(Attached.init); tool = j["tool"].text
+        path = j["path"].text; command = j["command"].text; diff = j["diff"].str; result = j["result"].str
+        added = j["added"].int; removed = j["removed"].int
+        isActivity = role == "tool" || (role == "assistant" && text.allSatisfy(\.isWhitespace))
+    }
+}
+
+struct DiffLine {
+    let kind: String, number: Int, text: String, tokens: [Span]
+
+    init(_ j: J) { kind = j["kind"].str; number = j["number"].int; text = j["text"].str; tokens = spans(j["tokens"]) }
+}
+
+struct ChangedFile: Equatable, Identifiable {
+    let path: String, oldPath: String?, status: String, additions: Int, deletions: Int, binary: Bool
+    var id: String { path }
+
+    init(_ j: J) {
+        path = j["path"].str; oldPath = j["oldPath"].text; status = j["status"].str; additions = j["additions"].int
+        deletions = j["deletions"].int; binary = j["binary"].flag
+    }
+}
+
+struct Standing {
+    let isRepo: Bool, branch: String?, upstream: String?, defaultBranch: String?, remote: String?, ahead: Int, ownCommits: Int
+    let files: [ChangedFile]
+
+    init(_ j: J) {
+        isRepo = j["isRepo"].flag; branch = j["branch"].text; upstream = j["upstream"].text; defaultBranch = j["defaultBranch"].text
+        remote = j["remote"].text; ahead = j["ahead"].int; ownCommits = j["ownCommits"].int; files = j["files"].list.map(ChangedFile.init)
+    }
+}
+
+struct Schedule: Identifiable, Equatable {
+    var id = "", name = "", prompt = "", cron = "", cadenceLabel = "", cwd: String?, enabled = true
+    var nextRunAt: Double?, lastRunAt: Double?, lastStatus: String?, lastSid: String?
+
+    init(cwd: String) { self.cwd = cwd }
+
+    init(_ j: J) {
+        id = j["id"].str; name = j["name"].str; prompt = j["prompt"].str; cron = j["cron"].str; cadenceLabel = j["cadenceLabel"].str
+        cwd = j["cwd"].text; enabled = j["enabled"].isThere ? j["enabled"].flag : true; nextRunAt = j["nextRunAt"].number
+        lastRunAt = j["lastRunAt"].number; lastStatus = j["lastStatus"].text; lastSid = j["lastSid"].text
+    }
+}
+
+struct Shell: Identifiable, Equatable {
+    let id: String, folder: String, number: Int, name: String?
+    var title: String { name ?? (number == 1 ? "Terminal" : "Terminal \(number)") }
+
+    init(_ j: J) { id = j["id"].str; folder = j["folder"].str; number = j["number"].int; name = j["name"].text }
+}
+
+/// What a terminal shows.
+struct Screen {
+    struct Run { let line: Int, column: Int, text: String, ink: Int, looks: Int }
+    struct Fill { let line: Int, from: Int, to: Int, ink: Int }
+
+    let terminal: String, runs: [Run], fills: [Fill], cursor: (line: Int, column: Int, shape: Int)?
+
+    init(_ j: J) {
+        terminal = j["terminal"].str
+        runs = j["runs"].list.map { Run(line: $0[0].int, column: $0[1].int, text: $0[2].str, ink: $0[3].int, looks: $0[4].int) }
+        fills = j["fills"].list.map { Fill(line: $0[0].int, from: $0[1].int, to: $0[2].int, ink: $0[3].int) }
+        let c = j["cursor"]
+        cursor = c.isThere ? (c[0].int, c[1].int, c[2].int) : nil
+    }
+}
+
+struct Entry: Equatable { let name: String, isDir: Bool, ignored: Bool }
+
+/// A file to look at: text, a picture, or why there is neither.
+struct Opened {
+    struct Line { let text: String, tokens: [Span] }
+
+    var path: String, problem: String?, modified = 0, text: String?, lines: [Line] = [], data: String?, size = 0
+
+    init(path: String) { self.path = path }
+
+    init(_ j: J) {
+        path = j["path"].str; problem = j["problem"].text; modified = j["modified"].int; text = j["text"].text
+        lines = j["lines"].list.map { Line(text: $0[0].str, tokens: spans($0[1])) }; data = j["data"].text; size = j["size"].int
+    }
+}
+
+struct Server: Identifiable { let port: Int, name: String, ours: Bool; var id: Int { port } }
+
+struct Found { let sid: String, snippet: String }
+
+/// What waits to be sent with a message.
+struct Outgoing: Identifiable { let id = UUID(), name: String, mime: String, data: String, isText: Bool, preview: Data? }

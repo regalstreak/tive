@@ -1,0 +1,63 @@
+# Made into Tive.xcodeproj by `scripts/build-ios.sh`, with xcodegen.
+name: Tive
+options:
+  bundleIdPrefix: app.tive
+  deploymentTarget: { iOS: "18.0" }
+settings:
+  base:
+    SWIFT_VERSION: "5.0"
+    MARKETING_VERSION: "0.1.1"
+    CURRENT_PROJECT_VERSION: "1"
+    TARGETED_DEVICE_FAMILY: "1,2"
+    ENABLE_USER_SCRIPT_SANDBOXING: YES
+targets:
+  Tive:
+    type: application
+    platform: iOS
+    sources: [Sources, Assets.xcassets]
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: ${TIVE_BUNDLE}
+        DEVELOPMENT_TEAM: ${TIVE_TEAM}
+        CODE_SIGN_STYLE: Automatic
+        SWIFT_OBJC_BRIDGING_HEADER: Core/tive.h
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        "CORE[sdk=iphoneos*]": aarch64-apple-ios
+        "CORE[sdk=iphonesimulator*]": aarch64-apple-ios-sim
+        "EXCLUDED_ARCHS[sdk=iphonesimulator*]": x86_64
+        # By its path, as the linker would rather have a dynamic one of that name.
+        OTHER_LDFLAGS: [$(SRCROOT)/../../target/$(CORE)/release/libtive_mobile.a, -lresolv, -framework, SystemConfiguration, -framework, Network, -framework, Security]
+    info:
+      path: Info.plist
+      properties:
+        CFBundleDisplayName: Tive
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        UILaunchScreen: { UIColorName: Launch }
+        UIRequiresFullScreen: false
+        UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait, UIInterfaceOrientationLandscapeLeft, UIInterfaceOrientationLandscapeRight]
+        "UISupportedInterfaceOrientations~ipad": [UIInterfaceOrientationPortrait, UIInterfaceOrientationPortraitUpsideDown, UIInterfaceOrientationLandscapeLeft, UIInterfaceOrientationLandscapeRight]
+        CFBundleURLTypes: [{ CFBundleURLName: app.tive.pair, CFBundleURLSchemes: [tive] }]
+        ITSAppUsesNonExemptEncryption: false
+        # Pages of the computer come through a port of this phone, without encryption between the two.
+        NSAppTransportSecurity: { NSAllowsLocalNetworking: true, NSAllowsArbitraryLoadsInWebContent: true }
+        NSLocalNetworkUsageDescription: Tive connects straight to your computer when both are on the same network.
+        NSCameraUsageDescription: To scan the code your computer shows, and to add photos to a message.
+        NSFaceIDUsageDescription: To make sure that it is you before Tive opens.
+        # Files saved from the computer show up in the Files app.
+        UIFileSharingEnabled: true
+        LSSupportsOpeningDocumentsInPlace: true
+  # Hands for whoever works on the app: see `Drive/Drive.swift`.
+  Drive:
+    type: bundle.ui-testing
+    platform: iOS
+    sources: [Drive]
+    dependencies: [{ target: Tive }]
+    settings: { base: { PRODUCT_BUNDLE_IDENTIFIER: app.tive.Drive, GENERATE_INFOPLIST_FILE: YES, TEST_TARGET_NAME: Tive } }
+schemes:
+  Tive:
+    build: { targets: { Tive: all } }
+    run: { config: Release }
+  Drive:
+    build: { targets: { Tive: [test], Drive: [test] } }
+    test: { config: Release, targets: [Drive] }

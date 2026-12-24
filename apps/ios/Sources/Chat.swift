@@ -1,0 +1,584 @@
+import SwiftUI
+
+/// Steps shown as they are; longer stretches of work fold.
+private let foldAt = 3
+
+/// One thing in the list: something said, or a stretch of work.
+private enum Item: Identifiable {
+    case said(Message)
+    case work([Message], live: Bool)
+
+    var id: String {
+        switch self {
+        case .said(let message): message.id
+        case .work(let steps, _): "work " + steps[0].id
+        }
+    }
+
+    /// Also itself.
+    func has(_ id: String) -> Bool {
+        if id == self.id { return true }
+        switch self {
+        case .said(let message): return message.id == id
+        case .work(let steps, _): return steps.contains { $0.id == id }
+        }
+    }
+
+    static func all(_ messages: [Message], busy: Bool) -> [Item] {
+        var out: [Item] = [], steps: [Message] = []
+        for message in messages {
+            if message.isActivity { steps.append(message); continue }
+            if !steps.isEmpty { out.append(.work(steps, live: false)); steps = [] }
+            out.append(.said(message))
+        }
+        if !steps.isEmpty { out.append(.work(steps, live: busy)) }
+        return out
+    }
+}
+
+struct ChatPage: View {
+    @Environment(Store.self) private var store
+    @Environment(Navigator.self) private var nav
+
+    var body: some View {
+        let isNew = store.messages.isEmpty && !store.loading
+        Group {
+            if isNew && store.defaultCwd.isEmpty {
+                // Never connected yet.
+                VStack { if store.refused == nil { Working() } }.frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else if isNew {
+                Welcome().frame(maxWidth: .infinity, maxHeight: .infinity).contentShape(Rectangle()).onTapGesture { putKeyboardAway() }
+            } else {
+                Talk().id(store.open)
+            }
+        }
+        .safeAreaInset(edge: .top, spacing: 0) {
+            VStack(spacing: 0) {
+                Header(isNew: isNew)
+                Lost()
+            }
+        }
+        .safeAreaInset(edge: .bottom, spacing: 0) { Composer() }
+        .modifier(Following())
+    }
+}
+
+/// What was said and done, with its end in sight as it grows, unless someone looks elsewhere.
+private struct Talk: View {
+    @Environment(Store.self) private var store
+    @Environment(Navigator.self) private var nav
+    @State private var place = ScrollPosition(edge: .bottom)
+    @State private var following = true
+    @State private var atEnd = true
+    @State private var held = false
+    @State private var keeper = Keeper()
+    @State private var isNear = false
+    @State private var opened: Set<String> = []
+
+    var body: some View {
+        let items = Item.all(store.messages, busy: store.meta.busy)
+        ScrollView {
+            // Not a lazy one, but see `Kept`: that only guesses how high things are, and at times shows a place where nothing is.
+            VStack(alignment: .leading, spacing: 0) {
+                if store.earlier > 0 { Working().frame(maxWidth: .infinity).padding(16) }
+                ForEach(items) { item in
+                    Kept {
+                        switch item {
+                        case .said(let message): Said(message: message).equatable()
+                        case .work(let steps, let live): Work(id: item.id, steps: steps, live: live, opened: opened.filter(item.has), onToggle: toggle).equatable()
+                        }
+                    }
+                }
+                Tail().padding(.horizontal, 18).padding(.bottom, 10).column().id("tail")
+            }.scrollTargetLayout().background { Finder { keeper.watch($0) } }
+        }
+        .scrollPosition($place)
+        .defaultScrollAnchor(.bottom, for: .initialOffset)
+        .defaultScrollAnchor(.top, for: .alignment)
+        // What is opened opens downwards.
+        .defaultScrollAnchor(following ? .bottom : .top, for: .sizeChanges)
+        .scrollDismissesKeyboard(.interactively)
+        .onScrollGeometryChange(for: Bool.self) { room in
+            room.contentSize.height + room.contentInsets.bottom - room.visibleRect.maxY < 80
+        } action: { _, now in
+            atEnd = now
+        }
+        .onScrollGeometryChange(for: Bool.self) { $0.visibleRect.minY < 1500 } action: { _, near in isNear = near; if near { loadEarlier() } }
+        // Not by a finger, as VoiceOver scrolls. What only grew is back at the end at once.
+        .task(id: atEnd) {
+            if atEnd { return }
+            try? await Task.sleep(for: .milliseconds(500))
+            if !Task.isCancelled && !atEnd { following = false }
+        }
+        .onScrollPhaseChange { _, phase in
+            if phase == .interacting { following = false; held = false }
+            if phase == .idle && !held { following = atEnd }
+        }
+        .onChange(of: store.earlier) { Task { try? await Task.sleep(for: .milliseconds(250)); keeper.prepending = false; if isNear { loadEarlier() } } }
+        // Saying something is a reason to look at the end again.
+        .onChange(of: store.messages.last?.id) { if store.messages.last?.role == "user" { goToEnd() } }
+        .overlay(alignment: .bottom) {
+            if !atEnd && !following {
+                Icon("arrow-down", 20, .soft).frame(width: 40, height: 40).glass(Circle()).tap("To the end", onTap: goToEnd)
+                    .padding(.bottom, 6).transition(.opacity.combined(with: .scale(scale: 0.8)))
+            }
+        }
+        .animation(.glide, value: atEnd || following)
+        .safeAreaInset(edge: .top, spacing: 0) { if nav.finding { FindBar { go(to: $0, items) } } }
+    }
+
+    private func loadEarlier() {
+        if store.earlier == 0 || keeper.prepending { return }
+        keeper.prepending = true
+        store.loadEarlier()
+    }
+
+    private func goToEnd() {
+        (following, held) = (true, false)
+        withAnimation(.glide) { place.scrollTo(edge: .bottom) }
+    }
+
+    /// Opened by hand, it is what is now looked at.
+    private func toggle(_ id: String) {
+        (following, held) = (false, true)
+        // The list has to know of it before anything grows.
+        DispatchQueue.main.async {
+            withAnimation(.glide) { if opened.remove(id) == nil { opened.insert(id) } }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { if held { held = false; following = atEnd } }
+        }
+    }
+
+    private func go(to message: String, _ items: [Item]) {
+        guard let item = items.first(where: { $0.has(message) }) else { return }
+        (following, held) = (false, true)
+        withAnimation(.glide) { place.scrollTo(id: item.id, anchor: .top) }
+    }
+}
+
+/// What is added above pushes nothing, also while the list still glides, which SwiftUI knows no way for.
+private final class Keeper {
+    var prepending = false
+    private weak var list: UIScrollView?
+    private var watching: NSKeyValueObservation?
+
+    func watch(_ list: UIScrollView) {
+        if self.list === list { return }
+        self.list = list
+        watching = list.observe(\.contentSize, options: [.old, .new]) { [weak self] list, change in
+            guard let self, prepending, let old = change.oldValue?.height, let new = change.newValue?.height, new > old else { return }
+            list.contentOffset.y += new - old
+        }
+    }
+}
+
+/// Finds the scroller that it is in.
+private struct Finder: UIViewRepresentable {
+    let onFound: (UIScrollView) -> Void
+
+    func makeUIView(context: Context) -> Seeker { Seeker() }
+    func updateUIView(_ view: Seeker, context: Context) { view.onFound = onFound }
+
+    final class Seeker: UIView {
+        var onFound: (UIScrollView) -> Void = { _ in }
+
+        override func didMoveToWindow() {
+            super.didMoveToWindow()
+            isUserInteractionEnabled = false
+            var up = superview
+            while let now = up {
+                if let list = now as? UIScrollView { return DispatchQueue.main.async { self.onFound(list) } }
+                up = now.superview
+            }
+        }
+    }
+}
+
+/// Something in the list. Far from the screen, only its exact height is left of it, so that long chats cost little.
+private struct Kept<Content: View>: View {
+    @ViewBuilder let content: Content
+    @State private var size = CGSize.zero
+    @State private var width: CGFloat = 0
+    @State private var isNear = true
+
+    var body: some View {
+        Group {
+            // Turned to its side, the phone makes it another height.
+            if isNear || size.height == 0 || size.width != width {
+                VStack(alignment: .leading, spacing: 0) { content }.frame(maxWidth: .infinity, alignment: .leading)
+                    .onGeometryChange(for: CGSize.self) { $0.size } action: { size = $0; width = $0.width }
+            } else {
+                Color.clear.frame(maxWidth: .infinity).frame(height: size.height).onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
+            }
+        }
+        .padding(.horizontal, 18).column()
+        .onGeometryChange(for: Bool.self) { room in
+            let spot = room.frame(in: .scrollView)
+            return spot.maxY > -1800 && spot.minY < 2700
+        } action: { isNear = $0 }
+    }
+}
+
+private struct Header: View {
+    @Environment(Store.self) private var store
+    @Environment(Navigator.self) private var nav
+    @State private var behind = false
+    let isNew: Bool
+
+    var body: some View {
+        let meta = store.meta
+        HStack(spacing: 4) {
+            RoundButton("sidebar", "Chats", size: 44, color: .ink) { nav.showSidebar(true) }
+                .overlay(alignment: .topTrailing) {
+                    let urgent = store.sessions.contains { $0.sid != store.open && [.blocked, .unseen].contains(store.markOf($0)) }
+                    if urgent { Dot(.working, 8).padding(9).allowsHitTesting(false) }
+                }
+            if isNew {
+                if behind && !store.defaultCwd.isEmpty { catchingUp }
+                Spacer()
+            } else {
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(meta.title).type(15, .ink, .semibold).lineLimit(1)
+                    if behind { catchingUp } else {
+                        HStack(spacing: 5) {
+                            ProjectTile(folder: meta.folder, size: 14)
+                            Text(projectName(meta.folder)).type(12.5, .muted).lineLimit(1)
+                            if let branch = meta.branch {
+                                Icon("branch", 12, .faint)
+                                Text(branch.replacing("tive/", with: "", maxReplacements: 1)).type(12.5, .faint).lineLimit(1)
+                            }
+                        }
+                    }
+                }.frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 4)
+                    .tap(shrink: 1) { if let session = store.sessions.first(where: { $0.sid == store.open }) { nav.sheet = .chat(session) } }
+                    .accessibilityHint("Chat menu").accessibilityIdentifier("chat-menu")
+                if let share = meta.usage?.share {
+                    Ring(share: share, color: share > 0.8 ? .working : .muted).padding(10).tap("Context") { nav.sheet = .usage }
+                }
+                if let changes = meta.changes, changes.files > 0 {
+                    Counts(added: changes.additions, removed: changes.deletions).padding(.horizontal, 12).frame(height: 34)
+                        .background(Color.raised, in: Capsule()).tap("Changes") { nav.show(.changes) }
+                }
+                RoundButton("panel", "Files, browser and terminal", size: 44, color: .ink) { nav.show(nav.tool) }
+            }
+        }
+        .padding(EdgeInsets(top: 2, leading: 8, bottom: 14, trailing: 10))
+        .background {
+            LinearGradient(stops: [.init(color: .canvas, location: 0.88), .init(color: .canvas.opacity(0), location: 1)], startPoint: .top, endPoint: .bottom)
+                .ignoresSafeArea(edges: .top)
+        }
+        // What is quick needs no telling.
+        .task(id: store.behind) {
+            if store.behind { try? await Task.sleep(for: .milliseconds(300)) }
+            if !Task.isCancelled { withAnimation(.glide) { behind = store.behind } }
+        }
+    }
+
+    /// What is shown may be old, until the computer has answered.
+    private var catchingUp: some View {
+        HStack(spacing: 7) {
+            Working(dot: 3.5)
+            Text("Catching up").type(12.5, .muted)
+        }
+    }
+}
+
+private struct FindBar: View {
+    @Environment(Store.self) private var store
+    @Environment(Navigator.self) private var nav
+    @State private var query = ""
+    @State private var at = 0
+    @FocusState private var focus: Bool
+    let onFound: (String) -> Void
+
+    var body: some View {
+        let found = store.matches.at
+        HStack(spacing: 0) {
+            Search(query: $query, hint: "Find in chat", focus: $focus)
+            if !query.isEmpty { Text(found.isEmpty ? "None" : "\(found.count - at)/\(found.count)").type(13, .muted).padding(.leading, 10) }
+            RoundButton("up", "Earlier", size: 38, glyph: 17) { if at > 0 { at -= 1 } }
+            RoundButton("down", "Later", size: 38, glyph: 17) { if at < found.count - 1 { at += 1 } }
+            RoundButton("close", "Close", size: 38, glyph: 16) { nav.finding = false; store.find("") }
+        }
+        .padding(.horizontal, 12).padding(.bottom, 8).background(Color.canvas)
+        .onAppear { focus = true }
+        .task(id: query) { if (try? await Task.sleep(for: .milliseconds(200))) != nil { store.find(query) } }
+        .onChange(of: found) { at = max(found.count - 1, 0); go() }
+        .onChange(of: at) { go() }
+        // Loading what is not here yet changes how many are, and so tries again.
+        .onChange(of: store.earlier) { go() }
+    }
+
+    private func go() {
+        let found = store.matches.at
+        guard found.indices.contains(at) else { return }
+        if found[at] < store.earlier { return store.loadBackTo(found[at]) }
+        let ix = found[at] - store.earlier
+        if store.messages.indices.contains(ix) { onFound(store.messages[ix].id) }
+    }
+}
+
+/// Says so when the computer cannot be reached, once that is more than a blink.
+private struct Lost: View {
+    @Environment(Store.self) private var store
+    @Environment(Navigator.self) private var nav
+    @State private var late = false
+
+    var body: some View {
+        VStack {
+            if store.refused != nil || (!store.connected && late) {
+                HStack(spacing: 12) {
+                    Dot(.working)
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(store.refused != nil ? "Not let in" : "Cannot reach your computer").type(14, .ink, .medium)
+                        Text(store.refused ?? "Is it awake and online? Trying again…").type(13, .muted)
+                    }.frame(maxWidth: .infinity, alignment: .leading)
+                    if store.refused != nil { Pill("Pair", height: 36) { withAnimation(.glide) { nav.place = .pair } } }
+                }.padding(14).background(Color.popover, in: RoundedRectangle(cornerRadius: 16))
+                    .overlay(RoundedRectangle(cornerRadius: 16).strokeBorder(Color.hairline)).padding(.horizontal, 16).appears()
+            }
+        }
+        .animation(.glide, value: late).animation(.glide, value: store.connected)
+        .task(id: store.connected) {
+            late = false
+            try? await Task.sleep(for: .seconds(3.5))
+            if !Task.isCancelled { late = true }
+        }
+    }
+}
+
+private struct Welcome: View {
+    @Environment(Store.self) private var store
+    @Environment(Navigator.self) private var nav
+
+    var body: some View {
+        let meta = store.meta
+        VStack(spacing: 8) {
+            if let from = meta.carriedFrom {
+                HStack(spacing: 10) {
+                    Text("Go on with").type(25, .ink, .medium)
+                    Icon("agent-" + meta.agent, 24, .ink)
+                    Text(store.agent?.name ?? "").type(25, .ink, .medium)
+                }
+                Text("It will be told what was said in “\(tidyTitle(from))”").type(14, .muted).multilineTextAlignment(.center)
+            } else {
+                Text("What should we build in").type(25, .ink, .medium).multilineTextAlignment(.center)
+                HStack(spacing: 10) {
+                    ProjectTile(folder: meta.folder, size: 28)
+                    Text(projectName(meta.folder)).type(25, .muted, .medium).lineLimit(1)
+                    Icon("down", 16)
+                }.padding(8).tap("Choose a folder") { nav.sheet = .folders }
+                if meta.changes != nil {
+                    HStack(spacing: 7) {
+                        Icon("branch", 15, meta.isCopy ? .ink : .muted)
+                        Text(meta.isCopy ? "Works in its own copy" : "Works in the project").type(14, meta.isCopy ? .ink : .muted)
+                    }.padding(.horizontal, 14).frame(height: 34).background(meta.isCopy ? Color.active : .clear, in: Capsule())
+                        .tap { store.command("set_worktree", ["on": !meta.isCopy]) }
+                }
+            }
+        }.padding(.horizontal, 28)
+    }
+}
+
+private struct Said: View, Equatable {
+    static func == (a: Said, b: Said) -> Bool { a.message == b.message }
+
+    @Environment(Store.self) private var store
+    @Environment(Navigator.self) private var nav
+    let message: Message
+
+    var body: some View {
+        if message.role == "user" {
+            VStack(alignment: .trailing, spacing: 8) {
+                ForEach(message.files.indices, id: \.self) { Picture(file: message.files[$0]) }
+                if !message.text.isEmpty {
+                    Text(message.text).type(16).lineSpacing(3).padding(.horizontal, 16).padding(.vertical, 11)
+                        .background(Color.raised, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+                        .tap(shrink: 0.985, onHold: { nav.sheet = .said(message) }) { putKeyboardAway() }
+                        .accessibilityAction(named: "Copy or edit") { nav.sheet = .said(message) }
+                }
+            }.padding(.leading, 44).frame(maxWidth: .infinity, alignment: .trailing).padding(.top, 22).padding(.bottom, 14)
+        } else {
+            VStack(alignment: .leading, spacing: 0) {
+                ForEach(message.blocks.indices, id: \.self) { ix in
+                    let together = ix > 0 && message.blocks[ix].kind == "item" && message.blocks[ix - 1].kind == "item"
+                    BlockView(block: message.blocks[ix]).padding(.top, ix == 0 ? 0 : together ? 5 : 13)
+                }
+                if !message.streaming {
+                    HStack(spacing: 0) {
+                        RoundButton("copy", "Copy", size: 36, glyph: 16, color: .faint) { store.copy(message.text) }
+                        RoundButton("fork", "Branch from here", size: 36, glyph: 16, color: .faint) {
+                            store.branch(message.id, edit: false)
+                            store.toast = "A branch: the original chat stays as it is"
+                        }
+                    }.offset(x: -10).padding(.top, 2)
+                }
+            }.frame(maxWidth: .infinity, alignment: .leading).padding(.vertical, 6)
+        }
+    }
+}
+
+// MARK: Work on the way to an answer
+
+private func kindOf(_ step: Message) -> String {
+    switch step.tool {
+    case nil: "thought"
+    case "bash": "ran"
+    case "read": "read"
+    case "edit", "write": "edited"
+    case "grep", "find", "ls": "searched"
+    default: "used"
+    }
+}
+
+private func summary(_ steps: [Message]) -> String {
+    let tools = steps.filter { $0.tool != nil }
+    func count(_ kind: String, _ verb: String, _ one: String, _ many: String) -> String? {
+        let count = tools.count { kindOf($0) == kind }
+        return count == 0 ? nil : "\(verb) \(count) \(count == 1 ? one : many)"
+    }
+    let files = Set(tools.filter { kindOf($0) == "edited" }.map(\.path)).count
+    let text = [
+        files > 0 ? "edited \(files) \(files == 1 ? "file" : "files")" : nil, count("read", "read", "file", "files"),
+        count("ran", "ran", "command", "commands"), count("searched", "searched", "time", "times"),
+        count("used", "used", "other tool", "other tools"),
+    ].compactMap { $0 }.joined(separator: ", ")
+    return text.isEmpty ? "Thought" : text.prefix(1).uppercased() + text.dropFirst()
+}
+
+private struct Work: View, Equatable {
+    static func == (a: Work, b: Work) -> Bool { a.live == b.live && a.opened == b.opened && a.steps == b.steps }
+
+    let id: String, steps: [Message], live: Bool, opened: Set<String>, onToggle: (String) -> Void
+
+    var body: some View {
+        let folds = steps.count > foldAt, isOpen = opened.contains(id)
+        let shown = !folds || isOpen ? steps[...] : live ? steps.suffix(2) : []
+        VStack(alignment: .leading, spacing: 0) {
+            if folds {
+                HStack(spacing: 6) {
+                    Text(summary(steps)).type(14.5, .muted).lineLimit(1)
+                    Icon(isOpen ? "down" : "right", 13, .faint)
+                }.padding(.vertical, 7).frame(maxWidth: .infinity, alignment: .leading).tap(shrink: 0.99) { onToggle(id) }
+            }
+            ForEach(shown) { step in Step(step: step, isOpen: opened.contains(step.id)) { onToggle(step.id) }.transition(.opacity) }
+        }.padding(.vertical, 4)
+    }
+}
+
+private struct Step: View {
+    @Environment(Store.self) private var store
+    @Environment(Navigator.self) private var nav
+    let step: Message, isOpen: Bool, onToggle: () -> Void
+
+    var body: some View {
+        let (icon, name) = look
+        let detail = (step.command ?? step.path.map(fileName) ?? "").split(whereSeparator: \.isNewline).first.map(String.init) ?? ""
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(spacing: 9) {
+                HStack(spacing: 9) {
+                    Icon(icon, 16, .faint)
+                    Text(name).type(14.5, .muted).lineLimit(1).fixedSize()
+                    Text(detail).type(14, .faint).lineLimit(1).frame(maxWidth: .infinity, alignment: .leading)
+                }.padding(.vertical, 7).tap(shrink: 0.99, onTap: onToggle)
+                if isOpen, let path = step.path {
+                    Text("Open").type(14, .accent).tap {
+                        let cwd = (store.meta.cwd ?? "") + "/"
+                        store.readFile(path.hasPrefix(cwd) ? String(path.dropFirst(cwd.count)) : path)
+                        nav.show(.files)
+                    }
+                }
+                Counts(added: step.added, removed: step.removed)
+            }
+            if isOpen && !text.allSatisfy(\.isWhitespace) { shown.padding(.vertical, 4).transition(.opacity) }
+        }.clipped()
+    }
+
+    private var look: (String, String) {
+        switch kindOf(step) {
+        case "thought": ("thought", step.streaming ? "Thinking" : "Thought")
+        case "ran": ("terminal", "Shell")
+        case "read": ("file", "Read")
+        case "edited": ("edit", step.tool == "write" ? "Write" : "Edit")
+        case "searched": ("search", "Search")
+        default: ("tool", { $0.prefix(1).uppercased() + $0.dropFirst() }((step.tool ?? "").replacing("_", with: " ")))
+        }
+    }
+
+    private var text: String { step.tool == nil ? step.thinking : step.diff.isEmpty ? step.result : step.diff }
+
+    private var shown: some View {
+        Card {
+            if step.tool == "bash", let command = step.command {
+                Text(command).type(12.5, .soft, mono: true).padding(EdgeInsets(top: 12, leading: 14, bottom: 0, trailing: 14))
+            }
+            if step.tool == nil {
+                Text(text).type(14, .muted).lineSpacing(3).textSelection(.enabled).padding(14)
+            } else {
+                ScrollView(.horizontal, showsIndicators: false) { Text(lines).type(12.5, .muted, mono: true).lineSpacing(3).textSelection(.enabled).fixedSize().padding(14) }
+            }
+        }
+    }
+
+    private var lines: AttributedString {
+        var out = AttributedString()
+        for (ix, line) in text.split(separator: "\n", omittingEmptySubsequences: false).prefix(200).enumerated() {
+            var part = AttributedString((ix > 0 ? "\n" : "") + line)
+            if !step.diff.isEmpty { if line.hasPrefix("+") { part.foregroundColor = .added } else if line.hasPrefix("-") { part.foregroundColor = .removed } }
+            out += part
+        }
+        return out
+    }
+}
+
+/// What the agent waits for, or a sign that it is working.
+private struct Tail: View {
+    @Environment(Store.self) private var store
+    @State private var since = Date.now
+
+    var body: some View {
+        let meta = store.meta
+        Group {
+            if let dialog = meta.dialog {
+                Asked(dialog: dialog).id(dialog.id)
+            } else if let note = meta.note {
+                Text(note).type(14, .muted).padding(.vertical, 10)
+            } else if meta.busy {
+                HStack(spacing: 10) {
+                    Working()
+                    TimelineView(.periodic(from: since, by: 1)) { time in
+                        let seconds = Int(time.date.timeIntervalSince(since))
+                        if seconds > 2 { Text(seconds < 60 ? "\(seconds)s" : "\(seconds / 60)m \(seconds % 60)s").type(13, .faint).monospacedDigit() }
+                    }
+                }.padding(.vertical, 14).onAppear { since = .now }
+            } else {
+                Color.clear.frame(height: 1)
+            }
+        }.frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
+private struct Asked: View {
+    @Environment(Store.self) private var store
+    let dialog: Dialog
+    @State private var text = ""
+
+    var body: some View {
+        let isCommand = dialog.title.hasPrefix("Run this")
+        Card {
+            VStack(alignment: .leading, spacing: 8) {
+                Text(dialog.title).type(16, .ink, .semibold)
+                if !dialog.message.isEmpty { Text(dialog.message).type(isCommand ? 13.5 : 15, .soft, mono: isCommand).textSelection(.enabled) }
+                if dialog.method == "input" {
+                    Field(value: $text, hint: "Your answer")
+                    HStack(spacing: 8) {
+                        Pill("Send", primary: true) { store.answer(text) }
+                        Pill("Cancel") { store.answer(nil) }
+                    }
+                } else {
+                    let options = dialog.method == "confirm" ? ["Allow", "Deny"] : dialog.options
+                    ForEach(options.indices, id: \.self) { ix in Pill(options[ix], primary: ix == 0, wide: true) { store.answer(options[ix]) } }
+                }
+            }.padding(16)
+        }.padding(.vertical, 10).onAppear { text = dialog.prefill }
+    }
+}

@@ -66,7 +66,7 @@ pub struct Prefs {
 impl Default for Prefs {
     fn default() -> Self {
         Self {
-            appearance: Appearance::System,
+            appearance: Appearance::Dark,
             accent: 0,
             text_size: 14.,
             notifications: true,

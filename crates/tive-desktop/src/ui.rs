@@ -48,6 +48,7 @@ const ICONS: &[(&str, &str)] = &[
     ("close", "M6 6l12 12M18 6L6 18"),
     ("check", "M5 12.5l4.5 4.5L19 7.5"),
     ("file", "M7 3h7l5 5v11a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2zM14 3v5h5"),
+    ("download", "M12 4v11M7 10.5l5 5 5-5M5 20h14"),
     ("arrow-down", "M12 5v14M6 13l6 6 6-6"),
     (
         "compose",

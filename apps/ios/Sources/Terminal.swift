@@ -1,0 +1,215 @@
+import SwiftUI
+
+// The same as in the Mac app's `terminal.rs`.
+private let darkInks: [UInt32] = [
+    0x3A3A3F, 0xFF7B7B, 0x5FD38D, 0xF2C55C, 0x6EA8FF, 0xC792EA, 0x5CCFE6, 0xD0D0D6, 0x6B6B73, 0xFF9A9A, 0x86E3AA, 0xFFD98A, 0x94C0FF, 0xDAB0F5, 0x8AE0F0, 0xFFFFFF,
+]
+private let lightInks: [UInt32] = [
+    0x1D1D1F, 0xC4343A, 0x1A7F45, 0x946200, 0x0A5FD6, 0x8A3FC0, 0x0B7A8A, 0x8A8A90, 0x5A5A60, 0xD9484E, 0x23945A, 0xA87300, 0x2F7BEA, 0x9F58D2, 0x18909F, 0x3A3A3F,
+]
+
+/// Draws the screen the core keeps, and takes what a keyboard types letter by letter.
+final class TerminalView: UIView, UIKeyInput, UITextInputTraits {
+    var screen: Screen? { didSet { setNeedsDisplay() } }
+    var onSize: (Int, Int) -> Void = { _, _ in }
+    var onKey: (_ name: String, _ text: String?, _ held: UIKeyModifierFlags) -> Void = { _, _, _ in }
+    var onText: (String) -> Void = { _ in }
+    var onScroll: (Int) -> Void = { _ in }
+
+    // Nothing to suggest, correct or learn from.
+    var autocorrectionType = UITextAutocorrectionType.no
+    var autocapitalizationType = UITextAutocapitalizationType.none
+    var spellCheckingType = UITextSpellCheckingType.no
+    var smartQuotesType = UITextSmartQuotesType.no
+    var smartDashesType = UITextSmartDashesType.no
+    var smartInsertDeleteType = UITextSmartInsertDeleteType.no
+    var inlinePredictionType = UITextInlinePredictionType.no
+    var keyboardType = UIKeyboardType.asciiCapable
+    var hasText: Bool { true }
+    override var canBecomeFirstResponder: Bool { true }
+
+    private let font = UIFont.monospacedSystemFont(ofSize: 12.5, weight: .regular), bold = UIFont.monospacedSystemFont(ofSize: 12.5, weight: .bold)
+    private lazy var cell = ("m" as NSString).size(withAttributes: [.font: font]).width
+    private lazy var line = (12.5 * 1.32).rounded()
+    private let edge: CGFloat = 12
+    private var scrolled: CGFloat = 0
+    private var told = (0, 0)
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        isOpaque = false
+        contentMode = .redraw
+        isAccessibilityElement = true
+        accessibilityLabel = "Terminal"
+        addGestureRecognizer(UITapGestureRecognizer(target: self, action: #selector(tapped)))
+        let pan = UIPanGestureRecognizer(target: self, action: #selector(panned))
+        pan.delegate = self
+        addGestureRecognizer(pan)
+    }
+
+    required init?(coder: NSCoder) { nil }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        let size = (max(Int((bounds.width - 2 * edge) / cell), 8), max(Int(bounds.height / line), 2))
+        if size != told && bounds.height > 20 { told = size; onSize(size.0, size.1) }
+    }
+
+    @objc private func tapped() { _ = becomeFirstResponder() }
+
+    @objc private func panned(_ pan: UIPanGestureRecognizer) {
+        scrolled += pan.translation(in: self).y / line
+        pan.setTranslation(.zero, in: self)
+        let whole = Int(scrolled)
+        if whole != 0 { onScroll(whole) }
+        scrolled -= CGFloat(whole)
+    }
+
+    override func gestureRecognizerShouldBegin(_ recognizer: UIGestureRecognizer) -> Bool {
+        guard let pan = recognizer as? UIPanGestureRecognizer else { return true }
+        let speed = pan.velocity(in: self)
+        return abs(speed.y) > abs(speed.x)
+    }
+
+    @discardableResult override func becomeFirstResponder() -> Bool { defer { setNeedsDisplay() }; return super.becomeFirstResponder() }
+    @discardableResult override func resignFirstResponder() -> Bool { defer { setNeedsDisplay() }; return super.resignFirstResponder() }
+
+    private func color(_ number: Int) -> UIColor {
+        switch number {
+        case -1: UIColor(.ink).resolvedColor(with: traitCollection)
+        case -2: UIColor(.canvas).resolvedColor(with: traitCollection)
+        case 0..<16: UIColor(Color((traitCollection.userInterfaceStyle == .light ? lightInks : darkInks)[number]))
+        default: UIColor(Color(UInt32(number & 0xFFFFFF)))
+        }
+    }
+
+    override func draw(_ rect: CGRect) {
+        guard let screen, let canvas = UIGraphicsGetCurrentContext() else { return }
+        func box(_ at: Int, _ from: Int, _ to: Int) -> CGRect { CGRect(x: edge + CGFloat(from) * cell, y: CGFloat(at) * line, width: CGFloat(to - from) * cell, height: line) }
+        for fill in screen.fills {
+            canvas.setFillColor(color(fill.ink).cgColor)
+            canvas.fill(box(fill.line, fill.from, fill.to))
+        }
+        if let cursor = screen.cursor {
+            var spot = box(cursor.line, cursor.column, cursor.column + 1)
+            if cursor.shape == 1 { spot.size.width = 2 } else if cursor.shape == 2 { spot = CGRect(x: spot.minX, y: spot.maxY - 2, width: spot.width, height: 2) }
+            canvas.setFillColor(UIColor(.accent).resolvedColor(with: traitCollection).withAlphaComponent(isFirstResponder ? 1 : 0.43).cgColor)
+            canvas.fill(spot)
+        }
+        let up = (line - font.lineHeight) / 2
+        for run in screen.runs {
+            var looks: [NSAttributedString.Key: Any] = [
+                .font: run.looks & 1 != 0 ? bold : font, .foregroundColor: color(run.ink).withAlphaComponent(run.looks & 8 != 0 ? 0.6 : 1), .ligature: 0,
+            ]
+            if run.looks & 2 != 0 { looks[.obliqueness] = 0.2 }
+            if run.looks & 4 != 0 { looks[.underlineStyle] = NSUnderlineStyle.single.rawValue }
+            (run.text as NSString).draw(at: CGPoint(x: edge + CGFloat(run.column) * cell, y: CGFloat(run.line) * line + up), withAttributes: looks)
+        }
+    }
+
+    func insertText(_ text: String) {
+        for (ix, part) in text.split(separator: "\n", omittingEmptySubsequences: false).enumerated() {
+            if ix > 0 { onKey("enter", nil, []) }
+            // One letter can go with Ctrl; more are what a keyboard made of a word.
+            if part.count == 1 { onKey(part.lowercased(), String(part), []) } else if !part.isEmpty { onText(String(part)) }
+        }
+    }
+
+    func deleteBackward() { onKey("backspace", nil, []) }
+
+    /// A real keyboard, with its Control and arrows.
+    override func pressesBegan(_ presses: Set<UIPress>, with event: UIPressesEvent?) {
+        let names: [UIKeyboardHIDUsage: String] = [
+            .keyboardTab: "tab", .keyboardEscape: "escape", .keyboardUpArrow: "up", .keyboardDownArrow: "down", .keyboardLeftArrow: "left",
+            .keyboardRightArrow: "right", .keyboardHome: "home", .keyboardEnd: "end", .keyboardPageUp: "pageup", .keyboardPageDown: "pagedown", .keyboardDeleteForward: "delete",
+        ]
+        var rest = presses
+        for press in presses {
+            guard let key = press.key, !key.modifierFlags.contains(.command) else { continue }
+            if let name = names[key.keyCode] { onKey(name, nil, key.modifierFlags) } else if key.modifierFlags.contains(.control) || key.modifierFlags.contains(.alternate) {
+                onKey(key.charactersIgnoringModifiers.lowercased(), key.charactersIgnoringModifiers, key.modifierFlags)
+            } else { continue }
+            rest.remove(press)
+        }
+        if !rest.isEmpty { super.pressesBegan(rest, with: event) }
+    }
+}
+
+extension TerminalView: UIGestureRecognizerDelegate {}
+
+private struct TerminalScreen: UIViewRepresentable {
+    let screen: Screen?, onMade: (TerminalView) -> Void, change: (TerminalView) -> Void
+
+    func makeUIView(context: Context) -> TerminalView {
+        let view = TerminalView()
+        DispatchQueue.main.async { onMade(view) }
+        return view
+    }
+
+    func updateUIView(_ view: TerminalView, context: Context) { change(view); view.screen = screen }
+}
+
+struct TerminalPage: View {
+    @Environment(Store.self) private var store
+    @Environment(Navigator.self) private var nav
+    @State private var asked: String?
+    @State private var control = false
+    @State private var view: TerminalView?
+    @State private var room: [Int] = []
+
+    var body: some View {
+        let shell = store.shell
+        VStack(spacing: 0) {
+            HStack(spacing: 0) {
+                TabStrip(all: store.ownShells, chosen: shell?.id, name: \.title, closing: "End this terminal", onChoose: { store.chosenShell[$0.folder] = $0.id }, onClose: close) { store.command("terminal_new") }
+                Spacer(minLength: 0)
+                Text("Add to message").type(14, .accent).lineLimit(1).fixedSize().padding(8).tap { store.draft.quote("From the terminal:", "", store.terminalText()); nav.leave() }
+            }.padding(.horizontal, 8)
+            ZStack {
+                TerminalScreen(screen: store.screen?.terminal == shell?.id ? store.screen : nil, onMade: { view = $0 }) { view in
+                    view.onSize = { columns, lines in DispatchQueue.main.async { room = [columns, lines] } }
+                    view.onKey = { name, text, held in key(name, text, hold: control || held.contains(.control), shift: held.contains(.shift), alt: held.contains(.alternate)) }
+                    view.onText = { store.terminal("key", ["key": "", "text": $0]) }
+                    view.onScroll = { store.terminal("scroll", ["lines": $0]) }
+                }
+                if shell == nil { Working() }
+            }.padding(.top, 6)
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 6) {
+                    button("esc") { key("escape") }
+                    button("tab") { key("tab") }
+                    button("ctrl", on: control) { control.toggle() }
+                    button("^C") { key("c", hold: true) }
+                    ForEach([("left", "←"), ("up", "↑"), ("down", "↓"), ("right", "→")], id: \.0) { name, sign in button(sign) { key(name) } }
+                    ForEach(["/", "-", "|", "~"], id: \.self) { sign in button(sign) { key(sign, sign) } }
+                    button("paste") { if let text = UIPasteboard.general.string { store.terminal("paste", ["text": text]) } }
+                }.padding(.horizontal, 8).padding(.vertical, 7)
+            }
+        }
+        // The first terminal of a project starts when someone looks for it.
+        .onChange(of: [shell?.id, store.open, "\(store.connected)"], initial: true) {
+            if store.shell == nil && store.connected && store.open != nil && asked != store.meta.cwd { asked = store.meta.cwd; store.command("terminal_new") }
+        }
+        // Told again when it shows another one.
+        .onChange(of: [shell?.id ?? "", room.description], initial: true) {
+            if let id = store.shell?.id, room.count == 2 { store.terminal("view", ["terminal": id, "columns": room[0], "lines": room[1]]) }
+        }
+        .onDisappear { store.terminal("leave") }
+    }
+
+    private func close(_ one: Shell) {
+        let own = store.ownShells, at = own.firstIndex(of: one) ?? 0
+        if let next = own.indices.contains(at + 1) ? own[at + 1] : at > 0 ? own[at - 1] : nil { store.chosenShell[one.folder] = next.id }
+        store.request("terminal_close", ["terminal": one.id])
+    }
+
+    private func key(_ name: String, _ text: String? = nil, hold: Bool? = nil, shift: Bool = false, alt: Bool = false) {
+        store.terminal("key", ["key": name, "text": text, "control": hold ?? control, "shift": shift, "alt": alt])
+        control = false
+    }
+
+    private func button(_ name: String, on: Bool = false, onTap: @escaping () -> Void) -> some View {
+        Text(name).type(14, on ? .white : .soft, .medium).padding(.horizontal, 11).frame(minWidth: 42).frame(height: 38)
+            .background(on ? Color.accent : .raised, in: RoundedRectangle(cornerRadius: 11)).tap(name, shrink: 0.92, onTap: onTap)
+    }
+}

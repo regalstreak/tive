@@ -5,13 +5,13 @@ anything it describes. `RUST_REWRITE.md` holds the decisions and the roadmap.
 
 ## 1. What it is
 
-A Mac app and an Android app for coding agents (`pi`, Claude Code, Codex and
+A Mac app and apps for Android and iPhone for coding agents (`pi`, Claude Code, Codex and
 others). A background **bridge** on the Mac runs the agents and owns every chat;
 the apps hold a copy and draw it.
 
 ```
 Tive.app (tive-desktop) ── ws://127.0.0.1:8787 ──► tive-bridge ── stdin/stdout ──► pi --mode rpc, one per recent chat
-Tive on Android (tive-mobile) ─── iroh, encrypted ─────┘
+Tive on a phone (tive-mobile) ──── iroh, encrypted ─────┘
                                                        ▲
 pi in a terminal (tivecode-live) ── ~/.tivecode/live.sock
                                                        └── reads ~/.pi/agent/sessions/*/*.jsonl
@@ -29,10 +29,11 @@ No server of ours sees a chat. See §5a for how a phone gets through.
 | `crates/tive-proto/` | Message types shared by both ends. |
 | `crates/tive-desktop/` | The Mac app (GPUI, with AppKit parts in `mac.rs`). |
 | `crates/tive-push/` | Wakes phones through Google. The only part that runs on a server. |
-| `crates/tive-mobile/` | The core for phones: `tive-core` behind two functions, JSON in and out. `android.rs` is the JNI side, `tools.rs` terminals and tunnels. |
+| `crates/tive-mobile/` | The core for phones: `tive-core` behind two functions, JSON in and out. `android.rs` and `apple.rs` are the doors to Kotlin and Swift, `tools.rs` terminals and tunnels. |
 | `apps/android/` | The Android app, Kotlin and Compose. Draws what the core tells and holds no logic about chats. |
+| `apps/ios/` | The iPhone and iPad app, SwiftUI, for iOS 18 and later. The same as the Android app, file by file. `project.yml` makes the Xcode project; `Drive/` plays taps from a file, for testing. |
 | `apps/pi-extension/tivecode-live/` | pi extension that attaches a terminal session to the bridge. See §4. |
-| `scripts/` | `install-bridge.sh` (launchd service), `build-mac-app.sh` (`/Applications/Tive.app`), `build-android.sh` (core and APK), `share-icons.py` (the Mac app's icons for Android). |
+| `scripts/` | `install-bridge.sh` (launchd service), `build-mac-app.sh` (`/Applications/Tive.app`), `build-android.sh` (core and APK), `build-ios.sh` (core and app), `share-icons.py` (the Mac app's icons for the phones). |
 | `crates/tive-bridge/tests/` | Drive a real bridge over its socket against `support/fakepi.rs`, a stand-in for pi. |
 | `docs/LIVE_PI_SESSION_ATTACH_PLAN.md`, `docs/PI_SESSION_IMPORT_PLAN.md` | Older design notes. They mention the removed Node bridge and phone app. |
 
@@ -170,6 +171,14 @@ goes to everyone, and content ops go to that session's viewers.
   ask, and in its browser only pages of the Mac and addresses the user typed. Any other
   site asks the user, for each port. A page of the Mac reaches every port there but the
   one of the bridge.
+- **On an iPhone** the browser is a process of the system, so nothing tells its
+  connections from those of other apps, and `localhost` goes past every proxy that a web
+  view can have. So the core makes a key at each start, which the app puts at the end of
+  the `User-Agent` while a page of the Mac is open, and `guard.rs` lets nobody in without
+  it and passes it on to nobody. What such a page loads from elsewhere sees it too. A
+  website never has it, and so cannot use the ports; to send the browser to one, it has to
+  ask (`Web.swift`). Nobody tells which ports a page asks for, so all that `servers`
+  knows are led through.
 - **Saving files.** `fetch_file {sid, path, from}` answers with `file_part`: up to 1 MiB
   from there, the size and when the file was changed. The phone asks for the next part
   once one is written, and after a lost connection for the one it was at (`Saves.kt`).
@@ -187,7 +196,9 @@ goes to everyone, and content ops go to that session's viewers.
   `tive-push`, which passes it to Google. Neither can read it. 410 means the phone is
   gone, and its token is forgotten. The phone shows nothing while the app is on screen.
   Without Google's services, or in a build without `TIVE_FIREBASE`, a foreground service
-  keeps the connection instead.
+  keeps the connection instead. The iPhone app is not woken yet: it needs a key of Apple's
+  in `tive-push`, and an extension that opens the seal. Until then it tells of what
+  happens in the half minute that iOS leaves it.
 - **`tive-push`** holds the key of the service account, so that nobody else needs one.
   It runs on neil as `tive-push.service` behind nginx at `https://tive.310898.xyz`
   (`deploy/`), keeps nothing, and allows a phone 60 notifications in ten minutes.

@@ -22,3 +22,5 @@ apps/android/app/src/main/jniLibs/
 
 # Agents at work here
 .pi/
+apps/ios/Tive.xcodeproj/
+apps/ios/Info.plist

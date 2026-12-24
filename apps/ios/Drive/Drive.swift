@@ -1,0 +1,38 @@
+import XCTest
+
+/// Plays the steps in `/tmp/tive-steps`, one per line, on the app as it is running. For looking at it while working on it.
+final class Drive: XCTestCase {
+    func testSteps() throws {
+        guard let steps = try? String(contentsOfFile: "/tmp/tive-steps", encoding: .utf8) else { throw XCTSkip("no steps") }
+        continueAfterFailure = true
+        let app = XCUIApplication(bundleIdentifier: "app.tive.Tive")
+        app.activate()
+        var said = ""
+        func find(_ label: String) -> XCUIElement? {
+            for match in [NSPredicate(format: "label == %@ OR identifier == %@", label, label), NSPredicate(format: "label BEGINSWITH %@", label), NSPredicate(format: "label CONTAINS %@", label)] {
+                let all = app.descendants(matching: .any).matching(match).allElementsBoundByIndex.filter { $0.frame.width > 0 && $0.frame.minX > -5 && $0.frame.minX < app.frame.width }
+                if let last = all.last(where: \.isHittable) ?? all.last { return last }
+            }
+            return nil
+        }
+        func spot(_ x: Double, _ y: Double) -> XCUICoordinate { app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: x, dy: y)) }
+        for step in steps.split(separator: "\n") {
+            let parts = step.split(separator: " ", maxSplits: 1), rest = parts.count > 1 ? String(parts[1]) : ""
+            let n = rest.split(separator: " ").compactMap { Double($0) }
+            switch parts[0] {
+            case "tap": if let found = find(rest) { found.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap() } else { said += "not there: \(rest)\n" }
+            case "hold": find(rest)?.press(forDuration: 0.8)
+            case "at": spot(n[0], n[1]).tap()
+            case "type": app.typeText(rest.replacingOccurrences(of: "\\n", with: "\n"))
+            case "swipe": spot(n[0], n[1]).press(forDuration: 0.02, thenDragTo: spot(n[2], n[3]), withVelocity: XCUIGestureVelocity(n.count > 4 ? n[4] : 800), thenHoldForDuration: n.count > 5 ? n[5] : 0)
+            case "wait": Thread.sleep(forTimeInterval: n.first ?? 1)
+            case "where": said += "\(rest): \(find(rest).map { "\($0.frame)" } ?? "none")\n"
+            case "tree": said += app.debugDescription + "\n"
+            case "shot": try app.screenshot().pngRepresentation.write(to: URL(filePath: rest))
+            case "open": app.open(URL(string: rest)!)
+            default: said += "what is \(step)?\n"
+            }
+        }
+        try said.write(toFile: "/tmp/tive-said", atomically: true, encoding: .utf8)
+    }
+}

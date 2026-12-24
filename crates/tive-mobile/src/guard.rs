@@ -5,6 +5,10 @@
 //! view does not tell us about. So it is decided here, where all of them arrive,
 //! and for each request: only the browser gets in, and in it only pages of the
 //! computer, what the user opened, and websites the user agreed to.
+//!
+//! Android's browser is part of the app, whose connections can be told apart. That
+//! of iOS is a process of the system, so there each request has to carry a key in
+//! its `User-Agent`, which the app gives to the browser for pages of the computer.
 
 use std::collections::HashSet;
 use std::io::{Error, Result};
@@ -45,6 +49,8 @@ struct State {
 
 pub struct Guard {
     told: Told,
+    /// What the browser says to be let in, where nothing else tells who it is.
+    key: Option<String>,
     state: Mutex<State>,
 }
 
@@ -102,6 +108,18 @@ impl Head {
         Some(head)
     }
 
+    /// Whether whoever asks has the key, which goes no further than here.
+    fn shows(&mut self, key: &str) -> bool {
+        let said = format!(" Tive/{key}");
+        let agent = self
+            .lines
+            .iter_mut()
+            .find(|line| line.split_once(':').is_some_and(|(name, _)| name.eq_ignore_ascii_case("user-agent")));
+        let Some(agent) = agent.filter(|agent| agent.ends_with(&said)) else { return false };
+        agent.truncate(agent.len() - said.len());
+        true
+    }
+
     /// As it goes on to the computer. The next request has to be looked at too,
     /// so each gets a connection of its own.
     fn passed_on(&self) -> String {
@@ -119,7 +137,15 @@ impl Head {
         let site = self.site.as_deref();
         match site {
             Some("none" | "same-origin") => return Verdict::Pass,
-            None if self.origin.is_none() => return Verdict::Refuse,
+            None if self.origin.is_none() => {
+                // Downloads of iOS say no more than which page they are from, which no page can make up.
+                let page = self.referer.as_deref().and_then(local);
+                return if page.is_some_and(|(_, port)| open.contains(&port)) {
+                    Verdict::Pass
+                } else {
+                    Verdict::Refuse
+                };
+            }
             _ => {}
         }
         let from = self.origin.as_ref().or(self.referer.as_ref()).filter(|from| *from != "null");
@@ -221,8 +247,8 @@ async fn exchange(
 }
 
 impl Guard {
-    pub fn new(told: Told) -> Self {
-        Self { told, state: Mutex::default() }
+    pub fn new(told: Told, key: Option<String>) -> Self {
+        Self { told, key, state: Mutex::default() }
     }
 
     fn lock(&self) -> MutexGuard<'_, State> {
@@ -294,11 +320,14 @@ impl Guard {
 
     /// One connection of whoever it is to a port of the computer.
     pub async fn serve(self: Arc<Self>, mut stream: TcpStream, way: Way) -> Result<()> {
-        if !is_own(&stream) {
+        if self.key.is_none() && !is_own(&stream) {
             return Err(Error::other("another app"));
         }
         let here = stream.local_addr()?.port();
-        let Some((head, rest)) = read_head(&mut stream).await? else { return Ok(()) };
+        let Some((mut head, rest)) = read_head(&mut stream).await? else { return Ok(()) };
+        if self.key.as_ref().is_some_and(|key| !head.shows(key)) {
+            return Err(Error::other("another app"));
+        }
         if self.allows(&head, here, way.port).await {
             return exchange(&head, rest, &mut stream, way.open().await?).await;
         }
@@ -322,6 +351,24 @@ mod tests {
 
     fn head(lines: &[&str]) -> Head {
         Head::parse(format!("GET / HTTP/1.1\r\n{}\r\n\r\n", lines.join("\r\n")).as_bytes()).unwrap()
+    }
+
+    #[test]
+    fn a_download_that_only_says_its_page_is_let_in() {
+        assert_eq!(judge(&["Referer: http://localhost:3000/a"]), Verdict::Pass);
+        assert_eq!(judge(&["Referer: http://localhost:9999/a"]), Verdict::Refuse);
+        assert_eq!(judge(&["Referer: https://a.example/"]), Verdict::Refuse);
+        assert_eq!(judge(&[]), Verdict::Refuse);
+    }
+
+    #[test]
+    fn the_key_is_asked_for_and_kept() {
+        let mut own = head(&["Host: localhost:3000", "User-Agent: Safari Tive/abc"]);
+        assert!(own.shows("abc"));
+        assert!(own.passed_on().contains("User-Agent: Safari\r\n") && !own.passed_on().contains("abc"));
+        for other in ["User-Agent: Safari", "User-Agent: Safari Tive/abcd", "X-Agent: Safari Tive/abc"] {
+            assert!(!head(&["Host: localhost:3000", other]).shows("abc"), "{other}");
+        }
     }
 
     fn judge(lines: &[&str]) -> Verdict {
@@ -390,7 +437,7 @@ mod tests {
     fn guard() -> (Arc<Guard>, Heard) {
         let heard = Heard::default();
         let told = heard.clone();
-        (Arc::new(Guard::new(Arc::new(move |update| told.lock().unwrap().push(update)))), heard)
+        (Arc::new(Guard::new(Arc::new(move |update| told.lock().unwrap().push(update)), None)), heard)
     }
 
     async fn asked(guard: &Guard, count: usize) {

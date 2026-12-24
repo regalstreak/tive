@@ -1,0 +1,233 @@
+import SwiftUI
+
+private let perProject = 5
+private let recentTime = 7 * 86_400_000.0
+
+private enum Row: Identifiable {
+    case label(String)
+    case project(String, folded: Bool, more: Int?, mark: Mark?)
+    /// With its project in front when it stands away from it.
+    case chat(Session, away: Bool, snippet: String?)
+    case rest(String, Int)
+
+    var id: String {
+        switch self {
+        case .label(let text): "label " + text
+        case .project(let folder, _, _, _): "project " + folder
+        case .chat(let session, _, _): session.sid
+        case .rest(let name, _): "rest " + name
+        }
+    }
+}
+
+/// The same list as in the other apps: pinned, then projects by their latest chat.
+struct Sidebar: View {
+    @Environment(Store.self) private var store
+    @Environment(Navigator.self) private var nav
+    @State private var query = ""
+    @State private var filter: Mark?
+    @State private var older = false
+    @State private var archived = false
+    @State private var unfolded: Set<String> = []
+
+    var body: some View {
+        let rows = rows()
+        let waiting = store.sessions.count { store.markOf($0) == .blocked }
+        let working = store.sessions.count { store.markOf($0) == .working }
+        VStack(spacing: 0) {
+            HStack {
+                Text("Tive").type(24, .ink, .semibold)
+                Spacer()
+                RoundButton("compose", "New chat", size: 44, glyph: 21, color: .ink) { store.newChat(); nav.showSidebar(false) }
+            }.padding(EdgeInsets(top: 8, leading: 20, bottom: 0, trailing: 12))
+            Search(query: $query).padding(.horizontal, 14).padding(.vertical, 8)
+            if query.isEmpty && waiting + working > 0 {
+                HStack(spacing: 8) {
+                    if waiting > 0 { count(waiting == 1 ? "1 needs you" : "\(waiting) need you", .working, .blocked) }
+                    if working > 0 { count("\(working) working", .muted, .working) }
+                    Spacer()
+                }.padding(.leading, 14).padding(.bottom, 2)
+            }
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: 0) {
+                    ForEach(rows) { row in view(row) }
+                    if rows.isEmpty {
+                        Text(!query.isEmpty ? "No chats found" : store.connected ? "No chats yet" : "Connecting to your computer…").type(15, .muted).padding(12)
+                    }
+                }.padding(.horizontal, 8).animation(.glide, value: rows.map(\.id))
+            }.scrollDismissesKeyboard(.immediately)
+            HStack(spacing: 0) {
+                RoundButton("settings", "Settings", size: 44) { show(.settings) }
+                RoundButton("clock", "Schedules", size: 44) { show(.schedules) }
+                Spacer()
+                if let computer = store.computer {
+                    HStack(spacing: 7) {
+                        Dot(store.connected ? .added : .working)
+                        Text(computer.name).type(13, .muted).lineLimit(1).frame(maxWidth: 150, alignment: .leading).fixedSize()
+                    }.padding(8).tap { show(.settings) }
+                }
+            }.padding(.horizontal, 10).padding(.vertical, 4)
+        }
+        .task(id: query) {
+            let wanted = query.trimmingCharacters(in: .whitespaces)
+            guard wanted.count > 1, (try? await Task.sleep(for: .milliseconds(180))) != nil else { return }
+            store.request("search", ["query": wanted])
+        }
+        .onChange(of: [waiting, working]) {
+            if filter == .blocked && waiting == 0 || filter == .working && working == 0 { filter = nil }
+        }
+    }
+
+    private func show(_ place: Place) { withAnimation(.glide) { nav.place = place } }
+
+    private func count(_ text: String, _ color: Color, _ mark: Mark) -> some View {
+        HStack(spacing: 7) {
+            Dot(color)
+            Text(text).type(13, filter == mark ? .ink : .soft)
+        }.padding(.horizontal, 12).frame(height: 30).background(filter == mark ? Color.active : .hover, in: Capsule())
+            .tap { filter = filter == mark ? nil : mark }
+    }
+
+    @ViewBuilder private func view(_ row: Row) -> some View {
+        switch row {
+        case .label(let text): Text(text).type(13, .muted, .medium).padding(EdgeInsets(top: 16, leading: 12, bottom: 6, trailing: 0))
+        case .project(let folder, let folded, let more, let mark): project(folder, folded, more, mark)
+        case .chat(let session, let away, let snippet):
+            ChatRow(session: session, away: away, snippet: snippet) { store.open(session.sid); query = ""; nav.showSidebar(false) }
+        case .rest(let name, let count):
+            Text(name == "older" ? older ? "Hide older projects" : "\(count) older projects" : archived ? "Hide archived" : "\(count) archived")
+                .type(13, .muted, .medium).padding(12).frame(maxWidth: .infinity, alignment: .leading)
+                .press { if name == "older" { older.toggle() } else { archived.toggle() } }
+        }
+    }
+
+    private func project(_ folder: String, _ folded: Bool, _ more: Int?, _ mark: Mark?) -> some View {
+        HStack(spacing: 10) {
+            HStack(spacing: 10) {
+                ProjectTile(folder: folder)
+                HStack(spacing: 6) {
+                    Text(projectName(folder)).type(14, .soft, .medium).lineLimit(1)
+                    if folded { Icon("right", 13, .faint) }
+                }.frame(maxWidth: .infinity, alignment: .leading)
+                if let mark { MarkView(mark: mark) }
+            }.padding(.leading, 12).frame(height: 40).press(onHold: { nav.sheet = .project(folder) }) { store.prefs.fold(folder) }
+            if let more {
+                Text(more == 0 ? "Less" : "\(more) more").type(13, .faint).padding(6)
+                    .tap { if more == 0 { unfolded.remove(folder) } else { unfolded.insert(folder) } }
+            }
+            RoundButton("plus", "New chat in \(projectName(folder))", glyph: 17, color: .muted) { store.newChat(folder); nav.showSidebar(false) }
+        }.padding(.top, 10)
+    }
+
+    private func rows() -> [Row] {
+        let all = store.sessions.filter { !$0.isDraft || $0.sid == store.open }
+        let query = query.trimmingCharacters(in: .whitespaces)
+        if !query.isEmpty { return search(query, all) }
+        if let filter { return all.filter { store.markOf($0) == filter }.map { .chat($0, away: true, snippet: nil) } }
+        func matters(_ session: Session) -> Bool { session.sid == store.open || store.markOf(session) != nil }
+        let now = Date.now.timeIntervalSince1970 * 1000
+        func recent(_ session: Session) -> Bool { now - session.mtime < recentTime }
+        let away = all.filter { $0.archived && !matters($0) }
+        let here = all.filter { !$0.archived || matters($0) }
+        var rows: [Row] = [], late: [Row] = [], hidden = 0
+        let pinned = here.filter(\.pinned)
+        if !pinned.isEmpty { rows.append(.label("Pinned")) }
+        rows += pinned.map { .chat($0, away: true, snippet: nil) }
+        var order: [String] = [], groups: [String: [Session]] = [:]
+        for session in here where !session.pinned {
+            let folder = projectName(session.folder) == "Scratch" ? "" : session.folder
+            if groups[folder] == nil { order.append(folder) }
+            groups[folder, default: []].append(session)
+        }
+        for folder in order {
+            let chats = groups[folder]!
+            let lately = chats.contains { recent($0) || matters($0) }
+            if !lately {
+                hidden += 1
+                if !older { continue }
+            }
+            let folded = store.prefs.folded.contains(folder), whole = unfolded.contains(folder)
+            let brief = chats.enumerated().filter { ix, chat in matters(chat) || (ix < perProject && (recent(chat) || !lately)) }.map(\.element)
+            let more = brief.count < chats.count && !folded ? (whole ? 0 : chats.count - brief.count) : nil
+            let mark = folded ? chats.compactMap(store.markOf).min { $0.rawValue < $1.rawValue } : nil
+            var group: [Row] = [.project(folder, folded: folded, more: more, mark: mark)]
+            if !folded { group += (whole ? chats : brief).map { .chat($0, away: false, snippet: nil) } }
+            if lately { rows += group } else { late += group }
+        }
+        if hidden > 0 { rows.append(.rest("older", hidden)) }
+        rows += late
+        if !away.isEmpty {
+            rows.append(.rest("archived", away.count))
+            if archived { rows += away.map { .chat($0, away: true, snippet: nil) } }
+        }
+        return rows
+    }
+
+    private func search(_ query: String, _ all: [Session]) -> [Row] {
+        let query = query.lowercased(), words = query.split(separator: " ").map(String.init)
+        func begins(_ text: String, _ word: String) -> Bool {
+            text.split { !$0.isLetter && !$0.isNumber }.contains { $0.hasPrefix(word) } || text.hasPrefix(word)
+        }
+        func rank(_ session: Session) -> Int? {
+            let title = session.title.lowercased(), folder = projectName(session.folder).lowercased()
+            if title.hasPrefix(query) { return 0 }
+            if words.allSatisfy({ begins(title, $0) }) { return 1 }
+            if words.allSatisfy({ begins(title, $0) || begins(folder, $0) }) { return 2 }
+            return words.allSatisfy { title.contains($0) || folder.contains($0) } ? 3 : nil
+        }
+        let named = all.enumerated().compactMap { ix, session in rank(session).map { ($0, ix, session) } }
+            .sorted { ($0.0, $0.1) < ($1.0, $1.1) }.map(\.2)
+        let ids = Set(named.map(\.sid))
+        let heard: [Row] = store.found.query.lowercased() != query ? [] : store.found.chats.compactMap { hit in
+            ids.contains(hit.sid) ? nil : all.first { $0.sid == hit.sid }.map { .chat($0, away: true, snippet: hit.snippet) }
+        }
+        return named.prefix(60).map { .chat($0, away: true, snippet: nil) } + (heard.isEmpty ? [] : [.label("In messages")] + heard)
+    }
+}
+
+private struct ChatRow: View {
+    @Environment(Store.self) private var store
+    @Environment(Navigator.self) private var nav
+    let session: Session, away: Bool, snippet: String?, onTap: () -> Void
+
+    var body: some View {
+        let mark = store.markOf(session), isOpen = store.open == session.sid
+        HStack(spacing: 10) {
+            if away { ProjectTile(folder: session.folder) }
+            VStack(alignment: .leading, spacing: 1) {
+                Text(session.title).type(15, isOpen || mark != nil ? .ink : .soft).lineLimit(1)
+                if let detail = snippet ?? (mark == .blocked || mark == .working ? doing : nil) {
+                    Text(detail).type(12.5, mark == .blocked ? .working : .faint).lineLimit(1)
+                }
+            }.frame(maxWidth: .infinity, alignment: .leading)
+            if session.worktree != nil { Icon("branch", 14, .faint) }
+            if session.agent != "pi" { Icon("agent-" + session.agent, 14, .faint) }
+            if let mark { MarkView(mark: mark) } else { Text(ago(session.mtime)).type(12.5, .faint) }
+        }
+        .padding(.horizontal, 14).padding(.vertical, 8).frame(minHeight: 42)
+        .background { if isOpen { Capsule().fill(Color.active).overlay(Capsule().strokeBorder(Color.hairline)) } }
+        .press(21, onHold: { nav.sheet = .chat(session) }, onTap: onTap)
+    }
+
+    /// Commands tend to start by going somewhere, which says nothing about what they do.
+    private var doing: String {
+        var rest = session.activity.trimmingCharacters(in: .whitespacesAndNewlines)
+        while rest.hasPrefix("cd ") || rest.hasPrefix("export ") {
+            guard let cut = rest.firstRange(of: /&&|;|\n/) else { return "Running a command" }
+            rest = rest[cut.upperBound...].trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        return rest.isEmpty ? "Working" : rest
+    }
+}
+
+struct MarkView: View {
+    let mark: Mark
+
+    var body: some View {
+        switch mark {
+        case .blocked: Dot(.working, 8).accessibilityLabel("Needs you")
+        case .working: Working(dot: 4)
+        case .unseen: Dot(.accent, 8).accessibilityLabel("New")
+        }
+    }
+}

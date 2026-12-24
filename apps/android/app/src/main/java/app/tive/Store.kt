@@ -582,7 +582,7 @@ class Prefs(context: Context) {
         get() = stored.getString("agent", "pi")!!
         set(value) = stored.edit { putString("agent", value) }
 
-    private var appearanceState by mutableStateOf(stored.getString("appearance", "system")!!)
+    private var appearanceState by mutableStateOf(stored.getString("appearance", "dark")!!)
     var appearance: String
         get() = appearanceState
         set(value) {

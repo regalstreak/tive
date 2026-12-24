@@ -1,0 +1,499 @@
+import SwiftUI
+import UIKit
+
+struct Offer: Equatable { let id = UUID(), text: String }
+
+/// What a chat has to say for itself, most urgent first.
+enum Mark: Int { case blocked, working, unseen }
+
+/// Everything on screen, kept by what the core tells. Only touched on the main thread.
+@Observable final class Store {
+    private(set) var computers: [Computer] = []
+    private(set) var current: String?
+    private(set) var connected = false
+
+    /// What is on screen may be old, and something newer is on its way.
+    private(set) var behind = false
+
+    /// Why this phone was turned away, until something else is tried.
+    private(set) var refused: String?
+    private(set) var agents: [Agent] = []
+    private(set) var defaultCwd = ""
+    private(set) var sessions: [Session] = []
+    private(set) var schedules: [Schedule] = []
+
+    private(set) var open: String?
+    private(set) var loading = false
+    private(set) var meta = Meta()
+    private(set) var messages: [Message] = []
+    private(set) var earlier = 0
+
+    /// Chats that finished while nobody was looking.
+    var unseen: Set<String> = []
+    private(set) var pictures: [String: String] = [:]
+    @ObservationIgnored private var asked: Set<String> = []
+    @ObservationIgnored private var knowsComputers = false
+
+    /// How often a notification led to a chat, which is then what should be on screen.
+    private(set) var called = 0
+    var toast: String?
+
+    /// What a program in the terminal wants on the clipboard.
+    var offered: Offer?
+    var questions: [Question] = []
+    private(set) var files: (query: String, paths: [String]) = ("", [])
+    private(set) var found: (query: String, chats: [Found]) = ("", [])
+
+    private(set) var standing: Standing?
+    private(set) var turnOnly = false
+    private(set) var diffs: [String: [DiffLine]] = [:]
+    private(set) var gitBusy = false
+
+    private(set) var shells: [Shell] = []
+    private(set) var screen: Screen?
+    var chosenShell: [String: String] = [:]
+
+    /// What is in the folders of the project that were looked into, by path.
+    private(set) var folders: [String: [Entry]] = [:]
+    var file: Opened?
+    private(set) var servers: [Server]?
+
+    /// What was searched for in the open chat, and which messages say it.
+    private(set) var matches: (query: String, at: [Int]) = ("", [])
+
+    let prefs = Prefs()
+    let draft = Draft()
+    @ObservationIgnored private(set) lazy var saves = Saves(self)
+
+    /// When the agent was told to stop, which is no news then.
+    @ObservationIgnored private var stopped = Date.distantPast
+
+    /// The app is on screen.
+    @ObservationIgnored var visible = false
+
+    var agent: Agent? { agents.first { $0.id == meta.agent } }
+    var computer: Computer? { computers.first { $0.id == current } }
+
+    func start() {
+        var folder = URL.applicationSupportDirectory.appending(path: "Tive")
+        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        // The key that lets this phone in must not travel with a backup.
+        var values = URLResourceValues()
+        values.isExcludedFromBackup = true
+        try? folder.setResourceValues(values)
+        Core.start(folder: folder.path, name: UIDevice.current.name) { [weak self] updates in
+            guard let self else { return }
+            // Read here, off the main thread, which only puts it in place.
+            let steps = J.parse(updates).list.compactMap(self.prepare)
+            DispatchQueue.main.async { steps.forEach { $0() } }
+        }
+    }
+
+    /// Reads an update and returns what to do with it.
+    private func prepare(_ u: J) -> (() -> Void)? {
+        switch u["t"].str {
+        case "computers":
+            let list = u["computers"].list.map(Computer.init), next = u["current"].text
+            return { [self] in
+                if current != nil && current != next { saves.cancelAll() }
+                // The first list is of those from before.
+                if knowsComputers && list.count > computers.count { feel(.yes) }
+                knowsComputers = true
+                computers = list
+                current = next
+            }
+        case "status":
+            let list = u["agents"].list.map(Agent.init), now = u["connected"].flag, cwd = u["defaultCwd"].str
+            return { [self] in
+                if now && !connected { saves.goOn() }
+                connected = now
+                if now { refused = nil }
+                if !list.isEmpty && list != agents { agents = list }
+                defaultCwd = cwd
+            }
+        case "behind": return { [self] in behind = u["behind"].flag }
+        case "refused": return { [self] in refused = u["why"].text; connected = false }
+        case "lost": return { [self] in connected = false }
+        case "sessions":
+            let list = u["sessions"].list.map(Session.init)
+            return { [self] in
+                if list != sessions { sessions = list }
+                prefs.giveColors(list.map(\.folder))
+                openFirst()
+            }
+        case "schedules":
+            let list = u["schedules"].list.map(Schedule.init)
+            return { [self] in schedules = list }
+        case "meta":
+            let next = Meta(u["meta"]), sid = u["open"].text, loads = u["loading"].flag
+            return { [self] in
+                let before = meta, isSame = open == sid && !loading
+                (open, loading) = (sid, loads)
+                if next != meta { meta = next }
+                if isSame, let dialog = next.dialog, dialog.id != before.dialog?.id { feel(.asked) }
+                if standing != nil && before.changes != next.changes { refreshChanges() }
+            }
+        case "reset":
+            let list = u["messages"].list.map(Message.init), sid = u["open"].text
+            return { [self] in
+                if open != sid {
+                    standing = nil; diffs = [:]; pictures = [:]; asked = []; folders = [:]; file = nil; servers = nil; matches = ("", [])
+                }
+                (open, loading, earlier, messages) = (sid, u["loading"].flag, u["earlier"].int, list)
+            }
+        case "insert":
+            let list = u["messages"].list.map(Message.init)
+            return { [self] in
+                messages.insert(contentsOf: list, at: min(u["at"].int, messages.count))
+                earlier = u["earlier"].int
+            }
+        case "update":
+            let next = Message(u["message"]), at = u["at"].int
+            return { [self] in if messages.indices.contains(at) { messages[at] = next } }
+        case "remove": return { [self] in if messages.indices.contains(u["at"].int) { messages.remove(at: u["at"].int) } }
+        case "terminals":
+            let list = u["terminals"].list.map(Shell.init)
+            return { [self] in shells = list }
+        case "terminal_started": return { [self] in if let cwd = meta.cwd { chosenShell[cwd] = u["terminal"].str } }
+        case "screen":
+            let next = Screen(u)
+            return { [self] in screen = next }
+        case "copied":
+            let text = u["text"].str
+            return { [self] in
+                if text.isEmpty { return }
+                if prefs.programsCopy {
+                    copy(text)
+                    toast = "Copied by a program: \(plain(text))"
+                } else {
+                    offered = Offer(text: text)
+                }
+            }
+        case "reach": return { [self] in askToReach(u["id"].int, u["site"].str, u["port"].int) }
+        case "reach_over": return { [self] in questions.filter { $0.kind == .reach }.forEach { answer($0, false) } }
+        case "folder":
+            let list = u["entries"].isThere ? u["entries"].list.map { Entry(name: $0["name"].str, isDir: $0["isDir"].flag, ignored: $0["ignored"].flag) } : nil
+            return { [self] in folders[u["path"].str] = list }
+        case "file":
+            let next = Opened(u)
+            return { [self] in if file?.path == next.path { file = next } }
+        case "file_part":
+            let data = u["data"].text.flatMap { Data(base64Encoded: $0) }
+            return { [self] in
+                saves.take(u["sid"].str, u["path"].str, from: u["from"].int, size: u["size"].int, modified: u["modified"].int, data, u["problem"].text)
+            }
+        case "file_saved":
+            return { [self] in
+                let problem = u["problem"].text
+                toast = problem.map { "Not saved: \($0)" } ?? "Saved"
+                feel(problem == nil ? .yes : .no)
+                if problem == nil { readFile(u["path"].str) }
+            }
+        case "servers":
+            let list = u["servers"].list.map { Server(port: $0["port"].int, name: $0["name"].str, ours: $0["ours"].flag) }
+            return { [self] in servers = list }
+        case "matches": return { [self] in matches = (u["query"].str, u["at"].list.map(\.int)) }
+        case "toast": return { [self] in toast = u["text"].text; gitBusy = false }
+        case "files": return { [self] in files = (u["query"].str, u["files"].list.map(\.str)) }
+        case "found":
+            let list = u["chats"].list.map { Found(sid: $0["sid"].str, snippet: $0["snippet"].str) }
+            return { [self] in found = (u["query"].str, list) }
+        case "blob": return { [self] in pictures[u["blob"].str] = u["data"].str }
+        case "done": return { [self] in finished(u["sid"].str, u["title"].str, u["snippet"].str) }
+        case "git": return git(u["frame"])
+        default: return nil
+        }
+    }
+
+    private func git(_ frame: J) -> () -> Void {
+        switch frame["type"].str {
+        case "changes":
+            let next = Standing(frame), turn = frame["scope"].str == "turn"
+            return { [self] in
+                guard turn == turnOnly else { return }
+                for old in standing?.files ?? [] where !next.files.contains(old) { diffs[old.path] = nil }
+                standing = next
+                gitBusy = false
+                if let note = frame["note"].text { toast = note }
+            }
+        case "diff":
+            let path = frame["path"].str
+            let lines = Core.call("diff", ["diff": frame["diff"].str, "path": path]).list.map(DiffLine.init)
+            return { [self] in diffs[path] = lines }
+        case "pull_request":
+            return { [self] in
+                gitBusy = false
+                if let link = WebLink(frame["url"].str) { UIApplication.shared.open(link.url) }
+            }
+        case "merged": return { [self] in gitBusy = false; toast = "Merged into \(frame["into"].str)"; refreshChanges() }
+        default: return { [self] in gitBusy = false }
+        }
+    }
+
+    /// From a notification, which can be about another computer.
+    func show(_ sid: String, of computer: String?) {
+        if let computer, computer != current, computers.contains(where: { $0.id == computer }) { select(computer) }
+        open(sid)
+        called += 1
+    }
+
+    private func finished(_ sid: String, _ title: String, _ snippet: String) {
+        if visible && open == sid {
+            if stopped.timeIntervalSinceNow < -5 { feel(.done) }
+            return
+        }
+        unseen.insert(sid)
+        if !visible && prefs.stay {
+            Notices.finished(sid, tidyTitle(title.isEmpty ? "Chat" : title), snippet, locked: prefs.lock, computer: current)
+        }
+    }
+
+    /// At the start, the chat of last time, or the latest one.
+    private func openFirst() {
+        if open != nil || loading || !messages.isEmpty { return }
+        let listed = sessions.filter { !$0.isDraft && !$0.archived }
+        if let first = listed.first(where: { $0.sid == prefs.lastChat }) ?? listed.first { open(first.sid) }
+    }
+
+    func markOf(_ session: Session) -> Mark? {
+        session.blocked ? .blocked : session.busy ? .working : unseen.contains(session.sid) ? .unseen : nil
+    }
+
+    // MARK: What the user does
+
+    struct PairLink { let name: String, key: String, known: String? }
+
+    func readLink(_ link: String) -> PairLink? {
+        let read = Core.call("read_link", ["link": link])
+        guard let name = read["name"].text, let key = read["key"].text else { return nil }
+        return PairLink(name: name, key: key, known: read["known"].text)
+    }
+
+    /// Only after the user agreed, as it leaves the computer of now.
+    func pair(_ link: String) -> String? {
+        refused = nil
+        return Core.call("pair", ["link": link])["error"].text
+    }
+
+    /// Only for who has the phone in hand.
+    func feel(_ what: Feel) { if visible && prefs.vibrates { what.play() } }
+
+    func stop() {
+        stopped = .now
+        feel(.stopped)
+        command("abort")
+    }
+
+    func answer(_ question: Question, _ yes: Bool) {
+        // It can still be tapped while it goes.
+        guard let at = questions.firstIndex(where: { $0.id == question.id }) else { return }
+        questions.remove(at: at)
+        yes ? question.onYes() : question.onNo()
+    }
+
+    func reach(_ id: Int, _ allow: Bool) { Core.call("reach", ["id": id, "allow": allow]) }
+    func select(_ id: String) { refused = nil; Core.call("select", ["id": id]) }
+    func forget(_ id: String) { Core.call("forget", ["id": id]) }
+    func wake() { Core.call("wake") }
+
+    /// Remembers what is on screen for the next start.
+    func keep() { Core.call("keep") }
+
+    func open(_ sid: String) {
+        prefs.lastChat = sid
+        unseen.remove(sid)
+        Notices.clear(sid)
+        Core.call("open", ["sid": sid])
+    }
+
+    func newChat(_ folder: String? = nil) {
+        let agent = agents.first { $0.id == prefs.agent && $0.problem == nil }?.id ?? "pi"
+        let choices = prefs.choices(agent)
+        Core.call("new", [
+            "cwd": folder ?? (meta.folder.isEmpty ? defaultCwd : meta.folder), "agent": agent, "model": choices["model"],
+            "thinking": choices["thinking"], "access": agent == "pi" ? nil : choices["access"] ?? "edits",
+        ])
+    }
+
+    func send(_ message: String, _ outgoing: [Outgoing]) {
+        feel(.sent)
+        let files = outgoing.map { ["name": $0.name, "mimeType": $0.mime, "data": $0.data, "isText": $0.isText] as [String: Any] }
+        Core.call("send", ["text": message, "attachments": files])
+    }
+
+    func branch(_ message: String, edit: Bool) { Core.call("branch", ["message": message, "edit": edit]) }
+    func loadEarlier() { Core.call("earlier") }
+
+    /// A command about the open chat.
+    func command(_ kind: String, _ fields: [String: Any?] = [:]) {
+        Core.call("command", ["kind": kind, "fields": fields.compactMapValues { $0 }])
+    }
+
+    /// A command that is not about the open chat.
+    func request(_ kind: String, _ fields: [String: Any?] = [:]) {
+        var command: [String: Any] = fields.compactMapValues { $0 }
+        command["type"] = kind
+        Core.call("request", ["command": command])
+    }
+
+    func choose(_ model: Model) {
+        prefs.agent = model.agent
+        if model.agent != "pi" { prefs.remember(model.agent, "model", model.fields) }
+        if meta.agent != model.agent && !messages.isEmpty {
+            Core.call("hand_over", ["agent": model.agent, "model": model.fields])
+        } else {
+            command("set_model", model.fields)
+        }
+    }
+
+    func answer(_ value: String?) {
+        guard let dialog = meta.dialog else { return }
+        feel(value.map(refuses) ?? true ? .no : .yes)
+        command("ui_response", [
+            "id": dialog.id, "value": value, "cancelled": value == nil ? true : nil,
+            "confirmed": dialog.method == "confirm" ? value.map { $0 == "Allow" } : nil,
+        ])
+    }
+
+    func picture(_ blob: String) { if !blob.isEmpty && asked.insert(blob).inserted { command("blob", ["blob": blob]) } }
+
+    func find(_ query: String) {
+        let query = query.trimmingCharacters(in: .whitespaces)
+        if query.isEmpty { matches = ("", []) } else { command("find", ["query": query]) }
+    }
+
+    func loadBackTo(_ at: Int) { Core.call("back_to", ["at": at]) }
+    func copy(_ text: String) { UIPasteboard.general.string = text }
+
+    // MARK: Next to the chat
+
+    /// Terminals of the open chat's folder, and the one to show.
+    var ownShells: [Shell] { shells.filter { $0.folder == meta.cwd } }
+    var shell: Shell? {
+        let own = ownShells
+        return own.first { $0.id == chosenShell[$0.folder] } ?? own.first
+    }
+
+    func terminal(_ what: String, _ fields: [String: Any?] = [:]) { Core.call("terminal_" + what, fields) }
+    func terminalText() -> String { Core.call("terminal_text").str }
+    func listFolder(_ path: String) { command("list_files", ["path": path]) }
+
+    func readFile(_ path: String) {
+        if file?.path != path { file = Opened(path: path) }
+        command("read_file", ["path": path])
+    }
+
+    /// Makes a port of the computer one of this phone. Can take a moment, so not on the main thread.
+    static func forward(_ port: Int, foreign: Bool = false) -> Int? {
+        Core.call("forward", ["port": port, "foreign": foreign])["port"].number.map { Int($0) }
+    }
+
+    func stopForwarding() { Core.call("stop_forwarding") }
+
+    // MARK: Changes
+
+    private var scope: String? { turnOnly ? "turn" : nil }
+    func refreshChanges() { command("changes", ["scope": scope]) }
+    func loadDiff(_ path: String) { command("diff", ["path": path, "scope": scope]) }
+
+    func showScope(_ turn: Bool) {
+        if turnOnly == turn { return }
+        (turnOnly, diffs, standing) = (turn, [:], nil)
+        refreshChanges()
+    }
+
+    func git(_ kind: String, _ fields: [String: Any?] = [:]) {
+        gitBusy = true
+        command(kind, fields)
+    }
+}
+
+/// What is remembered on this phone.
+@Observable final class Prefs {
+    @ObservationIgnored private let stored = UserDefaults.standard
+
+    var lastChat: String? { didSet { stored.set(lastChat, forKey: "lastChat") } }
+    /// The agent used last, which new chats start with.
+    var agent: String { didSet { stored.set(agent, forKey: "agent") } }
+    var appearance: String { didSet { stored.set(appearance, forKey: "appearance") } }
+    /// Says when an agent is done while the app is in the background.
+    var stay: Bool { didSet { stored.set(stay, forKey: "stay") } }
+    /// Asks for a face, a finger or the code of the phone.
+    var lock: Bool { didSet { stored.set(lock, forKey: "lock") } }
+    var vibrates: Bool { didSet { stored.set(vibrates, forKey: "vibrates") } }
+    /// Programs in a terminal put things on the clipboard without asking.
+    var programsCopy: Bool { didSet { stored.set(programsCopy, forKey: "programsCopy") } }
+    private(set) var folded: Set<String>
+    private(set) var colors: [String: Int]
+
+    init() {
+        lastChat = stored.string(forKey: "lastChat")
+        agent = stored.string(forKey: "agent") ?? "pi"
+        appearance = stored.string(forKey: "appearance") ?? "dark"
+        stay = stored.bool(forKey: "stay")
+        lock = stored.bool(forKey: "lock")
+        vibrates = stored.object(forKey: "vibrates") as? Bool ?? true
+        programsCopy = stored.bool(forKey: "programsCopy")
+        folded = Set(stored.stringArray(forKey: "folded") ?? [])
+        colors = stored.dictionary(forKey: "colors") as? [String: Int] ?? [:]
+    }
+
+    var scheme: ColorScheme? { appearance == "dark" ? .dark : appearance == "light" ? .light : nil }
+
+    func fold(_ project: String) {
+        if folded.remove(project) == nil { folded.insert(project) }
+        stored.set(Array(folded), forKey: "folded")
+    }
+
+    func draft(_ sid: String) -> String { stored.string(forKey: "draft " + sid) ?? "" }
+    func keepDraft(_ sid: String, _ text: String) {
+        stored.set(text.allSatisfy(\.isWhitespace) ? nil : text, forKey: "draft " + sid)
+    }
+
+    func choices(_ agent: String) -> [String: Any] { stored.dictionary(forKey: "choices " + agent) ?? [:] }
+    func remember(_ agent: String, _ key: String, _ value: Any) {
+        var choices = choices(agent)
+        choices[key] = value
+        stored.set(choices, forKey: "choices " + agent)
+    }
+
+    /// New projects take the first colour used least, so neighbours differ.
+    func giveColors(_ folders: [String]) {
+        var next = colors
+        let grey = tiles.count - 1
+        for folder in folders where next[folder] == nil {
+            next[folder] = projectName(folder) == "Scratch" ? grey : (0..<grey).min { a, b in
+                next.values.filter { $0 == a }.count < next.values.filter { $0 == b }.count
+            }
+        }
+        if next.count != colors.count { colors = next; stored.set(next, forKey: "colors") }
+    }
+
+    func setColor(_ folder: String, _ color: Int) {
+        colors[folder] = color
+        stored.set(colors, forKey: "colors")
+    }
+}
+
+/// What can be felt. Only what means something: a phone that buzzes at every tap says nothing.
+enum Feel {
+    case sent, done, asked, yes, no, stopped, edge, step
+
+    func play() {
+        switch self {
+        case .sent: UIImpactFeedbackGenerator(style: .light).impactOccurred()
+        // Two soft ones, as opposed to the firm ones of a question.
+        case .done: twice(.soft, .soft)
+        case .asked: twice(.medium, .rigid)
+        case .yes: UINotificationFeedbackGenerator().notificationOccurred(.success)
+        case .no: UINotificationFeedbackGenerator().notificationOccurred(.error)
+        case .stopped: UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+        case .edge, .step: UISelectionFeedbackGenerator().selectionChanged()
+        }
+    }
+
+    private func twice(_ first: UIImpactFeedbackGenerator.FeedbackStyle, _ then: UIImpactFeedbackGenerator.FeedbackStyle) {
+        UIImpactFeedbackGenerator(style: first).impactOccurred()
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.13) { UIImpactFeedbackGenerator(style: then).impactOccurred() }
+    }
+}

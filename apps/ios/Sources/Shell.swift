@@ -1,0 +1,249 @@
+import SwiftUI
+
+/// The tabs of the Mac app's side panel.
+enum Tool: Int, CaseIterable, Identifiable {
+    case changes, files, browser, terminal
+    var id: Int { rawValue }
+    var icon: String { ["changes", "folder", "globe", "terminal"][rawValue] }
+    var title: String { ["Changes", "Files", "Browser", "Terminal"][rawValue] }
+}
+
+/// Full pages that slide over the chat.
+enum Place: Equatable { case tools, settings, schedules, pair }
+
+/// What rises from the bottom.
+enum Sheet: Identifiable {
+    case models, thinking, access, add, folders, usage, chat(Session), said(Message), project(String)
+
+    var id: String {
+        switch self {
+        case .chat(let session): "chat " + session.sid
+        case .said(let message): "said " + message.id
+        case .project(let folder): "project " + folder
+        default: "\(self)"
+        }
+    }
+}
+
+@Observable final class Navigator {
+    var place: Place?
+    var sheet: Sheet?
+    /// The tool last looked at, which a swipe brings back.
+    var tool = Tool.changes
+    /// Searching in the open chat.
+    var finding = false
+    /// The earlier message being written again.
+    var editing: Message?
+    var sidebar = false
+    var locked = false
+    var covered = false
+    /// What adds files to a message, which outlives the sheet that asks for it.
+    var picking: Picking?
+
+    func show(_ tool: Tool) {
+        self.tool = tool
+        withAnimation(.glide) { place = .tools }
+    }
+
+    func leave() { withAnimation(.glide) { place = nil } }
+    func showSidebar(_ on: Bool) { withAnimation(.glide) { sidebar = on } }
+}
+
+/// The chat, with the sidebar beneath it at the left and the tools coming from the right.
+struct Main: View {
+    @Environment(Store.self) private var store
+    @Environment(Navigator.self) private var nav
+    /// From 1, the sidebar, by way of 0, the chat, to -1, the tools: how far a finger has moved it.
+    @State private var moved: CGFloat = 0
+    @State private var isSideways: Bool?
+
+    var body: some View {
+        @Bindable var nav = nav
+        GeometryReader { room in
+            let wide = room.size.width
+            let travel = min(wide * 0.84, 360)
+            if store.computers.isEmpty {
+                PairPage(isFirst: true) {}.background(Color.canvas.ignoresSafeArea())
+            } else {
+                ZStack(alignment: .leading) {
+                    let open = min(max((nav.sidebar ? 1 : 0) + (nav.place == nil ? moved : 0), 0), 1)
+                    let away = nav.place == nil ? 1 + min(max(moved, -1), 0) * (nav.sidebar ? 0 : 1) : min(max(-moved, 0), 1)
+                    Color.frame.ignoresSafeArea()
+                    Sidebar().frame(width: travel).offset(x: -travel * 0.22 * (1 - open)).opacity(open)
+                        .accessibilityHidden(!nav.sidebar)
+                    chat(open).offset(x: travel * open).accessibilityHidden(nav.sidebar || nav.place != nil)
+                    if nav.place != nil || away < 1 {
+                        Color.black.opacity(0.4 * (1 - away)).ignoresSafeArea().allowsHitTesting(false)
+                        page.frame(maxWidth: .infinity, maxHeight: .infinity).background(Color.canvas.ignoresSafeArea())
+                            .offset(x: wide * away).transition(.move(edge: .trailing))
+                    }
+                }
+                .gesture(HorizontalPan(onMove: { move($0, travel, wide) }, onEnd: { let go = $0; letGo(go, travel, wide) }))
+            }
+        }
+        .overlay(alignment: .top) { Raised() }
+        .modifier(Sheets())
+        .modifier(Questions())
+        .modifier(Pickers())
+        .onChange(of: store.called) {
+            nav.sheet = nil
+            nav.leave()
+            nav.showSidebar(false)
+        }
+        .onChange(of: nav.sidebar) { if nav.sidebar { putKeyboardAway() } }
+        .onChange(of: nav.place) { putKeyboardAway() }
+    }
+
+    private func chat(_ open: CGFloat) -> some View {
+        ChatPage()
+            .overlay {
+                // Beside the open sidebar, the chat only brings itself back.
+                if open > 0 {
+                    Color.black.opacity(0.35 * open).ignoresSafeArea().contentShape(Rectangle()).onTapGesture { nav.showSidebar(false) }
+                        .accessibilityLabel("Back to the chat")
+                }
+            }
+            .background(Color.canvas.ignoresSafeArea())
+            .mask { RoundedRectangle(cornerRadius: open > 0 ? 50 : 0, style: .continuous).ignoresSafeArea() }
+            .shadow(color: .black.opacity(0.3 * open), radius: 24)
+    }
+
+    @ViewBuilder private var page: some View {
+        switch nav.place ?? .tools {
+        case .tools: ToolsPage()
+        case .settings: SettingsPage()
+        case .schedules: SchedulesPage()
+        // Another computer is connected from the settings.
+        case .pair: PairPage(isFirst: false) { nav.leave() }
+        }
+    }
+
+    private func spot(_ by: CGFloat, _ travel: CGFloat, _ wide: CGFloat) -> CGFloat {
+        if nav.place != nil { return min(max(by / wide, 0), 1) }
+        if nav.sidebar { return min(max(by / travel, -1), 0) }
+        return by > 0 ? min(by / travel, 1) : max(by / wide, -1)
+    }
+
+    /// Far enough to go there when let go.
+    private func isFar(_ moved: CGFloat) -> Bool { abs(moved) > (nav.place == nil && !nav.sidebar && moved < 0 ? 0.35 : 0.5) }
+
+    private func move(_ by: CGFloat, _ travel: CGFloat, _ wide: CGFloat) {
+        if moved == 0 { putKeyboardAway() }
+        let next = spot(by, travel, wide)
+        // Let go of here, it does something else than a moment ago.
+        if isFar(next) != isFar(moved) { store.feel(.edge) }
+        moved = nav.place == nil ? next : -next
+    }
+
+    private func letGo(_ end: HorizontalPan.End, _ travel: CGFloat, _ wide: CGFloat) {
+        let at = spot(end.by, travel, wide)
+        let goes = abs(end.speed) > 600 ? (end.speed > 0) == (at > 0) && at != 0 : isFar(at)
+        withAnimation(.glide) {
+            moved = 0
+            if !goes || end.isCancelled { return }
+            if nav.place != nil { nav.place = nav.place == .pair ? .settings : nil } else if nav.sidebar { nav.sidebar = false } else if at > 0 { nav.sidebar = true } else { nav.place = .tools }
+        }
+    }
+}
+
+func putKeyboardAway() { UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil) }
+
+/// Only what goes sideways, and nothing that a scroller or a page beneath has a use for.
+struct HorizontalPan: UIGestureRecognizerRepresentable {
+    struct End { let by: CGFloat, speed: CGFloat, isCancelled: Bool }
+    let onMove: (CGFloat) -> Void, onEnd: (End) -> Void
+
+    func makeCoordinator(converter: CoordinateSpaceConverter) -> Coordinator { Coordinator() }
+
+    func makeUIGestureRecognizer(context: Context) -> UIPanGestureRecognizer {
+        let pan = UIPanGestureRecognizer()
+        pan.maximumNumberOfTouches = 1
+        pan.delegate = context.coordinator
+        return pan
+    }
+
+    func handleUIGestureRecognizerAction(_ pan: UIPanGestureRecognizer, context: Context) {
+        let (by, speed) = (pan.translation(in: pan.view).x, pan.velocity(in: pan.view).x)
+        switch pan.state {
+        case .changed: onMove(by)
+        case .ended, .cancelled, .failed: onEnd(End(by: by, speed: speed, isCancelled: pan.state != .ended))
+        default: break
+        }
+    }
+
+    final class Coordinator: NSObject, UIGestureRecognizerDelegate {
+        func gestureRecognizerShouldBegin(_ recognizer: UIGestureRecognizer) -> Bool {
+            guard let pan = recognizer as? UIPanGestureRecognizer, let view = pan.view else { return false }
+            let speed = pan.velocity(in: view)
+            if abs(speed.x) < abs(speed.y) * 1.2 { return false }
+            // What can itself still go that way goes first.
+            var under = view.hitTest(pan.location(in: view), with: nil)
+            while let now = under, now !== view {
+                if let scroller = now as? UIScrollView, scroller.contentSize.width > scroller.bounds.width + 1 {
+                    let end = scroller.contentSize.width - scroller.bounds.width + scroller.adjustedContentInset.right
+                    if speed.x < 0 ? scroller.contentOffset.x < end - 1 : scroller.contentOffset.x > -scroller.adjustedContentInset.left + 1 { return false }
+                }
+                under = now.superview
+            }
+            return true
+        }
+
+        func gestureRecognizer(_ recognizer: UIGestureRecognizer, shouldBeRequiredToFailBy other: UIGestureRecognizer) -> Bool {
+            other is UIPanGestureRecognizer && other.view is UIScrollView
+        }
+    }
+}
+
+/// What comes down from the top, over everything, and goes when tapped.
+private struct Raised: View {
+    @Environment(Store.self) private var store
+
+    var body: some View {
+        VStack(spacing: 8) {
+            if let text = store.toast {
+                Text(text).type(14).lineLimit(8).padding(.horizontal, 16).padding(.vertical, 11).modifier(Floating())
+                    .onTapGesture { store.toast = nil }
+                    .task(id: text) {
+                        UIAccessibility.post(notification: .announcement, argument: text)
+                        try? await Task.sleep(for: .milliseconds(3000 + text.count * 25))
+                        if !Task.isCancelled { store.toast = nil }
+                    }
+            }
+            if let offer = store.offered { Offered(offer: offer).id(offer.id) }
+        }
+        .padding(.horizontal, 20).padding(.top, 60).animation(.glide, value: store.toast).animation(.glide, value: store.offered)
+    }
+}
+
+private struct Floating: ViewModifier {
+    func body(content: Content) -> some View {
+        content.background(Color.popover, in: RoundedRectangle(cornerRadius: 16))
+            .overlay(RoundedRectangle(cornerRadius: 16).strokeBorder(Color.hairline)).shadow(color: .black.opacity(0.3), radius: 16, y: 6)
+            .frame(maxWidth: 480).transition(.opacity.combined(with: .offset(y: -12)))
+    }
+}
+
+/// A program may not touch the clipboard by itself, but someone may want what it has.
+private struct Offered: View {
+    @Environment(Store.self) private var store
+    let offer: Offer
+    @State private var ready = false
+
+    var body: some View {
+        let lines = offer.text.trimmingCharacters(in: .newlines).split(separator: "\n", omittingEmptySubsequences: false).count
+        HStack(spacing: 12) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(lines > 1 ? "A program wants to copy \(lines) lines" : "A program wants to copy").type(14)
+                Text(plain(offer.text.replacing("\n", with: " ⏎ "), 200)).type(13, .muted, mono: true).lineLimit(3)
+            }.frame(maxWidth: .infinity, alignment: .leading)
+            Pill("Copy", primary: true, enabled: ready, height: 38) { store.copy(offer.text); store.offered = nil }
+        }
+        .padding(.leading, 16).padding([.trailing, .vertical], 8).modifier(Floating()).onTapGesture { store.offered = nil }
+        .task {
+            // Once it was there long enough to be meant by a tap.
+            try? await Task.sleep(for: .seconds(0.7)); ready = true
+            try? await Task.sleep(for: .seconds(12))
+            if !Task.isCancelled && store.offered?.id == offer.id { store.offered = nil }
+        }
+    }
+}

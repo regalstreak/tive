@@ -67,6 +67,8 @@ val ICONS: Map<String, String> = mapOf(
     "at" to "M12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8zM16 8v5a2.5 2.5 0 0 0 5 0v-1a9 9 0 1 0-3.5 7.1",
     "laptop" to "M7 5h10a2 2 0 0 1 2 2v8H5V7a2 2 0 0 1 2-2zM2.5 19h19",
     "panel" to "M6 4h12a3 3 0 0 1 3 3v10a3 3 0 0 1-3 3H6a3 3 0 0 1-3-3V7a3 3 0 0 1 3-3zM15 4v16",
+    "split-right" to "M6 4h12a3 3 0 0 1 3 3v10a3 3 0 0 1-3 3H6a3 3 0 0 1-3-3V7a3 3 0 0 1 3-3zM12 4v16",
+    "split-down" to "M6 4h12a3 3 0 0 1 3 3v10a3 3 0 0 1-3 3H6a3 3 0 0 1-3-3V7a3 3 0 0 1 3-3zM3 12h18",
     "grow" to "M14 5h5v5M10 19H5v-5M19 5l-6 6M5 19l6-6",
     "shrink" to "M19 10h-5V5M5 14h5v5M14 10l6-6M10 14l-6 6",
     "reload" to "M19.5 12a7.5 7.5 0 1 1-2.2-5.3L20 9.4M20 4.5v4.9h-4.9",

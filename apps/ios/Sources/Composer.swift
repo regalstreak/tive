@@ -1,0 +1,253 @@
+import SwiftUI
+
+/// What is being written, for the message box and the sheet behind its `+`.
+@Observable final class Draft {
+    var text = ""
+    var selection: TextSelection?
+    var files: [Outgoing] = []
+
+    func put(_ text: String) {
+        self.text = text
+        selection = nil
+    }
+
+    private var cursor: String.Index {
+        // An index of a text that is no more could be anywhere.
+        guard case .selection(let range)? = selection?.indices, range.lowerBound <= text.endIndex else { return text.endIndex }
+        return range.lowerBound
+    }
+
+    /// The word up to the cursor.
+    var word: String {
+        let before = text[..<cursor]
+        return String(before[(before.lastIndex(where: \.isWhitespace).map(before.index(after:)) ?? before.startIndex)...])
+    }
+
+    func replaceWord(_ with: String) {
+        let end = cursor, start = text.index(end, offsetBy: -word.count)
+        put(text.replacingCharacters(in: start..<end, with: with))
+    }
+
+    /// Puts something into the message as a block of code.
+    func quote(_ intro: String, _ language: String, _ quoted: String) {
+        var fence = "```"
+        while quoted.contains(fence) { fence += "`" }
+        let before = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        put((before.isEmpty ? "" : before + "\n\n") + "\(intro)\n\(fence)\(language)\n\(quoted.trimmingCharacters(in: .newlines))\n\(fence)\n")
+    }
+}
+
+struct Composer: View {
+    @Environment(Store.self) private var store
+    @Environment(Navigator.self) private var nav
+    @State private var sid: String?
+    @FocusState private var focused: Bool
+
+    var body: some View {
+        @Bindable var draft = store.draft
+        let meta = store.meta, empty = draft.text.allSatisfy(\.isWhitespace) && draft.files.isEmpty
+        VStack(spacing: 8) {
+            Suggestions(word: draft.word)
+            Waiting()
+            if nav.editing != nil {
+                Strip(icon: "edit", text: "Sends as a branch from this point") {
+                    RoundButton("close", "Stop editing", size: 36, glyph: 15) { nav.editing = nil; draft.put("") }
+                }
+            }
+            VStack(spacing: 0) {
+                if !draft.files.isEmpty {
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 8) { ForEach(draft.files) { file in Chip(file: file) { draft.files.removeAll { $0.id == file.id } } } }
+                            .padding(EdgeInsets(top: 14, leading: 14, bottom: 0, trailing: 14))
+                    }
+                }
+                Box(tall: focused || !draft.files.isEmpty || !draft.text.isEmpty ? 1 : 0) {
+                    TextField("", text: $draft.text, selection: $draft.selection, prompt: Text(meta.busy ? "Add to what comes next" : "Message Tive").foregroundStyle(Color.muted), axis: .vertical)
+                        .type(16.5).tint(.accent).lineLimit(1...8).focused($focused).accessibilityLabel("Message").accessibilityIdentifier("message")
+                    RoundButton("plus", "Add to the message", size: 42, glyph: 21) { nav.sheet = .add }
+                    choice(meta.model?.short ?? "Model", .soft, .medium) { nav.sheet = .models }
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 0) {
+                            if let level = meta.thinkingLevel { choice(level.prefix(1).uppercased() + level.dropFirst()) { nav.sheet = .thinking } }
+                            if let access = access.first(where: { $0.id == meta.access }) { choice(access.name) { nav.sheet = .access } }
+                        }.frame(height: 44)
+                    }
+                    if empty && meta.busy {
+                        RoundedRectangle(cornerRadius: 3).fill(.white).frame(width: 13, height: 13).frame(width: 40, height: 40)
+                            .background(Color.accent, in: Circle()).tap("Stop", shrink: 0.9) { store.stop() }
+                    } else {
+                        RoundButton("send", "Send", background: empty ? .active : .accent, color: empty ? .muted : .white, onTap: send)
+                    }
+                }
+            }
+            .contentShape(RoundedRectangle(cornerRadius: 28)).onTapGesture { focused = true }
+            .glass(RoundedRectangle(cornerRadius: 28, style: .continuous))
+        }
+        .padding(EdgeInsets(top: 14, leading: 12, bottom: 8, trailing: 12)).column()
+        .background {
+            // What passes beneath can still be seen, and ends at the edge of the screen.
+            LinearGradient(colors: [.canvas.opacity(0), .canvas.opacity(0.85)], startPoint: .top, endPoint: .bottom).ignoresSafeArea().allowsHitTesting(false)
+        }
+        .animation(.glide, value: focused).animation(.glide, value: draft.text.isEmpty).animation(.glide, value: draft.files.count)
+        .animation(.glide, value: nav.editing?.id).animation(.glide, value: meta.queue)
+        // Every chat keeps what was typed in it.
+        .onChange(of: store.open, initial: true) { _, next in
+            guard let next, next != sid else { return }
+            if let sid { store.prefs.keepDraft(sid, draft.text); nav.editing = nil }
+            draft.put(store.prefs.draft(next))
+            sid = next
+        }
+        .onChange(of: draft.text) { before, now in if before.isEmpty && now.count == 1 { store.command("warm") } }
+        .task(id: draft.text) {
+            guard (try? await Task.sleep(for: .seconds(0.7))) != nil, let sid, sid == store.open else { return }
+            store.prefs.keepDraft(sid, draft.text)
+        }
+        .onChange(of: draft.word) { _, word in if word.hasPrefix("@") { store.command("files", ["query": String(word.dropFirst())]) } }
+        .onChange(of: nav.editing?.id) { if let message = nav.editing { draft.put(message.text); focused = true } }
+    }
+
+    private func choice(_ text: String, _ color: Color = .muted, _ weight: Font.Weight = .regular, onTap: @escaping () -> Void) -> some View {
+        Text(text).type(14, color, weight).lineLimit(1).padding(.horizontal, 7).padding(.vertical, 11).tap(onTap: onTap)
+    }
+
+    private func send() {
+        let draft = store.draft, text = draft.text.trimmingCharacters(in: .whitespacesAndNewlines)
+        if text.isEmpty && draft.files.isEmpty { return }
+        if let message = nav.editing { store.branch(message.id, edit: true) }
+        nav.editing = nil
+        store.send(text, draft.files)
+        if let sid { store.prefs.keepDraft(sid, "") }
+        draft.put("")
+        draft.files = []
+    }
+}
+
+/// The message box: one row, or with `tall` the text above and its controls below.
+/// Everything stays at the bottom while it grows, and glides to its other place.
+private struct Box: Layout {
+    var tall: CGFloat
+    var animatableData: CGFloat {
+        get { tall }
+        set { tall = newValue }
+    }
+
+    private struct Plan { var height: CGFloat, spots: [(CGRect, ProposedViewSize)] }
+
+    private func plan(_ width: CGFloat, _ views: Subviews) -> Plan {
+        let edge: CGFloat = 7, short: CGFloat = 56, inset: CGFloat = 19, controls: CGFloat = 50
+        let plus = views[1].sizeThatFits(.unspecified), end = views[4].sizeThatFits(.unspecified)
+        let left = edge + plus.width, right = width - edge - end.width
+        let model = views[2].sizeThatFits(ProposedViewSize(width: 116 + 54 * tall, height: nil))
+        let more = ProposedViewSize(width: max(right - left - model.width, 0), height: 44)
+        let beside = right - left - model.width - 6
+        func mix(_ a: CGFloat, _ b: CGFloat) -> CGFloat { a + (b - a) * tall }
+        let space = ProposedViewSize(width: max(mix(beside, width - 2 * inset), 1), height: nil)
+        let text = views[0].sizeThatFits(space)
+        let height = mix(max(short, text.height + 24), controls + text.height + 17)
+        func low(_ size: CGSize, _ x: CGFloat) -> CGRect { CGRect(x: x, y: height - (short + size.height) / 2, width: size.width, height: size.height) }
+        return Plan(height: height, spots: [
+            (CGRect(x: mix(left, inset), y: height - mix((short + text.height) / 2, controls + text.height), width: space.width!, height: text.height), space),
+            (low(plus, edge), .unspecified), (low(model, mix(right - model.width, left)), ProposedViewSize(model)),
+            (low(CGSize(width: more.width!, height: 44), left + model.width), more), (low(end, right), .unspecified),
+        ])
+    }
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let width = proposal.width ?? 360
+        return CGSize(width: width, height: plan(width, subviews).height)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        for (ix, (spot, size)) in plan(bounds.width, subviews).spots.enumerated() {
+            // Nobody has room for it beside the text.
+            let away: CGFloat = ix == 3 && tall < 0.5 ? 10_000 : 0
+            subviews[ix].place(at: CGPoint(x: bounds.minX + spot.minX + away, y: bounds.minY + spot.minY), proposal: size)
+        }
+    }
+}
+
+private struct Strip<End: View>: View {
+    let icon: String, text: String
+    @ViewBuilder let end: End
+
+    var body: some View {
+        HStack(spacing: 10) {
+            Icon(icon, 15, .faint)
+            Text(text).type(14, .soft).lineLimit(1).frame(maxWidth: .infinity, alignment: .leading)
+            end
+        }.padding(.leading, 14).padding(.trailing, 4).frame(height: 44).glass(Capsule()).appears()
+    }
+}
+
+/// Messages for when the agent is done.
+private struct Waiting: View {
+    @Environment(Store.self) private var store
+
+    var body: some View {
+        let queue = store.meta.queue
+        ForEach(queue.prefix(3)) { queued in
+            Strip(icon: "clock", text: queued.text.isEmpty ? "Files" : queued.text.replacing("\n", with: " ")) {
+                HStack(spacing: 0) {
+                    RoundButton("send", "Send now", size: 36, glyph: 15) { store.command("send_queued", ["message": queued.id]) }
+                    RoundButton("edit", "Edit", size: 36, glyph: 15) {
+                        store.command("unqueue", ["message": queued.id])
+                        store.draft.put((queued.text + "\n" + store.draft.text).trimmingCharacters(in: .whitespacesAndNewlines))
+                    }
+                    RoundButton("close", "Remove", size: 36, glyph: 15) { store.command("unqueue", ["message": queued.id]) }
+                }
+            }
+        }
+        if queue.count > 3 { Text("\(queue.count - 3) more waiting").type(13, .faint).frame(maxWidth: .infinity, alignment: .leading).padding(.leading, 14) }
+    }
+}
+
+/// Files for an `@`, commands for a `/`: what they are called, what they are, what to type.
+private struct Suggestions: View {
+    @Environment(Store.self) private var store
+    let word: String
+
+    var body: some View {
+        let rows = rows
+        if !rows.isEmpty {
+            VStack(spacing: 0) {
+                ForEach(rows, id: \.2) { name, detail, whole in
+                    HStack(spacing: 10) {
+                        Text(name).type(15, .ink, .medium).lineLimit(1).layoutPriority(1)
+                        Text(detail).type(13.5, .faint).lineLimit(1).frame(maxWidth: .infinity, alignment: .leading)
+                    }.padding(.horizontal, 12).padding(.vertical, 11).press(18) { store.draft.replaceWord(whole) }
+                }
+            }.padding(6).glass(RoundedRectangle(cornerRadius: 24, style: .continuous)).appears()
+        }
+    }
+
+    private var rows: [(String, String, String)] {
+        if word.hasPrefix("@"), store.files.query == word.dropFirst() {
+            return store.files.paths.prefix(6).map { (fileName($0), folderName($0), "@\($0) ") }
+        }
+        guard word.hasPrefix("/"), store.draft.text.hasPrefix(word) else { return [] }
+        let query = word.dropFirst().lowercased()
+        let found = (store.agent?.commands ?? []).filter { query.isEmpty || $0.name.lowercased().contains(query) }
+        let first = found.filter { $0.name.lowercased().hasPrefix(query) }, then = found.filter { !$0.name.lowercased().hasPrefix(query) }
+        return (first + then).prefix(6).map { ("/" + $0.name, $0.brief, "/\($0.name) ") }
+    }
+}
+
+private struct Chip: View {
+    let file: Outgoing, onRemove: () -> Void
+
+    var body: some View {
+        Group {
+            if let image = file.preview.flatMap(UIImage.init) {
+                Image(uiImage: image).resizable().scaledToFill().frame(width: 64, height: 64)
+            } else {
+                VStack(alignment: .leading) {
+                    Icon("file", 17)
+                    Spacer()
+                    Text(file.name).type(12.5).lineLimit(1)
+                }.padding(10).frame(height: 64).frame(maxWidth: 160).background(Color.active)
+            }
+        }
+        .clipShape(RoundedRectangle(cornerRadius: 14)).accessibilityLabel(file.name)
+        .overlay(alignment: .topTrailing) { RoundButton("close", "Remove", size: 22, glyph: 12, background: .black.opacity(0.65), color: .white, onTap: onRemove).padding(4) }
+    }
+}
