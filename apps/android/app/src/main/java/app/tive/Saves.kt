@@ -86,6 +86,7 @@ class Saves(private val context: Context, private val store: Store) {
             if (isDone) {
                 save.saved = save.place
                 store.toast = "Saved ${save.name} to Downloads"
+                store.feel(Feel.Yes)
             } else if (all[sid to path] === save) {
                 ask(save, now)
             }
@@ -111,7 +112,10 @@ class Saves(private val context: Context, private val store: Store) {
         save.place?.let { runCatching { resolver.delete(it, null, null) } }
         return {
             all.remove(save.sid to save.path, save)
-            if (why != null) store.toast = "Could not save ${save.name}: $why"
+            if (why != null) {
+                store.toast = "Could not save ${save.name}: $why"
+                store.feel(Feel.No)
+            }
         }
     }
 

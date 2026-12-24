@@ -172,8 +172,13 @@ pub fn press_keys(workspace: Entity<Workspace>, window: &Window, cx: &mut App) {
                         let down = MouseDownEvent { button, position: from, click_count: 1, ..Default::default() };
                         let to = MouseMoveEvent { position, pressed_button: Some(button), ..Default::default() };
                         let up = MouseUpEvent { button, position, click_count: 1, ..Default::default() };
-                        let events =
-                            [PlatformInput::MouseDown(down), PlatformInput::MouseMove(to), PlatformInput::MouseUp(up)];
+                        // A hand moves on after the drag has begun.
+                        let events = [
+                            PlatformInput::MouseDown(down),
+                            PlatformInput::MouseMove(to.clone()),
+                            PlatformInput::MouseMove(to),
+                            PlatformInput::MouseUp(up),
+                        ];
                         for event in events {
                             // What a drag starts only listens once drawn.
                             cx.update(|window, cx| {

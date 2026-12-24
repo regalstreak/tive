@@ -93,6 +93,13 @@ fun SettingsPage(store: Store, nav: Navigator, askToNotify: () -> Unit, onBack: 
                     }
                 }
                 Rule(16.dp)
+                Line("Vibration", "When an agent is done or asks, and for what you send, answer and swipe") {
+                    Toggle(store.prefs.vibrates, "Vibration") {
+                        store.prefs.vibrates = it
+                        store.feel(Feel.Yes)
+                    }
+                }
+                Rule(16.dp)
                 Line("Programs may copy", "Lets what runs in a terminal change your clipboard. Otherwise Tive shows it and you decide.") {
                     Toggle(store.prefs.programsCopy, "Programs may copy") { store.prefs.programsCopy = it }
                 }

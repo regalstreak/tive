@@ -72,4 +72,10 @@ class WordsTest {
             assertNull(it, named(it))
         }
     }
+
+    @Test
+    fun aRefusalIsOneInAnyWords() {
+        listOf("No", "Deny", "Don't allow", "Don’t allow", "Reject", "No, and tell it why").forEach { assertTrue(it, refuses(it)) }
+        listOf("Allow once", "Always allow", "Yes", "Trust this folder", "Node", "Notify me").forEach { assertFalse(it, refuses(it)) }
+    }
 }

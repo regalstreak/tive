@@ -14,9 +14,11 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.platform.LocalView
 import androidx.core.content.IntentCompat
 
 class MainActivity : ComponentActivity() {
@@ -46,6 +48,12 @@ class MainActivity : ComponentActivity() {
         getSystemService(ConnectivityManager::class.java).registerDefaultNetworkCallback(network)
         setContent {
             TiveTheme(store.prefs.appearance) {
+                val view = LocalView.current
+                SideEffect {
+                    store.feeling.view = view
+                    // Also for what is held, which the system does by itself.
+                    view.isHapticFeedbackEnabled = store.prefs.vibrates
+                }
                 val dark = colors.dark
                 LaunchedEffect(dark) {
                     val clear = android.graphics.Color.TRANSPARENT
@@ -73,7 +81,10 @@ class MainActivity : ComponentActivity() {
             // From any website or app, and so only a question.
             Intent.ACTION_VIEW -> intent.dataString?.let { link -> store.askToPair(link)?.let { store.toast = it } }
             Intent.ACTION_SEND -> shared = intent
-            else -> intent.getStringExtra("sid")?.let { store.open(it, intent.getStringExtra("computer")) }
+            else -> intent.getStringExtra("sid")?.let {
+                store.open(it, intent.getStringExtra("computer"))
+                store.called++
+            }
         }
         // Turning the phone must not do it again.
         setIntent(Intent())
@@ -104,6 +115,8 @@ class MainActivity : ComponentActivity() {
 
     override fun onDestroy() {
         super.onDestroy()
+        // Or it would keep all of this.
+        if (store.feeling.view?.context === this) store.feeling.view = null
         getSystemService(ConnectivityManager::class.java).unregisterNetworkCallback(network)
     }
 }

@@ -7,11 +7,13 @@ import android.content.Context
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.provider.Settings
 import android.util.Log
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshots.Snapshot
@@ -63,6 +65,10 @@ class Store(private val context: Context) {
     val pictures = mutableStateMapOf<String, String>()
     private val asked = mutableSetOf<String>()
 
+    private var knowsComputers = false
+
+    /** How often a notification led to a chat, which is then what should be on screen. */
+    var called by mutableIntStateOf(0)
     var toast by mutableStateOf<String?>(null)
 
     /** What a program in the terminal wants on the clipboard. */
@@ -91,6 +97,10 @@ class Store(private val context: Context) {
     val prefs = Prefs(context)
     val notices = Notices(context)
     val saves = Saves(context, this)
+    val feeling = Feeling()
+
+    /** When the agent was told to stop, which is no news then. */
+    private var stopped = 0L
 
     /** The app is on screen. */
     var visible = false
@@ -119,6 +129,9 @@ class Store(private val context: Context) {
             val list = update.read<List<Computer>>("computers").orEmpty();
             {
                 if (current != null && current != update.text("current")) saves.cancelAll()
+                // The first list is of those from before.
+                if (knowsComputers && list.size > computers.size) feel(Feel.Yes)
+                knowsComputers = true
                 computers = list
                 current = update.text("current")
             }
@@ -159,9 +172,11 @@ class Store(private val context: Context) {
             val next = update.read<Meta>("meta") ?: Meta();
             {
                 val before = meta
+                val isSame = open == update.text("open") && !loading
                 open = update.text("open")
                 loading = update.flag("loading")
                 meta = next
+                if (isSame && next.dialog != null && next.dialog.id != before.dialog?.id) feel(Feel.Asked)
                 if (standing != null && before.changes != next.changes) refreshChanges()
             }
         }
@@ -240,6 +255,7 @@ class Store(private val context: Context) {
             val next = json.decodeFromJsonElement<Opened>(update);
             {
                 toast = next.problem?.let { "Not saved: $it" } ?: "Saved"
+                feel(if (next.problem == null) Feel.Yes else Feel.No)
                 if (next.problem == null) readFile(next.path)
             }
         }
@@ -328,7 +344,10 @@ class Store(private val context: Context) {
     }
 
     private fun finished(sid: String, title: String?, snippet: String?) {
-        if (visible && open == sid) return
+        if (visible && open == sid) {
+            if (SystemClock.elapsedRealtime() - stopped > 5_000) feel(Feel.Done)
+            return
+        }
         unseen[sid] = true
         // Whoever is woken for it is told that way, and once.
         if (!visible && !prefs.pushes) notices.finished(sid, tidyTitle(title.orEmpty().ifEmpty { "Chat" }), snippet.orEmpty(), prefs.lock)
@@ -369,6 +388,17 @@ class Store(private val context: Context) {
         return answer?.text("error")
     }
 
+    /** Only for who has the phone in hand. */
+    fun feel(what: Feel) {
+        if (visible && prefs.vibrates) feeling.feel(what)
+    }
+
+    fun stop() {
+        stopped = SystemClock.elapsedRealtime()
+        feel(Feel.Stopped)
+        command("abort")
+    }
+
     fun answer(question: Question, yes: Boolean) {
         // It can still be tapped while it goes.
         if (questions.remove(question)) if (yes) question.onYes() else question.onNo()
@@ -406,6 +436,7 @@ class Store(private val context: Context) {
     }
 
     fun send(message: String, outgoing: List<Outgoing>) {
+        feel(Feel.Sent)
         val files = outgoing.map {
             buildJsonObject {
                 put("name", JsonPrimitive(it.name))
@@ -457,6 +488,7 @@ class Store(private val context: Context) {
     fun answer(value: String?) {
         val dialog = meta.dialog ?: return
         val reply = if (value == null) "cancelled" to JsonPrimitive(true) else "value" to JsonPrimitive(value)
+        feel(if (value == null || refuses(value)) Feel.No else Feel.Yes)
         val confirmed = if (dialog.method == "confirm" && value != null) JsonPrimitive(value == "Allow") else null
         command("ui_response", "id" to text(dialog.id), reply, "confirmed" to confirmed)
     }
@@ -581,6 +613,14 @@ class Prefs(context: Context) {
         set(value) {
             lockState = value
             stored.edit { putBoolean("lock", value) }
+        }
+
+    private var vibratesState by mutableStateOf(stored.getBoolean("vibrates", true))
+    var vibrates: Boolean
+        get() = vibratesState
+        set(value) {
+            vibratesState = value
+            stored.edit { putBoolean("vibrates", value) }
         }
 
     private var programsCopyState by mutableStateOf(stored.getBoolean("programsCopy", false))

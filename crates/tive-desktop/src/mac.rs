@@ -16,8 +16,9 @@ use objc2::runtime::{AnyClass, AnyObject, NSObjectProtocol, ProtocolObject, Sel}
 use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, Message, define_class, msg_send, sel};
 use objc2_app_kit::{
     NSAppearance, NSApplication, NSApplicationActivationPolicy, NSAutoresizingMaskOptions, NSButton,
-    NSCellImagePosition, NSColor, NSEvent, NSEventModifierFlags, NSEventType, NSFont, NSGlassEffectView, NSImage,
-    NSPasteboard, NSScrollView, NSSound, NSTextDelegate, NSTextField, NSTextInputClient, NSTextView,
+    NSCellImagePosition, NSColor, NSEvent, NSEventModifierFlags, NSEventType, NSFont, NSGlassEffectView,
+    NSHapticFeedbackManager, NSHapticFeedbackPattern, NSHapticFeedbackPerformanceTime, NSHapticFeedbackPerformer,
+    NSImage, NSPasteboard, NSScrollView, NSSound, NSTextDelegate, NSTextField, NSTextInputClient, NSTextView,
     NSTextViewDelegate, NSView, NSVisualEffectBlendingMode, NSVisualEffectMaterial, NSVisualEffectState,
     NSVisualEffectView, NSWindowOrderingMode,
 };
@@ -771,7 +772,17 @@ impl Drop for Composer {
     }
 }
 
-/// Makes the app follow the system, or stay dark or light.
+/// A tick of the trackpad under the finger that drags something.
+pub fn tick() {
+    if std::env::var_os("TIVE_BACKGROUND").is_some() {
+        return eprintln!("tick");
+    }
+    NSHapticFeedbackManager::defaultPerformer().performFeedbackPattern_performanceTime(
+        NSHapticFeedbackPattern::Alignment,
+        NSHapticFeedbackPerformanceTime::Now,
+    );
+}
+
 /// One of the sounds of the system, softly.
 pub fn play(name: &str) {
     if std::env::var_os("TIVE_BACKGROUND").is_some() {
@@ -783,6 +794,7 @@ pub fn play(name: &str) {
     }
 }
 
+/// Makes the app follow the system, or stay dark or light.
 pub fn set_appearance(dark: Option<bool>) {
     let name = dark.map(|dark| if dark { "NSAppearanceNameDarkAqua" } else { "NSAppearanceNameAqua" });
     let appearance = name.and_then(|name| NSAppearance::appearanceNamed(&NSString::from_str(name)));

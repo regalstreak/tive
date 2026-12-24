@@ -84,6 +84,8 @@ pub struct Workspace {
     /// The one whose connection has the terminals and the browser.
     pub home: u64,
     pub columns_made: u64,
+    /// A chat is held over the place that opens it beside.
+    pub drags_over: bool,
     pub page: Page,
     pub palette: Option<Palette>,
     pub slash: Option<SlashMenu>,
@@ -235,6 +237,7 @@ impl Workspace {
             active: 0,
             home: 0,
             columns_made: 0,
+            drags_over: false,
             page: Page::Chat,
             palette: None,
             slash: None,

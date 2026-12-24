@@ -112,6 +112,12 @@ fun Shell(store: Store, shared: Intent?, onShared: () -> Unit, askToNotify: () -
             if (sidebar) focus.clearFocus()
             open.animateTo(if (sidebar) 1f else 0f, glide(), speed / travel)
         }
+        LaunchedEffect(store.called) {
+            if (store.called == 0) return@LaunchedEffect
+            nav.place = null
+            nav.sheet = null
+            show(false)
+        }
         val side = remember { Side(nav.place) }
         val wide = constraints.maxWidth.toFloat()
         // From 1, the sidebar, by way of 0, the chat, to -1, the tools: where a finger has it.
@@ -150,7 +156,10 @@ fun Shell(store: Store, shared: Intent?, onShared: () -> Unit, askToNotify: () -
                 // From the sidebar, it goes no further than the chat.
                 least = if (spot > 0f) 0f else -1f
             }
+            val before = opensFrom(spot)
             hold(spot + by / if (spot > 0f || (spot == 0f && by > 0f)) travel else wide)
+            // Let go of here, it does something else than a moment ago.
+            if (opensFrom(spot) != before) store.feel(Feel.Edge)
         }
         // The chats are what lies behind a chat; behind them is the way out. A swipe
         // from the edge of the screen belongs to the system, which tells of it here:
@@ -183,7 +192,7 @@ fun Shell(store: Store, shared: Intent?, onShared: () -> Unit, askToNotify: () -
                     if (!moving) return@draggable
                     moving = false
                     val toTools = spot < 0f
-                    val opens = if (abs(speed) > 600f) speed > 0 != toTools else abs(spot) > if (toTools) 0.35f else 0.5f
+                    val opens = if (abs(speed) > 600f) speed > 0 != toTools else opensFrom(spot)
                     letGo(opens, speed)
                 },
             ),
@@ -236,6 +245,9 @@ fun Shell(store: Store, shared: Intent?, onShared: () -> Unit, askToNotify: () -
         Offered(store)
     }
 }
+
+/** Far enough towards the sidebar, or the tools, to go there when let go. */
+private fun opensFrom(spot: Float) = abs(spot) > if (spot < 0f) 0.35f else 0.5f
 
 /** Where the page at the right is: at 0 in place, at 1 out of sight. */
 private class Side(place: Place?) {

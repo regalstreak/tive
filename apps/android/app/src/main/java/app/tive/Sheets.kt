@@ -91,6 +91,7 @@ private fun Thinking(store: Store, close: () -> Unit) = Column(Modifier.padding(
         .filter { it in usual || it in offered || it == meta.thinkingLevel }
         .forEach { level ->
             Option(level.replaceFirstChar { it.uppercase() }, chosen = level == meta.thinkingLevel) {
+                store.feel(Feel.Step)
                 if (meta.agent != "pi") store.prefs.remember(meta.agent) { it.copy(thinking = level) }
                 store.command("set_thinking", "level" to JsonPrimitive(level))
                 close()

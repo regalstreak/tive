@@ -1024,7 +1024,12 @@ impl Workspace {
                     let ratio =
                         if edge.column { (at.y / room.size.height - y) / h } else { (at.x / room.size.width - x) / w };
                     if let Some(edge) = &mut this.terminals.dragging {
-                        edge.ratio = ratio.clamp(0.1, 0.9);
+                        // The middle holds it for a moment.
+                        let ratio = if (ratio - 0.5).abs() < 0.012 { 0.5 } else { ratio.clamp(0.1, 0.9) };
+                        if ratio == 0.5 && edge.ratio != 0.5 {
+                            crate::mac::tick();
+                        }
+                        edge.ratio = ratio;
                     }
                     cx.notify();
                 }))

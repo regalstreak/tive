@@ -3,8 +3,8 @@
 //! panel and the shortcuts are about that one, and `Workspace::transcript` is its.
 
 use gpui::{
-    AnyElement, App, Context, Entity, FontWeight, MouseButton, Render, Window, div, linear_color_stop, linear_gradient,
-    prelude::*, px,
+    AnyElement, App, Context, DragMoveEvent, Entity, FontWeight, MouseButton, Render, Window, div, linear_color_stop,
+    linear_gradient, prelude::*, px,
 };
 use serde_json::{Value, json};
 use tive_core::client::{Client, Event};
@@ -430,7 +430,15 @@ impl Workspace {
             .drag_over::<Dragged>(move |style, _, _, _| {
                 style.bg(theme.accent.opacity(0.14)).border_2().border_color(theme.accent.opacity(0.6))
             })
+            .on_drag_move(cx.listener(|this, moved: &DragMoveEvent<Dragged>, _, _| {
+                let is_over = moved.bounds.contains(&moved.event.position);
+                if is_over && !std::mem::replace(&mut this.drags_over, is_over) {
+                    crate::mac::tick();
+                }
+                this.drags_over = is_over;
+            }))
             .on_drop(cx.listener(|this, dragged: &Dragged, window, cx| {
+                this.drags_over = false;
                 this.open_beside(Some(&dragged.sid), window, cx);
             }))
     }

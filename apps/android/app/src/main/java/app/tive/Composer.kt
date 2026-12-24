@@ -218,7 +218,7 @@ fun Composer(store: Store, nav: Navigator, shared: Intent?, onShared: () -> Unit
                         }
                         if (empty && meta.busy) {
                             Box(
-                                Modifier.size(40.dp).tap(label = "Stop", shrink = 0.9f) { store.command("abort") }
+                                Modifier.size(40.dp).tap(label = "Stop", shrink = 0.9f) { store.stop() }
                                     .clip(CircleShape).background(colors.accent),
                                 Alignment.Center,
                             ) { Box(Modifier.size(13.dp).clip(RoundedCornerShape(3.dp)).background(Color.White)) }

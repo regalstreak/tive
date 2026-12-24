@@ -191,6 +191,7 @@ private fun FilePage(store: Store, nav: Navigator, file: Opened) {
                 if (image == null) Note("The picture is damaged") else Image(image, file.path, Modifier.fillMaxSize().padding(16.dp))
             }
             file.text != null -> Code(file) { line, extends ->
+                store.feel(Feel.Step)
                 val now = chosen
                 chosen = if (extends && now != null) now.first to line else if (now == line to line) null else line to line
             }
