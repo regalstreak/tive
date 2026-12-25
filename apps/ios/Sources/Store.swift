@@ -150,6 +150,10 @@ enum Mark: Int { case blocked, working, unseen }
         case "update":
             let next = Message(u["message"]), at = u["at"].int
             return { [self] in if messages.indices.contains(at) { messages[at] = next } }
+        // More of an answer that is being written.
+        case "write":
+            let blocks = u["blocks"].list.map(Block.init), at = u["at"].int, from = u["from"].int
+            return { [self] in if messages.indices.contains(at) { messages[at].write(blocks, from: from) } }
         case "remove": return { [self] in if messages.indices.contains(u["at"].int) { messages.remove(at: u["at"].int) } }
         case "terminals":
             let list = u["terminals"].list.map(Shell.init)

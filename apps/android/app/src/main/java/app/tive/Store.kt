@@ -211,6 +211,17 @@ class Store(private val context: Context) {
             val next = update.read<Message>("message");
             { if (next != null && update.number("at") in messages.indices) messages[update.number("at")] = next }
         }
+        // More of an answer that is being written.
+        "write" -> {
+            val blocks = update.read<List<Block>>("blocks").orEmpty();
+            {
+                messages.getOrNull(update.number("at"))?.let { message ->
+                    val text = message.text.ifBlank { "…" }
+                    messages[update.number("at")] =
+                        message.copy(text = text, streaming = true, blocks = message.blocks.take(update.number("from")) + blocks)
+                }
+            }
+        }
         "remove" -> ({ if (update.number("at") in messages.indices) messages.removeAt(update.number("at")) })
         "terminals" -> {
             val list = update.read<List<Shell>>("terminals").orEmpty();

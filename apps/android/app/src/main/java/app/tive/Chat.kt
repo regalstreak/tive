@@ -119,7 +119,15 @@ fun ChatPage(store: Store, nav: Navigator, shared: Intent?, onShared: () -> Unit
                 item("tail") { Tail(store) }
                 items(items, { it.key }) { item ->
                     when (item) {
-                        is Item.Said -> Grows(item.key, steady, smooth = false) { Said(store, nav, item.message) }
+                        is Item.Said -> {
+                            // Also for its last lines, and the buttons below it.
+                            val writing = item.message.streaming
+                            var wrote by remember { mutableStateOf(writing) }
+                            if (writing) wrote = true
+                            Grows(item.key, steady, smooth = wrote) {
+                                CompositionLocalProvider(LocalWriting provides writing) { Said(store, nav, item.message) }
+                            }
+                        }
                         is Item.Work -> Work(item, open, steady) { path ->
                             store.readFile(path.removePrefix(store.meta.cwd.orEmpty()).removePrefix("/"))
                             nav.show(Tool.Files)

@@ -10,7 +10,7 @@ use std::time::{Duration, Instant};
 
 use base64::Engine as _;
 use gpui::{
-    AnyElement, ClipboardItem, Context, Entity, FocusHandle, FollowMode, FontStyle, FontWeight, HighlightStyle,
+    AnyElement, App, ClipboardItem, Context, Entity, FocusHandle, FollowMode, FontStyle, FontWeight, HighlightStyle,
     InteractiveText, IntoElement, ListAlignment, ListState, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent,
     Pixels, Point, Render, RenderImage, SharedString, StrikethroughStyle, StyledText, Subscription, TextLayout,
     UnderlineStyle, Window, combine_highlights, div, img, list, prelude::*, px,
@@ -18,10 +18,12 @@ use gpui::{
 use serde_json::json;
 use tive_core::markdown::{self, Block, Marker, Rich, picture_id};
 use tive_core::replica::{Change, Replica};
+use tive_core::stream::{Live, Stream, seconds};
 use tive_proto::Role;
 
 use crate::input::{InputEvent, TextInput};
 use crate::keys::{Copy, SelectAll};
+use crate::motion::{self, Glide};
 use crate::prefs::Prefs;
 use crate::theme::{COLUMN, MONO, Theme};
 use crate::ui;
@@ -57,7 +59,16 @@ struct Painted {
 pub struct Transcript {
     pub replica: Replica,
     /// Parsed markdown by message id, filled as messages scroll into view.
-    blocks: HashMap<String, Rc<Vec<Block>>>,
+    blocks: HashMap<String, Arc<Vec<Block>>>,
+    /// The answer being written, and how high it is by now.
+    live: Option<Live>,
+    rises: Rc<RefCell<Glide>>,
+    /// What of the answer being drawn is still fading in, by its part.
+    fresh: HashMap<Fragment, Vec<(Range<usize>, HighlightStyle)>>,
+    /// Of the list, which cannot be asked while it draws.
+    width: Pixels,
+    /// Turns of a mouse wheel that are still to be seen.
+    wheel: Rc<RefCell<Wheel>>,
     expanded: HashSet<String>,
     pub list: ListState,
     /// Marked wherever it is said.
@@ -86,6 +97,11 @@ impl Transcript {
         Self {
             replica: Replica::default(),
             blocks: HashMap::new(),
+            live: None,
+            rises: Rc::default(),
+            fresh: HashMap::new(),
+            width: px(0.),
+            wheel: Rc::default(),
             expanded: HashSet::new(),
             list,
             finding: String::new(),
@@ -129,6 +145,7 @@ impl Transcript {
             match change {
                 Change::Reset => {
                     self.blocks.clear();
+                    self.live = None;
                     self.expanded.clear();
                     // Nothing else would ever free them.
                     for (_, picture) in self.images.drain() {
@@ -144,6 +161,7 @@ impl Transcript {
                 }
                 Change::Inserted { at, count } => {
                     self.list.splice(*at..*at, *count);
+                    self.follow_answer(*at, true);
                     self.remeasure_run(at + count - 1);
                     if *at == 0 {
                         for caret in self.selection.iter_mut().flat_map(|s| [&mut s.anchor, &mut s.head]) {
@@ -153,6 +171,7 @@ impl Transcript {
                 }
                 Change::Updated(at) => {
                     self.blocks.remove(&self.replica.messages[*at].id);
+                    self.follow_answer(*at, false);
                     self.remeasure_run(*at);
                 }
                 Change::Removed(at) => {
@@ -171,6 +190,34 @@ impl Transcript {
         }
         cx.notify();
         changes
+    }
+
+    fn follow_answer(&mut self, at: usize, is_new: bool) {
+        let before = self.live.as_ref().map(|live| live.id.clone());
+        Live::follow(&mut self.live, &self.replica.messages, at, is_new, seconds());
+        if self.live.as_ref().map(|live| &live.id) != before.as_ref() {
+            // It rises from nothing, as its first line does.
+            self.rises = Rc::new(RefCell::new(Glide::from(0.)));
+        }
+    }
+
+    /// Shows what is due of the answer being written.
+    fn write_on(&mut self, window: &Window, cx: &App) {
+        let Some(Live { id, stream }) = &mut self.live else { return };
+        let Some(message) = self.replica.messages.iter().rfind(|m| m.id == *id) else {
+            self.live = None;
+            return;
+        };
+        let now = seconds();
+        if cx.reduce_motion() {
+            stream.finish();
+        }
+        stream.step(&message.text, now);
+        if stream.is_moving(now) {
+            window.request_animation_frame();
+        } else if stream.has_ended() && self.rises.borrow().is_there() {
+            self.live = None;
+        }
     }
 
     /// Decodes a picture off the main thread.
@@ -364,12 +411,15 @@ impl Transcript {
         }
     }
 
-    fn blocks(&mut self, ix: usize) -> Rc<Vec<Block>> {
+    fn blocks(&mut self, ix: usize) -> Arc<Vec<Block>> {
         let message = &self.replica.messages[ix];
+        if let Some(live) = self.live.as_ref().filter(|live| live.id == message.id) {
+            return live.stream.blocks();
+        }
         if let Some(blocks) = self.blocks.get(&message.id) {
             return blocks.clone();
         }
-        let blocks = Rc::new(markdown::parse(&message.text));
+        let blocks = Arc::new(markdown::parse(&message.text));
         self.blocks.insert(message.id.clone(), blocks.clone());
         blocks
     }
@@ -531,6 +581,8 @@ impl Transcript {
             (range, HighlightStyle { background_color: Some(mark), ..HighlightStyle::default() })
         });
         let styles: Vec<_> = combine_highlights(styles, found).collect();
+        let fresh = self.fresh.get(&fragment).cloned().unwrap_or_default();
+        let styles: Vec<_> = combine_highlights(styles, fresh).collect();
         let highlights: Vec<_> = combine_highlights(styles, selected).collect();
         let styled = StyledText::new(text.to_owned()).with_highlights(highlights);
         self.painted.borrow_mut().push(Painted { fragment, layout: styled.layout().clone() });
@@ -723,18 +775,51 @@ impl Transcript {
         }
     }
 
+    /// Moves on to where the mouse wheel was turned to.
+    fn roll(&self, window: &Window, cx: &App) {
+        let wheel = &mut *self.wheel.borrow_mut();
+        let place = wheel.place.to(wheel.target, window, cx);
+        let up = place - std::mem::replace(&mut wheel.was, place);
+        if up == 0. {
+            return;
+        }
+        let (at, most) = (self.list.scroll_px_offset_for_scrollbar().y, self.list.max_offset_for_scrollbar().y);
+        let left = if up > 0. { at.abs() } else { most.abs() - at.abs() };
+        if left <= px(0.5) || (up < 0. && px(-up) >= left) {
+            // As far as it goes. At its end it stays there while more is said.
+            if up < 0. {
+                self.list.set_follow_mode(FollowMode::Tail);
+            }
+            wheel.target = place;
+            return wheel.place.snap(place);
+        }
+        if up > 0. && self.list.logical_scroll_top().item_ix >= self.list.item_count() {
+            self.hold();
+        }
+        self.list.scroll_by(px(-up));
+    }
+
     /// The room that `hold` leaves above a short chat is not known to the list,
     /// which would skip all of it at the first scroll. This goes through it.
     fn render_lead(&self) -> impl IntoElement {
-        let list = self.list.clone();
+        let (list, wheel) = (self.list.clone(), self.wheel.clone());
         gpui::canvas(
             |bounds, window, _| window.insert_hitbox(bounds, gpui::HitboxBehavior::Normal),
             move |_, hitbox, window, _| {
                 let view = window.current_view();
-                window.on_mouse_event(move |event: &gpui::ScrollWheelEvent, phase, window, cx| {
+                let (list, wheel) = (list.clone(), wheel.clone());
+                window.on_mouse_event(move |event: &gpui::ScrollEvent, phase, window, cx| {
                     let mut top = list.logical_scroll_top();
-                    let is_ours = phase.capture() && top.item_ix == 0 && top.offset_in_item < px(0.);
-                    if !is_ours || !hitbox.should_handle_scroll(window) {
+                    let is_ours = top.item_ix == 0 && top.offset_in_item < px(0.);
+                    if !phase.capture() || !hitbox.should_handle_scroll(window) {
+                        return;
+                    }
+                    if !is_ours {
+                        if let gpui::ScrollDelta::Lines(lines) = event.delta {
+                            wheel.borrow_mut().target += lines.y * 20.;
+                            cx.notify(view);
+                            cx.stop_propagation();
+                        }
                         return;
                     }
                     let by = event.delta.pixel_delta(px(20.)).y;
@@ -983,6 +1068,9 @@ impl Transcript {
             }
             Role::Assistant => {
                 let blocks = self.blocks(ix);
+                let live = self.live.as_ref().filter(|live| live.id == self.replica.messages[ix].id);
+                let height = live.map(|_| self.rises.clone());
+                self.fresh = live.map(|live| fading(&live.stream, &blocks, ix)).unwrap_or_default();
                 // The summary of the work before an answer covers its thinking.
                 let before = ix.checked_sub(1).map(|ix| self.run_of(ix)).filter(|run| !run.is_empty());
                 let covered =
@@ -1031,12 +1119,16 @@ impl Transcript {
                         )
                         .child(self.branch_button(ix, theme, cx))
                 });
-                div()
+                let answer = div()
                     .group("answer")
                     .children(thinking.map(|t| div().pb(px(6.)).child(t)))
                     .children(rows)
                     .children(copy)
-                    .into_any_element()
+                    .into_any_element();
+                if let Some(height) = height.filter(|_| self.width > px(0.)) {
+                    return motion::grows(height, self.width, row(px(8.), answer)).into_any_element();
+                }
+                answer
             }
             // A picture it made; any other tool is activity.
             Role::Tool => {
@@ -1125,6 +1217,58 @@ impl Transcript {
         let summary = parts.into_iter().flatten().collect::<Vec<_>>().join(", ");
         if summary.is_empty() { "Thought".into() } else { crate::palette::capitalized(&summary) }
     }
+}
+
+/// `TIVE_FRAMES=1`: reports every 300 frames how far apart they are while an answer is written.
+fn note_frame(is_writing: bool) {
+    thread_local!(static FRAMES: RefCell<(Option<Instant>, Vec<f64>)> = RefCell::default());
+    static ON: std::sync::LazyLock<bool> = std::sync::LazyLock::new(|| std::env::var_os("TIVE_FRAMES").is_some());
+    if !*ON {
+        return;
+    }
+    FRAMES.with_borrow_mut(|(last, frames)| {
+        let now = Instant::now();
+        let before = std::mem::replace(last, is_writing.then_some(now));
+        frames.extend(before.map(|before| (now - before).as_secs_f64() * 1000.));
+        if frames.len() == 300 {
+            frames.sort_by(f64::total_cmp);
+            let slow = frames.iter().filter(|ms| **ms > 25.).count();
+            eprintln!(
+                "frames p50 {:.1} p95 {:.1} p99 {:.1} max {:.1} ms, {slow} over 25",
+                frames[150], frames[285], frames[297], frames[299]
+            );
+            frames.clear();
+        }
+    });
+}
+
+/// How far each new word is from being there, in the parts of a message.
+fn fading(stream: &Stream, blocks: &[Block], ix: usize) -> HashMap<Fragment, Vec<(Range<usize>, HighlightStyle)>> {
+    let mut fading: HashMap<Fragment, Vec<_>> = HashMap::new();
+    let fresh: Vec<_> = stream.fresh(seconds()).filter(|(_, there)| *there < 1.).collect();
+    let mut start = 0;
+    for (part, block) in blocks.iter().enumerate() {
+        let end = start + block.length();
+        let text = block.plain();
+        for (range, there) in &fresh {
+            let (from, to) = (range.start.max(start), range.end.min(end));
+            if from < to && text.is_char_boundary(from - start) && text.is_char_boundary(to - start) {
+                let style = HighlightStyle { fade_out: Some(1. - there), ..HighlightStyle::default() };
+                fading.entry((ix, part)).or_default().push((from - start..to - start, style));
+            }
+        }
+        start = end;
+    }
+    fading
+}
+
+/// A mouse wheel turns in steps, which are run through as a trackpad would.
+#[derive(Default)]
+struct Wheel {
+    /// Where all steps so far lead, and how far that has come, in points.
+    target: f32,
+    place: Glide,
+    was: f32,
 }
 
 /// Paths inside the project without the folder everyone knows they are in.
@@ -1240,6 +1384,10 @@ impl Render for Transcript {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = Theme::new(window.appearance());
         self.painted.borrow_mut().clear();
+        self.width = self.list.viewport_bounds().size.width;
+        self.write_on(window, cx);
+        note_frame(self.live.is_some());
+        self.roll(window, cx);
         if self.list.logical_scroll_top().item_ix < 20 && self.replica.load_earlier() {
             self.send_soon(cx);
         }

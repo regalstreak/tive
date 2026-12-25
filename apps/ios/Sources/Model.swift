@@ -136,13 +136,19 @@ struct Attached: Equatable {
 }
 
 struct Message: Equatable, Identifiable {
-    let id: String, role: String, text: String, thinking: String, streaming: Bool, blocks: [Block], files: [Attached]
+    let id: String, role: String, text: String, thinking: String, files: [Attached]
+    private(set) var streaming: Bool, blocks: [Block]
     let tool: String?, path: String?, command: String?, diff: String, result: String, added: Int, removed: Int
 
     /// A tool that made a picture: an answer of its own.
     let made: Bool
     /// Work on the way to an answer, rather than something said.
-    let isActivity: Bool
+    private(set) var isActivity: Bool
+
+    mutating func write(_ more: [Block], from: Int) {
+        blocks = blocks.prefix(from) + more
+        (streaming, isActivity) = (true, false)
+    }
 
     init(_ j: J) {
         id = j["id"].str; role = j["role"].str; text = j["text"].str; thinking = j["thinking"].str; streaming = j["streaming"].flag

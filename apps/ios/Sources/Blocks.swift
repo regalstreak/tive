@@ -91,7 +91,7 @@ struct BlockView: View {
 
     private func text(_ block: Block, _ size: CGFloat, _ color: Color = .ink, _ weight: Font.Weight = .regular) -> some View {
         Text(rich(block, size * scale, project: store.meta.cwd ?? "")).type(size, color, weight).tint(.accent).lineSpacing(size * 0.3)
-            .fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
+            .fixedSize(horizontal: false, vertical: true).modifier(Fresh(length: block.text.count))
     }
 
     var body: some View {

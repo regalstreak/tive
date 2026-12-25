@@ -57,6 +57,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -151,10 +152,12 @@ fun Txt(
     align: TextAlign = TextAlign.Start,
     family: FontFamily = FontFamily.Default,
     height: TextUnit = 1.4.em,
+    onLayout: ((TextLayoutResult) -> Unit)? = null,
 ) = BasicText(
     text,
     modifier,
     TextStyle(color = color, fontSize = size, fontWeight = weight, textAlign = align, fontFamily = family, lineHeight = height),
+    onTextLayout = onLayout,
     maxLines = lines,
     overflow = TextOverflow.Ellipsis,
 )

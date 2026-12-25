@@ -5,25 +5,34 @@ use tive_core::diff::{self, Kind};
 use tive_core::highlight::{self, Token, highlight};
 use tive_core::markdown::{Block, Marker, Rich, parse, picture_id};
 use tive_core::replica::{Change, Replica};
+use tive_core::stream::Live;
 use tive_proto::{ChatMessage, Role};
 
-pub fn everything(replica: &Replica) -> Vec<Value> {
+pub fn everything(replica: &Replica, live: Option<&Live>) -> Vec<Value> {
     // The open chat first, or none would seem to be open.
-    vec![status(replica), reset(replica), meta(replica), sessions(replica), schedules(replica)]
+    vec![status(replica), reset(replica, live), meta(replica), sessions(replica), schedules(replica)]
 }
 
-pub fn changes(replica: &Replica, changes: Vec<Change>, out: &mut Vec<Value>) {
+pub fn changes(replica: &Replica, live: Option<&Live>, changes: Vec<Change>, out: &mut Vec<Value>) {
     for change in changes {
         let update = match change {
             Change::Status => status(replica),
             Change::Sessions => sessions(replica),
             Change::Meta => meta(replica),
-            Change::Reset => reset(replica),
+            Change::Reset => reset(replica, live),
             Change::Schedules => schedules(replica),
             Change::ScheduleSaved => json!({"t": "schedule_saved"}),
             Change::Inserted { at, count } => {
                 let messages = replica.messages.get(at..at + count).unwrap_or_default();
-                json!({"t": "insert", "at": at, "earlier": replica.earlier, "messages": list(messages)})
+                json!({"t": "insert", "at": at, "earlier": replica.earlier, "messages": list(messages, live)})
+            }
+            // More of it is shown at a pace of its own.
+            Change::Updated(at)
+                if live.is_some_and(|live| {
+                    live.stream.is_behind() && replica.messages.get(at).is_some_and(|message| message.id == live.id)
+                }) =>
+            {
+                continue;
             }
             Change::Updated(at) => match replica.messages.get(at) {
                 Some(next) => {
@@ -31,7 +40,7 @@ pub fn changes(replica: &Replica, changes: Vec<Change>, out: &mut Vec<Value>) {
                     if out.last().is_some_and(|last| last["t"] == "update" && last["at"] == at) {
                         out.pop();
                     }
-                    json!({"t": "update", "at": at, "message": message(next)})
+                    json!({"t": "update", "at": at, "message": message(next, live)})
                 }
                 None => continue,
             },
@@ -79,17 +88,35 @@ fn meta(replica: &Replica) -> Value {
         "meta": replica.meta})
 }
 
-fn reset(replica: &Replica) -> Value {
+fn reset(replica: &Replica, live: Option<&Live>) -> Value {
     json!({"t": "reset", "open": replica.open, "loading": replica.is_loading(), "earlier": replica.earlier,
-        "messages": list(&replica.messages)})
+        "messages": list(&replica.messages, live)})
 }
 
-fn list(messages: &[ChatMessage]) -> Vec<Value> {
-    messages.iter().map(message).collect()
+fn list(messages: &[ChatMessage], live: Option<&Live>) -> Vec<Value> {
+    messages.iter().map(|one| message(one, live)).collect()
 }
 
-fn message(message: &ChatMessage) -> Value {
+/// More of the answer being written: its blocks from the first one that changed,
+/// and once all of it is shown, the whole message.
+pub fn written(replica: &Replica, live: &Live, from: usize) -> Option<Value> {
+    let at = replica.messages.iter().rposition(|message| message.id == live.id)?;
+    let whole = &replica.messages[at];
+    if !live.stream.is_behind() && !whole.is_streaming {
+        return Some(json!({"t": "update", "at": at, "message": message(whole, Some(live))}));
+    }
+    let blocks = live.stream.blocks();
+    let blocks: Vec<_> = blocks.iter().skip(from).map(|part| block(part, &whole.id)).collect();
+    Some(json!({"t": "write", "at": at, "from": from, "blocks": blocks}))
+}
+
+fn message(message: &ChatMessage, live: Option<&Live>) -> Value {
+    let live = live.filter(|live| live.id == message.id);
     let blocks: Vec<_> = match message.role {
+        _ if live.is_some() => live
+            .into_iter()
+            .flat_map(|live| live.stream.blocks().iter().map(|part| block(part, &message.id)).collect::<Vec<_>>())
+            .collect(),
         Role::Assistant => parse(&message.text).iter().map(|part| block(part, &message.id)).collect(),
         _ => Vec::new(),
     };
@@ -99,7 +126,7 @@ fn message(message: &ChatMessage) -> Value {
     let count = |sign| message.tool_diff.lines().filter(|line| line.starts_with(sign)).count();
     json!({
         "id": message.id, "role": message.role, "text": message.text, "thinking": message.thinking,
-        "streaming": message.is_streaming, "blocks": blocks, "files": files.collect::<Vec<_>>(),
+        "streaming": message.is_streaming || live.is_some_and(|live| live.stream.is_behind()), "blocks": blocks, "files": files.collect::<Vec<_>>(),
         "tool": message.tool_name, "path": message.tool_path, "command": message.tool_command,
         "made": message.is_picture(), "diff": message.tool_diff, "result": message.tool_result, "added": count('+'), "removed": count('-'),
     })

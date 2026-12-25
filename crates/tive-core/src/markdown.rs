@@ -82,6 +82,17 @@ pub struct Style {
 }
 
 impl Block {
+    /// How much of it there is to read, in bytes; as `plain`, for what is drawn as text.
+    pub fn length(&self) -> usize {
+        match self {
+            Block::Paragraph(t) | Block::Heading { text: t, .. } | Block::Item { text: t, .. } | Block::Quote(t) => {
+                t.text.len()
+            }
+            Block::Code { text, .. } => text.len(),
+            Block::Table { .. } | Block::Picture { .. } | Block::Rule => 0,
+        }
+    }
+
     /// The block's text as it should be copied.
     pub fn plain(&self) -> String {
         match self {

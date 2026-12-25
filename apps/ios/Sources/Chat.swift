@@ -84,7 +84,7 @@ private struct Talk: View {
                 ForEach(items) { item in
                     Kept {
                         switch item {
-                        case .said(let message): Said(message: message).equatable()
+                        case .said(let message): Said(message: message).equatable().environment(\.writing, message.streaming).modifier(Written(streaming: message.streaming))
                         case .work(let steps, let live): Work(id: item.id, steps: steps, live: live, opened: opened.filter(item.has), onToggle: toggle).equatable()
                         }
                     }
@@ -189,6 +189,18 @@ private struct Finder: UIViewRepresentable {
                 if let list = now as? UIScrollView { return DispatchQueue.main.async { self.onFound(list) } }
                 up = now.superview
             }
+        }
+    }
+}
+
+/// Glides as it is written, up to the buttons that come at its end.
+private struct Written: ViewModifier {
+    let streaming: Bool
+    @State private var was = false
+
+    func body(content: Content) -> some View {
+        content.modifier(Grows(on: streaming || was)).onChange(of: streaming, initial: true) {
+            if streaming { was = true } else if was { Task { try? await Task.sleep(for: .milliseconds(500)); was = false } }
         }
     }
 }

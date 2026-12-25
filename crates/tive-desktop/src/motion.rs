@@ -4,7 +4,13 @@
 
 use std::time::{Duration, Instant};
 
-use gpui::{Animation, App, SpringAnimation, SpringConfig, SpringState, Window};
+use std::cell::RefCell;
+use std::rc::Rc;
+
+use gpui::{
+    Animation, AnyElement, App, AvailableSpace, Bounds, ContentMask, Element, ElementId, GlobalElementId,
+    InspectorElementId, LayoutId, Pixels, SpringAnimation, SpringConfig, SpringState, Style, Window, px, size,
+};
 
 /// Radians per second.
 const PACE: f32 = 31.;
@@ -45,6 +51,10 @@ impl Glide {
         *self = Self::from(position);
     }
 
+    pub fn is_there(&self) -> bool {
+        self.last.is_none()
+    }
+
     /// The value for this frame. Asks for another frame until it arrives.
     pub fn to(&mut self, target: f32, window: &Window, cx: &App) -> f32 {
         let arrived = (self.state.position - target).abs() < 0.001 && self.state.velocity.abs() < 0.01;
@@ -63,4 +73,76 @@ impl Glide {
 
 pub fn between(from: f32, to: f32, phase: f32) -> f32 {
     from + (to - from) * phase
+}
+
+/// Something that grows without a jump: its height glides after what is in it,
+/// from the top, and what is not reached yet is cut off.
+pub struct Grows {
+    content: AnyElement,
+    height: Rc<RefCell<Glide>>,
+    width: Pixels,
+}
+
+/// `width` is what it will get, as its height has to be known before layout.
+pub fn grows(height: Rc<RefCell<Glide>>, width: Pixels, content: AnyElement) -> Grows {
+    Grows { content, height, width }
+}
+
+impl Element for Grows {
+    type RequestLayoutState = ();
+    type PrepaintState = ();
+
+    fn id(&self) -> Option<ElementId> {
+        None
+    }
+
+    fn source_location(&self) -> Option<&'static std::panic::Location<'static>> {
+        None
+    }
+
+    fn request_layout(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> (LayoutId, ()) {
+        let room = size(AvailableSpace::Definite(self.width), AvailableSpace::MinContent);
+        let full = f32::from(self.content.layout_as_root(room, window, cx).height);
+        let mut height = self.height.borrow_mut();
+        // Only growing takes time.
+        if full < height.state.position {
+            height.snap(full);
+        }
+        let mut style = Style::default();
+        style.size = size(self.width.into(), px(height.to(full, window, cx)).into());
+        (window.request_layout(style, [], cx), ())
+    }
+
+    fn prepaint(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        bounds: Bounds<Pixels>,
+        _: &mut (),
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        window.with_content_mask(Some(ContentMask { bounds }), |window| {
+            self.content.prepaint_at(bounds.origin, window, cx);
+        });
+    }
+
+    fn paint(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        bounds: Bounds<Pixels>,
+        _: &mut (),
+        _: &mut (),
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        window.with_content_mask(Some(ContentMask { bounds }), |window| self.content.paint(window, cx));
+    }
 }

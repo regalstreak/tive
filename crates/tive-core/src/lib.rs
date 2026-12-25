@@ -7,4 +7,5 @@ pub mod markdown;
 #[cfg(feature = "remote")]
 pub mod remote;
 pub mod replica;
+pub mod stream;
 pub mod terminal;

@@ -286,6 +286,24 @@ shell command, it falls under whatever the agent has to ask for before it runs o
 - **Pages** cannot change what an agent reads: scripts of ours run in a world of their own.
   Only `eval` runs in that of the page.
 
+## 5e. An answer as it is written (`stream.rs` in `tive-core`)
+
+Text arrives in bursts. `Live` follows the answer being written, and `Stream` shows it at
+an even pace: it learns how fast text comes and spreads each burst until the next, whole
+words at a time, and catches up at once after a pause or when something comes after it.
+Markup that is only begun is ended or left out (`tidy`). Only the text after the last
+settled block is parsed again.
+
+- **On a computer** each frame steps the stream. `fresh` says which words are how far from
+  being there; `motion::grows` lets the row's height glide after its text, and the list,
+  which holds on to its end, moves with it. The steps of a mouse wheel glide as well.
+  `TIVE_FRAMES=1` reports how far apart frames are.
+- **On phones** the core steps it 30 times a second and tells `write {at, from, blocks}`:
+  the blocks from the first that changed, and the whole message (`update`) at the end. The
+  apps see what was added and fade it in (`Fresh`), and let the height glide (`Grows`).
+  On an iPhone text can be selected once it is complete: SwiftUI draws selectable text
+  without a renderer.
+
 ## 5d. When a turn breaks off (`problems.rs`)
 
 An agent reports a lost connection, a limit or an expired login as an empty message with

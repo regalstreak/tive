@@ -85,22 +85,33 @@ private fun rich(block: Block): AnnotatedString {
     }
 }
 
+/** Text of an answer, in which new words fade in. */
+@Composable
+private fun Told(
+    block: Block, modifier: Modifier = Modifier, size: TextUnit = 16.sp, color: Color = colors.text,
+    weight: FontWeight = FontWeight.Normal, height: TextUnit = 1.5.em,
+) {
+    val fresh = rememberFresh(block.text.length)
+    val shown = if (fresh == null) modifier else modifier.then(fresh.modifier(colors.canvas))
+    Txt(rich(block), shown, size = size, color = color, weight = weight, height = height, onLayout = { fresh?.layout = it })
+}
+
 @Composable
 fun BlockView(block: Block) {
     when (block.kind) {
-        "p" -> Txt(rich(block), size = 16.sp, height = 1.5.em)
+        "p" -> Told(block)
         "h" -> {
             val size = listOf(23, 20, 18, 16)[block.level.coerceIn(1, 4) - 1].sp
-            Txt(rich(block), Modifier.padding(top = 6.dp), size = size, weight = FontWeight.SemiBold, height = 1.3.em)
+            Told(block, Modifier.padding(top = 6.dp), size = size, weight = FontWeight.SemiBold, height = 1.3.em)
         }
         "item" -> Row(Modifier.padding(start = (block.depth * 18).dp)) {
             val marker = Modifier.widthIn(min = 22.dp).padding(end = 6.dp)
             Txt(block.marker, marker, size = 16.sp, color = colors.soft, height = 1.5.em)
-            Txt(rich(block), size = 16.sp, height = 1.5.em)
+            Told(block)
         }
         "quote" -> Row(Modifier.height(IntrinsicSize.Min)) {
             Box(Modifier.width(3.dp).fillMaxHeight().clip(CircleShape).background(colors.active))
-            Txt(rich(block), Modifier.padding(start = 12.dp), size = 16.sp, color = colors.soft, height = 1.5.em)
+            Told(block, Modifier.padding(start = 12.dp), color = colors.soft)
         }
         "code" -> Code(block)
         "table" -> Table(block)

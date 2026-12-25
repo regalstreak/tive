@@ -20,6 +20,7 @@ use serde_json::{Value, json};
 use tive_core::client::Event;
 use tive_core::remote::{self, Bridge, Tunnels};
 use tive_core::replica::{Change, Model, Replica, Start};
+use tive_core::stream::{Live, seconds};
 use tive_proto::link::Link;
 use tive_proto::seal;
 use tokio::sync::mpsc::UnboundedSender;
@@ -59,6 +60,9 @@ struct Stored {
 struct State {
     stored: Stored,
     replica: Replica,
+    /// The answer being written, and whether someone keeps showing more of it.
+    live: Option<Live>,
+    writing: bool,
     commands: Option<UnboundedSender<Value>>,
     wake: Option<UnboundedSender<()>>,
     /// Counts connections, so that a late event of an old one is known as such.
@@ -88,7 +92,25 @@ pub struct App {
     runtime: tokio::runtime::Runtime,
 }
 
+/// How often more of an answer is shown. Its words take longer than this to
+/// appear, which the phone draws by itself.
+const FRAME: std::time::Duration = std::time::Duration::from_millis(33);
+
 impl State {
+    fn follow_answer(&mut self, changes: &[Change]) {
+        for change in changes {
+            let messages = &self.replica.messages;
+            match change {
+                Change::Reset => self.live = None,
+                Change::Inserted { at, count } if *count == 1 => {
+                    Live::follow(&mut self.live, messages, *at, true, seconds());
+                }
+                Change::Updated(at) => Live::follow(&mut self.live, messages, *at, false, seconds()),
+                _ => {}
+            }
+        }
+    }
+
     /// What is on screen may be old, and something newer is on its way.
     fn is_behind(&self) -> bool {
         let waits = !self.replica.connected || self.checking || (self.replica.is_loading() && !self.gone);
@@ -171,6 +193,7 @@ impl App {
         state.round += 1;
         let round = state.round;
         state.replica = Replica::default();
+        state.live = None;
         if let Some(kept) = state.stored.current.as_ref().and_then(|id| std::fs::read(self.kept(id)).ok()) {
             state.replica.restore(serde_json::from_slice(&kept).unwrap_or_default());
         }
@@ -180,7 +203,7 @@ impl App {
         state.forwards.clear();
         self.guard.forget();
         let mut updates = vec![Self::computers(&state)];
-        updates.extend(draw::everything(&state.replica));
+        updates.extend(draw::everything(&state.replica, state.live.as_ref()));
         let current = state.stored.current.clone();
         let computer = state.stored.computers.iter().find(|computer| Some(&computer.id) == current.as_ref());
         let Some((computer, key)) = computer.cloned().zip(state.stored.key) else {
@@ -212,7 +235,39 @@ impl App {
         });
     }
 
-    fn received(&self, round: u64, events: Vec<Event>) -> bool {
+    /// Shows more of the answer being written, until there is no more of it.
+    fn write_on(self: &Arc<Self>) {
+        let app = self.clone();
+        self.runtime.spawn(async move {
+            loop {
+                tokio::time::sleep(FRAME).await;
+                let mut state = app.lock();
+                let State { live, replica, writing, .. } = &mut *state;
+                let text = live.as_ref().and_then(|live| replica.messages.iter().rfind(|m| m.id == live.id));
+                let (Some(current), Some(message)) = (live.as_mut(), text) else {
+                    *writing = false;
+                    return;
+                };
+                let from = current.stream.settled();
+                let is_new = current.stream.step(&message.text, seconds());
+                let update = if is_new { draw::written(replica, current, from) } else { None };
+                let is_over = !current.stream.is_behind();
+                if is_over {
+                    *writing = false;
+                    if current.stream.has_ended() {
+                        *live = None;
+                    }
+                }
+                drop(state);
+                app.tell(update.into_iter().collect());
+                if is_over {
+                    return;
+                }
+            }
+        });
+    }
+
+    fn received(self: &Arc<Self>, round: u64, events: Vec<Event>) -> bool {
         let mut state = self.lock();
         if state.round != round {
             return false;
@@ -256,13 +311,19 @@ impl App {
                     redrawn |= state.terminal(frame, &mut updates);
                 }
             }
-            draw::changes(&state.replica, changes, &mut updates);
+            state.follow_answer(&changes);
+            draw::changes(&state.replica, state.live.as_ref(), changes, &mut updates);
         }
         // Once for all that came at once.
         updates.extend(state.screen().filter(|_| redrawn));
         state.tell_behind(&mut updates);
         Self::flush(&mut state);
+        let is_behind = state.live.as_ref().is_some_and(|live| live.stream.is_behind());
+        let starts = is_behind && !std::mem::replace(&mut state.writing, is_behind);
         drop(state);
+        if starts {
+            self.write_on();
+        }
         if paired {
             self.save();
         }
@@ -385,7 +446,7 @@ impl App {
             "all" => {
                 let state = self.lock();
                 let mut updates = vec![Self::computers(&state)];
-                updates.extend(draw::everything(&state.replica));
+                updates.extend(draw::everything(&state.replica, state.live.as_ref()));
                 updates.push(json!({"t": "behind", "behind": state.behind}));
                 drop(state);
                 self.tell(updates);
@@ -448,7 +509,8 @@ impl App {
             _ => Vec::new(),
         };
         let mut updates = Vec::new();
-        draw::changes(&state.replica, changes, &mut updates);
+        state.follow_answer(&changes);
+        draw::changes(&state.replica, state.live.as_ref(), changes, &mut updates);
         state.tell_behind(&mut updates);
         Self::flush(&mut state);
         drop(state);
