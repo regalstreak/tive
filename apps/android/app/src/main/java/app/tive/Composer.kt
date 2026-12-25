@@ -189,7 +189,7 @@ fun Composer(store: Store, nav: Navigator, shared: Intent?, onShared: () -> Unit
                 tall, { room = it },
                 text = {
                     Box {
-                        val hint = if (meta.busy) "Add to what comes next" else "Message Tive"
+                        val hint = "Message Tive"
                         if (text.isEmpty()) Txt(hint, size = 16.5.sp, color = colors.muted, lines = 1)
                         BasicTextField(
                             draft.value, { draft.value = it },

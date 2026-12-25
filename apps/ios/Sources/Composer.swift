@@ -62,7 +62,7 @@ struct Composer: View {
                     }
                 }
                 Box(tall: focused || !draft.files.isEmpty || !draft.text.isEmpty ? 1 : 0) {
-                    TextField("", text: $draft.text, selection: $draft.selection, prompt: Text(meta.busy ? "Add to what comes next" : "Message Tive").foregroundStyle(Color.muted), axis: .vertical)
+                    TextField("", text: $draft.text, selection: $draft.selection, prompt: Text("Message Tive").foregroundStyle(Color.muted), axis: .vertical)
                         .type(16.5).tint(.accent).lineLimit(1...8).focused($focused).accessibilityLabel("Message").accessibilityIdentifier("message")
                     RoundButton("plus", "Add to the message", size: 42, glyph: 21) { nav.sheet = .add }
                     choice(meta.model?.short ?? "Model", .soft, .medium) { nav.sheet = .models }
