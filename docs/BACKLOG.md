@@ -28,3 +28,12 @@ the release.
 
 Something joyful, like Arc or Dia. Waits for a way to
 generate pictures.
+
+## Smooth streaming for less power
+
+Sliding needs 60 frames a second, which costs more than the 30 from before.
+
+- On a computer, slide at 30 while the system saves power (Low Power Mode on a Mac), and at
+  60 otherwise.
+- On Android and iPhone, measure on real phones first; only an emulator and a simulator
+  were tried. Then the same there: battery saver, and drawing only what is in sight.
