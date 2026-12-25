@@ -1,6 +1,8 @@
 package app.tive
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
@@ -40,4 +42,16 @@ fun Modifier.glass(shape: Shape): Modifier {
     return shadow(14.dp, shape, clip = false, ambientColor = soft, spotColor = soft).clip(shape)
         // Nobody sees that what is blurred was half as large, and it is much less work.
         .hazeEffect(LocalBeneath.current, style) { inputScale = HazeInputScale.Fixed(0.5f) }.border(1.dp, rim(), shape)
+}
+
+/** The button that sends: a drop of black glass, lit from above. Without anything to send it is clear. */
+fun Modifier.bead(full: Boolean = true): Modifier {
+    val body = if (full) listOf(Color(0xFF2E2E31), Color(0xFF0A0A0C), Color(0xFF050506)) else List(2) { Color(0x1A8E8E96) }
+    val light = if (full) 1f else 0.3f
+    // From the upper left to the lower right, bright at both ends.
+    val rim = Brush.linearGradient(
+        0f to Color.White.copy(alpha = 0.72f * light), 0.4f to Color.White.copy(alpha = 0.12f * light),
+        0.7f to Color.White.copy(alpha = 0.1f * light), 1f to Color.White.copy(alpha = 0.36f * light),
+    )
+    return clip(CircleShape).background(Brush.verticalGradient(body)).border(1.dp, rim, CircleShape)
 }

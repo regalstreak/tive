@@ -13,16 +13,16 @@ use futures::channel::mpsc::UnboundedSender;
 use gpui::{App, Bounds, NativeView, Pixels, Window};
 use objc2::rc::Retained;
 use objc2::runtime::{AnyClass, AnyObject, NSObjectProtocol, ProtocolObject, Sel};
-use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, Message, define_class, msg_send, sel};
+use objc2::{AnyThread, DefinedClass, MainThreadMarker, MainThreadOnly, Message, define_class, msg_send, sel};
 use objc2_app_kit::{
     NSAppearance, NSApplication, NSApplicationActivationPolicy, NSAutoresizingMaskOptions, NSButton,
     NSCellImagePosition, NSColor, NSEvent, NSEventModifierFlags, NSEventType, NSFont, NSGlassEffectView,
     NSHapticFeedbackManager, NSHapticFeedbackPattern, NSHapticFeedbackPerformanceTime, NSHapticFeedbackPerformer,
-    NSImage, NSPasteboard, NSScrollView, NSTextDelegate, NSTextField, NSTextInputClient, NSTextView,
+    NSImage, NSImageView, NSPasteboard, NSScrollView, NSTextDelegate, NSTextField, NSTextInputClient, NSTextView,
     NSTextViewDelegate, NSView, NSVisualEffectBlendingMode, NSVisualEffectMaterial, NSVisualEffectState,
     NSVisualEffectView, NSWindowOrderingMode,
 };
-use objc2_foundation::{NSNotification, NSObject, NSPoint, NSRange, NSRect, NSSize, NSString};
+use objc2_foundation::{NSData, NSNotification, NSObject, NSPoint, NSRange, NSRect, NSSize, NSString};
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 
 const RADIUS: f64 = 24.;
@@ -275,6 +275,8 @@ pub struct Composer {
     scroll: Retained<NSScrollView>,
     text_view: Retained<ComposerText>,
     placeholder: Retained<NSTextField>,
+    /// What the button to send is made of.
+    bead: Retained<NSImageView>,
     send: Retained<NSButton>,
     /// What can be added, model and thinking level, as in [`Control`].
     controls: [Retained<NSButton>; 5],
@@ -355,11 +357,9 @@ impl Composer {
         // Drawn by us: a system button turns grey with the window in the background.
         send.setBordered(false);
         send.setContentTintColor(Some(&NSColor::whiteColor()));
-        send.setWantsLayer(true);
-        if let Some(layer) = send.layer() {
-            layer.setCornerRadius(BUTTON / 2.);
-            layer.setBackgroundColor(Some(&NSColor::controlAccentColor().CGColor()));
-        }
+        let bead = NSImage::initWithData(NSImage::alloc(), &NSData::with_bytes(crate::bead::png()))?;
+        bead.setSize(NSSize::new(BUTTON, BUTTON));
+        let bead = NSImageView::imageViewWithImage(&bead, mtm);
 
         let control = |tag: isize| {
             // SAFETY: The delegate implements `controlClicked:` and outlives the button.
@@ -392,6 +392,7 @@ impl Composer {
         content.setWantsLayer(true);
         content.addSubview(&scroll);
         content.addSubview(&placeholder);
+        content.addSubview(&bead);
         content.addSubview(&send);
         for control in &controls {
             content.addSubview(control);
@@ -405,6 +406,7 @@ impl Composer {
             scroll,
             text_view,
             placeholder,
+            bead,
             send,
             controls,
             delegate,
@@ -581,6 +583,7 @@ impl Composer {
         }
         self.placeholder.setFrame(rect(left, 15.5, right - left, 18.));
         self.controls[0].setFrame(rect(10., 10., PLUS, PLUS));
+        self.bead.setFrame(rect(width - BUTTON - 8., 8., BUTTON, BUTTON));
         self.send.setFrame(rect(width - BUTTON - 8., 8., BUTTON, BUTTON));
         let mut at = right + 6.;
         for control in self.controls[1..].iter().filter(|c| !c.isHidden()) {

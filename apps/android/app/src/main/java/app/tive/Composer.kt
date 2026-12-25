@@ -219,13 +219,13 @@ fun Composer(store: Store, nav: Navigator, shared: Intent?, onShared: () -> Unit
                         if (empty && meta.busy) {
                             Box(
                                 Modifier.size(40.dp).tap(label = "Stop", shrink = 0.9f) { store.stop() }
-                                    .clip(CircleShape).background(colors.accent),
+                                    .bead(),
                                 Alignment.Center,
                             ) { Box(Modifier.size(13.dp).clip(RoundedCornerShape(3.dp)).background(Color.White)) }
                         } else {
-                            val glyph = if (empty) colors.muted else Color.White
-                            val back = if (empty) colors.active else colors.accent
-                            RoundButton("send", "Send", size = 40.dp, glyph = 20.dp, background = back, color = glyph) { send() }
+                            Box(Modifier.size(40.dp).tap(label = "Send", shrink = 0.9f) { send() }.bead(!empty), Alignment.Center) {
+                                Icon("send", size = 20.dp, color = if (empty) colors.muted else Color.White)
+                            }
                         }
                     }
                 },

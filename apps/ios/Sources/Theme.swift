@@ -49,6 +49,16 @@ extension View {
         }
     }
 
+    /// The button that sends: a drop of black glass, lit from above. Without anything to send it is clear.
+    func bead(_ full: Bool = true) -> some View {
+        let body = full ? [Color(0x2E2E31), Color(0x0A0A0C), Color(0x050506)] : [Color(0x8E8E96, 0.1)]
+        let light = full ? 1.0 : 0.3
+        // From the upper left to the lower right, bright at both ends.
+        let rim = [(0.72, 0.0), (0.12, 0.4), (0.1, 0.7), (0.36, 1.0)].map { Gradient.Stop(color: .white.opacity($0.0 * light), location: $0.1) }
+        return background(LinearGradient(colors: body, startPoint: .top, endPoint: .bottom), in: Circle())
+            .overlay(Circle().strokeBorder(LinearGradient(stops: rim, startPoint: .topLeading, endPoint: .bottomTrailing), lineWidth: 1))
+    }
+
     /// A row that lights up under a finger.
     func press(_ corner: CGFloat = 12, onHold: (() -> Void)? = nil, onTap: @escaping () -> Void) -> some View {
         modifier(Tappable(shrink: 1, corner: corner, label: nil, onHold: onHold, onTap: onTap))

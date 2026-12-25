@@ -74,9 +74,9 @@ struct Composer: View {
                     }
                     if empty && meta.busy {
                         RoundedRectangle(cornerRadius: 3).fill(.white).frame(width: 13, height: 13).frame(width: 40, height: 40)
-                            .background(Color.accent, in: Circle()).tap("Stop", shrink: 0.9) { store.stop() }
+                            .bead().tap("Stop", shrink: 0.9) { store.stop() }
                     } else {
-                        RoundButton("send", "Send", background: empty ? .active : .accent, color: empty ? .muted : .white, onTap: send)
+                        Icon("send", 20, empty ? .muted : .white).frame(width: 40, height: 40).bead(!empty).tap("Send", shrink: 0.9, onTap: send)
                     }
                 }
             }
