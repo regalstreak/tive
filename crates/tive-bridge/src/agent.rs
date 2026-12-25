@@ -1,18 +1,20 @@
 //! One agent process: `pi --mode rpc`, or another agent behind a translator.
 
 use std::path::{Path, PathBuf};
-use std::process::Stdio;
+use std::process::{ExitStatus, Stdio};
 use std::time::Duration;
 
 use serde_json::{Value, json};
 use tokio::io::{AsyncBufReadExt as _, AsyncReadExt as _, AsyncWriteExt as _, BufReader};
-use tokio::process::Command;
+use tokio::process::{ChildStdout, Command};
 use tokio::sync::{mpsc, oneshot};
+use tokio::task::JoinHandle;
 
+use crate::shared::{Line, Shared};
 use crate::translate::{Out, Translate};
 
 /// How long output may keep arriving after the process itself has exited.
-const DRAIN: Duration = Duration::from_millis(200);
+pub const DRAIN: Duration = Duration::from_millis(200);
 /// Kept of what an agent complains about, to explain an exit.
 const COMPLAINT: u64 = 4096;
 
@@ -38,8 +40,17 @@ pub struct Spawn<'a> {
     pub translator: Option<Box<dyn Translate>>,
 }
 
-impl Agent {
-    pub fn spawn(spawn: Spawn, mut on_output: impl FnMut(Output) + Send + 'static) -> std::io::Result<Self> {
+/// A process that was started, whoever it is for.
+pub struct Child {
+    pub process: tokio::process::Child,
+    pub stdout: ChildStdout,
+    pub lines: mpsc::UnboundedSender<String>,
+    pub complaint: JoinHandle<String>,
+}
+
+impl Child {
+    /// `explains` keeps what it complains about.
+    pub fn start(spawn: &Spawn, explains: bool) -> std::io::Result<Self> {
         let (program, first) = script_of(spawn.program);
         let mut command = Command::new(program);
         // A program of the console would show one.
@@ -50,7 +61,7 @@ impl Agent {
             .args(spawn.args)
             .current_dir(spawn.cwd)
             .envs([("TERM", "dumb"), ("NO_COLOR", "1")])
-            .envs(spawn.env)
+            .envs(spawn.env.clone())
             .env("PATH", crate::cli::path(spawn.state))
             .env("TIVE_HOME", spawn.state)
             // The token of the bridge is not for them to see.
@@ -64,14 +75,12 @@ impl Agent {
             .env_remove("CLAUDECODE")
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
-            .stderr(if spawn.translator.is_some() { Stdio::piped() } else { Stdio::null() })
+            .stderr(if explains { Stdio::piped() } else { Stdio::null() })
             .kill_on_drop(true);
-        let mut child = command.spawn()?;
-        let mut stdin = child.stdin.take().expect("stdin is piped");
-        let stdout = child.stdout.take().expect("stdout is piped");
-        let stderr = child.stderr.take();
-        let (input, mut commands) = mpsc::unbounded_channel::<Value>();
-        let (kill, mut killed) = oneshot::channel::<()>();
+        let mut process = command.spawn()?;
+        let mut stdin = process.stdin.take().expect("stdin is piped");
+        let stdout = process.stdout.take().expect("stdout is piped");
+        let stderr = process.stderr.take();
         let (lines, mut to_write) = mpsc::unbounded_channel::<String>();
         tokio::spawn(async move {
             while let Some(line) = to_write.recv().await {
@@ -92,9 +101,33 @@ impl Agent {
             }
             String::from_utf8_lossy(&last).trim().to_owned()
         });
+        Ok(Self { process, stdout, lines, complaint })
+    }
+}
+
+/// How a process ended, and what it complained about last.
+pub async fn exit_of(
+    status: Option<std::io::Result<ExitStatus>>,
+    process: &mut tokio::process::Child,
+    complaint: JoinHandle<String>,
+) -> (String, String) {
+    let status = match status {
+        Some(status) => status,
+        None => process.wait().await,
+    };
+    let complaint = tokio::time::timeout(DRAIN, complaint).await.ok().and_then(Result::ok);
+    (status.map_or_else(|e| e.to_string(), |s| s.to_string()), complaint.unwrap_or_default())
+}
+
+impl Agent {
+    pub fn spawn(spawn: Spawn, mut on_output: impl FnMut(Output) + Send + 'static) -> std::io::Result<Self> {
+        let mut child = Child::start(&spawn, spawn.translator.is_some())?;
+        let (input, mut commands) = mpsc::unbounded_channel::<Value>();
+        let (kill, mut killed) = oneshot::channel::<()>();
         tokio::spawn(async move {
             let mut translator = spawn.translator;
             let mut out = Out::default();
+            let lines = child.lines;
             let pass = move |out: &mut Out, on_output: &mut dyn FnMut(Output)| {
                 for line in out.write.drain(..) {
                     lines.send(format!("{line}\n")).ok();
@@ -109,7 +142,7 @@ impl Agent {
                 translator.start(&mut out);
                 pass(&mut out, &mut on_output);
             }
-            let mut reader = BufReader::new(stdout);
+            let mut reader = BufReader::new(child.stdout);
             let mut line = Vec::new();
             let mut status = None;
             loop {
@@ -136,20 +169,45 @@ impl Agent {
                         }
                         _ => break,
                     },
-                    exited = child.wait(), if status.is_none() => status = Some(exited),
+                    exited = child.process.wait(), if status.is_none() => status = Some(exited),
                     // A grandchild can hold the pipe open long after.
                     () = tokio::time::sleep(DRAIN), if status.is_some() => break,
                 }
             }
-            let status = match status {
-                Some(status) => status,
-                None => child.wait().await,
-            };
-            let complaint = tokio::time::timeout(DRAIN, complaint).await.ok().and_then(Result::ok);
-            let status = status.map_or_else(|e| e.to_string(), |s| s.to_string());
-            on_output(Output::Exited(status, complaint.unwrap_or_default()));
+            let (status, complaint) = exit_of(status, &mut child.process, child.complaint).await;
+            on_output(Output::Exited(status, complaint));
         });
         Ok(Self { input, _kill: kill })
+    }
+
+    /// A chat in a process that others use as well.
+    pub fn join(
+        shared: &Shared,
+        mut translator: Box<dyn Translate>,
+        mut on_output: impl FnMut(Output) + Send + 'static,
+    ) -> Self {
+        let mut seat = shared.join();
+        let (input, mut commands) = mpsc::unbounded_channel::<Value>();
+        let (kill, mut killed) = oneshot::channel::<()>();
+        tokio::spawn(async move {
+            let mut out = Out::default();
+            out.events.push(json!({"type": "ready"}));
+            translator.start(&mut out);
+            loop {
+                out.write.drain(..).for_each(|line| seat.say(line));
+                out.events.drain(..).for_each(|event| on_output(Output::Event(event)));
+                tokio::select! {
+                    _ = &mut killed => return,
+                    Some(command) = commands.recv() => translator.command(&command, &mut out),
+                    line = seat.lines.recv() => match line {
+                        Some(Line::Said(line)) => translator.output(&line, &mut out),
+                        Some(Line::Exited(status, complaint)) => return on_output(Output::Exited(status, complaint)),
+                        None => return on_output(Output::Exited("it was gone".into(), String::new())),
+                    },
+                }
+            }
+        });
+        Self { input, _kill: kill }
     }
 
     pub fn write(&self, command: &Value) {

@@ -10,7 +10,7 @@ use serde_json::{Value, json};
 use tive_proto::{Attachment, ChatMessage, Role};
 use tokio::sync::{mpsc, watch};
 
-use crate::agent::{Agent, Output, Spawn, find_program};
+use crate::agent::{Agent, Child, Output, Spawn, find_program};
 use crate::chats::{self, Chats, Head};
 use crate::config::{Config, write_private};
 use crate::connection::{self, Frame, Health};
@@ -21,6 +21,7 @@ use crate::lock::Lock;
 use crate::remote::Remote;
 use crate::schedules::{Reason, Schedule, Schedules};
 use crate::search;
+use crate::shared::{Handle, Shared};
 use crate::transcript::{SessionMeta, Transcript, branch_session, failure, read_session, string};
 use crate::translate::{self, Access, KINDS, Kind, Launch, Protocol};
 use crate::worktrees::{self, Worktree, Worktrees};
@@ -173,6 +174,28 @@ struct Connection {
     paged: bool,
     /// Agents may use the browser in it.
     has_browser: bool,
+}
+
+/// Takes a place in the process of an agent, which the first chat starts.
+fn shared(
+    running: &mut HashMap<&'static str, Handle>,
+    mut spawn: Spawn,
+    kind: &'static Kind,
+    on_output: impl FnMut(Output) + Send + 'static,
+) -> std::io::Result<Agent> {
+    let translator = spawn.translator.take().expect("pi is not shared");
+    let process = match running.get(kind.id).and_then(Handle::get) {
+        Some(process) => process,
+        None => {
+            // Not a project: that could be removed while others go on.
+            let home = std::env::home_dir().filter(|home| home.is_dir());
+            let cwd = home.as_deref().unwrap_or(spawn.cwd);
+            let process = Shared::start(Child::start(&Spawn { cwd, ..spawn }, true)?);
+            running.insert(kind.id, process.handle());
+            process
+        }
+    };
+    Ok(Agent::join(&process, translator, on_output))
 }
 
 struct Process {
@@ -448,6 +471,8 @@ struct State {
     catalogs: HashMap<&'static str, Catalog>,
     /// Installed agents, and where.
     programs: HashMap<&'static str, PathBuf>,
+    /// Processes that serve all chats of their agent.
+    shared: HashMap<&'static str, Handle>,
     probe: Option<(&'static str, Agent)>,
     to_probe: Vec<&'static str>,
     schedules: Schedules,
@@ -531,6 +556,7 @@ pub async fn run(config: Config) -> anyhow::Result<()> {
         hidden,
         chats: Chats::load(config.state_dir.join("chats")),
         catalogs: load_catalogs(&config),
+        shared: HashMap::new(),
         programs: KINDS.iter().filter_map(|kind| Some((kind.id, program(&config, kind)?))).collect(),
         probe: None,
         to_probe: Vec::new(),
@@ -1204,7 +1230,8 @@ impl State {
     // --- agent processes ---
 
     fn process_count(&self) -> usize {
-        self.sessions.values().filter(|s| s.process.is_some()).count()
+        let running = || self.sessions.values().filter(|s| s.process.is_some());
+        running().filter(|s| !s.kind.is_shared()).count() + usize::from(running().any(|s| s.kind.is_shared()))
     }
 
     fn process(&self, sid: &str, run: u64) -> Option<&Process> {
@@ -1266,6 +1293,17 @@ impl State {
                 self.ensure_process(&sid);
             }
         }
+    }
+
+    /// The chat that a command was run in, by an agent that serves several.
+    fn chat_of(&self, native: &str, cwd: &Path) -> Option<String> {
+        let shared = || self.sessions.iter().filter(|(_, s)| s.kind.is_shared() && s.process.is_some());
+        if let Some((sid, _)) = shared().find(|(_, s)| s.native.as_deref() == Some(native)) {
+            return Some(sid.clone());
+        }
+        // An agent started by another has a name we do not know, but works in the same place.
+        let mut here = shared().filter(|(_, s)| s.busy && cwd.starts_with(&s.cwd));
+        here.next().filter(|_| here.next().is_none()).map(|(sid, _)| sid.clone())
     }
 
     /// Whether `tive` has to wait with something an agent wants to do in the
@@ -1340,10 +1378,14 @@ impl State {
             self.ask_trust(sid);
             return false;
         }
-        while self.process_count() >= self.config.max_processes {
+        let joins = |s: &Session| s.kind.is_shared() && s.process.is_some();
+        let is_free = session.kind.is_shared() && self.sessions.values().any(joins);
+        while !is_free && self.process_count() >= self.config.max_processes {
             let idle = self
                 .sessions
                 .iter()
+                // Others would keep a shared one running.
+                .filter(|(_, s)| !s.kind.is_shared())
                 .filter(|(_, s)| !s.busy && s.process.as_ref().is_some_and(|p| p.queued.is_empty()));
             let Some(sid) = idle.min_by_key(|(_, s)| (s.viewers.len(), s.used)).map(|(sid, _)| sid.clone()) else {
                 break;
@@ -1368,6 +1410,7 @@ impl State {
             model: string(&session.model, "modelId").map(str::to_owned),
             thinking: session.thinking.clone(),
             access: session.access,
+            was_answered: session.messages.all().iter().any(|m| m.role == Role::Assistant),
             replay: self.chats.get(sid).is_some_and(|head| head.is_listed_only) && session.messages.all().is_empty(),
         };
         let args = if session.is_pi() { agent_args(&self.config, sid, session) } else { launch.args() };
@@ -1383,7 +1426,11 @@ impl State {
             state: &self.config.state_dir,
             translator: launch.translator(),
         };
-        let agent = match Agent::spawn(spawn, on_output) {
+        let agent = match kind.is_shared() {
+            true => shared(&mut self.shared, spawn, kind, on_output),
+            false => Agent::spawn(spawn, on_output),
+        };
+        let agent = match agent {
             Ok(agent) => agent,
             Err(error) => {
                 log!("spawn failed for {}: {error}", short(sid));
@@ -2031,6 +2078,7 @@ impl State {
             kind: translate::kind(agent),
             sid: uuid::Uuid::new_v4().to_string(),
             cwd: folder.to_string_lossy().into_owned(),
+            was_answered: false,
             native: None,
             model: None,
             thinking: None,
@@ -2387,7 +2435,15 @@ impl State {
     // --- client commands ---
 
     /// `replayed` marks a command that waited for its transcript to load.
-    fn command(&mut self, conn: u64, command: Value, replayed: bool) {
+    fn command(&mut self, conn: u64, mut command: Value, replayed: bool) {
+        if let Some(native) = command["native"].as_str().filter(|_| text_of(&command, "sid").is_empty()) {
+            let Some(sid) = self.chat_of(native, Path::new(text_of(&command, "cwd"))) else {
+                let why = "cannot tell which chat this is; run it from the folder of the project";
+                let kind = &command["type"];
+                return self.send(conn, &json!({"type": "error", "cmd": kind, "id": command["id"], "message": why}));
+            };
+            command["sid"] = sid.into();
+        }
         let kind = text_of(&command, "type");
         let id = command["id"].clone();
         let sid = text_of(&command, "sid").to_owned();
@@ -3138,6 +3194,8 @@ impl State {
                 self.toast(sid, "Wait for the agent to finish, or stop it first");
             } else {
                 self.kill(sid);
+                // The next message starts a new process, whoever still uses the old one.
+                self.shared.clear();
                 self.toast(sid, "Reloaded");
             }
             return self.send(conn, &ack);

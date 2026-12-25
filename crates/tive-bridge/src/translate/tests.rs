@@ -15,6 +15,7 @@ fn launch(id: &str, access: Access) -> Launch {
         model: None,
         thinking: None,
         access,
+        was_answered: false,
         replay: false,
     }
 }
@@ -268,4 +269,25 @@ fn searches_that_leave_the_project_are_asked_about() {
     ] {
         assert!(asks(name, input.clone()), "{name} {input}");
     }
+}
+
+#[test]
+fn a_chat_in_which_nothing_was_said_is_started_again() {
+    // Claude Code and Codex name a chat at once but keep it from the first prompt on.
+    let mut start = launch("claude", Access::Edits);
+    start.native = Some("0f0e7c1e-0000-4000-8000-00000000dead".into());
+    let args = start.args();
+    assert!(args.contains(&"--session-id".into()) && !args.contains(&"--resume".into()), "{args:?}");
+
+    let mut start = launch("codex", Access::Edits);
+    start.native = Some("t".into());
+    let mut translator = start.translator().unwrap();
+    let mut out = Out::default();
+    translator.start(&mut out);
+    translator.output(&json!({"id": 1, "result": {}}), &mut out);
+    translator.output(&json!({"id": 2, "result": {"data": []}}), &mut out);
+    assert_eq!(out.write.last().unwrap()["method"], "thread/resume");
+    translator.output(&json!({"id": 3, "error": {"message": "no rollout found for thread id t"}}), &mut out);
+    assert_eq!(out.write.last().unwrap()["method"], "thread/start");
+    assert!(out.events.iter().all(|event| event["type"] != "agent_failed" && event["method"] != "notify"));
 }

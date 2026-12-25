@@ -53,6 +53,14 @@ Env: `PORT`, `PI_TOKEN` (comma-separated allowlist), `PI_CWD`, `PI_BIN`,
 - **Processes.** pi gets one `get_state` ping at boot and commands wait for the
   answer, because pi accepts a prompt while starting and then never runs it. The
   least recently used idle process is stopped at the limit.
+- **Shared processes** (`shared.rs`). One OpenCode serves all its chats, as nearly all of
+  its memory is not for a chat. Each chat keeps a translator that thinks it is alone; calls
+  are numbered anew and what comes back goes to the chat whose session it names. It counts
+  as one towards the limit, runs in the home folder, and ends with its last chat; if it
+  dies, all its chats start over with their next message. `/reload` gives new chats a new
+  one. Codex takes too little for this to pay off; Claude Code and pi hold one chat each.
+- **Going on.** Claude Code and Codex keep a chat only from its first prompt on. One whose
+  process was stopped before that is started again under its name instead of resumed.
 - **Ops and `seq`.** Every op carries the chat's own rising `seq`. A client that
   sees a gap opens the chat again; there is no replay buffer.
 - **Turn watchdog.** A prompt with no `agent_start` in 30 s restarts pi and is
@@ -261,7 +269,8 @@ shell command, it falls under whatever the agent has to ask for before it runs o
 
 - **Who knows of it.** `GUIDE` is added to the system prompt of pi, Claude Code and Codex,
   by `tivecode-live` for a pi in a terminal. ACP has no place for it, so with those agents
-  the user has to mention `tive`. `TIVE_CHAT` says which chat asks, `TIVE_HOME` where the
+  the user has to mention `tive`. `TIVE_CHAT` says which chat asks (`shared` in a process
+  of several, where OpenCode's `OPENCODE_SESSION_ID` says it), `TIVE_HOME` where the
   bridge keeps its state; the folder is on their `PATH`.
 - **Terminals** are the bridge's: `terminal_text`, `terminal_type`, `project`.
 - **The browser** is the Mac app's. It says `browser_host {on}` as its settings have it;

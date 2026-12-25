@@ -13,6 +13,8 @@ enum Waiting {
     Initialize,
     Models,
     Open,
+    /// Opening a chat again failed; this is a new one in its place.
+    OpenInstead,
     Turn,
     List,
     /// Answered only if it fails.
@@ -73,6 +75,10 @@ impl Codex {
     }
 
     fn open(&mut self, out: &mut Out) {
+        self.call_open(Waiting::Open, out);
+    }
+
+    fn call_open(&mut self, waiting: Waiting, out: &mut Out) {
         let (approval, sandbox) = match self.launch.access {
             Access::Full => ("never", "danger-full-access"),
             _ => ("untrusted", "workspace-write"),
@@ -90,7 +96,7 @@ impl Codex {
             }
             None => "thread/start",
         };
-        self.call(method, params, Waiting::Open, out);
+        self.call(method, params, waiting, out);
     }
 
     fn opened(&mut self, result: &Value, out: &mut Out) {
@@ -442,8 +448,19 @@ impl Translate for Codex {
                 out.catalog("get_available_models", "models", models.collect());
                 self.open(out);
             }
+            (Waiting::Open, Some(error)) if self.launch.native.is_some() && !super::is_login_error(&error) => {
+                // It only keeps a chat in which something was said.
+                self.launch.native = None;
+                self.call_open(Waiting::OpenInstead, out);
+            }
             (Waiting::Open, None) => self.opened(result, out),
-            (Waiting::Initialize | Waiting::Open, Some(error)) => out.fail(explain(self.launch.kind, &error)),
+            (Waiting::OpenInstead, None) => {
+                self.opened(result, out);
+                out.forgot(&self.launch);
+            }
+            (Waiting::Initialize | Waiting::Open | Waiting::OpenInstead, Some(error)) => {
+                out.fail(explain(self.launch.kind, &error))
+            }
             (Waiting::List, _) => {
                 let chats = result["data"].as_array().into_iter().flatten().map(|thread| {
                     let title = string(thread, "name").or_else(|| string(thread, "preview"));

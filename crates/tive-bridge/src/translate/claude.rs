@@ -86,6 +86,9 @@ impl Claude {
         out.catalog("get_available_thinking_levels", "levels", levels);
         out.catalog("get_commands", "commands", response["commands"].as_array().cloned().unwrap_or_default());
         self.ready = true;
+        if self.launch.was_answered && !is_stored(self.native()) {
+            out.forgot(&self.launch);
+        }
         if self.launch.replay {
             self.retell(out);
         }
@@ -295,11 +298,18 @@ fn typed(line: &Value) -> Option<String> {
     (!text.is_empty() && !text.starts_with('<')).then(|| text.to_owned())
 }
 
-fn stored_files() -> impl Iterator<Item = PathBuf> {
+fn projects() -> impl Iterator<Item = std::fs::DirEntry> {
     let home = std::env::home_dir().unwrap_or_default();
     let config = std::env::var_os("CLAUDE_CONFIG_DIR").map_or_else(|| home.join(".claude"), PathBuf::from);
-    let folders = std::fs::read_dir(config.join("projects")).into_iter().flatten().flatten();
-    let files = folders.flat_map(|folder| std::fs::read_dir(folder.path())).flatten().flatten();
+    std::fs::read_dir(config.join("projects")).into_iter().flatten().flatten()
+}
+
+pub fn is_stored(chat: &str) -> bool {
+    projects().any(|folder| folder.path().join(format!("{chat}.jsonl")).is_file())
+}
+
+fn stored_files() -> impl Iterator<Item = PathBuf> {
+    let files = projects().flat_map(|folder| std::fs::read_dir(folder.path())).flatten().flatten();
     files.map(|entry| entry.path()).filter(|path| path.extension().is_some_and(|e| e == "jsonl"))
 }
 

@@ -65,6 +65,18 @@ pub struct Kind {
     pub login: &'static str,
 }
 
+/// `TIVE_CHAT` in a process of several chats, where the agent says which it is.
+pub const SHARED: &str = "shared";
+
+impl Kind {
+    /// Whether one process serves all its chats. That pays off for OpenCode, which
+    /// takes 250 MB for the first and 20 for each other. It also tells the commands
+    /// it runs which chat they are of (`OPENCODE_SESSION_ID`), as `tive` has to know.
+    pub fn is_shared(&self) -> bool {
+        self.id == "opencode"
+    }
+}
+
 pub const KINDS: &[Kind] = &[
     Kind { id: "pi", name: "Pi", program: "pi", protocol: Protocol::Pi, args: &[], login: "pi, then /login" },
     Kind {
@@ -142,6 +154,8 @@ pub struct Launch {
     pub model: Option<String>,
     pub thinking: Option<String>,
     pub access: Access,
+    /// It said something in this chat before.
+    pub was_answered: bool,
     /// The agent is asked to tell the whole chat again, for one that was not
     /// started here.
     pub replay: bool,
@@ -211,10 +225,11 @@ impl Launch {
     pub fn args(&self) -> Vec<String> {
         let mut args: Vec<String> = self.kind.args.iter().map(|arg| (*arg).to_owned()).collect();
         if self.kind.protocol == Protocol::Claude {
-            args.extend(match &self.native {
-                Some(native) => ["--resume".to_owned(), native.clone()],
-                None => ["--session-id".to_owned(), self.sid.clone()],
-            });
+            // It only keeps a chat in which something was said, and does not
+            // start if it is told to go on with any other.
+            let chat = self.native.as_ref().unwrap_or(&self.sid);
+            let how = if claude::is_stored(chat) { "--resume" } else { "--session-id" };
+            args.extend([how.to_owned(), chat.clone()]);
             // `acceptEdits` also lets commands through that write files. In this
             // mode it asks about both, and we answer for edits.
             args.extend(["--permission-mode".to_owned(), "default".to_owned()]);
@@ -227,7 +242,8 @@ impl Launch {
 
     pub fn env(&self) -> Vec<(&'static str, String)> {
         // OpenCode runs anything by default. Told to ask, it asks us.
-        let mut env = vec![("TIVE_CHAT", self.sid.clone())];
+        let chat = if self.kind.is_shared() { SHARED.to_owned() } else { self.sid.clone() };
+        let mut env = vec![("TIVE_CHAT", chat)];
         if self.kind.id == "opencode" {
             env.push(("OPENCODE_PERMISSION", r#"{"bash":"ask","edit":"ask"}"#.into()));
         }
@@ -322,6 +338,14 @@ impl Out {
     }
 
     /// The chat cannot go on: the hub stops the agent and says why.
+    /// The chat goes on without what was said, which the user should know.
+    fn forgot(&mut self, launch: &Launch) {
+        if launch.was_answered {
+            let text = format!("{} no longer has this chat, so it does not remember it.", launch.kind.name);
+            self.event(json!({"type": "extension_ui_request", "method": "notify", "message": text}));
+        }
+    }
+
     fn fail(&mut self, error: String) {
         self.event(json!({"type": "agent_failed", "error": error}));
     }

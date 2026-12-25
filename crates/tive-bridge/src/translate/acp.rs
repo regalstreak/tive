@@ -502,8 +502,7 @@ impl Translate for Acp {
             (Waiting::Open, None) => self.opened(result, out),
             (Waiting::OpenInstead, None) => {
                 self.opened(result, out);
-                let text = format!("{} no longer has this chat, so it does not remember it.", self.launch.kind.name);
-                out.event(json!({"type": "extension_ui_request", "method": "notify", "message": text}));
+                out.forgot(&self.launch);
             }
             (Waiting::List, _) => {
                 let chats = result["sessions"].as_array().into_iter().flatten().map(|chat| {

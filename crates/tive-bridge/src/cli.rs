@@ -106,7 +106,11 @@ impl Bridge {
         let url = format!("ws://127.0.0.1:{port}/?token={token}");
         let (socket, _) = tokio_tungstenite::client_async(url, stream).await.context("Tive does not let us in")?;
         let sid = std::env::var("TIVE_CHAT").unwrap_or_default();
-        let project = json!({"sid": sid, "cwd": std::env::current_dir()?});
+        let mut project = json!({"sid": sid, "cwd": std::env::current_dir()?});
+        if sid == crate::translate::SHARED {
+            project["sid"] = "".into();
+            project["native"] = std::env::var("OPENCODE_SESSION_ID").unwrap_or_default().into();
+        }
         Ok(Self { socket, project, asked: 0 })
     }
 

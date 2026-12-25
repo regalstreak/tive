@@ -213,3 +213,81 @@ fn a_chat_can_work_in_a_copy_of_the_project() {
     app.wait(from, "it to be removed", |f| f["type"] == "toast" && text(f, "text").contains("Removed"));
     assert!(!copy.exists());
 }
+
+/// Of several chats, only the one that is looked at says everything.
+fn ask_in(app: &mut Client, sid: &str, prompt: &str) -> String {
+    app.open(sid);
+    ask(app, sid, prompt)
+}
+
+#[test]
+fn chats_share_a_process_and_nothing_else() {
+    let bridge = Bridge::start_with_acp(&[]);
+    let mut app = bridge.connect();
+    // More than run at once with a process each.
+    let chats: Vec<_> =
+        (0..6).map(|n| new_chat(&mut app, json!({"localId": format!("n{n}"), "access": "ask"}))).collect();
+    app.send(
+        json!({"type": "set_model", "sid": chats[1], "provider": "opencode", "modelId": "large", "label": "Large"}),
+    );
+    app.open(&chats[0]);
+    let from = app.prompt(&chats[0], "HANG", "h");
+    app.wait(from, "the first words", |f| f["type"] == "a" && f["sid"] == *chats[0]);
+    app.open(&chats[2]);
+    let from = app.prompt(&chats[2], "ASK", "a");
+    let meta = app.wait_meta(from, &chats[2], "a question", |meta| meta["dialog"].is_object());
+    assert_eq!(meta["dialog"]["message"], "date");
+    assert_eq!(ask_in(&mut app, &chats[1], "one"), "large: one");
+    for sid in &chats[3..] {
+        assert_eq!(ask_in(&mut app, sid, sid), format!("small: {sid}"));
+    }
+    app.open(&chats[2]);
+    let from = app.frames.len();
+    app.send(json!({"type": "ui_response", "sid": chats[2], "value": "Reject"}));
+    app.wait_done(from, &chats[2]);
+    assert_eq!(last_said(&mut app, &chats[2]), "refused execute");
+    // Starting one over leaves the others alone.
+    app.open(&chats[3]);
+    let from = app.prompt(&chats[3], "/reload", "r");
+    app.wait(from, "the reload", |f| f["type"] == "toast" && text(f, "text") == "Reloaded");
+    let from = app.frames.len();
+    app.send(json!({"type": "abort", "sid": chats[0]}));
+    app.wait_done(from, &chats[0]);
+    assert_eq!(last_said(&mut app, &chats[0]), "Working on it");
+    assert_eq!(ask_in(&mut app, &chats[4], "still there"), "small: still there");
+}
+
+#[test]
+fn a_shared_agent_that_dies_is_started_again_for_all() {
+    let bridge = Bridge::start_with_acp(&[]);
+    let mut app = bridge.connect();
+    let [one, two] = ["n1", "n2"].map(|n| new_chat(&mut app, json!({"localId": n})));
+    assert_eq!(ask_in(&mut app, &two, "hi"), "small: hi");
+    app.open(&one);
+    let from = app.prompt(&one, "DIE", "d");
+    app.wait(from, "the reason", |f| f["type"] == "toast" && text(f, "text").contains("out of luck"));
+    assert_eq!(ask_in(&mut app, &two, "again"), "small: again");
+    assert_eq!(ask_in(&mut app, &one, "again"), "small: again");
+}
+
+#[test]
+fn tools_of_a_shared_agent_are_asked_about_in_their_own_chat() {
+    let bridge = Bridge::start_with_acp(&[]);
+    let mut app = bridge.connect();
+    let [one, two] = ["n1", "n2"].map(|n| new_chat(&mut app, json!({"localId": n})));
+    let name = ask_in(&mut app, &one, "NAME");
+    assert_ne!(name, ask_in(&mut app, &two, "NAME"));
+    app.open(&one);
+    let mut tool = bridge.connect();
+    let act = |native: &str| json!({"type": "terminal_type", "id": "t", "sid": "", "native": native, "cwd": "/", "text": "ls"});
+    let from = app.frames.len();
+    tool.send(act(&name));
+    let meta = app.wait_meta(from, &one, "the question", |meta| meta["dialog"].is_object());
+    assert!(text(&meta["dialog"], "title").contains("act in your terminals"), "{meta}");
+    app.open(&two);
+    let snapshot = app.frames.iter().rfind(|f| f["type"] == "session" && f["sid"] == *two).unwrap();
+    assert!(snapshot["meta"]["dialog"].is_null(), "{snapshot}");
+    // Better nothing than a guess.
+    tool.send(act("nobody"));
+    assert!(text(&tool.wait_type(0, "error"), "message").contains("which chat"));
+}
