@@ -57,7 +57,7 @@ impl Glide {
 
     /// The value for this frame. Asks for another frame until it arrives.
     pub fn to(&mut self, target: f32, window: &Window, cx: &App) -> f32 {
-        let arrived = (self.state.position - target).abs() < 0.001 && self.state.velocity.abs() < 0.01;
+        let arrived = has_arrived(self.state, target);
         if !std::mem::replace(&mut self.placed, true) || arrived || cx.reduce_motion() {
             self.state = SpringState { position: target, velocity: 0. };
             self.last = None;
@@ -69,6 +69,13 @@ impl Glide {
         window.request_animation_frame();
         self.state.position
     }
+}
+
+/// Far from zero, as at the end of a long answer, numbers are too coarse to get
+/// any closer than this.
+fn has_arrived(state: SpringState, target: f32) -> bool {
+    let near = (target.abs() * 1e-5).max(0.001);
+    (state.position - target).abs() < near && state.velocity.abs() < near * 10.
 }
 
 pub fn between(from: f32, to: f32, phase: f32) -> f32 {
@@ -144,5 +151,26 @@ impl Element for Grows {
         cx: &mut App,
     ) {
         window.with_content_mask(Some(ContentMask { bounds }), |window| self.content.paint(window, cx));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_long_answer_comes_to_rest() {
+        for target in [1., 300., 9_000., 17_003.3, 40_001.7, 250_000.9] {
+            for start in [0., 20.4, 60.7] {
+                let mut state = SpringState { position: target - start, velocity: 0. };
+                let steps = (0..240).take_while(|_| {
+                    let moving = !has_arrived(state, target);
+                    state = SPRING.step(state, target, 1. / 120.);
+                    moving
+                });
+                let steps = steps.count();
+                assert!(steps < 120, "{target} from {start} below still moves after {steps} steps");
+            }
+        }
     }
 }
