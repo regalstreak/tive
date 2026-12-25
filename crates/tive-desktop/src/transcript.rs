@@ -63,6 +63,16 @@ pub struct Transcript {
     /// The answer being written, and how high it is by now.
     live: Option<Live>,
     rises: Rc<RefCell<Glide>>,
+    /// Where the parts of that answer were drawn, so that those out of sight need not be.
+    parts: Rc<RefCell<Parts>>,
+    /// What of the list is in sight, as of this frame.
+    sight: Sight,
+    /// Something other than its messages changed, which the sidebar may show.
+    pub news: bool,
+    /// Whether the next step of what is being written is on its way.
+    ticking: bool,
+    /// When it was last given more words, in the seconds of its stream.
+    stepped: f64,
     /// What of the answer being drawn is still fading in, by its part.
     fresh: HashMap<Fragment, Vec<(Range<usize>, HighlightStyle)>>,
     /// Of the list, which cannot be asked while it draws.
@@ -99,6 +109,11 @@ impl Transcript {
             blocks: HashMap::new(),
             live: None,
             rises: Rc::default(),
+            parts: Rc::default(),
+            sight: Sight::default(),
+            news: false,
+            ticking: false,
+            stepped: 0.,
             fresh: HashMap::new(),
             width: px(0.),
             wheel: Rc::default(),
@@ -141,6 +156,8 @@ impl Transcript {
     pub fn update(&mut self, change: impl FnOnce(&mut Replica) -> Vec<Change>, cx: &mut Context<Self>) -> Vec<Change> {
         let changes = change(&mut self.replica);
         self.run.take();
+        use Change::{Blob, Inserted, Removed, Updated};
+        self.news |= changes.iter().any(|c| !matches!(c, Inserted { .. } | Updated(_) | Removed(_) | Blob { .. }));
         for change in &changes {
             match change {
                 Change::Reset => {
@@ -197,12 +214,13 @@ impl Transcript {
         Live::follow(&mut self.live, &self.replica.messages, at, is_new, seconds());
         if self.live.as_ref().map(|live| &live.id) != before.as_ref() {
             // It rises from nothing, as its first line does.
-            self.rises = Rc::new(RefCell::new(Glide::from(0.)));
+            self.rises = Rc::new(RefCell::new(Glide::of_points(0.)));
+            self.parts = Rc::default();
         }
     }
 
     /// Shows what is due of the answer being written.
-    fn write_on(&mut self, window: &Window, cx: &App) {
+    fn write_on(&mut self, cx: &mut Context<Self>) {
         let Some(Live { id, stream }) = &mut self.live else { return };
         let Some(message) = self.replica.messages.iter().rfind(|m| m.id == *id) else {
             self.live = None;
@@ -212,12 +230,33 @@ impl Transcript {
         if cx.reduce_motion() {
             stream.finish();
         }
-        stream.step(&message.text, now);
+        // Frames in between only move what is there, which is far less work.
+        if now - self.stepped >= STEP || stream.has_ended() {
+            self.stepped = now;
+            stream.step(&message.text, now);
+        }
         if stream.is_moving(now) {
-            window.request_animation_frame();
+            self.tick(cx);
         } else if stream.has_ended() && self.rises.borrow().is_there() {
             self.live = None;
         }
+    }
+
+    /// Has the next step drawn. Words appear as softly at half the pace of the
+    /// screen, for half the work; what glides asks for every frame by itself.
+    fn tick(&mut self, cx: &mut Context<Self>) {
+        if std::mem::replace(&mut self.ticking, true) {
+            return;
+        }
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(TICK).await;
+            this.update(cx, |this, cx| {
+                this.ticking = false;
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
     }
 
     /// Decodes a picture off the main thread.
@@ -1079,8 +1118,21 @@ impl Transcript {
                 let thinking = if covered { None } else { self.render_thinking(ix, theme, cx) };
                 let is_item = |part: usize| matches!(blocks.get(part), Some(Block::Item { .. }));
                 let id = self.replica.messages[ix].id.clone();
+                let hidden = match live {
+                    Some(live) => self.parts.borrow().out_of_sight(&blocks, live.stream.settled(), self.sight, ix),
+                    None => Vec::new(),
+                };
                 let mut rows = Vec::new();
+                let mut drawn = Vec::new();
                 for (part, block) in blocks.iter().enumerate() {
+                    if let Some((run, height)) = hidden.iter().find(|(run, _)| run.contains(&part)) {
+                        if part == run.start {
+                            rows.push(div().h(px(*height)));
+                            drawn.push(part);
+                        }
+                        continue;
+                    }
+                    drawn.push(part);
                     // The items of a list stay together.
                     let gap = match part {
                         0 => 0.,
@@ -1120,10 +1172,15 @@ impl Transcript {
                         )
                         .child(self.branch_button(ix, theme, cx))
                 });
+                let mut body = div().children(rows);
+                if height.is_some() {
+                    let parts = self.parts.clone();
+                    body = body.on_children_prepainted(move |bounds, _, _| parts.borrow_mut().note(&drawn, &bounds));
+                }
                 let answer = div()
                     .group("answer")
                     .children(thinking.map(|t| div().pb(px(6.)).child(t)))
-                    .children(rows)
+                    .child(body)
                     .children(copy)
                     .into_any_element();
                 if let Some(height) = height.filter(|_| self.width > px(0.)) {
@@ -1243,13 +1300,104 @@ fn note_frame(is_writing: bool) {
     });
 }
 
+/// How long until more of an answer is shown: every other frame.
+const TICK: std::time::Duration = std::time::Duration::from_millis(28);
+/// A little less, as a frame can come early.
+const STEP: f64 = 0.025;
+
+/// Room for what is above an answer in its row, which its parts are not counted from.
+const MARGIN: f32 = 200.;
+
+/// The part of the list in sight: the message at the top, how much of that is
+/// above it, and how high it is.
+#[derive(Clone, Copy, Default)]
+struct Sight {
+    top: (usize, f32),
+    height: f32,
+    /// The end is in sight, wherever that is by now.
+    at_end: bool,
+}
+
+impl Sight {
+    fn of(list: &ListState) -> Self {
+        let top = list.logical_scroll_top();
+        Self {
+            top: (top.item_ix, f32::from(top.offset_in_item)),
+            height: f32::from(list.viewport_bounds().size.height),
+            at_end: list.is_following_tail() || top.item_ix >= list.item_count(),
+        }
+    }
+}
+
+/// Where the parts of the answer being written begin, from the top of the first.
+#[derive(Default)]
+struct Parts {
+    tops: Vec<f32>,
+    fits: (Pixels, f32),
+}
+
+impl Parts {
+    /// Forgets everything when text wraps in other places than before.
+    fn fit(&mut self, width: Pixels, text: f32) {
+        if self.fits != (width, text) {
+            *self = Self { tops: Vec::new(), fits: (width, text) };
+        }
+    }
+
+    fn note(&mut self, drawn: &[usize], bounds: &[gpui::Bounds<Pixels>]) {
+        let Some(first) = bounds.first() else { return };
+        for (part, bounds) in drawn.iter().zip(bounds) {
+            if self.tops.len() <= *part {
+                self.tops.resize(part + 1, f32::NAN);
+            }
+            self.tops[*part] = f32::from(bounds.top() - first.top());
+        }
+    }
+
+    /// The stretches of parts nobody sees, and the room they take. Only what
+    /// will stay as it is counts.
+    fn out_of_sight(&self, blocks: &[Block], settled: usize, sight: Sight, ix: usize) -> Vec<(Range<usize>, f32)> {
+        let known = settled.min(self.tops.len().saturating_sub(1));
+        let Some(end) = self.tops.last().filter(|_| sight.height > 0.) else { return Vec::new() };
+        let from = match () {
+            () if sight.at_end => end - sight.height,
+            () if sight.top.0 == ix => sight.top.1,
+            () if sight.top.0 < ix => 0.,
+            () => *end,
+        };
+        let (from, to) = (from - MARGIN, from + sight.height + MARGIN);
+        let mut hidden: Vec<(Range<usize>, f32)> = Vec::new();
+        for part in 0..known {
+            let (top, bottom) = (self.tops[part], self.tops[part + 1]);
+            // A picture can still change its size.
+            let is_hidden = (bottom < from || top > to) && !matches!(blocks[part], Block::Picture { .. });
+            if !is_hidden || top.is_nan() || bottom.is_nan() {
+                continue;
+            }
+            match hidden.last_mut() {
+                Some((run, height)) if run.end == part => {
+                    run.end += 1;
+                    *height = bottom - self.tops[run.start];
+                }
+                _ => hidden.push((part..part + 1, bottom - top)),
+            }
+        }
+        hidden
+    }
+}
+
 /// How far each new word is from being there, in the parts of a message.
 fn fading(stream: &Stream, blocks: &[Block], ix: usize) -> HashMap<Fragment, Vec<(Range<usize>, HighlightStyle)>> {
     let mut fading: HashMap<Fragment, Vec<_>> = HashMap::new();
     let fresh: Vec<_> = stream.fresh(seconds()).filter(|(_, there)| *there < 1.).collect();
+    let Some(first) = fresh.iter().map(|(range, _)| range.start).min() else { return fading };
     let mut start = 0;
     for (part, block) in blocks.iter().enumerate() {
         let end = start + block.length();
+        if end <= first {
+            start = end;
+            continue;
+        }
         let text = block.plain();
         for (range, there) in &fresh {
             let (from, to) = (range.start.max(start), range.end.min(end));
@@ -1386,13 +1534,15 @@ impl Render for Transcript {
         let theme = Theme::new(window.appearance());
         self.painted.borrow_mut().clear();
         self.width = self.list.viewport_bounds().size.width;
-        self.write_on(window, cx);
+        let size = cx.global::<Prefs>().text_size;
+        self.sight = Sight::of(&self.list);
+        self.parts.borrow_mut().fit(self.width, size);
+        self.write_on(cx);
         note_frame(self.live.is_some());
         self.roll(window, cx);
         if self.list.logical_scroll_top().item_ix < 20 && self.replica.load_earlier() {
             self.send_soon(cx);
         }
-        let size = cx.global::<Prefs>().text_size;
         let row = cx.processor(move |this: &mut Self, ix: usize, _, cx| this.render_message(ix, &theme, cx));
         div()
             .size_full()
@@ -1415,6 +1565,22 @@ impl Render for Transcript {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn what_is_out_of_sight_keeps_its_room() {
+        use super::{Block, Parts, Sight};
+        let blocks: Vec<Block> = tive_core::markdown::parse(&"some words\n\n".repeat(40));
+        let parts = Parts { tops: (0..40).map(|ix| ix as f32 * 100.).collect(), ..Parts::default() };
+        let hidden = |sight| parts.out_of_sight(&blocks, 38, sight, 3);
+        let at = |ix, offset| Sight { top: (ix, offset), height: 500., at_end: false };
+        // The last 500, and a margin above that.
+        assert_eq!(hidden(Sight { at_end: true, ..at(4, 0.) }), [(0..31, 3100.)]);
+        // Scrolled to somewhere in the middle, there is something on both sides.
+        assert_eq!(hidden(at(3, 2000.)), [(0..17, 1700.), (28..38, 1000.)]);
+        assert_eq!(hidden(at(2, 0.)), [(8..38, 3000.)]);
+        // Nothing is known before it was drawn.
+        assert!(Parts::default().out_of_sight(&blocks, 38, at(3, 0.), 3).is_empty());
+    }
+
     #[test]
     fn only_whole_paths_are_shortened() {
         let short = |text| super::within_project(text, "/tmp/repo");

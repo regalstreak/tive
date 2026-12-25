@@ -5,8 +5,9 @@ use std::time::Instant;
 
 use chrono::Local;
 use gpui::{
-    AnimationExt as _, AnyElement, ClickEvent, ClipboardItem, Context, CursorStyle, ElementId, FontWeight, MouseButton,
-    MouseDownEvent, MouseMoveEvent, Pixels, Point, SharedString, Window, div, point, prelude::*, px,
+    AnimationExt as _, AnyElement, ClickEvent, ClipboardItem, Context, CursorStyle, ElementId, Entity, FontWeight,
+    MouseButton, MouseDownEvent, MouseMoveEvent, Pixels, Point, Render, SharedString, WeakEntity, Window, div, point,
+    prelude::*, px,
 };
 use serde_json::json;
 use tive_core::replica::SessionRow;
@@ -185,6 +186,37 @@ pub fn tip(id: &str, cx: &gpui::App) -> String {
     let Some(shortcut) = crate::keys::find(id) else { return String::new() };
     let keys = shortcut.display(cx.global::<Prefs>());
     if keys.is_empty() { shortcut.label.into() } else { format!("{}  {keys}", shortcut.label) }
+}
+
+/// The sidebar as a view of its own, drawn again only when the workspace has
+/// news: while an answer is written, everything around it is as it was.
+pub struct Sidebar {
+    workspace: WeakEntity<Workspace>,
+    width: f32,
+    theme: Option<Theme>,
+}
+
+impl Sidebar {
+    pub fn new(workspace: &Entity<Workspace>, cx: &mut Context<Self>) -> Self {
+        cx.observe(workspace, |_, _, cx| cx.notify()).detach();
+        Self { workspace: workspace.downgrade(), width: 0., theme: None }
+    }
+
+    pub fn fit(&mut self, width: f32, theme: Theme) {
+        (self.width, self.theme) = (width, Some(theme));
+    }
+}
+
+impl Render for Sidebar {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let list = self.theme.and_then(|theme| {
+            let draw = |workspace: &mut Workspace, cx: &mut Context<Workspace>| {
+                workspace.render_sidebar(self.width, theme, cx).into_any_element()
+            };
+            self.workspace.update(cx, draw).ok()
+        });
+        div().size_full().children(list)
+    }
 }
 
 impl Workspace {

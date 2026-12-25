@@ -303,7 +303,12 @@ words at a time, and catches up at once after a pause or when something comes af
 Markup that is only begun is ended or left out (`tidy`). Only the text after the last
 settled block is parsed again.
 
-- **On a computer** each frame steps the stream. `fresh` says which words are how far from
+- **What a frame costs** on a computer: new words come every other frame, and every frame is
+  drawn only while something glides. Settled parts of the answer that are out of sight are
+  left out, with room in their place (`Parts`), so a long answer costs no more than a short
+  one. The sidebar is a cached view, drawn again only when the workspace is notified;
+  `Transcript::news` keeps an answer from doing that.
+- **On a computer** drawing steps the stream. `fresh` says which words are how far from
   being there; `motion::grows` lets the row's height glide after its text, and the list,
   which holds on to its end, moves with it. The steps of a mouse wheel glide as well.
   `TIVE_FRAMES=1` reports how far apart frames are.

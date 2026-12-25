@@ -38,17 +38,24 @@ pub struct Glide {
     /// The last frame while moving.
     last: Option<Instant>,
     placed: bool,
+    /// So close to its target that nobody sees the rest.
+    near: f32,
 }
 
 impl Glide {
     /// One that starts from somewhere, for what is new.
     pub fn from(position: f32) -> Self {
-        Self { state: SpringState { position, velocity: 0. }, last: None, placed: true }
+        Self { state: SpringState { position, velocity: 0. }, last: None, placed: true, near: 0. }
+    }
+
+    /// One of points on the screen, of which there is no telling a quarter.
+    pub fn of_points(position: f32) -> Self {
+        Self { near: 0.25, ..Self::from(position) }
     }
 
     /// There at once, as what a hand drags.
     pub fn snap(&mut self, position: f32) {
-        *self = Self::from(position);
+        *self = Self { near: self.near, ..Self::from(position) };
     }
 
     pub fn is_there(&self) -> bool {
@@ -57,7 +64,7 @@ impl Glide {
 
     /// The value for this frame. Asks for another frame until it arrives.
     pub fn to(&mut self, target: f32, window: &Window, cx: &App) -> f32 {
-        let arrived = has_arrived(self.state, target);
+        let arrived = has_arrived(self.state, target, self.near);
         if !std::mem::replace(&mut self.placed, true) || arrived || cx.reduce_motion() {
             self.state = SpringState { position: target, velocity: 0. };
             self.last = None;
@@ -73,8 +80,8 @@ impl Glide {
 
 /// Far from zero, as at the end of a long answer, numbers are too coarse to get
 /// any closer than this.
-fn has_arrived(state: SpringState, target: f32) -> bool {
-    let near = (target.abs() * 1e-5).max(0.001);
+fn has_arrived(state: SpringState, target: f32, near: f32) -> bool {
+    let near = (target.abs() * 1e-5).max(0.001).max(near);
     (state.position - target).abs() < near && state.velocity.abs() < near * 10.
 }
 
@@ -164,7 +171,7 @@ mod tests {
             for start in [0., 20.4, 60.7] {
                 let mut state = SpringState { position: target - start, velocity: 0. };
                 let steps = (0..240).take_while(|_| {
-                    let moving = !has_arrived(state, target);
+                    let moving = !has_arrived(state, target, 0.);
                     state = SPRING.step(state, target, 1. / 120.);
                     moving
                 });

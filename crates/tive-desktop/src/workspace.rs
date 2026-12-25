@@ -10,8 +10,8 @@ use base64::Engine as _;
 use futures::StreamExt as _;
 use gpui::{
     AnimationExt as _, Bounds, ClipboardEntry, Context, Entity, ExternalPaths, FocusHandle, FontWeight, Image,
-    ImageFormat, KeyDownEvent, MouseButton, ObjectFit, PathPromptOptions, Render, ScrollHandle, Subscription,
-    SystemNotification, Window, div, img, point, prelude::*, px, size,
+    ImageFormat, KeyDownEvent, MouseButton, ObjectFit, PathPromptOptions, Render, ScrollHandle, StyleRefinement,
+    Subscription, SystemNotification, Window, div, img, point, prelude::*, px, size,
 };
 use serde_json::{Value, json};
 use tive_core::client::{Client, Event};
@@ -35,7 +35,7 @@ use crate::prefs::{self, Prefs};
 use crate::projects::{IconPanel, Logos};
 use crate::schedules::ScheduleForm;
 use crate::settings::SettingsTab;
-use crate::sidebar::{self, Listed, Mark, RowMenu, ago, drag_window};
+use crate::sidebar::{self, Listed, Mark, RowMenu, Sidebar, ago, drag_window};
 use crate::terminal::Terminals;
 use crate::theme::{COLUMN, Theme};
 use crate::transcript::Transcript;
@@ -142,6 +142,7 @@ pub struct Workspace {
     pub show_older: bool,
     /// How wide the sidebar is while its edge is being dragged.
     pub resizing: Option<f32>,
+    pub sidebar: Entity<Sidebar>,
     pub sidebar_scroll: ScrollHandle,
     pub listed: Listed,
     /// What is typed above the list of chats, and which result is chosen.
@@ -191,6 +192,7 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) -> Self {
         let transcript = cx.new(Transcript::new);
+        let this_view = cx.entity();
         cx.observe_window_appearance(window, |_, _, cx| cx.notify()).detach();
         cx.observe_window_activation(window, |this, window, cx| {
             if window.is_window_active() {
@@ -271,6 +273,7 @@ impl Workspace {
             unfolded: HashSet::new(),
             show_older: false,
             resizing: None,
+            sidebar: cx.new(|cx| Sidebar::new(&this_view, cx)),
             sidebar_scroll: ScrollHandle::new(),
             listed: Listed::default(),
             search,
@@ -1485,7 +1488,11 @@ impl Render for Workspace {
         let sidebar = (shown > 0.).then(|| {
             let sidebar = match settings {
                 true => self.render_settings_list(sidebar_width, theme, cx).into_any_element(),
-                false => self.render_sidebar(sidebar_width, theme, cx).into_any_element(),
+                false => {
+                    self.sidebar.update(cx, |sidebar, _| sidebar.fit(sidebar_width, theme));
+                    let room = StyleRefinement::default().w(px(sidebar_width)).h_full();
+                    self.sidebar.clone().cached(room).into_any_element()
+                }
             };
             let left = px(sidebar_width * (shown - 1.));
             div().absolute().top_0().bottom_0().left(left).opacity(shown).child(sidebar)

@@ -120,9 +120,12 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) -> Column {
         // Anything the transcript queued while drawing or answering.
-        cx.observe(&transcript, move |this, _, cx| {
+        cx.observe(&transcript, move |this, transcript, cx| {
             this.flush_column(id, cx);
-            cx.notify();
+            // It is drawn anew along with all that it lies in. The sidebar is not.
+            if transcript.update(cx, |transcript, _| std::mem::take(&mut transcript.news)) {
+                cx.notify();
+            }
         })
         .detach();
         cx.subscribe_in(&transcript, window, move |this, _, asked: &Asked, window, cx| {
