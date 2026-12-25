@@ -1157,7 +1157,7 @@ impl Workspace {
                     .border_color(theme.hairline)
                     .text_size(px(12.))
                     .text_color(theme.text)
-                    .child(picture.unwrap_or_else(|| ui::icon("file", &theme).into_any_element()))
+                    .child(picture.unwrap_or_else(|| ui::file_icon(&attachment.name, &theme).into_any_element()))
                     .child(div().max_w(px(180.)).truncate().child(attachment.name.clone()))
                     .child(ui::icon_button(("detach", ix), "close", &theme).size(px(22.)).on_click(cx.listener(
                         move |this, _, _, cx| {

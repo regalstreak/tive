@@ -330,6 +330,7 @@ private fun Suggestions(store: Store, word: String, onPick: (String) -> Unit) {
                 Modifier.fillMaxWidth().press(RoundedCornerShape(18.dp)) { onPick(whole) }.padding(horizontal = 12.dp, vertical = 11.dp),
                 Arrangement.spacedBy(10.dp), Alignment.CenterVertically,
             ) {
+                if (whole.startsWith("@")) FileIcon(name, size = 17.dp)
                 Txt(name, Modifier.widthIn(max = 200.dp), weight = FontWeight.Medium, lines = 1)
                 Txt(detail, size = 13.5.sp, color = colors.faint, lines = 1)
             }
@@ -348,7 +349,7 @@ private fun Chip(file: Outgoing, onRemove: () -> Unit) = Box {
             Modifier.height(64.dp).widthIn(max = 160.dp).clip(shape).background(colors.active).padding(10.dp),
             Arrangement.SpaceBetween,
         ) {
-            Icon("file", size = 17.dp)
+            FileIcon(file.name, size = 17.dp)
             Txt(file.name, size = 12.5.sp, lines = 1)
         }
     }

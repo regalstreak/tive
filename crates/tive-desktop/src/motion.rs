@@ -95,11 +95,18 @@ pub struct Grows {
     content: AnyElement,
     height: Rc<RefCell<Glide>>,
     width: Pixels,
+    /// This much of its height, from 0 to 1, instead of gliding.
+    share: Option<f32>,
 }
 
 /// `width` is what it will get, as its height has to be known before layout.
 pub fn grows(height: Rc<RefCell<Glide>>, width: Pixels, content: AnyElement) -> Grows {
-    Grows { content, height, width }
+    Grows { content, height, width, share: None }
+}
+
+/// Something that opens or closes: only that share of it, from the top.
+pub fn unfolds(share: f32, width: Pixels, content: AnyElement) -> Grows {
+    Grows { content, height: Rc::default(), width, share: Some(share) }
 }
 
 impl Element for Grows {
@@ -129,7 +136,11 @@ impl Element for Grows {
             height.snap(full);
         }
         let mut style = Style::default();
-        style.size = size(self.width.into(), px(height.to(full, window, cx)).into());
+        let height = match self.share {
+            Some(share) => full * share.clamp(0., 1.),
+            None => height.to(full, window, cx),
+        };
+        style.size = size(self.width.into(), px(height).into());
         (window.request_layout(style, [], cx), ())
     }
 

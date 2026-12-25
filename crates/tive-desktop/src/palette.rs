@@ -768,7 +768,7 @@ impl Workspace {
                                         }
                                         this.accept_slash_menu(true, window, cx);
                                     }))
-                                    .children(files.then(|| ui::icon("file", &theme).size(px(14.))))
+                                    .children(files.then(|| ui::file_icon(&name, &theme).size(px(14.))))
                                     .child(div().flex_none().font_weight(FontWeight::MEDIUM).child(match files {
                                         true => name,
                                         false => format!("/{name}"),

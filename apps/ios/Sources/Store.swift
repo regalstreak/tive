@@ -55,6 +55,7 @@ enum Mark: Int { case blocked, working, unseen }
 
     /// What is in the folders of the project that were looked into, by path.
     private(set) var folders: [String: [Entry]] = [:]
+    var openFolders: Set<String> = []
     var file: Opened?
     private(set) var servers: [Server]?
 
@@ -137,7 +138,7 @@ enum Mark: Int { case blocked, working, unseen }
             let list = u["messages"].list.map(Message.init), sid = u["open"].text
             return { [self] in
                 if open != sid {
-                    standing = nil; diffs = [:]; pictures = [:]; asked = []; folders = [:]; file = nil; servers = nil; matches = ("", [])
+                    standing = nil; diffs = [:]; pictures = [:]; asked = []; folders = [:]; openFolders = []; file = nil; servers = nil; matches = ("", [])
                 }
                 (open, loading, earlier, messages) = (sid, u["loading"].flag, u["earlier"].int, list)
             }

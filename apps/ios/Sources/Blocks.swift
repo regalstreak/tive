@@ -158,7 +158,7 @@ struct Picture: View {
     var body: some View {
         if isMissing || file.isText || !file.mime.hasPrefix("image") {
             HStack(spacing: 8) {
-                Icon("file", 16)
+                FileIcon(file.name, 16)
                 Text(file.name).type(14, .soft).lineLimit(1)
             }.padding(.horizontal, 12).padding(.vertical, 9).background(Color.raised, in: RoundedRectangle(cornerRadius: 14))
         } else {

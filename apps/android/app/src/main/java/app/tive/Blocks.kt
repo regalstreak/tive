@@ -193,7 +193,7 @@ fun Picture(store: Store, file: Attached, about: String = "") {
             Modifier.clip(RoundedCornerShape(14.dp)).background(colors.raised).padding(horizontal = 12.dp, vertical = 9.dp),
             Arrangement.spacedBy(8.dp), Alignment.CenterVertically,
         ) {
-            Icon("file", size = 16.dp)
+            FileIcon(file.name, size = 16.dp)
             Txt(file.name, size = 14.sp, color = colors.soft, lines = 1)
         }
         return

@@ -1,6 +1,7 @@
 package app.tive
 
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.SpringSpec
 import androidx.compose.animation.core.spring
@@ -175,6 +176,26 @@ fun Icon(name: String, modifier: Modifier = Modifier, size: Dp = 18.dp, color: C
             drawPath(path, color, style = Stroke(1.8f, cap = StrokeCap.Round, join = StrokeJoin.Round))
         }
     }
+}
+
+/** The icon of a kind of file, in its colour. */
+@Composable
+fun FileIcon(path: String, modifier: Modifier = Modifier, size: Dp = 18.dp) {
+    val (icon, tint) = remember(path) {
+        val name = path.substringAfterLast('/').lowercase()
+        // The whole name says more than its ending, and a longer ending more than a shorter one.
+        val endings = name.indices.filter { name[it] == '.' }.map { name.substring(it + 1) }
+        (listOf(name) + endings).firstNotNullOfOrNull { FILE_KINDS[it] } ?: ("file" to "grey")
+    }
+    val (dark, light) = TINTS.getValue(tint)
+    Icon(icon, modifier, size, Color(if (colors.dark) dark else light))
+}
+
+/** Points to the right, and turns down for what is open. */
+@Composable
+fun Arrow(open: Boolean, size: Dp = 12.dp) {
+    val turn by animateFloatAsState(if (open) 90f else 0f, glide(), label = "arrow")
+    Icon("right", Modifier.graphicsLayer { rotationZ = turn }, size, colors.faint)
 }
 
 /** Gives way a little under a finger, and says nothing in ripples. */

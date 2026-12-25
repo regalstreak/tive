@@ -116,6 +116,7 @@ struct List {
 
 #[derive(Default)]
 struct Builder {
+    is_page: bool,
     blocks: Vec<Block>,
     rich: Rich,
     bold: u32,
@@ -133,8 +134,17 @@ struct Builder {
 }
 
 pub fn parse(source: &str) -> Vec<Block> {
+    build(source, Builder::default())
+}
+
+/// A file rather than a message: its lines only end where the page is full, and
+/// its tags are markup.
+pub fn parse_page(source: &str) -> Vec<Block> {
+    build(source, Builder { is_page: true, ..Builder::default() })
+}
+
+fn build(source: &str, mut b: Builder) -> Vec<Block> {
     let options = Options::ENABLE_TABLES | Options::ENABLE_STRIKETHROUGH | Options::ENABLE_TASKLISTS;
-    let mut b = Builder::default();
     for event in Parser::new_ext(source, options) {
         b.event(event);
     }
@@ -153,7 +163,9 @@ impl Builder {
             },
             Event::Code(text) => self.push(&text, true),
             // Agents emit raw tags as prose far more often than as markup.
+            Event::Html(_) | Event::InlineHtml(_) if self.is_page => {}
             Event::Html(text) | Event::InlineHtml(text) => self.push(&text, false),
+            Event::SoftBreak if self.is_page => self.push(" ", false),
             Event::SoftBreak | Event::HardBreak => self.rich.text.push('\n'),
             Event::Rule => {
                 self.flush();
@@ -307,6 +319,14 @@ impl Builder {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_page_joins_its_lines_and_hides_its_tags() {
+        let text = |blocks: Vec<Block>| blocks.iter().map(Block::plain).collect::<Vec<_>>();
+        let source = "one\ntwo <b>three</b>\n\n<p align=\"center\">\n</p>\n\nfour";
+        assert_eq!(text(parse_page(source)), ["one two three", "four"]);
+        assert_eq!(text(parse("one\ntwo")), ["one\ntwo"]);
+    }
 
     #[test]
     fn styles_become_spans() {

@@ -119,11 +119,11 @@ const KEYWORDS: &[&str] = &[
 /// Highlighted, non-overlapping byte ranges in ascending order.
 pub fn highlight(code: &str, language: &str) -> Vec<(Range<usize>, Token)> {
     let language = language.to_ascii_lowercase();
-    if matches!(
-        language.as_str(),
-        "" | "text" | "txt" | "plain" | "plaintext" | "console" | "output" | "markdown" | "md"
-    ) {
+    if matches!(language.as_str(), "" | "text" | "txt" | "plain" | "plaintext" | "console" | "output") {
         return Vec::new();
+    }
+    if matches!(language.as_str(), "md" | "markdown" | "mdx") {
+        return markdown(code);
     }
     let hash_comments = matches!(
         language.as_str(),
@@ -195,6 +195,58 @@ pub fn highlight(code: &str, language: &str) -> Vec<(Range<usize>, Token)> {
             at + rest.chars().next().map_or(1, char::len_utf8)
         };
         at = end;
+    }
+    out
+}
+
+/// Markdown as it is written: headings, marks of lists, code and links.
+fn markdown(code: &str) -> Vec<(Range<usize>, Token)> {
+    let (mut out, mut at, mut in_code) = (Vec::new(), 0, false);
+    for line in code.split_inclusive('\n') {
+        let start = at;
+        at += line.len();
+        let text = line.trim_end();
+        let bare = text.trim_start();
+        let from = start + text.len() - bare.len();
+        let end = start + text.len();
+        if bare.starts_with("```") || bare.starts_with("~~~") {
+            in_code = !in_code;
+            out.push((from..end, Token::Comment));
+            continue;
+        }
+        if in_code {
+            out.extend((from < end).then_some((from..end, Token::String)));
+            continue;
+        }
+        let hashes = bare.bytes().take_while(|b| *b == b'#').count();
+        if (1..=6).contains(&hashes) && bare.as_bytes().get(hashes) == Some(&b' ') {
+            out.push((from..end, Token::Keyword));
+            continue;
+        }
+        if bare.starts_with('>') {
+            out.push((from..end, Token::Comment));
+            continue;
+        }
+        let digits = bare.bytes().take_while(u8::is_ascii_digit).count();
+        let mark = match () {
+            () if ["- ", "* ", "+ "].iter().any(|mark| bare.starts_with(mark)) => 1,
+            () if digits > 0 && bare[digits..].starts_with(". ") => digits + 1,
+            () => 0,
+        };
+        out.extend((mark > 0).then_some((from..from + mark, Token::Number)));
+        let mut here = from + mark;
+        while let Some(next) = code[here..end].find(['`', '[']) {
+            let open = here + next;
+            let rest = &code[open..end];
+            let len = match rest.starts_with('`') {
+                true => rest[1..].find('`').map(|ix| ix + 2),
+                false => rest.find("](").and_then(|ix| rest[ix..].find(')').map(|close| ix + close + 1)),
+            };
+            if let Some(len) = len {
+                out.push((open..open + len, if rest.starts_with('`') { Token::String } else { Token::Function }));
+            }
+            here = open + len.unwrap_or(1);
+        }
     }
     out
 }
@@ -282,6 +334,21 @@ mod tests {
                 ("// hi", Token::Comment)
             ]
         );
+    }
+
+    #[test]
+    fn markdown_shows_its_marks() {
+        let text = "# Title\n1. see `x` and [y](z)\n```rs\nlet a;\n```\nplain [ `";
+        let expected = [
+            ("# Title", Token::Keyword),
+            ("1.", Token::Number),
+            ("`x`", Token::String),
+            ("[y](z)", Token::Function),
+            ("```rs", Token::Comment),
+            ("let a;", Token::String),
+            ("```", Token::Comment),
+        ];
+        assert_eq!(tokens(text, "md"), expected);
     }
 
     #[test]

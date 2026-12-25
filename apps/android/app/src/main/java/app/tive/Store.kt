@@ -88,6 +88,7 @@ class Store(private val context: Context) {
 
     /** What is in the folders of the project that were looked into, by path. */
     val folders = mutableStateMapOf<String, List<Entry>>()
+    val openFolders = mutableStateMapOf<String, Boolean>()
     var file by mutableStateOf<Opened?>(null)
     var servers by mutableStateOf<List<Server>?>(null)
 
@@ -189,6 +190,7 @@ class Store(private val context: Context) {
                     pictures.clear()
                     asked.clear()
                     folders.clear()
+                    openFolders.clear()
                     file = null
                     servers = null
                     matches = "" to emptyList()

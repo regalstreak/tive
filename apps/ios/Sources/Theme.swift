@@ -135,6 +135,29 @@ struct Icon: View {
     }
 }
 
+/// The icon of a kind of file, in its colour.
+struct FileIcon: View {
+    let path: String, size: CGFloat
+
+    init(_ path: String, _ size: CGFloat = 18) { (self.path, self.size) = (path, size) }
+
+    var body: some View {
+        let name = (path as NSString).lastPathComponent.lowercased()
+        // The whole name says more than its ending, and a longer ending more than a shorter one.
+        let endings = name.indices.filter { name[$0] == "." }.map { String(name[name.index(after: $0)...]) }
+        let kind = ([name] + endings).lazy.compactMap { fileKinds[$0] }.first ?? ("file", "grey")
+        let (dark, light) = tints[kind.tint]!
+        Icon(kind.icon, size, Color(Color(dark), Color(light)))
+    }
+}
+
+/// Points to the right, and turns down for what is open.
+struct Arrow: View {
+    let open: Bool, size: CGFloat
+
+    var body: some View { Icon("right", size, .faint).rotationEffect(.degrees(open ? 90 : 0)).animation(.glide, value: open) }
+}
+
 private struct Outline: Shape {
     let name: String
     nonisolated(unsafe) private static let known = NSCache<NSString, UIBezierPath>()

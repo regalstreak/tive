@@ -211,7 +211,7 @@ impl Workspace {
             web.set_opacity(done);
         }
         let mut body = |tool| match tool {
-            Tool::Changes => self.render_changes(theme, cx),
+            Tool::Changes => self.render_changes(theme, window, cx),
             Tool::Files => self.render_files(width, theme, cx),
             Tool::Browser => self.render_browser(theme, cx),
             Tool::Terminal => self.render_terminal(theme, cx),

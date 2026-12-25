@@ -7,40 +7,46 @@ private let editable = 120_000
 struct FilesPage: View {
     @Environment(Store.self) private var store
     @Environment(Navigator.self) private var nav
-    @State private var opened: Set<String> = []
     @State private var query = ""
 
     private struct Row: Identifiable { let id: String, entry: Entry, depth: Int }
 
     var body: some View {
-        Group {
-            if let file = store.file { FilePage(file: file).id(file.path) } else { tree }
+        // The files stay below, so that the way back leads to the same place.
+        ZStack {
+            tree.opacity(store.file == nil ? 1 : 0).offset(x: store.file == nil ? 0 : -14).allowsHitTesting(store.file == nil).accessibilityHidden(store.file != nil)
+            if let file = store.file { FilePage(file: file).id(file.path).transition(.opacity.combined(with: .offset(x: 14))) }
         }
+        .animation(.glide, value: store.file?.path)
         .onChange(of: [store.open, "\(store.connected)", "\(String(describing: store.meta.changes))"], initial: true) {
             store.listFolder("")
-            opened.forEach(store.listFolder)
+            store.openFolders.forEach(store.listFolder)
             if let file = store.file { store.readFile(file.path) }
         }
-        .onChange(of: store.meta.cwd) { opened = [] }
     }
 
     private var tree: some View {
         VStack(spacing: 0) {
             Search(query: $query, hint: "Find a file").padding(.horizontal, 14).padding(.vertical, 4)
             ScrollView {
-                LazyVStack(spacing: 0) { ForEach(rows) { row in view(row) } }.padding(.horizontal, 8).padding(.bottom, 40)
+                LazyVStack(spacing: 0) { ForEach(rows) { row in view(row).transition(.opacity) } }.padding(.horizontal, 8).padding(.bottom, 40)
+                    // What was found moves with every letter.
+                    .animation(query.isEmpty ? .glide : nil, value: rows.map(\.id))
             }.scrollDismissesKeyboard(.immediately)
         }.onChange(of: query) { if !query.allSatisfy(\.isWhitespace) { store.command("files", ["query": query.trimmingCharacters(in: .whitespaces)]) } }
     }
 
     private func view(_ row: Row) -> some View {
         HStack(spacing: 9) {
-            if row.entry.isDir { Icon(opened.contains(row.id) ? "down" : "right", 12, .faint) } else { Color.clear.frame(width: 12, height: 12) }
-            Icon(row.entry.isDir ? "folder" : "file", 17, .faint)
-            Text(row.entry.name).type(15, row.entry.ignored ? .faint : .ink).lineLimit(1).frame(maxWidth: .infinity, alignment: .leading)
+            let isOpen = store.openFolders.contains(row.id)
+            if row.entry.isDir { Arrow(open: isOpen, size: 12) } else { Color.clear.frame(width: 12, height: 12) }
+            Group { if row.entry.isDir { Icon(isOpen ? "folder-open" : "folder", 18) } else { FileIcon(row.id) } }.opacity(row.entry.ignored ? 0.5 : 1)
+            Text(fileName(row.entry.name)).type(15, row.entry.ignored ? .faint : .ink).lineLimit(1).layoutPriority(1)
+            // Found files say where they are, after their name.
+            Text(folderName(row.entry.name)).type(13, .faint).lineLimit(1).frame(maxWidth: .infinity, alignment: .leading)
         }.padding(.leading, 10 + 18 * CGFloat(row.depth)).padding(.trailing, 10).frame(minHeight: 44)
             .press(onHold: { store.draft.put("\(store.draft.text)@\(row.id) "); nav.leave() }) {
-                if !row.entry.isDir { store.readFile(row.id) } else if opened.remove(row.id) == nil { opened.insert(row.id); store.listFolder(row.id) }
+                if !row.entry.isDir { store.readFile(row.id) } else if store.openFolders.remove(row.id) == nil { store.openFolders.insert(row.id); store.listFolder(row.id) }
             }
     }
 
@@ -51,7 +57,7 @@ struct FilesPage: View {
             for entry in store.folders[folder] ?? [] {
                 let path = folder.isEmpty ? entry.name : folder + "/" + entry.name
                 rows.append(Row(id: path, entry: entry, depth: depth))
-                if opened.contains(path) { add(path, depth + 1) }
+                if store.openFolders.contains(path) { add(path, depth + 1) }
             }
         }
         add("", 0)
@@ -69,6 +75,8 @@ private struct FilePage: View {
     /// As it was when the writing began: what is on disk may move on.
     @State private var before = 0
     @State private var shown: URL?
+    /// Looks at what a page is written as.
+    @State private var source = false
 
     var body: some View {
         VStack(spacing: 0) {
@@ -80,11 +88,16 @@ private struct FilePage: View {
                 if let bytes = Data(base64Encoded: data, options: .ignoreUnknownCharacters), let image = UIImage(data: bytes) {
                     Image(uiImage: image).resizable().scaledToFit().padding(16).frame(maxWidth: .infinity, maxHeight: .infinity).accessibilityLabel(file.path)
                 } else { note("The picture is damaged") }
+            } else if !file.blocks.isEmpty && !source {
+                ScrollView {
+                    LazyVStack(alignment: .leading, spacing: 12) { ForEach(file.blocks.indices, id: \.self) { BlockView(block: file.blocks[$0]) } }
+                        .padding(.horizontal, 20).padding(.top, 10).padding(.bottom, 60)
+                }.appears()
             } else if file.text != nil { Code(lines: file.lines, chosen: chosen, onChoose: choose) } else if file.modified == 0 {
                 Working().frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
                 VStack(spacing: 14) {
-                    Icon("file", 40, .faint)
+                    FileIcon(file.path, 52)
                     Text("Cannot be shown here · \(megabytes(file.size))").type(15, .muted)
                     Pill(save == nil ? "Save to Files" : save?.saved == nil ? "Stop" : "Open", primary: save == nil || save?.saved != nil, onTap: act)
                 }.frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -102,6 +115,7 @@ private struct FilePage: View {
     private var head: some View {
         HStack(spacing: 6) {
             RoundButton(writing != nil ? "close" : "back", "Back to the files") { if writing != nil { writing = nil } else { store.file = nil } }
+            FileIcon(file.path)
             VStack(alignment: .leading, spacing: 1) {
                 Text(fileName(file.path)).type(15, .ink, .medium).lineLimit(1)
                 if !under.isEmpty { Text(under).type(12.5, save == nil ? .faint : .accent).lineLimit(1) }
@@ -112,6 +126,7 @@ private struct FilePage: View {
                     writing = nil
                 }
             } else {
+                if !file.blocks.isEmpty { RoundButton(source ? "file-text" : "code", source ? "Show as a page" : "Show the source") { source.toggle(); chosen = nil } }
                 if file.modified != 0 {
                     let (icon, label) = save == nil ? ("download", "Save to Files") : save?.saved == nil ? ("close", "Stop saving") : ("open", "Open")
                     RoundButton(icon, label, onTap: act)

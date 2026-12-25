@@ -64,7 +64,9 @@ fun ChangesPage(store: Store) {
                 files.forEach { file ->
                     val isOpen = open[file.path] == true
                     item(file.path) {
-                        FileRow(file, isOpen, sure == file.path, { undo(file.path) }) {
+                        FileRow(
+                            Modifier.animateItem(glide(), glide(), glide()),
+                            file, isOpen, sure == file.path, { undo(file.path) }) {
                             sure = null
                             if (isOpen) {
                                 open.remove(file.path)
@@ -77,10 +79,10 @@ fun ChangesPage(store: Store) {
                     val lines = store.diffs[file.path]
                     when {
                         !isOpen -> {}
-                        file.binary -> item("${file.path} note") { Note("Not text, so there is nothing to show") }
-                        lines == null -> item("${file.path} note") { Box(Modifier.padding(20.dp)) { Working() } }
-                        lines.isEmpty() -> item("${file.path} note") { Note("Only its name or permissions changed") }
-                        else -> items(lines.size, { "${file.path} $it" }) { DiffRow(lines[it]) }
+                        file.binary -> item("${file.path} note") { Note("Not text, so there is nothing to show", Modifier.animateItem(glide(), glide(), glide())) }
+                        lines == null -> item("${file.path} note") { Box(Modifier.animateItem(glide(), glide(), glide()).padding(20.dp)) { Working() } }
+                        lines.isEmpty() -> item("${file.path} note") { Note("Only its name or permissions changed", Modifier.animateItem(glide(), glide(), glide())) }
+                        else -> items(lines.size, { "${file.path} $it" }) { DiffRow(lines[it], Modifier.animateItem(glide(), glide(), glide())) }
                     }
                 }
             }
@@ -122,18 +124,19 @@ private fun Empty(store: Store, standing: Standing?, modifier: Modifier) =
     }
 
 @Composable
-private fun Note(text: String) =
-    Txt(text, Modifier.padding(start = 34.dp, top = 6.dp, bottom = 12.dp), size = 14.sp, color = colors.faint)
+private fun Note(text: String, modifier: Modifier) =
+    Txt(text, modifier.padding(start = 34.dp, top = 6.dp, bottom = 12.dp), size = 14.sp, color = colors.faint)
 
 @Composable
-private fun FileRow(file: ChangedFile, open: Boolean, sure: Boolean, onUndo: () -> Unit, onTap: () -> Unit) = Row(
-    Modifier.fillMaxWidth().press(onTap = onTap).padding(start = 12.dp, end = 4.dp),
+private fun FileRow(modifier: Modifier, file: ChangedFile, open: Boolean, sure: Boolean, onUndo: () -> Unit, onTap: () -> Unit) = Row(
+    modifier.fillMaxWidth().press(onTap = onTap).padding(start = 12.dp, end = 4.dp),
     Arrangement.spacedBy(10.dp), Alignment.CenterVertically,
 ) {
-    Icon(if (open) "down" else "right", size = 13.dp, color = colors.faint)
-    Dot(if (file.status == "added") colors.added else if (file.status == "deleted") colors.removed else colors.muted)
+    Arrow(open, 13.dp)
+    FileIcon(file.path)
     Column(Modifier.weight(1f).padding(vertical = 9.dp)) {
-        Txt(file.path.substringAfterLast('/'), size = 15.5.sp, lines = 1)
+        val color = if (file.status == "added") colors.added else if (file.status == "deleted") colors.removed else colors.text
+        Txt(file.path.substringAfterLast('/'), size = 15.5.sp, color = color, lines = 1)
         val folder = file.oldPath?.let { "was ${it.substringAfterLast('/')}" } ?: file.path.substringBeforeLast('/', "")
         if (folder.isNotEmpty()) Txt(folder, size = 12.5.sp, color = colors.faint, lines = 1)
     }
@@ -146,9 +149,9 @@ private fun FileRow(file: ChangedFile, open: Boolean, sure: Boolean, onUndo: () 
 }
 
 @Composable
-private fun DiffRow(line: DiffLine) {
+private fun DiffRow(line: DiffLine, modifier: Modifier) {
     if (line.kind == "~") {
-        Row(Modifier.fillMaxWidth().padding(vertical = 8.dp), Arrangement.spacedBy(10.dp), Alignment.CenterVertically) {
+        Row(modifier.fillMaxWidth().padding(vertical = 8.dp), Arrangement.spacedBy(10.dp), Alignment.CenterVertically) {
             Box(Modifier.weight(1f).height(1.dp).background(colors.hairline))
             Txt(if (line.number == 1) "1 line" else "${line.number} lines", size = 12.sp, color = colors.faint)
             Box(Modifier.weight(1f).height(1.dp).background(colors.hairline))
@@ -157,7 +160,7 @@ private fun DiffRow(line: DiffLine) {
     }
     val mark = if (line.kind == "+") colors.added else if (line.kind == "-") colors.removed else Color.Transparent
     val tint = if (line.kind == " ") mark else mark.copy(alpha = 0.12f)
-    Row(Modifier.fillMaxWidth().background(tint)) {
+    Row(modifier.fillMaxWidth().background(tint)) {
         val gutter = Modifier.width(38.dp).padding(end = 6.dp)
         Txt("${line.number}", gutter, size = 11.5.sp, family = Mono, color = colors.faint, align = TextAlign.End, height = 1.6.em)
         Txt(line.kind.replace('-', '−'), Modifier.width(13.dp), size = 12.5.sp, family = Mono, color = mark, height = 1.5.em)

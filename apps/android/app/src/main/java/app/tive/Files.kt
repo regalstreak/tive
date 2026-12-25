@@ -9,23 +9,29 @@ import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.em
@@ -50,7 +56,9 @@ fun quote(intro: String, language: String, text: String) {
 
 @Composable
 fun FilesPage(store: Store, nav: Navigator) {
-    val open = remember(store.meta.cwd) { mutableStateMapOf<String, Boolean>() }
+    val open = store.openFolders
+    // Out here, so that the way back from a file leads to the same place.
+    val place = rememberLazyListState()
     var query by remember { mutableStateOf("") }
     LaunchedEffect(store.open, store.connected, store.meta.changes) {
         store.listFolder("")
@@ -58,11 +66,15 @@ fun FilesPage(store: Store, nav: Navigator) {
         store.file?.let { store.readFile(it.path) }
     }
     LaunchedEffect(query) { if (query.isNotBlank()) store.command("files", "query" to JsonPrimitive(query.trim())) }
-    val file = store.file
-    if (file != null) {
-        FilePage(store, nav, file)
-        return
+    Swap(store.file, Modifier.fillMaxSize(), key = { it?.path }, at = { if (it == null) 0 else 1 }) { file ->
+        if (file != null) FilePage(store, nav, file) else Tree(store, nav, open, place, query) { query = it }
     }
+}
+
+@Composable
+private fun Tree(
+    store: Store, nav: Navigator, open: MutableMap<String, Boolean>, place: LazyListState, query: String, onQuery: (String) -> Unit,
+) {
     val rows = remember(query, store.files, store.folders.toMap(), open.toMap()) {
         if (query.isNotBlank()) {
             store.files.second.map { Triple(it, Entry(it), 0) }
@@ -80,11 +92,12 @@ fun FilesPage(store: Store, nav: Navigator) {
         }
     }
     Column(Modifier.fillMaxSize().imePadding()) {
-        Search(query, Modifier.padding(horizontal = 14.dp, vertical = 4.dp), "Find a file") { query = it }
-        LazyColumn(Modifier.weight(1f), contentPadding = PaddingValues(8.dp, 4.dp, 8.dp, 40.dp)) {
+        Search(query, Modifier.padding(horizontal = 14.dp, vertical = 4.dp), "Find a file", onChange = onQuery)
+        LazyColumn(Modifier.weight(1f), place, contentPadding = PaddingValues(8.dp, 4.dp, 8.dp, 40.dp)) {
             items(rows, { it.first }) { (path, entry, depth) ->
+                val moves = if (query.isBlank()) Modifier.animateItem(glide(), glide(), glide()) else Modifier
                 Row(
-                    Modifier.fillMaxWidth().press(onHold = { draft.put("${draft.value.text}@$path "); nav.place = null }) {
+                    moves.fillMaxWidth().press(onHold = { draft.put("${draft.value.text}@$path "); nav.place = null }) {
                         if (!entry.isDir) {
                             store.readFile(path)
                         } else if (open.remove(path) == null) {
@@ -94,10 +107,15 @@ fun FilesPage(store: Store, nav: Navigator) {
                     }.heightIn(min = 44.dp).padding(start = (10 + 18 * depth).dp, end = 10.dp),
                     Arrangement.spacedBy(9.dp), Alignment.CenterVertically,
                 ) {
-                    val arrow = if (open[path] == true) "down" else "right"
-                    if (entry.isDir) Icon(arrow, size = 12.dp, color = colors.faint) else Spacer(Modifier.width(12.dp))
-                    Icon(if (entry.isDir) "folder" else "file", size = 17.dp, color = colors.faint)
-                    Txt(entry.name, size = 15.sp, color = if (entry.ignored) colors.faint else colors.text, lines = 1)
+                    val isOpen = open[path] == true
+                    val faded = Modifier.alpha(if (entry.ignored) 0.5f else 1f)
+                    if (entry.isDir) Arrow(isOpen) else Spacer(Modifier.width(12.dp))
+                    if (entry.isDir) Icon(if (isOpen) "folder-open" else "folder", faded, 18.dp) else FileIcon(path, faded, 18.dp)
+                    // Found files say where they are, after their name.
+                    val folder = entry.name.substringBeforeLast('/', "")
+                    val color = if (entry.ignored) colors.faint else colors.text
+                    Txt(entry.name.substringAfterLast('/'), Modifier.weight(1f, fill = false), size = 15.sp, color = color, lines = 1)
+                    if (folder.isNotEmpty()) Txt(folder, Modifier.weight(1f, fill = false), size = 13.sp, color = colors.faint, lines = 1)
                 }
             }
         }
@@ -111,6 +129,8 @@ private fun FilePage(store: Store, nav: Navigator, file: Opened) {
     var chosen by remember(file.path) { mutableStateOf<Pair<Int, Int>?>(null) }
     // As it was when the writing began: what is on disk may move on.
     var before by remember(file.path) { mutableStateOf(file) }
+    var source by remember(file.path) { mutableStateOf(false) }
+    val isPage = file.blocks.isNotEmpty() && !source
     val context = LocalContext.current
     val save = store.saves.all[store.open.orEmpty() to file.path]
     val act = {
@@ -128,6 +148,7 @@ private fun FilePage(store: Store, nav: Navigator, file: Opened) {
             RoundButton(if (writing != null) "close" else "back", "Back to the files") {
                 if (writing != null) writing = null else store.file = null
             }
+            FileIcon(file.path)
             Column(Modifier.weight(1f)) {
                 Txt(file.path.substringAfterLast('/'), weight = FontWeight.Medium, lines = 1)
                 val folder = file.path.substringBeforeLast('/', "")
@@ -150,6 +171,12 @@ private fun FilePage(store: Store, nav: Navigator, file: Opened) {
                     writing = null
                 }
             } else {
+                if (file.blocks.isNotEmpty()) {
+                    RoundButton(if (source) "file-text" else "code", if (source) "Show as a page" else "Show the source") {
+                        source = !source
+                        chosen = null
+                    }
+                }
                 if (file.modified != 0L) {
                     val (icon, label) = when {
                         save == null -> "download" to "Save to Downloads"
@@ -190,6 +217,12 @@ private fun FilePage(store: Store, nav: Navigator, file: Opened) {
                 }
                 if (image == null) Note("The picture is damaged") else Image(image, file.path, Modifier.fillMaxSize().padding(16.dp))
             }
+            isPage -> SelectionContainer {
+                LazyColumn(
+                    Modifier.fillMaxSize().appears(), contentPadding = PaddingValues(20.dp, 10.dp, 20.dp, 60.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                ) { items(file.blocks) { BlockView(it) } }
+            }
             file.text != null -> Code(file) { line, extends ->
                 store.feel(Feel.Step)
                 val now = chosen
@@ -197,7 +230,7 @@ private fun FilePage(store: Store, nav: Navigator, file: Opened) {
             }
             file.modified == 0L -> Box(Modifier.fillMaxSize(), Alignment.Center) { Working() }
             else -> Column(Modifier.fillMaxSize().padding(32.dp), Arrangement.spacedBy(14.dp, Alignment.CenterVertically), Alignment.CenterHorizontally) {
-                Icon("file", size = 40.dp, color = colors.faint)
+                FileIcon(file.path, size = 52.dp)
                 Txt("Cannot be shown here · ${megabytes(file.size)}", color = colors.muted, align = TextAlign.Center)
                 val label = if (save == null) "Save to Downloads" else if (save.saved == null) "Stop" else "Open"
                 Pill(label, primary = save == null || save.saved != null) { act() }
@@ -219,9 +252,21 @@ private fun Note(text: String) = Box(Modifier.fillMaxSize().padding(32.dp), Alig
 @Composable
 private fun Code(file: Opened, onChoose: (Int, Boolean) -> Unit) {
     val side = rememberScrollState()
+    // All lines go sideways together, so each has room for the longest: with room
+    // of its own, a short one would stop before the others.
+    val measurer = rememberTextMeasurer()
+    val width = with(LocalDensity.current) {
+        remember(file.lines, this) {
+            val texts = file.lines.map { it.jsonArray[0].jsonPrimitive.content }
+            val style = TextStyle(fontSize = 12.5.sp, fontFamily = Mono)
+            // Some letters are wider than others in the count.
+            val longest = texts.sortedByDescending { it.length }.take(8)
+            longest.maxOfOrNull { measurer.measure(it.take(4000), style, softWrap = false).size.width }?.toDp() ?: 0.dp
+        }
+    }
     val gutter = (file.lines.size.toString().length.coerceAtLeast(2) * 8 + 18).dp
     val lit = Chosen.value?.let { (a, b) -> minOf(a, b)..maxOf(a, b) }
-    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(top = 6.dp, bottom = 60.dp)) {
+    LazyColumn(Modifier.fillMaxSize().appears(), contentPadding = PaddingValues(top = 6.dp, bottom = 60.dp)) {
         items(file.lines.size, { it }) { ix ->
             val (text, tokens) = file.lines[ix].jsonArray
             Row(
@@ -235,7 +280,7 @@ private fun Code(file: Opened, onChoose: (Int, Boolean) -> Unit) {
                 Box(Modifier.weight(1f).horizontalScroll(side)) {
                     @Suppress("UNCHECKED_CAST")
                     val colored = coloured(text.jsonPrimitive.content.ifEmpty { " " }, tokens.jsonArray as List<List<JsonElement>>)
-                    Txt(colored, Modifier.padding(end = 24.dp), size = 12.5.sp, family = Mono, color = colors.soft, height = 1.53.em)
+                    Txt(colored, Modifier.widthIn(min = width + 24.dp).padding(end = 24.dp), size = 12.5.sp, family = Mono, color = colors.soft, height = 1.53.em)
                 }
             }
         }

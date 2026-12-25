@@ -5,20 +5,24 @@ use std::ops::Range;
 use std::path::Path;
 use std::rc::Rc;
 use std::sync::Arc;
+use std::time::Instant;
 
 use gpui::{
-    AnyElement, ClickEvent, Context, Entity, FontWeight, HighlightStyle, ObjectFit, RenderImage, SharedString,
-    StyledText, Subscription, UniformListScrollHandle, Window, canvas, div, img, prelude::*, px, uniform_list,
+    AnimationExt as _, AnyElement, ClickEvent, Context, ElementId, Entity, FontWeight, HighlightStyle, Image,
+    ImageFormat, ObjectFit, RenderImage, ScrollHandle, SharedString, StyledText, Subscription, UniformListScrollHandle,
+    Window, canvas, div, img, prelude::*, px, uniform_list,
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
 use tive_core::highlight::{self, Token};
+use tive_core::kind;
 
 use crate::input::{InputEvent, TextInput};
+use crate::motion::{self, FADE, SHIFT};
 use crate::panel::Tool;
 use crate::panes::Editor;
 use crate::theme::{MONO, Theme};
-use crate::transcript::decode_picture;
+use crate::transcript::{Transcript, decode_picture};
 use crate::ui;
 use crate::workspace::Workspace;
 
@@ -36,6 +40,7 @@ struct Entry {
     ignored: bool,
 }
 
+#[derive(Clone)]
 struct Row {
     path: String,
     name: String,
@@ -54,6 +59,8 @@ enum Content {
     Picture(Option<Arc<RenderImage>>),
     /// Why there is nothing to see.
     Nothing(String),
+    /// Not text: how many bytes.
+    Other(u64),
 }
 
 struct Shown {
@@ -62,6 +69,10 @@ struct Shown {
     modified: u64,
     text: String,
     content: Content,
+    /// The same as a page or a picture, for files that are written to become one.
+    page: Option<Page>,
+    /// Looks at the source of that instead.
+    as_source: bool,
     /// First and last chosen line, in the order they were clicked.
     selected: Option<(usize, usize)>,
     /// Its text is in the editor.
@@ -69,11 +80,20 @@ struct Shown {
     scroll: UniformListScrollHandle,
 }
 
+enum Page {
+    Text(Entity<Transcript>),
+    Drawing(Arc<Image>),
+}
+
 pub struct Files {
     folder: Option<String>,
     entries: HashMap<String, Vec<Entry>>,
     open: HashSet<String>,
     rows: Rc<Vec<Row>>,
+    /// Rows that just came, and those that just went with where they were.
+    entered: HashMap<String, Instant>,
+    left: Vec<(Row, f32, Instant)>,
+    scroll: ScrollHandle,
     search: Entity<TextInput>,
     /// What was searched, and what fits.
     found: (String, Vec<String>),
@@ -86,8 +106,14 @@ fn join(folder: &str, name: &str) -> String {
     if folder.is_empty() { name.into() } else { format!("{folder}/{name}") }
 }
 
-fn language(path: &str) -> &str {
-    Path::new(path).extension().and_then(|end| end.to_str()).unwrap_or_default()
+/// "3.4 MB", or in smaller units.
+fn weight(bytes: u64) -> String {
+    match bytes as f64 {
+        size if size >= 1e9 => format!("{:.1} GB", size / 1e9),
+        size if size >= 1e6 => format!("{:.1} MB", size / 1e6),
+        size if size >= 1e3 => format!("{:.0} KB", size / 1e3),
+        size => format!("{size} bytes"),
+    }
 }
 
 impl Files {
@@ -123,6 +149,20 @@ impl Files {
             }));
         }
         self.rows = Rc::new(rows);
+    }
+
+    /// After a folder was opened or closed: what changed is seen to do so.
+    fn unfold(&mut self) {
+        let before = self.rows.clone();
+        self.rebuild();
+        self.entered.retain(|_, at| at.elapsed() < FADE);
+        self.left.retain(|(.., at)| at.elapsed() < FADE);
+        let paths = |rows: &[Row]| rows.iter().map(|row| row.path.clone()).collect::<HashSet<_>>();
+        let (old, new) = (paths(&before), paths(&self.rows));
+        self.entered.extend(new.difference(&old).map(|path| (path.clone(), Instant::now())));
+        let gone = before.iter().enumerate().filter(|(_, row)| !new.contains(&row.path));
+        self.left.extend(gone.map(|(ix, row)| (row.clone(), ix as f32 * ROW, Instant::now())));
+        self.left.retain(|(row, ..)| !new.contains(&row.path));
     }
 
     pub fn is_typing(&self, window: &Window, cx: &gpui::App) -> bool {
@@ -170,6 +210,9 @@ impl Workspace {
                 entries: HashMap::new(),
                 open: HashSet::new(),
                 rows: Rc::default(),
+                entered: HashMap::new(),
+                left: Vec::new(),
+                scroll: ScrollHandle::new(),
                 search,
                 found: Default::default(),
                 shown: None,
@@ -224,7 +267,12 @@ impl Workspace {
                 }
                 None => {
                     let entries = Vec::<Entry>::deserialize(&frame["entries"]).unwrap_or_default();
-                    files.entries.insert(path.to_owned(), entries);
+                    // What was asked for again is only drawn again if it changed.
+                    let is_first = files.entries.insert(path.to_owned(), entries).is_none();
+                    if is_first && !path.is_empty() {
+                        files.unfold();
+                        return cx.notify();
+                    }
                 }
             }
             files.rebuild();
@@ -249,17 +297,30 @@ impl Workspace {
         shown.modified = modified;
         shown.selected = None;
         shown.text.clear();
+        let page = shown.page.take();
         shown.content = match () {
             () if problem.is_some() => Content::Nothing(format!("Cannot show it: {}", problem.unwrap_or_default())),
             () if frame["text"].is_string() => {
                 shown.text = frame["text"].as_str().unwrap_or_default().to_owned();
-                let lines = highlight::lines(&shown.text, language(path));
+                let lines = highlight::lines(&shown.text, &kind::language(path));
+                shown.page = match page {
+                    Some(Page::Text(page)) if kind::is_page(path) => {
+                        page.update(cx, |page, cx| page.set_page(shown.text.clone(), cx));
+                        Some(Page::Text(page))
+                    }
+                    _ if kind::is_page(path) => Some(Page::Text(cx.new(|cx| Transcript::page(shown.text.clone(), cx)))),
+                    _ if kind::language(path) == "svg" => Some(Page::Drawing(Arc::new(Image::from_bytes(
+                        ImageFormat::Svg,
+                        shown.text.clone().into_bytes(),
+                    )))),
+                    _ => None,
+                };
                 Content::Text(Rc::new(lines.into_iter().map(|(line, colors)| (line.into(), colors)).collect()))
             }
             () if frame["data"].is_string() => {
                 Content::Picture(frame["data"].as_str().and_then(|data| decode_picture(data, (1200., 900.))))
             }
-            () => Content::Nothing("Not text, or too large to show here".into()),
+            () => Content::Other(frame["size"].as_u64().unwrap_or(0)),
         };
         cx.notify();
     }
@@ -280,6 +341,8 @@ impl Workspace {
             modified: 0,
             text: String::new(),
             content: Content::Loading,
+            page: None,
+            as_source: false,
             selected: None,
             editing: false,
             scroll: UniformListScrollHandle::new(),
@@ -288,19 +351,20 @@ impl Workspace {
         cx.notify();
     }
 
-    fn open_row(&mut self, ix: usize, cx: &mut Context<Self>) {
+    fn open_row(&mut self, path: &str, cx: &mut Context<Self>) {
         let Some(files) = &mut self.files else { return };
-        let Some(row) = files.rows.get(ix) else { return };
+        let Some(row) = files.rows.iter().find(|row| row.path == path) else { return };
         let path = row.path.clone();
         if !row.is_dir {
             return self.read_file(&path, cx);
         }
         if files.open.remove(&path) {
-            files.rebuild();
+            files.unfold();
             return cx.notify();
         }
         files.open.insert(path.clone());
-        files.rebuild();
+        files.unfold();
+        cx.notify();
         self.command("list_files", json!({"path": path}), cx);
     }
 
@@ -330,7 +394,7 @@ impl Workspace {
         let text = text.join("\n");
         let place =
             if first == last { format!("line {}", first + 1) } else { format!("lines {}–{}", first + 1, last + 1) };
-        self.quote(&format!("From `{path}`, {place}:"), language(&path), &text, window, cx);
+        self.quote(&format!("From `{path}`, {place}:"), &kind::language(&path), &text, window, cx);
     }
 
     /// Adds something to the message as a block of code.
@@ -405,46 +469,46 @@ impl Workspace {
     }
 
     fn render_tree(&self, files: &Files, theme: Theme, cx: &Context<Self>) -> impl IntoElement + use<> {
-        let rows = files.rows.clone();
         let chosen = files.shown.as_ref().map(|shown| shown.path.clone());
-        let none = rows.is_empty() && !files.found.0.is_empty();
-        let list = uniform_list(
-            "files",
-            rows.len(),
-            cx.processor(move |_, range: Range<usize>, _, cx| {
-                let row = |ix: usize| {
-                    let row = &rows[ix];
-                    let is_chosen = Some(&row.path) == chosen.as_ref();
-                    let color = if row.ignored { theme.faint } else { theme.soft };
-                    let arrow = if row.open { "down" } else { "right" };
-                    let arrow = div()
-                        .flex_none()
-                        .w(px(12.))
-                        .when(row.is_dir, |d| d.child(ui::icon(arrow, &theme).size(px(11.)).text_color(theme.faint)));
-                    let icon = if row.is_dir { "folder" } else { "file" };
-                    div().h(px(ROW)).px(px(6.)).child(
-                        div()
-                            .id(ix)
-                            .h_full()
-                            .pl(px(6. + 14. * row.depth as f32))
-                            .pr_2()
-                            .flex()
-                            .items_center()
-                            .gap(px(6.))
-                            .rounded(px(7.))
-                            .cursor_pointer()
-                            .text_color(if is_chosen { theme.text } else { color })
-                            .when(is_chosen, |d| d.bg(theme.active))
-                            .hover(move |s| s.bg(theme.hover))
-                            .child(arrow)
-                            .child(ui::icon(icon, &theme).size(px(14.)).text_color(theme.faint))
-                            .child(div().truncate().child(row.name.clone()))
-                            .on_click(cx.listener(move |this, _, _, cx| this.open_row(ix, cx))),
-                    )
-                };
-                range.map(row).collect::<Vec<_>>()
-            }),
-        );
+        let searching = !files.found.0.is_empty();
+        let none = files.rows.is_empty() && searching;
+        // Only what is in sight, and a little around it.
+        let top = -f32::from(files.scroll.offset().y);
+        let room = f32::from(files.scroll.bounds().size.height);
+        let room = if room > 0. { room } else { 1600. };
+        let in_sight = |y: f32| y + ROW > top - 200. && y < top + room + 200.;
+        let mut shown = Vec::new();
+        for (row, y, _) in files.left.iter().filter(|(_, y, at)| in_sight(*y) && at.elapsed() < FADE) {
+            let id = ElementId::Name(format!("left {}", row.path).into());
+            let row = div().absolute().left_0().w_full().top(px(*y)).child(self.render_entry(row, false, &theme, cx));
+            shown.push(row.with_animation(id, motion::fade(), |d, t| d.opacity(1. - t)).into_any_element());
+        }
+        for (ix, row) in files.rows.iter().enumerate().filter(|(ix, _)| in_sight(*ix as f32 * ROW)) {
+            let y = ix as f32 * ROW;
+            let entry = self.render_entry(row, Some(&row.path) == chosen.as_ref(), &theme, cx);
+            // What was found is simply there, and moves with every letter.
+            if searching {
+                shown.push(div().absolute().left_0().w_full().top(px(y)).child(entry).into_any_element());
+                continue;
+            }
+            let entry = match files.entered.get(&row.path).filter(|at| at.elapsed() < FADE) {
+                Some(_) => {
+                    let id = ElementId::Name(format!("new {}", row.path).into());
+                    // Once the rows it takes the place of have moved on.
+                    let appear = |d: gpui::Div, t: f32| d.opacity(((t - 0.6) / 0.4).max(0.)).top(px(-SHIFT * (1. - t)));
+                    div().relative().child(entry).with_animation(id, motion::fade(), appear).into_any_element()
+                }
+                None => entry,
+            };
+            let place = div().absolute().left_0().w_full().child(entry);
+            let id = ElementId::Name(format!("row {}", row.path).into());
+            shown.push(place.with_spring(id, motion::spring().to(px(y)), |d, y| d.top(y)).into_any_element());
+        }
+        let list = div()
+            .id("files")
+            .overflow_y_scroll()
+            .track_scroll(&files.scroll)
+            .child(div().relative().w_full().h(px(files.rows.len() as f32 * ROW)).children(shown));
         let search = div().flex_none().px(px(8.)).pb(px(6.)).child(ui::field(&files.search, &theme).py(px(3.)));
         div()
             .size_full()
@@ -454,6 +518,57 @@ impl Workspace {
             .child(search)
             .when(none, |d| d.child(div().p_4().text_color(theme.faint).child("No file fits")))
             .child(list.flex_1().min_h_0().pb_2())
+    }
+
+    fn render_entry(&self, row: &Row, is_chosen: bool, theme: &Theme, cx: &Context<Self>) -> AnyElement {
+        let theme = *theme;
+        let color = if row.ignored { theme.faint } else { theme.soft };
+        let turn = ElementId::Name(format!("turn {}", row.path).into());
+        let arrow =
+            div().flex_none().w(px(12.)).when(row.is_dir, |d| d.child(ui::turning_arrow(turn, row.open, &theme)));
+        let icon = match (row.is_dir, row.open) {
+            (true, true) => ui::icon("folder-open", &theme),
+            (true, false) => ui::icon("folder", &theme),
+            _ => ui::file_icon(&row.path, &theme),
+        };
+        // Found files say where they are, after their name.
+        let (folder, name) = row.name.rsplit_once('/').unwrap_or(("", &row.name));
+        let path = row.path.clone();
+        div()
+            .h(px(ROW))
+            .px(px(6.))
+            .child(
+                div()
+                    .id(ElementId::Name(format!("file {}", row.path).into()))
+                    .h_full()
+                    .pl(px(6. + 14. * row.depth as f32))
+                    .pr_2()
+                    .flex()
+                    .items_center()
+                    .gap(px(6.))
+                    .rounded(px(7.))
+                    .cursor_pointer()
+                    .text_color(if is_chosen { theme.text } else { color })
+                    .when(is_chosen, |d| d.bg(theme.active))
+                    .hover(move |s| s.bg(theme.hover))
+                    .child(arrow)
+                    .child(icon.size(px(14.)).when(row.ignored, |d| d.opacity(0.5)))
+                    .child(div().flex_none().max_w_full().truncate().child(name.to_owned()))
+                    .when(!folder.is_empty(), |d| {
+                        d.child(div().min_w_0().truncate().text_color(theme.faint).child(folder.to_owned()))
+                    })
+                    .on_click(cx.listener(move |this, _, _, cx| this.open_row(&path, cx))),
+            )
+            .into_any_element()
+    }
+
+    /// Between a page and what it is written as.
+    fn turn_page(&mut self, cx: &mut Context<Self>) {
+        if let Some(shown) = self.files.as_mut().and_then(|files| files.shown.as_mut()) {
+            shown.as_source = !shown.as_source;
+            shown.selected = None;
+            cx.notify();
+        }
     }
 
     fn render_file(
@@ -487,12 +602,17 @@ impl Workspace {
                     },
                 )))
             })
+            .child(ui::file_icon(&shown.path, &theme))
             .child(div().flex_none().max_w(px(260.)).truncate().font_weight(FontWeight::MEDIUM).child(name.to_owned()))
             .child(div().flex_1().min_w_0().truncate().text_color(theme.faint).child(folder.to_owned()))
             .when(!editing, |d| {
                 let label = if shown.selected.is_some() { "Add lines to message" } else { "Add to message" };
                 let is_text = matches!(shown.content, Content::Text(_));
-                d.child(
+                d.when(shown.page.is_some(), |d| {
+                    let label = if shown.as_source { "Preview" } else { "Source" };
+                    d.child(small("turn-page", label).on_click(cx.listener(|this, _, _, cx| this.turn_page(cx))))
+                })
+                .child(
                     small("quote-file", label).on_click(cx.listener(|this, _, window, cx| this.quote_file(window, cx))),
                 )
                 .when(is_text, |d| {
@@ -547,7 +667,40 @@ impl Workspace {
                 let room = room.child(place.size_full());
                 room.into_any_element()
             }
+            _ if !shown.as_source && shown.page.is_some() => match &shown.page {
+                Some(Page::Text(page)) => div().flex_1().min_h_0().child(page.clone()).into_any_element(),
+                Some(Page::Drawing(drawing)) => div()
+                    .flex_1()
+                    .min_h_0()
+                    .p_4()
+                    .child(img(drawing.clone()).size_full().object_fit(ObjectFit::Contain))
+                    .into_any_element(),
+                None => div().into_any_element(),
+            },
             Content::Loading => note(String::new()).into_any_element(),
+            Content::Other(size) => {
+                let path = shown.path.clone();
+                let reveal = ui::button(
+                    "reveal-file",
+                    if cfg!(target_os = "macos") { "Show in Finder" } else { "Show in its folder" },
+                    &theme,
+                );
+                div()
+                    .flex_1()
+                    .flex()
+                    .flex_col()
+                    .items_center()
+                    .justify_center()
+                    .gap(px(12.))
+                    .child(ui::file_icon(&shown.path, &theme).size(px(44.)))
+                    .child(div().text_color(theme.muted).child(format!("Cannot be shown here · {}", weight(*size))))
+                    .child(reveal.on_click(cx.listener(move |this, _, _, cx| {
+                        if let Some(folder) = this.files.as_ref().and_then(|files| files.folder.as_ref()) {
+                            cx.reveal_path(&Path::new(folder).join(&path));
+                        }
+                    })))
+                    .into_any_element()
+            }
             Content::Nothing(why) => note(why.clone()).into_any_element(),
             Content::Picture(None) => note("The picture is damaged".into()).into_any_element(),
             Content::Picture(Some(picture)) => div()
@@ -558,6 +711,13 @@ impl Workspace {
                 .into_any_element(),
             Content::Text(lines) => self.render_code(shown, lines.clone(), theme, cx).into_any_element(),
         };
+        // Each file, and each side of a page, comes in anew.
+        let id = format!("{} {} {}", shown.path, shown.as_source, matches!(shown.content, Content::Loading));
+        let body = div().flex_1().min_h_0().flex().flex_col().child(body).with_animation(
+            ElementId::Name(id.into()),
+            motion::fade(),
+            |d, t| d.opacity(t),
+        );
         div().flex_1().min_w_0().h_full().flex().flex_col().child(head).child(body)
     }
 

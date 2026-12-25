@@ -212,6 +212,7 @@ private struct Suggestions: View {
             VStack(spacing: 0) {
                 ForEach(rows, id: \.2) { name, detail, whole in
                     HStack(spacing: 10) {
+                        if whole.hasPrefix("@") { FileIcon(name, 17) }
                         Text(name).type(15, .ink, .medium).lineLimit(1).layoutPriority(1)
                         Text(detail).type(13.5, .faint).lineLimit(1).frame(maxWidth: .infinity, alignment: .leading)
                     }.padding(.horizontal, 12).padding(.vertical, 11).press(18) { store.draft.replaceWord(whole) }
@@ -241,7 +242,7 @@ private struct Chip: View {
                 Image(uiImage: image).resizable().scaledToFill().frame(width: 64, height: 64)
             } else {
                 VStack(alignment: .leading) {
-                    Icon("file", 17)
+                    FileIcon(file.name, 17)
                     Spacer()
                     Text(file.name).type(12.5).lineLimit(1)
                 }.padding(10).frame(height: 64).frame(maxWidth: 160).background(Color.active)

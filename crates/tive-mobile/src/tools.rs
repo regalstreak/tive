@@ -220,7 +220,11 @@ pub fn file(mut frame: Value) -> Value {
     frame["t"] = frame["type"].take();
     if let Some(text) = frame["text"].as_str() {
         let path = frame["path"].as_str().unwrap_or_default();
-        frame["lines"] = draw::code(text, path);
+        let lines = draw::code(text, path);
+        if tive_core::kind::is_page(path) {
+            frame["blocks"] = draw::page(text);
+        }
+        frame["lines"] = lines;
     }
     frame
 }

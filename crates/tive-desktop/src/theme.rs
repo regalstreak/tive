@@ -147,6 +147,12 @@ impl Theme {
         rgb(if dark { in_dark } else { in_light }).into()
     }
 
+    /// A color of `tive_core::kind`.
+    pub fn tint(&self, name: &str) -> Hsla {
+        let tint = tive_core::kind::TINTS.iter().find(|(each, ..)| *each == name);
+        tint.map_or(self.muted, |(_, dark, light)| rgb(if self.dark { *dark } else { *light }).into())
+    }
+
     pub fn token(&self, token: Token) -> Hsla {
         let lightness = if self.dark { 0.74 } else { 0.40 };
         match token {

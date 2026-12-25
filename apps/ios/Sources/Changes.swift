@@ -23,9 +23,9 @@ struct ChangesPage: View {
                     LazyVStack(alignment: .leading, spacing: 0) {
                         ForEach(files) { file in
                             row(file)
-                            if opened.contains(file.path) { diff(file) }
+                            if opened.contains(file.path) { diff(file).transition(.opacity) }
                         }
-                    }.padding(.horizontal, 8)
+                    }.padding(.horizontal, 8).animation(.glide, value: files.map(\.path)).animation(.glide, value: store.diffs.count)
                 }.scrollDismissesKeyboard(.immediately)
             }
             if let standing = store.standing, standing.isRepo { Foot(standing: standing) }
@@ -54,17 +54,17 @@ struct ChangesPage: View {
         let isOpen = opened.contains(file.path)
         return HStack(spacing: 10) {
             HStack(spacing: 10) {
-                Icon(isOpen ? "down" : "right", 13, .faint)
-                Dot(file.status == "added" ? .added : file.status == "deleted" ? .removed : .muted)
+                Arrow(open: isOpen, size: 13)
+                FileIcon(file.path)
                 VStack(alignment: .leading, spacing: 1) {
-                    Text(fileName(file.path)).type(15.5).lineLimit(1)
+                    Text(fileName(file.path)).type(15.5, file.status == "added" ? .added : file.status == "deleted" ? .removed : .ink).lineLimit(1)
                     let folder = file.oldPath.map { "was \(fileName($0))" } ?? folderName(file.path)
                     if !folder.isEmpty { Text(folder).type(12.5, .faint).lineLimit(1) }
                 }.frame(maxWidth: .infinity, alignment: .leading)
             }.padding(.leading, 12).padding(.vertical, 9).press {
                 sure = nil
-                if opened.remove(file.path) == nil {
-                    opened.insert(file.path)
+                if isOpen { withAnimation(.glide) { _ = opened.remove(file.path) } } else {
+                    withAnimation(.glide) { _ = opened.insert(file.path) }
                     if store.diffs[file.path] == nil { store.loadDiff(file.path) }
                 }
             }

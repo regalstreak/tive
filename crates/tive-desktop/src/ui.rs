@@ -112,6 +112,71 @@ const ICONS: &[(&str, &str)] = &[
     ("star", "M12 3.5l2.6 5.4 5.9.8-4.3 4.1 1 5.9-5.2-2.8-5.2 2.8 1-5.9L3.5 9.7l5.9-.8z"),
     ("heart", "M12 20s-7.5-4.6-7.5-10.2A4.3 4.3 0 0 1 12 7.2a4.3 4.3 0 0 1 7.5 2.6C19.5 15.4 12 20 12 20z"),
     ("bolt", "M13 3L5 13.5h6L10.5 21 19 10.5h-6z"),
+    // Kinds of files, as in `tive_core::kind`. Drawn by us.
+    (
+        "file-rust",
+        "M12 3.5a8.5 8.5 0 1 0 0 17 8.5 8.5 0 0 0 0-17zM9.3 16.5v-9h3.4a2.6 2.6 0 0 1 0 5.2H9.3M12.4 12.7l3 3.8",
+    ),
+    (
+        "file-ts",
+        "M3.5 7.5h8M7.5 7.5V17M20 9.2c-.6-1.1-1.7-1.7-3-1.7-1.8 0-3 .9-3 2.3 0 3.1 6.4 1.6 6.4 4.8 0 1.5-1.4 2.4-3.3 2.4-1.6 0-2.9-.7-3.5-1.9",
+    ),
+    (
+        "file-js",
+        "M9.5 7.5v6.7a2.8 2.8 0 0 1-5.6 0M20 9.2c-.6-1.1-1.7-1.7-3-1.7-1.8 0-3 .9-3 2.3 0 3.1 6.4 1.6 6.4 4.8 0 1.5-1.4 2.4-3.3 2.4-1.6 0-2.9-.7-3.5-1.9",
+    ),
+    (
+        "file-react",
+        "M12 11.9v.2M12 8c5 0 9 1.8 9 4s-4 4-9 4-9-1.8-9-4 4-4 9-4zM8.5 10c2.5-4.3 6.1-6.9 8-5.8 1.9 1.1 1.4 5.5-1.1 9.8s-6.1 6.9-8 5.8C5.5 18.7 6 14.3 8.5 10zM15.5 10c2.5 4.3 3 8.7 1.1 9.8-1.9 1.1-5.5-1.5-8-5.8S5.6 5.3 7.5 4.2s5.5 1.5 8 5.8z",
+    ),
+    (
+        "file-python",
+        "M8 9V6.5C8 5 9.5 4 12 4s4 1 4 2.5V10a2 2 0 0 1-2 2h-4a2 2 0 0 0-2 2v3.5C8 19 9.5 20 12 20s4-1 4-2.5V15M12 9H6.5C5 9 4 10.2 4 12s1 3 2.5 3H8M12 15h5.5c1.5 0 2.5-1.2 2.5-3s-1-3-2.5-3H16M10.5 6.4v.1M13.5 17.5v.1",
+    ),
+    (
+        "file-book",
+        "M7 4h10a1.5 1.5 0 0 1 1.5 1.5v13A1.5 1.5 0 0 1 17 20H7a1.5 1.5 0 0 1-1.5-1.5v-13A1.5 1.5 0 0 1 7 4zM9 4v16M12 8.5h3.5M12 12h3.5",
+    ),
+    (
+        "file-swift",
+        "M3.5 15c4.5 4.5 10.5 5.5 14 3 1.2 0 2.2.6 3 1.8.4-2.2-.2-4-1.3-5.3.7-3.5-1.7-7.5-5.2-10 1.5 2.8 1.9 5.3 1.2 7.5-3.2-2-6-4.3-8.7-7 1.5 3 3.7 5.7 6.5 8.3-2.8 1.7-6 2.2-9.5 1.7z",
+    ),
+    ("file-kotlin", "M5 4.5h14L5 19.5zM12 12l7 7.5H5"),
+    ("file-go", "M10.5 9.3A4 4 0 1 0 11 13H8M17.5 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8z"),
+    ("file-java", "M5 10h11v5a4 4 0 0 1-4 4H9a4 4 0 0 1-4-4zM16 11.5h1.5a2.2 2.2 0 0 1 0 4.4H16M8.5 4v3M12.5 4v3"),
+    ("file-c", "M17.5 8.2a6.8 6.8 0 1 0 0 7.6"),
+    ("file-cpp", "M12 8.5a5.5 5.5 0 1 0 0 7M14 12h3.5M15.7 10.2v3.6M19 12h3.5M20.7 10.2v3.6"),
+    ("file-ruby", "M7.5 5h9l4.5 5-9 10L3 10zM3 10h18M9 10l3 10 3-10M9 10l3-5 3 5"),
+    ("file-css", "M9.5 4.5l-2 15M16.5 4.5l-2 15M5 9h15M4 15h15"),
+    (
+        "file-data",
+        "M9 4.5C7 4.5 6.5 5.5 6.5 7v2c0 1.5-.7 2.5-2.5 3 1.8.5 2.5 1.5 2.5 3v2c0 1.5.5 2.5 2.5 2.5M15 4.5c2 0 2.5 1 2.5 2.5v2c0 1.5.7 2.5 2.5 3-1.8.5-2.5 1.5-2.5 3v2c0 1.5-.5 2.5-2.5 2.5",
+    ),
+    ("file-markdown", "M3 17V7.5l4.5 5 4.5-5V17M18 7.5V16.5M14.8 13.5l3.2 3.3 3.2-3.3"),
+    ("file-text", "M5 7h14M5 12h14M5 17h8"),
+    ("file-page", "M7 3h7l5 5v11a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2zM14 3v5h5M9 13h6M9 16.5h4"),
+    (
+        "file-table",
+        "M5.5 5h13A1.5 1.5 0 0 1 20 6.5v11a1.5 1.5 0 0 1-1.5 1.5h-13A1.5 1.5 0 0 1 4 17.5v-11A1.5 1.5 0 0 1 5.5 5zM4 9.7h16M4 14.4h16M10 5v14",
+    ),
+    (
+        "file-database",
+        "M12 4c4.2 0 7.5 1.2 7.5 2.8S16.2 9.6 12 9.6 4.5 8.4 4.5 6.8 7.8 4 12 4zM4.5 6.8v10.4C4.5 18.8 7.8 20 12 20s7.5-1.2 7.5-2.8V6.8M4.5 12c0 1.6 3.3 2.8 7.5 2.8s7.5-1.2 7.5-2.8",
+    ),
+    (
+        "file-docker",
+        "M2.5 12.5h16c1.3 0 2.3-.6 3-1.7-.3 5.2-4 8.2-9.5 8.2-5.2 0-8.7-2-9.5-6.5zM5.5 12.5V9h3.5v3.5M9 9h3.5v3.5M12.5 12.5V9H16v3.5M9 9V5.5h3.5V9",
+    ),
+    (
+        "file-lock",
+        "M7 11h10a1.5 1.5 0 0 1 1.5 1.5V18.5A1.5 1.5 0 0 1 17 20H7a1.5 1.5 0 0 1-1.5-1.5V12.5A1.5 1.5 0 0 1 7 11zM8.5 11V8a3.5 3.5 0 0 1 7 0v3",
+    ),
+    ("file-key", "M8 11.5a4 4 0 1 0 0 8 4 4 0 0 0 0-8zM11 12.5L19.5 4M16 7.5l3 3"),
+    (
+        "file-video",
+        "M5.5 5h13A1.5 1.5 0 0 1 20 6.5v11a1.5 1.5 0 0 1-1.5 1.5h-13A1.5 1.5 0 0 1 4 17.5v-11A1.5 1.5 0 0 1 5.5 5zM10 9l5 3-5 3z",
+    ),
+    ("file-font", "M4.5 19l5.5-14h1.5L17 19M6.7 13.5h8M17 19h3"),
     // Only on phones.
     (
         "image",
@@ -159,8 +224,38 @@ pub fn icon(name: &'static str, theme: &Theme) -> Svg {
     svg().path(name).flex_none().size(px(15.)).text_color(theme.muted)
 }
 
+/// The icon of a kind of file, in its color.
+pub fn file_icon(path: &str, theme: &Theme) -> Svg {
+    let (name, tint) = tive_core::kind::kind(path);
+    icon(name, theme).text_color(theme.tint(tint))
+}
+
+/// Points to the right, or down once open, and turns from one to the other.
+pub fn turning_arrow(id: impl Into<ElementId>, open: bool, theme: &Theme) -> gpui::AnyElement {
+    let arrow = icon("right", theme).size(px(11.)).text_color(theme.faint);
+    arrow
+        .with_spring(id, crate::motion::spring().to(if open { 90. } else { 0. }), |arrow, turn| {
+            arrow.with_transformation(gpui::Transformation::rotate(gpui::radians(turn.to_radians())))
+        })
+        .into_any_element()
+}
+
 pub fn button(id: impl Into<ElementId>, label: impl Into<SharedString>, theme: &Theme) -> Stateful<Div> {
-    let theme = *theme;
+    let hover = theme.active;
+    plain_button(id, label, theme).hover(move |s| s.bg(hover))
+}
+
+pub fn primary(id: impl Into<ElementId>, label: impl Into<SharedString>, theme: &Theme) -> Stateful<Div> {
+    let accent = theme.accent;
+    plain_button(id, label, theme)
+        .bg(accent)
+        .border_color(accent)
+        .text_color(gpui::white())
+        .font_weight(FontWeight::MEDIUM)
+        .hover(move |s| s.bg(accent.opacity(0.85)))
+}
+
+fn plain_button(id: impl Into<ElementId>, label: impl Into<SharedString>, theme: &Theme) -> Stateful<Div> {
     div()
         .id(id)
         .flex_none()
@@ -174,18 +269,7 @@ pub fn button(id: impl Into<ElementId>, label: impl Into<SharedString>, theme: &
         .border_color(theme.hairline)
         .text_size(px(12.5))
         .cursor_pointer()
-        .hover(move |s| s.bg(theme.active))
         .child(label.into())
-}
-
-pub fn primary(id: impl Into<ElementId>, label: impl Into<SharedString>, theme: &Theme) -> Stateful<Div> {
-    let accent = theme.accent;
-    button(id, label, theme)
-        .bg(accent)
-        .border_color(accent)
-        .text_color(gpui::white())
-        .font_weight(FontWeight::MEDIUM)
-        .hover(move |s| s.bg(accent.opacity(0.85)))
 }
 
 pub fn icon_button(id: impl Into<ElementId>, name: &'static str, theme: &Theme) -> Stateful<Div> {

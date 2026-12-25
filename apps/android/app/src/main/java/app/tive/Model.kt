@@ -238,6 +238,8 @@ data class Opened(
     val text: String? = null,
     /** `[text, tokens]` */
     val lines: List<JsonElement> = emptyList(),
+    /** The same as a page, if it is written to be read as one. */
+    val blocks: List<Block> = emptyList(),
     val data: String? = null,
     val size: Long = 0,
 )

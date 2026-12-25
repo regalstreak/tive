@@ -2,22 +2,29 @@
 
 Wanted, not started.
 
-## Agents side by side in one chat
+## Several tasks at once, from one chat
 
-One chat should be able to run several agents in parallel. To be thought through and
-researched before anything is built:
+Researched, not decided. What the others have in common: a task gets a chat and a copy of
+the project (worktree) of its own, and the list shows which one waits for you.
 
-- What the user sees: one transcript with branches, a strip of agents, or splits as with
-  terminals? How others do it: Rex, T3 Code, Paseo, Cursor, Conductor, Claude Code subagents.
-- Who starts them: the user, the agent (through `tive`), or both.
-- Whether each gets a worktree, and how the results come back together.
-- How access, questions, stopping and cost work for several at once, also on a phone.
+- Send while an agent works: next to waiting in line, "do it in parallel". It starts a chat
+  below this one, in a copy of its own, that knows what was said so far.
+- The agent can split work the same way, through `tive`.
+- The chat it came from shows a card for each: what it does, its questions, stop, merge.
+  When one is done, a summary comes back.
+- State lives in the bridge, so that phones see the same. A limit on how many run at once.
+- Runs an agent starts by itself (`pi -p ...`) belong under the chat that started them.
 
-## Helpers in a group of their own
+## Terminals and the browser of the app first
 
-Runs that an agent started (`pi -p …` in the background) are listed like chats of the
-user. They should be under the chat that started them, or in one closed group. Best
-decided together with the above.
+Agents should run what keeps running where the user can see it. Researched, not decided.
+
+- `terminal` and `browser` as real tools (MCP) for all agents. OpenCode, Cursor, Gemini and
+  Copilot are told nothing of `tive` today. They go through the same consent as `tive`.
+- Codex: show and stop its own background terminals, if its protocol proves to have them.
+- Claude Code: its background commands say where they write, but maybe not live, and give
+  no way to stop them. Try it, or send them to a terminal of the app instead.
+- pi: `bg_start` runs in tmux, which can be shown and stopped.
 
 ## A name
 

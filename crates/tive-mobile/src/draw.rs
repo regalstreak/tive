@@ -3,7 +3,8 @@
 use serde_json::{Value, json};
 use tive_core::diff::{self, Kind};
 use tive_core::highlight::{self, Token, highlight};
-use tive_core::markdown::{Block, Marker, Rich, parse, picture_id};
+use tive_core::kind;
+use tive_core::markdown::{self, Block, Marker, Rich, parse, picture_id};
 use tive_core::replica::{Change, Replica};
 use tive_core::stream::Live;
 use tive_proto::{ChatMessage, Role};
@@ -220,14 +221,23 @@ fn tokens(text: &str, ranges: impl Iterator<Item = (std::ops::Range<usize>, Toke
 
 /// The lines of a file: text and colors of each.
 pub fn code(text: &str, path: &str) -> Value {
-    let language = path.rsplit_once('.').map_or("", |(_, extension)| extension);
-    let lines = highlight::lines(text, language).into_iter();
+    let lines = highlight::lines(text, &kind::language(path)).into_iter();
     lines.map(|(line, colors)| json!([line, tokens(&line, colors.into_iter())])).collect()
+}
+
+/// A file that is written to be read as a page. Its pictures are only named:
+/// they are asked for by the message they are in, and this is none.
+pub fn page(text: &str) -> Value {
+    let blocks = markdown::parse_page(text).into_iter().map(|part| match part {
+        Block::Picture { path, about } => json!({"k": "p", "text": if about.is_empty() { path } else { about }}),
+        part => block(&part, ""),
+    });
+    blocks.collect()
 }
 
 /// The lines of a unified diff, coloured.
 pub fn diff(diff: &str, path: &str) -> Value {
-    let language = path.rsplit_once('.').map_or("", |(_, extension)| extension);
+    let language = kind::language(path);
     let lines = diff::parse(diff).into_iter().map(|line| {
         let kind = match line.kind {
             Kind::Context => " ",
@@ -236,7 +246,7 @@ pub fn diff(diff: &str, path: &str) -> Value {
             Kind::Gap => "~",
         };
         let text = line.text.replace('\t', "    ");
-        let colors = tokens(&text, highlight(&text, language).into_iter());
+        let colors = tokens(&text, highlight(&text, &language).into_iter());
         json!({"kind": kind, "number": line.number, "text": text, "tokens": colors})
     });
     Value::Array(lines.collect())

@@ -13,8 +13,10 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use tive_core::diff::{self, Kind, Line};
 use tive_core::highlight::highlight;
+use tive_core::kind;
 
 use crate::input::{InputEvent, TextInput};
+use crate::motion::{self, Glide};
 use crate::palette::tidy_title;
 use crate::panel::Tool;
 use crate::prefs::Prefs;
@@ -55,7 +57,14 @@ enum Row {
     /// A line of the diff of a file.
     Line(usize, usize),
     /// Said instead of a diff.
-    Note(&'static str),
+    Note(usize, &'static str),
+}
+
+struct Unfolding {
+    path: String,
+    opens: bool,
+    share: Glide,
+    now: f32,
 }
 
 pub struct Changes {
@@ -67,8 +76,12 @@ pub struct Changes {
     standing: Standing,
     open: HashSet<String>,
     diffs: HashMap<String, Rc<Vec<Line>>>,
+    /// The diff that is opening or closing, and how much of it shows.
+    unfolding: Option<Unfolding>,
     rows: Rc<Vec<Row>>,
     list: ListState,
+    /// Of the list, which cannot be asked while it draws.
+    width: gpui::Pixels,
     message: Entity<TextInput>,
     /// The name of a new branch to commit to.
     branch: Option<Entity<TextInput>>,
@@ -102,10 +115,10 @@ impl Changes {
                 continue;
             }
             match self.diffs.get(&file.path) {
-                _ if file.binary => rows.push(Row::Note("Not text, so there is nothing to show")),
-                Some(lines) if lines.is_empty() => rows.push(Row::Note("Only its name or permissions changed")),
+                _ if file.binary => rows.push(Row::Note(ix, "Not text, so there is nothing to show")),
+                Some(lines) if lines.is_empty() => rows.push(Row::Note(ix, "Only its name or permissions changed")),
                 Some(lines) => rows.extend((0..lines.len()).map(|line| Row::Line(ix, line))),
-                None => rows.push(Row::Note("Loading…")),
+                None => rows.push(Row::Note(ix, "Loading…")),
             }
         }
         let at = self.list.logical_scroll_top();
@@ -114,6 +127,43 @@ impl Changes {
         if at.item_ix < self.rows.len() {
             self.list.scroll_to(at);
         }
+    }
+
+    fn unfold(&mut self, path: &str, opens: bool) {
+        let start = if opens { 0. } else { 1. };
+        self.unfolding = Some(Unfolding { path: path.to_owned(), opens, share: Glide::from(start), now: start });
+    }
+
+    /// A row of a diff, or as much of it as shows by now.
+    fn unfolded(&self, file: usize, row: AnyElement) -> AnyElement {
+        let path = &self.standing.files[file].path;
+        match self.unfolding.as_ref().filter(|it| it.path == *path && self.width > px(0.)) {
+            Some(it) => {
+                let row = div().opacity(it.now).child(row).into_any_element();
+                motion::unfolds(it.now, self.width, row).into_any_element()
+            }
+            None => row,
+        }
+    }
+
+    /// Moves on what is opening or closing.
+    fn step(&mut self, window: &Window, cx: &gpui::App) {
+        let Some(unfolding) = &mut self.unfolding else { return };
+        let target = if unfolding.opens { 1. } else { 0. };
+        unfolding.now = unfolding.share.to(target, window, cx);
+        let (path, opens, is_there) = (unfolding.path.clone(), unfolding.opens, unfolding.share.is_there());
+        if is_there {
+            self.unfolding = None;
+            if !opens {
+                self.open.remove(&path);
+                return self.rebuild();
+            }
+        }
+        let Some(file) = self.standing.files.iter().position(|file| file.path == path) else { return };
+        let is_its = |row: &Row| matches!(row, Row::File(ix) | Row::Line(ix, _) | Row::Note(ix, _) if *ix == file);
+        let start = self.rows.iter().position(is_its).unwrap_or(0);
+        let count = self.rows[start..].iter().take_while(|row| is_its(row)).count();
+        self.list.remeasure_items(start..start + count);
     }
 
     /// The keyboard is in the commit message.
@@ -155,8 +205,10 @@ impl Workspace {
             standing: Standing::default(),
             open: HashSet::new(),
             diffs: HashMap::new(),
+            unfolding: None,
             rows: Rc::default(),
             list: ListState::new(0, ListAlignment::Top, px(400.)),
+            width: px(0.),
             message,
             branch: None,
             confirming: None,
@@ -235,7 +287,11 @@ impl Workspace {
                     return;
                 }
                 let lines = diff::parse(frame["diff"].as_str().unwrap_or_default());
-                changes.diffs.insert(frame["path"].as_str().unwrap_or_default().to_owned(), Rc::new(lines));
+                let path = frame["path"].as_str().unwrap_or_default().to_owned();
+                if changes.open.contains(&path) && !changes.diffs.contains_key(&path) {
+                    changes.unfold(&path, true);
+                }
+                changes.diffs.insert(path, Rc::new(lines));
                 changes.rebuild();
             }
             Some("pull_request") => {
@@ -263,10 +319,14 @@ impl Workspace {
     fn toggle_file(&mut self, path: &str, cx: &mut Context<Self>) {
         let Some(changes) = &mut self.changes else { return };
         changes.confirming = None;
-        let opens = !changes.open.remove(path);
-        if opens {
-            changes.open.insert(path.to_owned());
+        let is_closing = changes.unfolding.as_ref().is_some_and(|it| it.path == path && !it.opens);
+        let opens = !changes.open.contains(path) || is_closing;
+        // Another one that is still on its way is there at once.
+        if let Some(other) = changes.unfolding.take().filter(|it| !it.opens && it.path != path) {
+            changes.open.remove(&other.path);
         }
+        changes.open.insert(path.to_owned());
+        changes.unfold(path, opens);
         let asks = opens && !changes.diffs.contains_key(path);
         changes.rebuild();
         if asks {
@@ -387,7 +447,11 @@ impl Workspace {
         Some(button.into_any_element())
     }
 
-    pub fn render_changes(&mut self, theme: Theme, cx: &mut Context<Self>) -> AnyElement {
+    pub fn render_changes(&mut self, theme: Theme, window: &Window, cx: &mut Context<Self>) -> AnyElement {
+        if let Some(changes) = &mut self.changes {
+            changes.width = changes.list.viewport_bounds().size.width;
+            changes.step(window, cx);
+        }
         let Some(changes) = &self.changes else { return div().into_any_element() };
         let turn = changes.turn;
 
@@ -474,12 +538,13 @@ impl Workspace {
             Row::File(at) => {
                 let file = &changes.standing.files[at];
                 let (folder, name) = file.path.rsplit_once('/').unwrap_or(("", &file.path));
-                let is_open = changes.open.contains(&file.path);
+                let closes = changes.unfolding.as_ref().is_some_and(|it| it.path == file.path && !it.opens);
+                let is_open = changes.open.contains(&file.path) && !closes;
                 let confirming = changes.confirming.as_deref() == Some(&*file.path);
                 let color = match &*file.status {
                     "added" => theme.added,
                     "deleted" => theme.removed,
-                    _ => theme.muted,
+                    _ => theme.text,
                 };
                 let [toggles, undoes, opens] = [(); 3].map(|()| file.path.clone());
                 let exists = file.status != "deleted";
@@ -531,11 +596,9 @@ impl Workspace {
                     .cursor_pointer()
                     .hover(move |s| s.bg(theme.hover))
                     .on_click(cx.listener(move |this, _, _, cx| this.toggle_file(&toggles, cx)))
-                    .child(
-                        ui::icon(if is_open { "down" } else { "right" }, &theme).size(px(11.)).text_color(theme.faint),
-                    )
-                    .child(div().flex_none().size(px(6.)).rounded_full().bg(color))
-                    .child(div().flex_none().max_w(px(220.)).truncate().child(title))
+                    .child(ui::turning_arrow(("turn", at), is_open, &theme))
+                    .child(ui::file_icon(&file.path, &theme).size(px(14.)))
+                    .child(div().flex_none().max_w(px(220.)).truncate().text_color(color).child(title))
                     .child(
                         div()
                             .min_w_0()
@@ -549,17 +612,24 @@ impl Workspace {
                     .children(counts(file.additions, file.deletions, &theme));
                 div().when(at > 0, |d| d.pt(px(2.))).child(line).into_any_element()
             }
-            Row::Note(note) => {
-                div().pl(px(32.)).py(px(6.)).text_size(px(12.5)).text_color(theme.faint).child(note).into_any_element()
+            Row::Note(at, note) => {
+                let note = div()
+                    .pl(px(32.))
+                    .py(px(6.))
+                    .text_size(px(12.5))
+                    .text_color(theme.faint)
+                    .child(note)
+                    .into_any_element();
+                changes.unfolded(at, note)
             }
             Row::Line(at, line) => {
                 let file = &changes.standing.files[at];
                 let Some(lines) = changes.diffs.get(&file.path) else { return div().into_any_element() };
                 let is_last = line + 1 == lines.len();
                 let Some(line) = lines.get(line) else { return div().into_any_element() };
-                let language = file.path.rsplit_once('.').map_or("", |(_, extension)| extension);
+                let language = kind::language(&file.path);
                 let (path, number) = (file.path.clone(), line.number);
-                render_line(line, language, &theme)
+                let line = render_line(line, &language, &theme)
                     .id(("line", ix))
                     .when(is_last, |d| d.mb(px(8.)))
                     .on_mouse_down(
@@ -570,7 +640,8 @@ impl Workspace {
                             }
                         }),
                     )
-                    .into_any_element()
+                    .into_any_element();
+                changes.unfolded(at, line)
             }
         }
     }

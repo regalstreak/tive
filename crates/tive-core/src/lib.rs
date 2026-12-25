@@ -3,6 +3,7 @@
 pub mod client;
 pub mod diff;
 pub mod highlight;
+pub mod kind;
 pub mod markdown;
 #[cfg(feature = "remote")]
 pub mod remote;

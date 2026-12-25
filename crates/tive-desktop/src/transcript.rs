@@ -69,6 +69,8 @@ pub struct Transcript {
     sight: Sight,
     /// Something other than its messages changed, which the sidebar may show.
     pub news: bool,
+    /// Shows a file as a page, not a chat: there is nobody to ask or answer.
+    is_page: bool,
     /// Whether the next step of what is being written is on its way.
     ticking: bool,
     /// When it was last given more words, in the seconds of its stream.
@@ -112,6 +114,7 @@ impl Transcript {
             parts: Rc::default(),
             sight: Sight::default(),
             news: false,
+            is_page: false,
             ticking: false,
             stepped: 0.,
             fresh: HashMap::new(),
@@ -130,6 +133,30 @@ impl Transcript {
             run: RefCell::default(),
             working_since: None,
         }
+    }
+
+    /// A file that is written to be read as a page, such as a README.
+    pub fn page(text: String, cx: &mut Context<Self>) -> Self {
+        let mut this = Self::new(cx);
+        this.is_page = true;
+        // It begins at the top, however short it is.
+        this.list = ListState::new(0, ListAlignment::Top, px(600.));
+        this.set_page(text, cx);
+        this
+    }
+
+    pub fn set_page(&mut self, text: String, cx: &mut Context<Self>) {
+        let mut message = tive_proto::ChatMessage::new("page", Role::Assistant);
+        message.text = text;
+        self.replica.messages = vec![message];
+        self.blocks.clear();
+        self.selection = None;
+        let top = self.list.logical_scroll_top();
+        let is_first = self.list.item_count() == 0;
+        self.list.reset(self.tail() + 1);
+        self.list.set_follow_mode(FollowMode::Normal);
+        self.list.scroll_to(if is_first { gpui::ListOffset { item_ix: 0, offset_in_item: px(0.) } } else { top });
+        cx.notify();
     }
 
     /// The list also holds a last row, after the messages: what the agent is
@@ -458,7 +485,8 @@ impl Transcript {
         if let Some(blocks) = self.blocks.get(&message.id) {
             return blocks.clone();
         }
-        let blocks = Arc::new(markdown::parse(&message.text));
+        let read = if self.is_page { markdown::parse_page } else { markdown::parse };
+        let blocks = Arc::new(read(&message.text));
         self.blocks.insert(message.id.clone(), blocks.clone());
         blocks
     }
@@ -1140,6 +1168,10 @@ impl Transcript {
                         _ => 12.,
                     };
                     let content = match block {
+                        // Its pictures are asked for by the message they are in, and this is none.
+                        Block::Picture { path, about } if self.is_page => {
+                            file_label(if about.is_empty() { path } else { about }.clone(), theme)
+                        }
                         Block::Picture { path, .. } => {
                             let name = path.rsplit('/').next().unwrap_or(path).to_owned();
                             self.render_picture(picture_id(&id, path), name, PICTURE, theme, cx)
@@ -1153,7 +1185,7 @@ impl Transcript {
                     Some(next) => next.role == Role::User,
                     None => !self.replica.meta.busy,
                 };
-                let copy = (answered && !message.is_streaming).then(|| {
+                let copy = (answered && !message.is_streaming && !self.is_page).then(|| {
                     let text = message.text.clone();
                     div()
                         .h(px(26.))
@@ -1449,7 +1481,7 @@ const ATTACHED: (f32, f32) = (360., 280.);
 
 fn file_label(name: String, theme: &Theme) -> AnyElement {
     let row = div().flex().items_center().gap_2().text_size(px(12.)).text_color(theme.muted);
-    row.child(ui::icon("file", theme)).child(name).into_any_element()
+    row.child(ui::file_icon(&name, theme)).child(name).into_any_element()
 }
 
 /// A picture no larger than it is shown: a screenshot takes 9 MB as it is.

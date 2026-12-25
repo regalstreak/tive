@@ -286,6 +286,14 @@ shell command, it falls under whatever the agent has to ask for before it runs o
 - **Pages** cannot change what an agent reads: scripts of ours run in a world of their own.
   Only `eval` runs in that of the page.
 
+## 5g. Kinds of files (`kind.rs` in `tive-core`)
+
+One table says which icon and color a file gets, by its whole name or its ending, and what
+its text is colored as. Icons are ours, in `ui.rs`; `scripts/share-icons.py` writes both to
+the apps for phones, so run it after a change to either. Markdown opens as a page
+(`parse_page`: lines join, tags are left out) with its source a click away, and so do SVGs
+on a computer. On a computer the page is a `Transcript` with one message.
+
 ## 5f. Keys in the Mac's own text views
 
 The system offers arrows and anything held with ⌘ to every view of a window before the

@@ -228,13 +228,14 @@ struct Entry: Equatable { let name: String, isDir: Bool, ignored: Bool }
 struct Opened {
     struct Line { let text: String, tokens: [Span] }
 
-    var path: String, problem: String?, modified = 0, text: String?, lines: [Line] = [], data: String?, size = 0
+    var path: String, problem: String?, modified = 0, text: String?, lines: [Line] = [], blocks: [Block] = [], data: String?, size = 0
 
     init(path: String) { self.path = path }
 
     init(_ j: J) {
         path = j["path"].str; problem = j["problem"].text; modified = j["modified"].int; text = j["text"].text
         lines = j["lines"].list.map { Line(text: $0[0].str, tokens: spans($0[1])) }; data = j["data"].text; size = j["size"].int
+        blocks = j["blocks"].list.map(Block.init)
     }
 }
 
