@@ -195,6 +195,20 @@ const FIXED: &[&str] = &[
     "cmd-7",
     "cmd-8",
     "cmd-9",
+    "alt-left",
+    "alt-right",
+    "alt-shift-left",
+    "alt-shift-right",
+    "cmd-left",
+    "cmd-right",
+    "cmd-up",
+    "cmd-down",
+    "cmd-shift-left",
+    "cmd-shift-right",
+    "cmd-shift-up",
+    "cmd-shift-down",
+    "alt-backspace",
+    "cmd-backspace",
 ];
 
 impl Shortcut {

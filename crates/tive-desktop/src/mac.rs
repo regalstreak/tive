@@ -9,6 +9,7 @@
 use std::cell::{Cell, RefCell};
 use std::ptr::NonNull;
 
+use block2::RcBlock;
 use futures::channel::mpsc::UnboundedSender;
 use gpui::{App, Bounds, NativeView, Pixels, Window};
 use objc2::rc::Retained;
@@ -16,7 +17,7 @@ use objc2::runtime::{AnyClass, AnyObject, NSObjectProtocol, ProtocolObject, Sel}
 use objc2::{AnyThread, DefinedClass, MainThreadMarker, MainThreadOnly, Message, define_class, msg_send, sel};
 use objc2_app_kit::{
     NSAppearance, NSApplication, NSApplicationActivationPolicy, NSAutoresizingMaskOptions, NSButton,
-    NSCellImagePosition, NSColor, NSEvent, NSEventModifierFlags, NSEventType, NSFont, NSGlassEffectView,
+    NSCellImagePosition, NSColor, NSEvent, NSEventMask, NSEventModifierFlags, NSEventType, NSFont, NSGlassEffectView,
     NSHapticFeedbackManager, NSHapticFeedbackPattern, NSHapticFeedbackPerformanceTime, NSHapticFeedbackPerformer,
     NSImage, NSImageView, NSPasteboard, NSScrollView, NSTextDelegate, NSTextField, NSTextInputClient, NSTextView,
     NSTextViewDelegate, NSView, NSVisualEffectBlendingMode, NSVisualEffectMaterial, NSVisualEffectState,
@@ -44,6 +45,93 @@ pub fn take_keyboard(window: &gpui::Window) {
     let canvas: &NSView = unsafe { handle.ns_view.cast().as_ref() };
     if let Some(window) = canvas.window() {
         window.makeFirstResponder(Some(canvas));
+    }
+}
+
+/// Gives text views of the system their keys before anything else gets them.
+///
+/// The system offers arrows, and whatever is held with ⌘, to all of a window
+/// first. GPUI's view then takes them for itself, although it does not have the
+/// keyboard: arrows went nowhere, and ⌘A selected the chat.
+pub fn text_views_go_first() {
+    let handler = RcBlock::new(|event: NonNull<NSEvent>| -> *mut NSEvent {
+        // SAFETY: The system passes an event that lives as long as this call.
+        let taken = types_into_text_view(unsafe { event.as_ref() });
+        if taken { std::ptr::null_mut() } else { event.as_ptr() }
+    });
+    // SAFETY: The block returns the event it was given, or nothing.
+    let monitor = unsafe { NSEvent::addLocalMonitorForEventsMatchingMask_handler(NSEventMask::KeyDown, &handler) };
+    // For as long as the app runs.
+    std::mem::forget(monitor);
+}
+
+fn types_into_text_view(event: &NSEvent) -> bool {
+    let mtm = main_thread();
+    let Some(window) = event.window(mtm).or_else(|| NSApplication::sharedApplication(mtm).keyWindow()) else {
+        return false;
+    };
+    let Some(responder) = window.firstResponder() else { return false };
+    let Some(text) = responder.downcast_ref::<NSTextView>() else { return false };
+    let flags = event.modifierFlags();
+    let [command, option, control, shift] = [
+        NSEventModifierFlags::Command,
+        NSEventModifierFlags::Option,
+        NSEventModifierFlags::Control,
+        NSEventModifierFlags::Shift,
+    ]
+    .map(|flag| flags.contains(flag));
+    match event.keyCode() {
+        // Backspace, home, page up, delete, end, page down and the arrows.
+        // With ⌥⌘, arrows go to another chat, and ⌃ belongs to the system.
+        51 | 115..=117 | 119 | 121 | 123..=126 if !(control || command && option) => {
+            text.keyDown(event);
+            return true;
+        }
+        _ => {}
+    }
+    if !command || option || control {
+        return false;
+    }
+    let key = event.charactersIgnoringModifiers().map(|key| key.to_string().to_lowercase());
+    if key.as_deref() == Some("z")
+        && let Some(manager) = text.undoManager()
+    {
+        if shift {
+            manager.redo()
+        } else {
+            manager.undo()
+        }
+        return true;
+    }
+    if shift {
+        return false;
+    }
+    let has_selection = text.selectedRange().length > 0;
+    // SAFETY: These take who asked for it, which may be nobody.
+    unsafe {
+        // What has nothing to act on here may mean what is selected in the chat.
+        match key.as_deref() {
+            Some("a") if !text.string().is_empty() => text.selectAll(None),
+            Some("c") if has_selection => text.copy(None),
+            Some("x") if has_selection => text.cut(None),
+            Some("v") => text.paste(None),
+            _ => return false,
+        }
+    }
+    true
+}
+
+/// Lets go of what is selected in a text view of the system, now that something
+/// of ours is being selected: copying means that.
+pub fn deselect(window: &gpui::Window) {
+    let Ok(handle) = HasWindowHandle::window_handle(window) else { return };
+    let RawWindowHandle::AppKit(handle) = handle.as_raw() else { return };
+    // SAFETY: The handle points to the live view of an open window.
+    let canvas: &NSView = unsafe { handle.ns_view.cast().as_ref() };
+    let responder = canvas.window().and_then(|window| window.firstResponder());
+    if let Some(text) = responder.as_ref().and_then(|responder| responder.downcast_ref::<NSTextView>()) {
+        let range = text.selectedRange();
+        text.setSelectedRange(NSRange::new(range.location + range.length, 0));
     }
 }
 
@@ -146,6 +234,24 @@ define_class!(
             self.ivars().unbounded_send(ComposerEvent::Focused).ok();
             // SAFETY: Overrides a method with this signature.
             unsafe { msg_send![super(self), becomeFirstResponder] }
+        }
+
+        /// A click that brings the window to the front already counts.
+        #[unsafe(method(acceptsFirstMouse:))]
+        fn accepts_first_mouse(&self, _: Option<&NSEvent>) -> bool {
+            true
+        }
+
+        /// It may have had the keyboard all along, while something of ours was
+        /// clicked: then becoming the first responder does not tell.
+        #[unsafe(method(mouseDown:))]
+        fn mouse_down(&self, event: &NSEvent) {
+            if let Some(window) = self.window() {
+                window.makeFirstResponder(Some(self));
+            }
+            self.ivars().unbounded_send(ComposerEvent::Focused).ok();
+            // SAFETY: Overrides a method with this signature.
+            unsafe { msg_send![super(self), mouseDown: event] }
         }
 
         #[unsafe(method(paste:))]
@@ -629,12 +735,16 @@ impl Composer {
             let Some(window) = canvas.window() else { return };
             let height = window.contentView().map_or(0., |host| host.frame().size.height);
             let flags = if command { NSEventModifierFlags::Command } else { NSEventModifierFlags::empty() };
-            for kind in [NSEventType::LeftMouseDown, NSEventType::LeftMouseUp] {
+            // Text views wait for the button to come up before they return, so that
+            // has to be on its way already.
+            for kind in [NSEventType::LeftMouseUp, NSEventType::LeftMouseDown] {
                 let event = NSEvent::mouseEventWithType_location_modifierFlags_timestamp_windowNumber_context_eventNumber_clickCount_pressure(
                     kind, NSPoint::new(x, height - y), flags, 0., window.windowNumber(), None, 0, 1, 1.,
                 );
-                if let Some(event) = event {
-                    window.sendEvent(&event);
+                match event {
+                    Some(event) if kind == NSEventType::LeftMouseUp => window.postEvent_atStart(&event, false),
+                    Some(event) => window.sendEvent(&event),
+                    None => {}
                 }
             }
         }
@@ -687,14 +797,22 @@ impl Composer {
                 ("escape", 53, "\u{1b}"),
                 ("up", 126, "\u{f700}"),
                 ("down", 125, "\u{f701}"),
+                ("left", 123, "\u{f702}"),
+                ("right", 124, "\u{f703}"),
+                ("home", 115, "\u{f729}"),
+                ("end", 119, "\u{f72b}"),
+                ("delete", 117, "\u{f728}"),
                 ("backspace", 51, "\u{7f}"),
                 ("a", 0, "a"),
                 ("b", 11, "b"),
                 ("c", 8, "c"),
+                ("e", 14, "e"),
                 ("k", 40, "k"),
                 ("m", 46, "m"),
                 ("n", 45, "n"),
                 ("o", 31, "o"),
+                ("v", 9, "v"),
+                ("x", 7, "x"),
                 ("z", 6, "z"),
                 ("/", 44, "/"),
                 (",", 43, ","),
@@ -715,22 +833,25 @@ impl Composer {
                     flags |= flag;
                 }
             }
+            // As on a keyboard, where these carry flags of their own.
+            if matches!(key.key.as_str(), "left" | "right" | "up" | "down") {
+                flags |= NSEventModifierFlags::Function | NSEventModifierFlags::NumericPad;
+            } else if matches!(key.key.as_str(), "home" | "end" | "delete") {
+                flags |= NSEventModifierFlags::Function;
+            }
             let Some(window) = canvas.window() else { return "no window".into() };
             let characters = NSString::from_str(characters);
             let event = NSEvent::keyEventWithType_location_modifierFlags_timestamp_windowNumber_context_characters_charactersIgnoringModifiers_isARepeat_keyCode(
                 NSEventType::KeyDown, NSPoint::ZERO, flags, 0., window.windowNumber(), None, &characters, &characters, false, *code,
             );
             let Some(event) = event else { return "no event".into() };
-            if (m.platform || m.control) && window.performKeyEquivalent(&event) {
-                return "shortcut".into();
-            }
-            let menu = NSApplication::sharedApplication(main_thread()).mainMenu();
-            if m.platform && menu.is_some_and(|menu| menu.performKeyEquivalent(&event)) {
-                return "menu".into();
-            }
-            let responder = window.firstResponder().map(|r| r.class().name().to_string_lossy().into_owned());
-            window.sendEvent(&event);
-            format!("typed into {}", responder.unwrap_or_default())
+            let app = NSApplication::sharedApplication(main_thread());
+            app.sendEvent(&event);
+            let Some(responder) = window.firstResponder() else { return "nobody has the keyboard".into() };
+            let name = responder.class().name().to_string_lossy().into_owned();
+            let Some(text) = responder.downcast_ref::<NSTextView>() else { return format!("{name} has the keyboard") };
+            let range = text.selectedRange();
+            format!("{name} {:?}, selected {}+{}", text.string().to_string(), range.location, range.length)
         }
     }
 

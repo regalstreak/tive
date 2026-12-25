@@ -185,6 +185,8 @@ fn main() {
         theme::set_accent(prefs.accent);
         cx.set_global(prefs);
         keys::apply(cx);
+        #[cfg(target_os = "macos")]
+        mac::text_views_go_first();
         cx.on_action(|_: &keys::Quit, cx| cx.quit());
         cx.on_action(|_: &keys::Hide, cx| cx.hide());
         cx.on_window_closed(|cx, _| {

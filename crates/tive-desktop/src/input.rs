@@ -37,6 +37,16 @@ actions!(
         Newline,
         Escape,
         Tab,
+        DeleteWordAfter,
+        DeleteToEnd,
+        SelectWordLeft,
+        SelectWordRight,
+        SelectUp,
+        SelectDown,
+        First,
+        Last,
+        SelectFirst,
+        SelectLast,
     ]
 );
 
@@ -56,17 +66,36 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("ctrl-backspace", DeleteWord, on),
         KeyBinding::new("ctrl-left", WordLeft, on),
         KeyBinding::new("ctrl-right", WordRight, on),
-        KeyBinding::new("shift-home", SelectHome, on),
-        KeyBinding::new("shift-end", SelectEnd, on),
+        KeyBinding::new("ctrl-delete", DeleteWordAfter, on),
+        KeyBinding::new("ctrl-shift-left", SelectWordLeft, on),
+        KeyBinding::new("ctrl-shift-right", SelectWordRight, on),
+        KeyBinding::new("ctrl-home", First, on),
+        KeyBinding::new("ctrl-end", Last, on),
+        KeyBinding::new("ctrl-shift-home", SelectFirst, on),
+        KeyBinding::new("ctrl-shift-end", SelectLast, on),
     ]);
     #[cfg(target_os = "macos")]
-    cx.bind_keys([KeyBinding::new("ctrl-a", Home, on), KeyBinding::new("ctrl-e", End, on)]);
+    cx.bind_keys([
+        KeyBinding::new("ctrl-a", Home, on),
+        KeyBinding::new("ctrl-e", End, on),
+        KeyBinding::new("ctrl-b", Left, on),
+        KeyBinding::new("ctrl-f", Right, on),
+        KeyBinding::new("ctrl-h", Backspace, on),
+        KeyBinding::new("ctrl-d", Delete, on),
+        KeyBinding::new("ctrl-k", DeleteToEnd, on),
+        KeyBinding::new("cmd-up", First, on),
+        KeyBinding::new("cmd-down", Last, on),
+        KeyBinding::new("cmd-shift-up", SelectFirst, on),
+        KeyBinding::new("cmd-shift-down", SelectLast, on),
+    ]);
     cx.bind_keys([
         KeyBinding::new("backspace", Backspace, on),
         KeyBinding::new("shift-backspace", Backspace, on),
         KeyBinding::new("delete", Delete, on),
         KeyBinding::new("alt-backspace", DeleteWord, on),
+        KeyBinding::new("alt-delete", DeleteWordAfter, on),
         KeyBinding::new("cmd-backspace", DeleteToStart, on),
+        KeyBinding::new("cmd-delete", DeleteToEnd, on),
         KeyBinding::new("left", Left, on),
         KeyBinding::new("right", Right, on),
         KeyBinding::new("alt-left", WordLeft, on),
@@ -77,6 +106,12 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("end", End, on),
         KeyBinding::new("shift-left", SelectLeft, on),
         KeyBinding::new("shift-right", SelectRight, on),
+        KeyBinding::new("alt-shift-left", SelectWordLeft, on),
+        KeyBinding::new("alt-shift-right", SelectWordRight, on),
+        KeyBinding::new("shift-up", SelectUp, on),
+        KeyBinding::new("shift-down", SelectDown, on),
+        KeyBinding::new("shift-home", SelectHome, on),
+        KeyBinding::new("shift-end", SelectEnd, on),
         KeyBinding::new("cmd-shift-left", SelectHome, on),
         KeyBinding::new("cmd-shift-right", SelectEnd, on),
         KeyBinding::new("up", Up, on),
@@ -296,11 +331,22 @@ impl TextInput {
         if !self.multiline {
             return cx.emit(otherwise);
         }
-        if let Some(layout) = &self.layout {
-            let at = layout.position(self.cursor()) + point(px(0.), layout.line_height * (lines + 0.5));
-            let offset = if at.y < px(0.) { 0 } else { within(&self.text, layout.offset(at)) };
+        if let Some(offset) = self.offset_by(lines) {
             self.move_to(offset, cx);
         }
+    }
+
+    /// The place that many lines below the cursor.
+    fn offset_by(&self, lines: f32) -> Option<usize> {
+        let layout = self.layout.as_ref()?;
+        let at = layout.position(self.cursor()) + point(px(0.), layout.line_height * (lines + 0.5));
+        Some(if at.y < px(0.) { 0 } else { within(&self.text, layout.offset(at)) })
+    }
+
+    fn select_by(&mut self, lines: f32, cx: &mut Context<Self>) {
+        let edge = if lines < 0. { 0 } else { self.text.len() };
+        let to = if self.multiline { self.offset_by(lines).unwrap_or(edge) } else { edge };
+        self.select_to(to, cx);
     }
 
     fn copy(&self, cx: &mut Context<Self>) {
@@ -622,6 +668,22 @@ impl Render for TextInput {
             .on_action(cx.listener(|this, _: &SelectRight, _, cx| this.select_to(this.after(this.cursor()), cx)))
             .on_action(cx.listener(|this, _: &SelectHome, _, cx| this.select_to(this.line_start(), cx)))
             .on_action(cx.listener(|this, _: &SelectEnd, _, cx| this.select_to(this.line_end(), cx)))
+            .on_action(cx.listener(|this, _: &DeleteWordAfter, _, cx| {
+                this.delete_to(this.word_after(this.cursor()), cx);
+            }))
+            .on_action(cx.listener(|this, _: &DeleteToEnd, _, cx| this.delete_to(this.line_end(), cx)))
+            .on_action(cx.listener(|this, _: &SelectWordLeft, _, cx| {
+                this.select_to(this.word_before(this.cursor()), cx);
+            }))
+            .on_action(cx.listener(|this, _: &SelectWordRight, _, cx| {
+                this.select_to(this.word_after(this.cursor()), cx);
+            }))
+            .on_action(cx.listener(|this, _: &SelectUp, _, cx| this.select_by(-1., cx)))
+            .on_action(cx.listener(|this, _: &SelectDown, _, cx| this.select_by(1., cx)))
+            .on_action(cx.listener(|this, _: &First, _, cx| this.move_to(0, cx)))
+            .on_action(cx.listener(|this, _: &Last, _, cx| this.move_to(this.text.len(), cx)))
+            .on_action(cx.listener(|this, _: &SelectFirst, _, cx| this.select_to(0, cx)))
+            .on_action(cx.listener(|this, _: &SelectLast, _, cx| this.select_to(this.text.len(), cx)))
             .on_action(cx.listener(|this, _: &Up, _, cx| this.vertical(-1., InputEvent::Up, cx)))
             .on_action(cx.listener(|this, _: &Down, _, cx| this.vertical(1., InputEvent::Down, cx)))
             .on_action(cx.listener(|this, _: &Enter, _, cx| {

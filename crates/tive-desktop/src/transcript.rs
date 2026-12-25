@@ -487,6 +487,7 @@ impl Transcript {
     }
 
     fn mouse_down(&mut self, event: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        crate::mac::deselect(window);
         window.focus(&self.focus, cx);
         self.selection = None;
         if let Some(caret) = self.caret_at(event.position) {

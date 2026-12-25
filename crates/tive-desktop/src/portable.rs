@@ -56,6 +56,8 @@ pub enum Control {
 /// Only views of the system take the keyboard from GPUI.
 pub fn take_keyboard(_: &Window) {}
 
+pub fn deselect(_: &Window) {}
+
 pub fn sidebar_glass(_: &mut Window, _: &mut App) -> Option<NativeView> {
     None
 }
