@@ -651,6 +651,7 @@ impl Workspace {
                 .gap_3()
                 .cursor_pointer()
                 .hover(move |s| s.bg(theme.hover))
+                .active(move |s| s.bg(theme.pressed))
                 .child(div().size(px(7.)).rounded_full().bg(if server.ours { theme.added } else { theme.faint }))
                 .child(div().font_weight(FontWeight::MEDIUM).child(format!("localhost:{}", server.port)))
                 .child(div().flex_1())

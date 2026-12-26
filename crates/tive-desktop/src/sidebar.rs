@@ -836,6 +836,7 @@ impl Workspace {
         line.when(is_beside && self.page == Page::Chat, |d| d.bg(theme.hover))
             .text_color(if is_open { theme.text } else { theme.soft })
             .hover(move |s| s.bg(theme.hover).text_color(theme.text))
+            .active(move |s| s.bg(theme.pressed))
             .when(live, |d| {
                 d.on_drag(dragged, |dragged, _, _, cx| cx.new(|_| dragged.clone()))
                     .on_click(cx.listener(
@@ -855,7 +856,12 @@ impl Workspace {
             })
     }
 
-    pub fn render_row_menu(&self, theme: Theme, cx: &mut Context<Self>) -> Option<impl IntoElement + use<>> {
+    pub fn render_row_menu(
+        &self,
+        theme: Theme,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> Option<impl IntoElement + use<>> {
         let menu = self.row_menu.as_ref()?;
         let item = |id: &'static str, label: &'static str| {
             div()
@@ -875,12 +881,18 @@ impl Workspace {
         let in_copy = row.is_some_and(|s| s.worktree.is_some()).then(|| menu.sid.clone());
         let is_pi = row.is_none_or(|s| matches!(&*s.agent, "" | "pi"));
         let (window_sid, beside) = (menu.sid.clone(), menu.sid.clone());
+        // Keep it on screen, however low or far right the chat was clicked.
+        let items = 5 + usize::from(is_pi) + usize::from(in_copy.is_some());
+        let (height, width) = (items as f32 * 30. + 8., 236.);
+        let size = window.viewport_size();
+        let left = f32::from(menu.at.x).min(f32::from(size.width) - width - 8.).max(8.);
+        let top = f32::from(menu.at.y).min(f32::from(size.height) - height - 8.).max(8.);
         Some(
             div()
                 .absolute()
-                .left(menu.at.x)
-                .top(menu.at.y)
-                .w(px(236.))
+                .left(px(left))
+                .top(px(top))
+                .w(px(width))
                 .p_1()
                 .occlude()
                 .rounded(px(12.))

@@ -48,7 +48,8 @@ pub fn choices<T: Copy + PartialEq + 'static>(
             .text_size(px(12.5))
             .cursor_pointer()
             .when(value == current, |d| d.bg(theme.active).font_weight(FontWeight::MEDIUM))
-            .when(value != current, |d| d.text_color(theme.muted))
+            .when(value != current, |d| d.text_color(theme.muted).hover(move |s| s.bg(theme.hover)))
+            .active(move |s| s.bg(theme.pressed))
             .on_click(move |_, _, cx| {
                 Prefs::change(cx, |prefs| choose(value, prefs));
                 cx.global::<Prefs>().show_appearance();

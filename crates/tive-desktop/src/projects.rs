@@ -408,6 +408,7 @@ impl Workspace {
             floor = self.composer_at.top - 8.;
         }
         let top = f32::from(panel.at.y).min(floor - PANEL.1).max(8.);
+        let left = f32::from(panel.at.x).min(f32::from(window.viewport_size().width) - PANEL.0 - 8.).max(8.);
 
         let colors = COLORS.iter().enumerate().map(|(ix, (above, below))| {
             let path = panel.path.clone();
@@ -453,7 +454,7 @@ impl Workspace {
             div()
                 .id("icon-panel")
                 .absolute()
-                .left(panel.at.x)
+                .left(px(left))
                 .top(px(top))
                 .w(px(PANEL.0))
                 .h(px(PANEL.1))

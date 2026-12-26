@@ -595,6 +595,7 @@ impl Workspace {
                     .rounded(px(8.))
                     .cursor_pointer()
                     .hover(move |s| s.bg(theme.hover))
+                    .active(move |s| s.bg(theme.pressed))
                     .on_click(cx.listener(move |this, _, _, cx| this.toggle_file(&toggles, cx)))
                     .child(ui::turning_arrow(("turn", at), is_open, &theme))
                     .child(ui::file_icon(&file.path, &theme).size(px(14.)))
