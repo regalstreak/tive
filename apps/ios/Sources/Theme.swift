@@ -25,7 +25,7 @@ extension Color {
     static let active = Color(Color(0xFFFFFF, 0.10), Color(0x000000, 0.08))
     static let tint = Color(Color(0x000000, 0.55), Color(0xFFFFFF, 0.35))
     static let accent = Color(Color(0x3B93FF), Color(0x0A6CFF))
-    static let working = Color(Color(0xF0713F), Color(0xE5602C))
+    static let working = Color(Color(0xE0A368), Color(0xB86E2C))
     static let added = Color(Color(0x5FD38D), Color(0x1A8F4C))
     static let removed = Color(Color(0xFF7B7B), Color(0xD1383D))
 }
@@ -267,15 +267,16 @@ struct SvgPath {
 
 struct RoundButton: View {
     let icon: String, label: String
-    var size: CGFloat = 40, glyph: CGFloat = 20, background = Color.clear, color = Color.soft
+    var size: CGFloat = 40, glyph: CGFloat = 20, background = Color.clear, color = Color.soft, lit: Lit?
     let onTap: () -> Void
 
-    init(_ icon: String, _ label: String, size: CGFloat = 40, glyph: CGFloat = 20, background: Color = .clear, color: Color = .soft, onTap: @escaping () -> Void) {
-        (self.icon, self.label, self.size, self.glyph, self.background, self.color, self.onTap) = (icon, label, size, glyph, background, color, onTap)
+    init(_ icon: String, _ label: String, size: CGFloat = 40, glyph: CGFloat = 20, background: Color = .clear, color: Color = .soft, lit: Lit? = nil, onTap: @escaping () -> Void) {
+        (self.icon, self.label, self.size, self.glyph, self.background, self.color, self.lit, self.onTap) = (icon, label, size, glyph, background, color, lit, onTap)
     }
 
     var body: some View {
         Icon(icon, glyph, color).frame(width: size, height: size).background(background, in: Circle())
+            .background { if let lit { Pane(lit: lit, corner: size / 2) } }
             // A finger needs 44 points even where the mark is smaller.
             .frame(width: max(size, 44), height: max(size, 44)).tap(label, shrink: 0.9, onTap: onTap)
     }
@@ -320,13 +321,17 @@ struct Working: View {
     }
 }
 
+/// How something is, in one colour: a small lamp, lit from above like all else.
 struct Dot: View {
     let color: Color
     var size: CGFloat = 7
 
     init(_ color: Color, _ size: CGFloat = 7) { (self.color, self.size) = (color, size) }
 
-    var body: some View { Circle().fill(color).frame(width: size, height: size) }
+    var body: some View {
+        let light = LinearGradient(colors: [.white.opacity(0.32), .clear, .black.opacity(0.2)], startPoint: .top, endPoint: .bottom)
+        Circle().fill(color).overlay(Circle().fill(light)).frame(width: size, height: size)
+    }
 }
 
 /// Colours of projects, for dark and light, as on the Mac. The last is for what is none.
@@ -341,12 +346,13 @@ func tileInk(_ ix: Int) -> Color {
     return Color(tile.0, tile.1)
 }
 
-/// A folder: a black card, wider than high, with a little of its colour rising from below, and one more behind it.
+/// A folder: a black card, wider than high, with a little of its colour rising from below. A brighter one shows behind it while a terminal is open there.
 struct ProjectTile: View {
     @Environment(Store.self) private var store
     @Environment(\.colorScheme) private var scheme
     let folder: String
     var size: CGFloat = 22
+    var more = false
 
     var body: some View {
         let words = projectName(folder).split { !$0.isLetter && !$0.isNumber }
@@ -354,15 +360,19 @@ struct ProjectTile: View {
         let (light, deep) = tiles[min(max(store.prefs.colors[folder] ?? tiles.count - 1, 0), tiles.count - 1)]
         let wide = size * 1.09, high = size * 0.82, night = Color(0x111113), dark = scheme != .light
         ZStack(alignment: .bottom) {
-            card(dark ? [night.mix(with: deep, by: 0.45), night] : [Color.white.mix(with: light, by: 0.55), .white],
-                 dark ? [light.mix(with: .white, by: 0.3).opacity(0.5), .clear] : [deep.opacity(0.35), .clear])
-                .frame(width: wide * 0.76, height: high).frame(maxHeight: .infinity, alignment: .top)
-            RoundedRectangle(cornerRadius: high * 0.33, style: .continuous).fill(dark ? .black : .white).frame(width: wide, height: high).offset(y: -1)
+            if more {
+                card(dark ? [Color(0x77777E).mix(with: light, by: 0.45), Color(0x2A2A2E)] : [Color(0xC4C4CA).mix(with: light, by: 0.55), .white],
+                     dark ? [light.mix(with: .white, by: 0.5).opacity(0.6), .clear] : [deep.opacity(0.35), .clear])
+                    .frame(width: wide * 0.76, height: high).frame(maxHeight: .infinity, alignment: .top)
+                RoundedRectangle(cornerRadius: high * 0.33, style: .continuous).fill(dark ? .black : .white).frame(width: wide, height: high).offset(y: -1)
+            }
             card(dark ? [Color(0x1A1A1D), night.mix(with: deep, by: 0.09), night.mix(with: deep, by: 0.34)] : [.white, Color.white.mix(with: light, by: 0.1), Color.white.mix(with: light, by: 0.34)],
                  dark ? [.white.opacity(0.26), .white.opacity(0.07)] : [.black.opacity(0.10), .black.opacity(0.18)])
                 .overlay { Text(text).font(.system(size: high * (text.count > 1 ? 0.5 : 0.62), weight: .semibold)).foregroundStyle(dark ? Color(0xE9E9EC) : Color(0x2A2A2D)).lineLimit(1) }
                 .frame(width: wide, height: high)
-        }.frame(width: wide, height: high + size * 0.13).accessibilityHidden(true)
+                // Alone, it is in the middle.
+                .padding(.bottom, more ? 0 : size * 0.08)
+        }.frame(width: wide, height: high + size * 0.16).accessibilityHidden(true)
     }
 
     private func card(_ fill: [Color], _ rim: [Color]) -> some View {
@@ -452,13 +462,14 @@ struct Search: View {
 struct Field: View {
     @Binding var value: String
     let hint: String
-    var single = true
+    /// `bare`: part of a card, which is what can be seen of it.
+    var single = true, bare = false
     @FocusState private var typing: Bool
 
     var body: some View {
         TextField("", text: $value, prompt: Text(hint).foregroundStyle(Color.faint), axis: single ? .horizontal : .vertical)
-            .type(16).tint(.accent).lineLimit(single ? 1...1 : 3...12).accessibilityLabel(hint).focused($typing).padding(.horizontal, 14).padding(.vertical, 11)
-            .lit(typing ? .typing : .well, 12)
+            .type(16).tint(.accent).lineLimit(single ? 1...1 : 3...12).accessibilityLabel(hint).focused($typing).padding(.horizontal, bare ? 8 : 14).padding(.vertical, bare ? 7 : 11)
+            .background { if !bare { Pane(lit: typing ? .typing : .well, corner: 12) } }
     }
 }
 

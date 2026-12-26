@@ -105,7 +105,7 @@ fun Sidebar(store: Store, nav: Navigator, onOpened: () -> Unit) {
         Row(Modifier.padding(start = 20.dp, end = 12.dp, top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
             Txt("Tive", size = 24.sp, weight = FontWeight.SemiBold)
             Gap()
-            RoundButton("compose", "New chat", size = 44.dp, glyph = 21.dp, color = colors.text) {
+            RoundButton("compose", "New chat", size = 38.dp, glyph = 19.dp, color = colors.text, lit = Lit.Quiet) {
                 store.newChat()
                 onOpened()
             }
@@ -114,12 +114,12 @@ fun Sidebar(store: Store, nav: Navigator, onOpened: () -> Unit) {
         if (query.isEmpty() && waiting + working > 0) {
             Row(Modifier.padding(start = 14.dp, bottom = 2.dp), Arrangement.spacedBy(8.dp)) {
                 if (waiting > 0) {
-                    Count(if (waiting == 1) "1 needs you" else "$waiting need you", colors.working, filter == Mark.Blocked) {
+                    Count(if (waiting == 1) "1 needs you" else "$waiting need you", Mark.Blocked, filter == Mark.Blocked) {
                         filter = if (filter == Mark.Blocked) null else Mark.Blocked
                     }
                 }
                 if (working > 0) {
-                    Count("$working working", colors.muted, filter == Mark.Working) {
+                    Count("$working working", Mark.Working, filter == Mark.Working) {
                         filter = if (filter == Mark.Working) null else Mark.Working
                     }
                 }
@@ -278,12 +278,12 @@ fun Search(
 }
 
 @Composable
-private fun Count(text: String, color: androidx.compose.ui.graphics.Color, on: Boolean, onTap: () -> Unit) = Row(
+private fun Count(text: String, mark: Mark, on: Boolean, onTap: () -> Unit) = Row(
     Modifier.tap(onTap = onTap).heightIn(min = 48.dp).padding(vertical = 8.dp).heightIn(min = 32.dp).lit(if (on) Lit.Row else Lit.Quiet, CircleShape)
         .padding(horizontal = 12.dp),
     Arrangement.spacedBy(7.dp), Alignment.CenterVertically,
 ) {
-    Dot(color, 6.dp)
+    MarkView(mark)
     Txt(text, size = 13.sp, color = if (on) colors.text else colors.soft)
 }
 
@@ -296,7 +296,7 @@ private fun ProjectRow(
         .padding(start = 12.dp),
     Arrangement.spacedBy(10.dp), Alignment.CenterVertically,
 ) {
-    ProjectTile(row.folder, store.prefs)
+    ProjectTile(row.folder, store.prefs, more = row.folder in store.withTerminal)
     Row(Modifier.weight(1f), Arrangement.spacedBy(6.dp), Alignment.CenterVertically) {
         val name = Modifier.weight(1f, fill = false)
         Txt(projectName(row.folder), name, size = 14.sp, color = colors.soft, weight = FontWeight.Medium, lines = 1)
@@ -333,7 +333,7 @@ private fun ChatRow(store: Store, nav: Navigator, row: Row.Chat, onTap: () -> Un
             Txt(session.title, weight = if (isOpen) FontWeight.Medium else FontWeight.Normal, color = if (isOpen || mark != null) colors.text else colors.soft, lines = 1)
             val detail = row.snippet ?: doing(session).takeIf { mark == Mark.Blocked || mark == Mark.Working }
             if (detail != null) {
-                Txt(detail, size = 12.5.sp, color = if (mark == Mark.Blocked) colors.working else colors.faint, lines = 1)
+                Txt(detail, size = 12.5.sp, color = if (mark == Mark.Blocked) colors.soft else colors.faint, lines = 1)
             }
         }
         if (session.worktree != null) Icon("branch", size = 14.dp, color = colors.faint)
@@ -344,9 +344,9 @@ private fun ChatRow(store: Store, nav: Navigator, row: Row.Chat, onTap: () -> Un
 
 @Composable
 fun MarkView(mark: Mark) = when (mark) {
-    Mark.Blocked -> Dot(colors.working, 8.dp, "Needs you")
+    Mark.Blocked -> Dot(colors.working, label = "Needs you")
     Mark.Working -> Working(dot = 4.dp)
-    Mark.Unseen -> Dot(colors.accent, 8.dp, "New")
+    Mark.Unseen -> Dot(colors.accent, label = "New")
 }
 
 /** Commands tend to start by going somewhere, which says nothing about what they do. */

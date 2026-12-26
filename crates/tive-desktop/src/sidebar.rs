@@ -19,6 +19,7 @@ use crate::keys::{NewChat, OpenSchedules, OpenSettings, ToggleSidebar};
 use crate::motion::{self, FADE, SHIFT};
 use crate::palette::{Kind, folder_name, search, tidy_title};
 use crate::prefs::Prefs;
+use crate::projects::key;
 use crate::theme::Theme;
 use crate::ui::{self, Reachable as _};
 use crate::workspace::{HEADER, LIGHTS, Page, Workspace};
@@ -53,6 +54,8 @@ pub enum Row {
         mark: Option<Mark>,
         /// Chats left out, or zero when all of them were asked for.
         more: Option<usize>,
+        /// A terminal is open in it.
+        terminal: bool,
     },
     Chat(SessionRow, Option<Mark>),
     /// A chat away from its project, with something it said if that was found.
@@ -274,6 +277,14 @@ impl Workspace {
             rows.push(Row::Label("Pinned"));
             rows.extend(pinned.into_iter().map(|s| Row::Found(s.clone(), self.mark_of(s), None)));
         }
+        // Where a terminal is open; one in a copy counts for the project it is of.
+        let open = replica.terminals.iter().filter(|shell| shell.job.as_ref().is_none_or(|job| !job.has_ended));
+        let open: HashSet<_> = open
+            .map(|shell| {
+                let chat = replica.sessions.iter().find(|s| s.cwd.as_ref() == Some(&shell.folder));
+                key(chat.map_or(&*shell.folder, folder_of))
+            })
+            .collect();
         let folds = &cx.global::<Prefs>().folded;
         let mut older = 0;
         for (name, path, chats) in projects {
@@ -293,7 +304,8 @@ impl Workspace {
             let brief = |(ix, s): (usize, &&SessionRow)| matters(s) || ix < PER_PROJECT && (is_recent(s) || !lately);
             let count = chats.iter().enumerate().filter(|(ix, s)| brief((*ix, s))).count();
             let more = (count < chats.len() && !folded).then(|| if all { 0 } else { chats.len() - count });
-            rows.push(Row::Project { name: name.to_owned(), path: path.to_owned(), folded, mark, more });
+            let terminal = open.contains(key(path));
+            rows.push(Row::Project { name: name.to_owned(), path: path.to_owned(), folded, mark, more, terminal });
             if !folded {
                 let shown = chats.iter().enumerate().filter(|(ix, s)| all || brief((*ix, s)));
                 let shown = nested(shown.map(|(_, s)| (*s).clone()).collect());
@@ -525,6 +537,8 @@ impl Workspace {
     /// Shows or hides the sidebar; in the same place either way.
     pub fn render_toggle(&self, theme: Theme, cx: &Context<Self>) -> impl IntoElement + use<> {
         let toggle = ui::tool("toggle-sidebar", "sidebar", tip("sidebar", cx), false, &theme)
+            .size(px(28.))
+            .glass(if cx.global::<Prefs>().sidebar_hidden { Glass::Quiet } else { Glass::Row }, 9., &theme)
             .on_click(|_, window, cx| window.dispatch_action(Box::new(ToggleSidebar), cx));
         // With the sidebar hidden, a dot is all that says a chat wants you.
         let mark = cx
@@ -538,13 +552,15 @@ impl Workspace {
                 Mark::Unseen => theme.accent,
                 Mark::Working => theme.muted,
             };
-            div().absolute().top(px(3.)).right(px(3.)).size(px(7.)).rounded_full().bg(color)
+            ui::dot(color).absolute().top(px(3.)).right(px(3.))
         });
         div().relative().child(toggle).children(dot)
     }
 
     pub fn render_new_chat(&self, theme: Theme, cx: &Context<Self>) -> gpui::Stateful<gpui::Div> {
         ui::tool("new-chat", "compose", tip("new-chat", cx), false, &theme)
+            .size(px(28.))
+            .glass(Glass::Quiet, 9., &theme)
             .on_click(|_, window, cx| window.dispatch_action(Box::new(NewChat), cx))
     }
 
@@ -637,7 +653,7 @@ impl Workspace {
         };
         let quiet = |text: String| div().flex_none().text_size(px(11.5)).text_color(theme.faint).child(text);
         match row {
-            Row::Project { name, path, folded, mark, more } => {
+            Row::Project { name, path, folded, mark, more, terminal } => {
                 let [project, listed] = [(); 2].map(|()| name.clone());
                 let head = heading(line)
                     .group("project")
@@ -656,7 +672,7 @@ impl Workspace {
                             .id("project-icon")
                             .flex_none()
                             .mr(px(3.))
-                            .child(self.project_icon(&path, 18., &theme, cx))
+                            .child(self.project_card(&path, 18., terminal, &theme, cx))
                             .when(live, |d| {
                                 let path = path.clone();
                                 d.tooltip(ui::tip_of("Change icon")).on_click(cx.listener(
@@ -753,7 +769,7 @@ impl Workspace {
                 div().pt(px(12.)).child(head).into_any_element()
             }
             Row::Chat(session, mark) => {
-                let color = if mark == Some(Mark::Blocked) { theme.working } else { theme.faint };
+                let color = if mark == Some(Mark::Blocked) { theme.soft } else { theme.faint };
                 let detail = has_detail.then(|| {
                     let doing = doing(&session.activity).to_owned();
                     div().truncate().text_size(px(12.)).text_color(color).child(doing)
@@ -783,7 +799,7 @@ impl Workspace {
             }
             Row::Found(session, mark, snippet) => {
                 let icon = self.project_icon(folder_of(&session), 18., &theme, cx);
-                let color = if mark == Some(Mark::Blocked) { theme.working } else { theme.faint };
+                let color = if mark == Some(Mark::Blocked) { theme.soft } else { theme.faint };
                 let detail = snippet.or_else(|| has_detail.then(|| doing(&session.activity).to_owned()));
                 let detail = detail.map(|text| div().truncate().text_size(px(12.)).text_color(color).child(text));
                 let end = match mark {
@@ -816,11 +832,6 @@ impl Workspace {
         let pills = filters.into_iter().filter(|(mark, count, ..)| *count > 0 || self.filter == Some(*mark));
         let pills = pills.map(|(mark, count, one, many)| {
             let is_on = self.filter == Some(mark);
-            let color = match mark {
-                Mark::Blocked => theme.working,
-                Mark::Working => theme.muted,
-                Mark::Unseen => theme.accent,
-            };
             div()
                 .id(one)
                 .reachable(&theme)
@@ -835,7 +846,7 @@ impl Workspace {
                 .text_size(px(12.))
                 .text_color(if is_on { theme.text } else { theme.muted })
                 .hover(move |s| s.text_color(theme.text))
-                .child(div().size(px(6.)).rounded_full().bg(color))
+                .child(render_mark(mark, &theme))
                 .child(format!("{count} {}", if count == 1 { one } else { many }))
                 .on_click(cx.listener(move |this, _, _, cx| {
                     this.filter = (this.filter != Some(mark)).then_some(mark);
@@ -995,11 +1006,10 @@ impl Workspace {
 }
 
 fn render_mark(mark: Mark, theme: &Theme) -> AnyElement {
-    let dot = |color| div().flex_none().mx(px(3.)).size(px(7.)).rounded_full().bg(color).into_any_element();
     match mark {
-        Mark::Blocked => dot(theme.working),
+        Mark::Blocked => ui::dot(theme.working).into_any_element(),
         Mark::Working => ui::working("working", theme).into_any_element(),
-        Mark::Unseen => dot(theme.accent),
+        Mark::Unseen => ui::dot(theme.accent).into_any_element(),
     }
 }
 

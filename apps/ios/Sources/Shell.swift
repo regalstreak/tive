@@ -53,6 +53,24 @@ enum Sheet: Identifiable {
     func showSidebar(_ on: Bool) { withAnimation(still ? nil : .glide) { sidebar = on } }
 }
 
+/// What a sheet lies on: a card of its own while it is there, a little smaller. The system does so only for sheets as high as the screen.
+private struct StepsBack: ViewModifier {
+    let away: Bool
+
+    init(for sheet: Bool) { away = sheet }
+
+    func body(content: Content) -> some View {
+        let shape = RoundedRectangle(cornerRadius: away ? 34 : 0, style: .continuous)
+        content
+            .background(Color.canvas.ignoresSafeArea())
+            .mask { shape.ignoresSafeArea() }
+            .overlay { shape.strokeBorder(.white.opacity(away ? 0.16 : 0), lineWidth: 1).ignoresSafeArea().allowsHitTesting(false) }
+            .scaleEffect(away ? 0.925 : 1)
+            .background(Color.canvas.ignoresSafeArea())
+            .animation(.calm, value: away)
+    }
+}
+
 /// The chat lies on top. It slides to the right off the sidebar, and to the left off the tools.
 struct Main: View {
     @Environment(Store.self) private var store
@@ -94,6 +112,7 @@ struct Main: View {
                 .gesture(HorizontalPan(onMove: { move($0, travel, wide) }, onEnd: { let go = $0; letGo(go, travel, wide) }))
             }
         }
+        .modifier(StepsBack(for: nav.sheet != nil && !nav.still))
         .overlay(alignment: .top) { Raised() }
         .modifier(Sheets())
         .modifier(Questions())

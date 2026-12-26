@@ -399,6 +399,13 @@ enum Mark: Int { case blocked, working, unseen }
     // MARK: Next to the chat
 
     /// Terminals of the open chat's folder, and the one to show.
+    /// The projects in which a terminal is open, also those whose terminal is in a copy.
+    var withTerminal: Set<String> {
+        Set(shells.filter { !$0.isOver }.map { shell in
+            let folder = sessions.first { $0.cwd == shell.folder }?.folder ?? shell.folder
+            return projectName(folder) == "Scratch" ? "" : folder
+        })
+    }
     var ownShells: [Shell] { shells.filter { $0.folder == meta.cwd } }
     var shell: Shell? {
         let own = ownShells

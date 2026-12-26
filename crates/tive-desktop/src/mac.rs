@@ -6,7 +6,7 @@
 //! and spell checking come from the system. The sidebar is glass *below* the
 //! surface, seen through its transparent parts.
 
-use std::cell::{Cell, RefCell};
+use std::cell::{Cell, OnceCell, RefCell};
 use std::ptr::NonNull;
 
 use block2::RcBlock;
@@ -17,11 +17,11 @@ use objc2::runtime::{AnyClass, AnyObject, NSObjectProtocol, ProtocolObject, Sel}
 use objc2::{AnyThread, DefinedClass, MainThreadMarker, MainThreadOnly, Message, define_class, msg_send, sel};
 use objc2_app_kit::{
     NSAppearance, NSApplication, NSApplicationActivationPolicy, NSAutoresizingMaskOptions, NSButton,
-    NSCellImagePosition, NSColor, NSEvent, NSEventMask, NSEventModifierFlags, NSEventType, NSFont, NSGlassEffectView,
-    NSHapticFeedbackManager, NSHapticFeedbackPattern, NSHapticFeedbackPerformanceTime, NSHapticFeedbackPerformer,
-    NSImage, NSImageView, NSPasteboard, NSScrollView, NSTextDelegate, NSTextField, NSTextInputClient, NSTextView,
-    NSTextViewDelegate, NSView, NSVisualEffectBlendingMode, NSVisualEffectMaterial, NSVisualEffectState,
-    NSVisualEffectView, NSWindowOrderingMode,
+    NSCellImagePosition, NSColor, NSCursor, NSEvent, NSEventMask, NSEventModifierFlags, NSEventType, NSFont,
+    NSGlassEffectView, NSHapticFeedbackManager, NSHapticFeedbackPattern, NSHapticFeedbackPerformanceTime,
+    NSHapticFeedbackPerformer, NSImage, NSImageView, NSPasteboard, NSScrollView, NSScroller, NSTextDelegate,
+    NSTextField, NSTextInputClient, NSTextView, NSTextViewDelegate, NSView, NSVisualEffectBlendingMode,
+    NSVisualEffectMaterial, NSVisualEffectState, NSVisualEffectView, NSWindowOrderingMode,
 };
 use objc2_foundation::{NSData, NSNotification, NSObject, NSPoint, NSRange, NSRect, NSSize, NSString};
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
@@ -277,6 +277,55 @@ define_class!(
     }
 );
 
+struct BodyState {
+    text_view: Retained<ComposerText>,
+    scroll: Retained<NSScrollView>,
+    buttons: Vec<Retained<NSButton>>,
+}
+
+define_class!(
+    // SAFETY: `NSView` has no subclassing requirements, and this has no `Drop`.
+    #[unsafe(super(NSView))]
+    #[thread_kind = MainThreadOnly]
+    #[ivars = OnceCell<BodyState>]
+    struct ComposerBody;
+
+    impl ComposerBody {
+        /// All of the box is for typing except its buttons: the text is only as
+        /// high as its lines, and under the placeholder while there is none.
+        #[unsafe(method_id(hitTest:))]
+        fn hit_test(&self, at: NSPoint) -> Option<Retained<NSView>> {
+            self.hit(at)
+        }
+
+        #[unsafe(method(resetCursorRects))]
+        fn reset_cursor_rects(&self) {
+            let Some(state) = self.ivars().get() else { return };
+            let (text, whole) = (state.scroll.frame(), self.bounds().size);
+            let typing = match text.origin.x < 20. {
+                true => rect(0., text.origin.y, whole.width, whole.height - text.origin.y),
+                false => rect(text.origin.x, 0., text.size.width, whole.height),
+            };
+            self.addCursorRect_cursor(typing, &NSCursor::IBeamCursor());
+            for button in state.buttons.iter().filter(|button| !button.isHidden()) {
+                self.addCursorRect_cursor(button.frame(), &NSCursor::pointingHandCursor());
+            }
+        }
+    }
+);
+
+impl ComposerBody {
+    fn hit(&self, at: NSPoint) -> Option<Retained<NSView>> {
+        // SAFETY: Asks `NSView` what it would have answered.
+        let hit: Option<Retained<NSView>> = unsafe { msg_send![super(self), hitTest: at] };
+        let hit = hit?;
+        let Some(state) = self.ivars().get() else { return Some(hit) };
+        let is_control = hit.downcast_ref::<NSButton>().is_some() || hit.downcast_ref::<NSScroller>().is_some();
+        let text: &NSView = &state.text_view;
+        Some(if is_control { hit } else { text.retain() })
+    }
+}
+
 struct DelegateState {
     events: UnboundedSender<ComposerEvent>,
     text_view: Retained<ComposerText>,
@@ -390,7 +439,7 @@ impl ComposerDelegate {
 pub struct Composer {
     glass: Retained<NSView>,
     native_glass: Option<Retained<NSGlassEffectView>>,
-    content: Retained<NSView>,
+    content: Retained<ComposerBody>,
     canvas: Retained<NSView>,
     scroll: Retained<NSScrollView>,
     text_view: Retained<ComposerText>,
@@ -410,6 +459,8 @@ pub struct Composer {
     tall: Cell<bool>,
     /// What last fit on one line, and in what width.
     measured: RefCell<Option<(String, f32)>>,
+    /// When it was hidden, which takes the keyboard from it.
+    had_keyboard: Cell<bool>,
 }
 
 impl Composer {
@@ -423,7 +474,9 @@ impl Composer {
         let host = canvas.window()?.contentView()?;
 
         let (view, native_glass) = glass(mtm, RADIUS, false);
-        let content = NSView::initWithFrame(NSView::alloc(mtm), NSRect::ZERO);
+        let content = ComposerBody::alloc(mtm).set_ivars(OnceCell::new());
+        // SAFETY: `initWithFrame:` is `NSView`'s initializer.
+        let content: Retained<ComposerBody> = unsafe { msg_send![super(content), initWithFrame: NSRect::ZERO] };
         match &native_glass {
             Some(glass) => glass.setContentView(Some(&content)),
             None => {
@@ -519,6 +572,8 @@ impl Composer {
         for control in &controls {
             content.addSubview(control);
         }
+        let buttons = controls.iter().chain([&send]).cloned().collect();
+        content.ivars().set(BodyState { text_view: text_view.clone(), scroll: scroll.clone(), buttons }).ok();
         host.addSubview_positioned_relativeTo(&view, NSWindowOrderingMode::Above, None);
         Some(Self {
             glass: view,
@@ -538,6 +593,7 @@ impl Composer {
             labels: RefCell::default(),
             tall: Cell::new(false),
             measured: RefCell::new(None),
+            had_keyboard: Cell::new(false),
         })
     }
 
@@ -577,8 +633,24 @@ impl Composer {
     }
 
     pub fn set_visible(&self, visible: bool) {
-        if self.glass.isHidden() == visible {
-            self.glass.setHidden(!visible);
+        if self.glass.isHidden() != visible {
+            return;
+        }
+        if !visible && self.is_focused() {
+            self.had_keyboard.set(true);
+            self.blur();
+        }
+        self.glass.setHidden(!visible);
+    }
+
+    /// Whether it was hidden with the keyboard and is back without; tells once.
+    pub fn lost_keyboard(&self) -> bool {
+        !self.glass.isHidden() && self.had_keyboard.take() && !self.is_focused()
+    }
+
+    pub fn set_opacity(&self, opacity: f32) {
+        if (self.glass.alphaValue() - f64::from(opacity)).abs() > 0.001 {
+            self.glass.setAlphaValue(opacity.into());
         }
     }
 
@@ -726,6 +798,9 @@ impl Composer {
             let size = control.frame().size;
             control.setFrame(rect(at, 11., size.width, 26.));
             at += size.width;
+        }
+        if let Some(window) = self.content.window() {
+            window.invalidateCursorRectsForView(&self.content);
         }
     }
 

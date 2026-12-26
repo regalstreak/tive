@@ -269,20 +269,21 @@ private fun Foot(store: Store, standing: Standing) {
     val text = JsonPrimitive(message.trim().ifEmpty { title })
     fun propose() = store.git("pull_request", "title" to text, "body" to JsonPrimitive(""))
     Column(
+        // One thing, as the message box is: what is written, where it goes, and the button.
         Modifier.fillMaxWidth().background(colors.canvas).navigationBarsPadding().imePadding()
-            .padding(horizontal = 16.dp, vertical = 10.dp),
-        Arrangement.spacedBy(10.dp),
+            .padding(horizontal = 12.dp, vertical = 8.dp).lit(Lit.Card, RoundedCornerShape(22.dp)).padding(8.dp),
+        Arrangement.spacedBy(6.dp),
     ) {
         if (next == "commit" || next == "pull_request") {
-            Field(message, if (next == "commit") "Commit message" else "Title") { message = it }
+            Field(message, if (next == "commit") "Commit message" else "Title", bare = true) { message = it }
         }
-        Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
-            Icon("branch", size = 17.dp)
+        Row(Modifier.fillMaxWidth().padding(start = 8.dp), Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
+            Icon("branch", size = 16.dp, color = colors.muted)
             Txt(standing.branch ?: "No branch", Modifier.weight(1f), size = 14.sp, color = colors.muted, lines = 1)
             val free = !store.gitBusy
-            if (next == "merge" && standing.remote != null) Pill("Pull request", enabled = free) { propose() }
+            if (next == "merge" && standing.remote != null) Pill("Pull request", enabled = free, height = 38.dp) { propose() }
             if (next != null) {
-                Pill(if (free) STEPS.getValue(next) else "Working…", primary = true, enabled = free) {
+                Pill(if (free) STEPS.getValue(next) else "Working…", primary = true, enabled = free, height = 38.dp) {
                     when (next) {
                         "commit" -> store.git("commit", "message" to text)
                         "pull_request" -> propose()

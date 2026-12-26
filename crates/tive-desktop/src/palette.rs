@@ -2,6 +2,8 @@
 //! thinking, folders, things to add) opens right above the composer, next to
 //! what was clicked; commands open over the window. Also asks for a line of text.
 
+use std::cell::RefCell;
+
 use gpui::{
     AnimationExt as _, Context, Entity, Focusable as _, FontWeight, ScrollStrategy, Subscription,
     UniformListScrollHandle, Window, div, prelude::*, px, uniform_list,
@@ -13,7 +15,7 @@ use crate::glass::{Glass, Material as _, more_below};
 use crate::input::{InputEvent, TextInput};
 use crate::keys::{self, SHORTCUTS};
 use crate::mac::Control;
-use crate::motion::{self, SHIFT};
+use crate::motion::{self, Glide, SHIFT};
 use crate::prefs::{Choices, Prefs};
 use crate::theme::Theme;
 use crate::ui;
@@ -25,6 +27,8 @@ const FIELD: f32 = 42.;
 const TABS: f32 = 44.;
 /// Rows shown before a list scrolls; the half says that there are more.
 const MOST_ROWS: f32 = 9.5;
+/// How far the models of the next agent come in from its side.
+const AWAY: f32 = 28.;
 
 #[derive(Clone)]
 pub enum Choice {
@@ -77,7 +81,18 @@ pub struct Palette {
     shown: Vec<usize>,
     selected: usize,
     scroll: UniformListScrollHandle,
+    turn: Turn,
     _events: Subscription,
+}
+
+/// From the models of one agent to those of the next, as between tools.
+#[derive(Default)]
+struct Turn {
+    slide: ui::Slide,
+    /// How far the list has come in, and from which side.
+    done: RefCell<Glide>,
+    side: f32,
+    height: RefCell<Glide>,
 }
 
 /// Matches every word anywhere. Best is what the label begins with, then where
@@ -163,6 +178,7 @@ impl Workspace {
             items,
             selected,
             scroll: UniformListScrollHandle::new(),
+            turn: Turn::default(),
             _events: events,
         });
         cx.notify();
@@ -182,7 +198,13 @@ impl Workspace {
     fn show_agent(&mut self, agent: &str, cx: &mut Context<Self>) {
         let Some(kind) = self.palette.as_ref().map(|palette| palette.kind.clone()) else { return };
         let items = self.palette_items(&kind, agent, cx);
+        let agents = &self.transcript.read(cx).replica.agents;
+        let place = |id: &str| agents.iter().position(|agent| agent.id == id);
         if let Some(palette) = &mut self.palette {
+            if palette.agent != agent {
+                palette.turn.side = if place(&palette.agent) > place(agent) { -1. } else { 1. };
+                palette.turn.done.replace(Glide::from(0.));
+            }
             palette.agent = agent.to_owned();
             palette.items = items;
         }
@@ -460,13 +482,19 @@ impl Workspace {
     }
 
     /// Agents to choose from, unless there is only one.
-    fn render_agents(&self, chosen: &str, theme: Theme, cx: &Context<Self>) -> Option<gpui::AnyElement> {
+    fn render_agents(
+        &self,
+        palette: &Palette,
+        theme: Theme,
+        window: &Window,
+        cx: &Context<Self>,
+    ) -> Option<gpui::AnyElement> {
         let agents = &self.transcript.read(cx).replica.agents;
         if agents.len() < 2 {
             return None;
         }
         let tabs = agents.iter().map(|agent| {
-            let (id, is_chosen) = (agent.id.clone(), agent.id == chosen);
+            let (id, is_chosen) = (agent.id.clone(), agent.id == palette.agent);
             let color = match () {
                 () if is_chosen => theme.text,
                 () if agent.problem.is_some() => theme.faint,
@@ -475,6 +503,7 @@ impl Workspace {
             let name = agent.name.clone();
             let tab = div()
                 .id(gpui::ElementId::Name(format!("agent {id}").into()))
+                .relative()
                 .h(px(28.))
                 .px(px(8.))
                 .flex()
@@ -487,12 +516,26 @@ impl Workspace {
                 .child(ui::agent_icon(&id, &theme).size(px(15.)).text_color(color))
                 .on_click(cx.listener(move |this, _, _, cx| this.show_agent(&id, cx)));
             match is_chosen {
-                true => tab.glass(Glass::Row, 8., &theme).child(name),
+                true => tab.child(palette.turn.slide.chosen(cx.entity_id())).child(name),
                 false => tab.hover(move |s| s.bg(theme.hover)).tooltip(ui::tip_of(name)),
             }
         });
         Some(
-            div().h(px(TABS)).px(px(8.)).pt(px(4.)).flex().items_center().gap(px(2.)).children(tabs).into_any_element(),
+            div()
+                .h(px(TABS))
+                .px(px(8.))
+                .pt(px(4.))
+                .flex()
+                .items_center()
+                .child(
+                    div()
+                        .relative()
+                        .flex()
+                        .gap(px(2.))
+                        .child(palette.turn.slide.mark(&theme, window, cx))
+                        .children(tabs),
+                )
+                .into_any_element(),
         )
     }
 
@@ -576,7 +619,7 @@ impl Workspace {
         let searches = !matches!(kind, Kind::Thinking | Kind::Access);
         let hint = (count == 0 && !renames).then_some("Nothing matches");
         // Never under the composer, which is always on top.
-        let tabs = palette.lists_models().then(|| self.render_agents(&palette.agent, theme, cx)).flatten();
+        let tabs = palette.lists_models().then(|| self.render_agents(palette, theme, window, cx)).flatten();
         let problem = palette.lists_models().then(|| {
             let agent = self.transcript.read(cx).replica.agent(&palette.agent)?;
             agent.problem.clone()
@@ -618,7 +661,14 @@ impl Workspace {
                 div().px(px(14.)).pt(px(10.)).text_size(px(12.5)).text_color(theme.muted).child(problem)
             }))
             .children(hint.map(|hint| div().px(px(14.)).py(px(10.)).text_color(theme.muted).child(hint)))
-            .when(count > 0, |d| d.child(rows.h(px(list)).my(px(5.))))
+            .when(count > 0, |d| {
+                // The next list comes in from the side of its agent.
+                let done = if models { palette.turn.done.borrow_mut().to(1., window, cx).clamp(0., 1.) } else { 1. };
+                let high = if models { palette.turn.height.borrow_mut().to(list, window, cx) } else { list };
+                let left = palette.turn.side * AWAY * (1. - done);
+                let rows = div().relative().left(px(left)).opacity(done).child(rows.h(px(list)));
+                d.child(div().h(px(high)).my(px(5.)).overflow_hidden().child(rows))
+            })
             .when(count as f32 * ROW > list + 1., |d| d.child(more_below(&palette.scroll, &theme)));
         // Rises out of the composer, or drops into place.
         let menu = menu.with_animation("palette-in", motion::fade(), move |d, t| {

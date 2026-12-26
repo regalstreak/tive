@@ -44,17 +44,17 @@ fun ToolsPage(store: Store, nav: Navigator, tool: Tool, onBack: () -> Unit) = Co
 @Composable
 fun <T : Any> MarkTabs(
     all: List<T>, chosen: T?, icon: (T) -> String, name: (T) -> String, modifier: Modifier = Modifier,
-    faint: (T) -> Boolean = { false }, onChoose: (T) -> Unit,
+    faint: (T) -> Boolean = { false }, id: (T) -> Any = { it }, onChoose: (T) -> Unit,
 ) {
     val slide = remember { Slide() }
-    slide.Follow(chosen)
+    slide.Follow(chosen?.let(id))
     Row(modifier.then(slide.behind(Lit.Row.look, 11.dp)), Arrangement.spacedBy(2.dp)) {
         all.forEach { one ->
-            val on = one == chosen
+            val on = id(one) == chosen?.let(id)
             // Touched over more than is drawn.
             Box(Modifier.tap(label = name(one)) { onChoose(one) }.semantics { selected = on }.height(48.dp), Alignment.Center) {
                 Row(
-                    slide.place(one).height(34.dp).animateContentSize(glide()).padding(horizontal = if (on) 12.dp else 13.dp),
+                    slide.place(id(one)).height(34.dp).animateContentSize(glide()).padding(horizontal = if (on) 12.dp else 13.dp),
                     Arrangement.spacedBy(7.dp), Alignment.CenterVertically,
                 ) {
                     Icon(icon(one), size = 18.dp, color = if (on) colors.text else if (faint(one)) colors.faint else colors.muted)
@@ -65,7 +65,7 @@ fun <T : Any> MarkTabs(
     }
 }
 
-/** Several things open in one tool, and a button for another. */
+/** Several things open in one tool, and a button for another. Only words, as the tool itself is chosen among tabs with a mark. */
 @Composable
 fun <T> TabStrip(
     all: List<T>, chosen: T?, id: (T) -> Any, name: (T) -> String, closing: String,
@@ -74,17 +74,15 @@ fun <T> TabStrip(
     val state = rememberLazyListState()
     val at = all.indexOf(chosen)
     LaunchedEffect(at, all.size) { if (at >= 0) state.animateScrollToItem(at) }
-    val slide = remember { Slide() }
-    slide.Follow(chosen?.let(id))
     LazyRow(
-        Modifier.weight(1f, fill = false).then(slide.behind(Lit.Quiet.look, 10.dp)), state,
+        Modifier.weight(1f, fill = false), state,
         contentPadding = PaddingValues(horizontal = 12.dp),
     ) {
         items(all, id) { one ->
             val isChosen = one == chosen
             Box(Modifier.tap { onChoose(one) }.semantics { selected = isChosen }.height(40.dp), Alignment.Center) {
                 Row(
-                    slide.place(id(one)).height(30.dp).widthIn(max = 180.dp).animateContentSize(glide())
+                    Modifier.height(30.dp).widthIn(max = 180.dp).animateContentSize(glide())
                         .padding(start = 12.dp, end = if (isChosen) 2.dp else 12.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {

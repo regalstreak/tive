@@ -25,7 +25,7 @@ enum Lit {
         switch self {
         case .menu: (Color(0x161618), Color(0x0B0B0D), 0.22, 0.07)
         case .card: (Color(0x111113), Color(0x09090B), 0.16, 0.055)
-        case .well: (Color(0x060607), Color(0x0F0F11), 0.03, 0.13)
+        case .well: (Color(0x060607), Color(0x0F0F11), 0.03, 0.10)
         case .typing: (Color(0x08080A), Color(0x131316), 0.09, 0.30)
         case .chosen: (Color(0x1F1F22), Color(0x0E0E10), 0.27, 0.06)
         case .row: (Color(0xFFFFFF, 0.114), Color(0xFFFFFF, 0.055), 0.17, 0.05)

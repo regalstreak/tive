@@ -210,14 +210,15 @@ private struct Foot: View {
 
     var body: some View {
         let next = next, free = !store.gitBusy
-        VStack(spacing: 10) {
-            if next == "commit" || next == "pull_request" { Field(value: $message, hint: next == "commit" ? "Commit message" : "Title") }
+        // One thing, as the message box is: what is written, where it goes, and the button.
+        VStack(spacing: 6) {
+            if next == "commit" || next == "pull_request" { Field(value: $message, hint: next == "commit" ? "Commit message" : "Title", bare: true) }
             HStack(spacing: 8) {
-                Icon("branch", 17)
+                Icon("branch", 16, .muted)
                 Text(standing.branch ?? "No branch").type(14, .muted).lineLimit(1).frame(maxWidth: .infinity, alignment: .leading)
-                if next == "merge" && standing.remote != nil { Pill("Pull request", enabled: free, onTap: propose) }
+                if next == "merge" && standing.remote != nil { Pill("Pull request", enabled: free, height: 38, onTap: propose) }
                 if let next {
-                    Pill(free ? steps[next]! : "Working…", primary: true, enabled: free) {
+                    Pill(free ? steps[next]! : "Working…", primary: true, enabled: free, height: 38) {
                         switch next {
                         case "commit": store.git("commit", ["message": text])
                         case "pull_request": propose()
@@ -227,8 +228,8 @@ private struct Foot: View {
                         message = ""
                     }
                 }
-            }
-        }.padding(.horizontal, 16).padding(.vertical, 10)
+            }.padding(.leading, 8)
+        }.padding(8).lit(.card, 22).padding(.horizontal, 12).padding(.vertical, 8)
     }
 
     private func propose() { store.git("pull_request", ["title": text, "body": ""]) }

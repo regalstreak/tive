@@ -38,13 +38,13 @@ struct Sidebar: View {
             HStack {
                 Text("Tive").type(24, .ink, .semibold)
                 Spacer()
-                RoundButton("compose", "New chat", size: 44, glyph: 21, color: .ink) { store.newChat(); nav.showSidebar(false) }
+                RoundButton("compose", "New chat", size: 38, glyph: 19, color: .ink, lit: .quiet) { store.newChat(); nav.showSidebar(false) }
             }.padding(EdgeInsets(top: 8, leading: 20, bottom: 0, trailing: 12))
             Search(query: $query).padding(.horizontal, 14).padding(.vertical, 8)
             if query.isEmpty && waiting + working > 0 {
                 HStack(spacing: 8) {
-                    if waiting > 0 { count(waiting == 1 ? "1 needs you" : "\(waiting) need you", .working, .blocked) }
-                    if working > 0 { count("\(working) working", .muted, .working) }
+                    if waiting > 0 { count(waiting == 1 ? "1 needs you" : "\(waiting) need you", .blocked) }
+                    if working > 0 { count("\(working) working", .working) }
                     Spacer()
                 }.padding(.leading, 14).padding(.bottom, 2)
             }
@@ -88,10 +88,10 @@ struct Sidebar: View {
 
     private func show(_ place: Place) { withAnimation(nav.still ? nil : .glide) { nav.place = place } }
 
-    private func count(_ text: String, _ color: Color, _ mark: Mark) -> some View {
+    private func count(_ text: String, _ mark: Mark) -> some View {
         let on = filter == mark
         return HStack(spacing: 7) {
-            Dot(color, 6)
+            MarkView(mark: mark)
             Text(text).type(13, on ? .ink : .soft)
         }.padding(.horizontal, 12).frame(height: 32)
             .lit(on ? .row : .quiet, 16)
@@ -116,7 +116,7 @@ struct Sidebar: View {
     private func project(_ folder: String, _ folded: Bool, _ more: Int?, _ mark: Mark?) -> some View {
         HStack(spacing: 10) {
             HStack(spacing: 10) {
-                ProjectTile(folder: folder)
+                ProjectTile(folder: folder, more: store.withTerminal.contains(folder))
                 HStack(spacing: 6) {
                     Text(projectName(folder)).type(14, .soft, .medium).lineLimit(1)
                     if folded { Icon("right", 13, .faint) }
@@ -210,7 +210,7 @@ private struct ChatRow: View {
             VStack(alignment: .leading, spacing: 1) {
                 Text(session.title).type(15, isOpen || mark != nil ? .ink : .soft, isOpen ? .medium : .regular).lineLimit(1)
                 if let detail = snippet ?? (mark == .blocked || mark == .working ? doing : nil) {
-                    Text(detail).type(12.5, mark == .blocked ? .working : .faint).lineLimit(1)
+                    Text(detail).type(12.5, mark == .blocked ? .soft : .faint).lineLimit(1)
                 }
             }.frame(maxWidth: .infinity, alignment: .leading)
             if session.worktree != nil { Icon("branch", 14, .faint) }
@@ -240,9 +240,9 @@ struct MarkView: View {
 
     var body: some View {
         switch mark {
-        case .blocked: Dot(.working, 8).accessibilityLabel("Needs you")
+        case .blocked: Dot(.working).accessibilityLabel("Needs you")
         case .working: Working(dot: 4)
-        case .unseen: Dot(.accent, 8).accessibilityLabel("New")
+        case .unseen: Dot(.accent).accessibilityLabel("New")
         }
     }
 }

@@ -203,6 +203,10 @@ fun Shell(store: Store, shared: Intent?, onShared: () -> Unit, askToNotify: () -
                 Place.Pair -> PairPage(store, back) { nav.place = null }
             }
         }
+        // Where a sheet is; what it lies on steps back for it.
+        val sheetAt = remember { bounded(1f) }
+        Box(Modifier.fillMaxSize().background(colors.canvas))
+        Box(Modifier.fillMaxSize().behindSheet(sheetAt).background(colors.frame)) {
         Box(
             Modifier.fillMaxSize().draggable(
                 drag, Orientation.Horizontal, enabled = nav.place == null,
@@ -254,8 +258,9 @@ fun Shell(store: Store, shared: Intent?, onShared: () -> Unit, askToNotify: () -
         }
         SideMoves(side, nav.place, back)
         Aside(side, side.shown != null && side.shown !is Place.Tools, back, content = page)
+        }
         val pickers = rememberPickers(store)
-        SheetHost(nav.sheet, { nav.sheet = null }) { sheet -> Sheets(store, nav, pickers, sheet) }
+        SheetHost(nav.sheet, { nav.sheet = null }, sheetAt) { sheet -> Sheets(store, nav, pickers, sheet) }
         Toast(store)
         Offered(store)
     }

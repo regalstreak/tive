@@ -177,7 +177,7 @@ impl Workspace {
                 .glass(Glass::Menu, 13., &theme)
                 .text_size(px(12.5))
                 .text_color(theme.text)
-                .child(div().flex_none().size(px(7.)).rounded_full().bg(theme.working))
+                .child(ui::dot(theme.working))
                 .child(
                     div()
                         .min_w_0()

@@ -107,7 +107,7 @@ private val Dark = Colors(
     dark = true, canvas = Color.Black, frame = Color(0xFF0A0A0B), popover = Color(0xFF141416), sheet = Color(0xFF19191C),
     text = Color(0xFFEDEDF0), soft = Color(0xFFB8B8BE), muted = Color(0xFF8E8E96), faint = Color(0xFF65656C),
     hairline = Color(0x1CFFFFFF), raised = Color(0xFF1A1A1C), code = Color(0xFF0C0C0E), hover = Color(0x0DFFFFFF),
-    active = Color(0x1AFFFFFF), accent = Color(0xFF3B93FF), working = Color(0xFFF0713F), added = Color(0xFF5FD38D),
+    active = Color(0x1AFFFFFF), accent = Color(0xFF3B93FF), working = Color(0xFFE0A368), added = Color(0xFF5FD38D),
     removed = Color(0xFFFF7B7B),
 )
 
@@ -115,7 +115,7 @@ private val Light = Colors(
     dark = false, canvas = Color.White, frame = Color(0xFFF4F4F6), popover = Color.White, sheet = Color.White, text = Color(0xFF1D1D1F),
     soft = Color(0xFF48484D), muted = Color(0xFF6E6E73), faint = Color(0xFF9A9AA0), hairline = Color(0x14000000),
     raised = Color(0xFFF2F2F4), code = Color(0xFFF6F6F8), hover = Color(0x0A000000), active = Color(0x14000000),
-    accent = Color(0xFF0A6CFF), working = Color(0xFFE5602C), added = Color(0xFF1A8F4C), removed = Color(0xFFD1383D),
+    accent = Color(0xFF0A6CFF), working = Color(0xFFB86E2C), added = Color(0xFF1A8F4C), removed = Color(0xFFD1383D),
 )
 
 val LocalColors = staticCompositionLocalOf { Dark }
@@ -270,12 +270,13 @@ fun RoundButton(
     glyph: Dp = 20.dp,
     background: Color = Color.Transparent,
     color: Color = colors.soft,
+    lit: Lit? = null,
     onTap: () -> Unit,
 ) = Box(
     // Drawn at the size asked for, but touched over at least 48dp, as Android wants.
     modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp).tap(label = label, shrink = 0.9f, onTap = onTap),
     Alignment.Center,
-) { Box(Modifier.size(size).clip(CircleShape).background(background), Alignment.Center) { Icon(icon, size = glyph, color = color) } }
+) { Box(Modifier.size(size).then(if (lit != null) Modifier.lit(lit, CircleShape) else Modifier.clip(CircleShape).background(background)), Alignment.Center) { Icon(icon, size = glyph, color = color) } }
 
 @Composable
 fun Pill(
@@ -315,10 +316,11 @@ fun Working(modifier: Modifier = Modifier, dot: Dp = 5.dp) {
     }
 }
 
+/** How something is, in one colour: a small lamp, lit from above like all else. */
 @Composable
 fun Dot(color: Color, size: Dp = 7.dp, label: String? = null) = Box(
     Modifier.size(size).then(if (label != null) Modifier.semantics { contentDescription = label } else Modifier)
-        .clip(CircleShape).background(color),
+        .clip(CircleShape).background(Brush.verticalGradient(listOf(lerp(color, Color.White, 0.32f), lerp(color, Color.Black, 0.2f)))),
 )
 
 /** Colours of projects, for dark and light, as on the Mac. The last is for what is none. */
@@ -341,15 +343,18 @@ fun initials(name: String): String {
     return words.take(2).joinToString("") { it.take(1).uppercase() }.ifEmpty { "#" }
 }
 
-/** A folder: a black card, wider than high, with a little of its colour rising from below, and one more behind it. */
+/** A folder: a black card, wider than high, with a little of its colour rising from below. A brighter one shows behind it while a terminal is open there. */
 @Composable
-fun ProjectTile(folder: String, prefs: Prefs, size: Dp = 22.dp) {
+fun ProjectTile(folder: String, prefs: Prefs, size: Dp = 22.dp, more: Boolean = false) {
     val (light, deep) = TILES[(prefs.colors[folder] ?: GREY).coerceIn(0, GREY)]
     val text = initials(projectName(folder))
     val wide = size * 1.09f
     val high = size * 0.82f
     val dark = colors.dark
-    Box(Modifier.size(wide, high + size * 0.13f)) {
+    val behind = size * 0.16f
+    // Alone, the card is in the middle.
+    val below = if (more) 0.dp else behind / 2
+    Box(Modifier.size(wide, high + behind)) {
         Canvas(Modifier.fillMaxSize()) {
             val line = 1.dp.toPx()
             fun card(at: Rect, round: Float, fill: Brush, rim: Brush) {
@@ -360,21 +365,21 @@ fun ProjectTile(folder: String, prefs: Prefs, size: Dp = 22.dp) {
             }
             fun falling(at: Rect, top: Color, bottom: Color, middle: Color = lerp(top, bottom, 0.5f)) = Brush.verticalGradient(listOf(top, middle, bottom), at.top, at.bottom)
             val round = high.toPx() * 0.33f
-            val face = Rect(0f, this.size.height - high.toPx(), this.size.width, this.size.height)
+            val face = Rect(Offset(0f, (behind - below).toPx()), Size(this.size.width, high.toPx()))
             val inset = this.size.width * 0.12f
             val back = Rect(inset, 0f, this.size.width - inset, high.toPx())
             if (dark) {
                 val night = Color(0xFF111113)
-                card(back, round, falling(back, lerp(night, deep, 0.45f), night), falling(back, lerp(light, Color.White, 0.3f).copy(alpha = 0.5f), Color.Transparent))
-                drawRoundRect(Color.Black, face.topLeft - Offset(0f, line), face.size, CornerRadius(round))
+                if (more) card(back, round, falling(back, lerp(Color(0xFF77777E), light, 0.45f), Color(0xFF2A2A2E)), falling(back, lerp(light, Color.White, 0.5f).copy(alpha = 0.6f), Color.Transparent))
+                if (more) drawRoundRect(Color.Black, face.topLeft - Offset(0f, line), face.size, CornerRadius(round))
                 card(face, round, falling(face, Color(0xFF1A1A1D), lerp(night, deep, 0.34f), lerp(night, deep, 0.09f)), falling(face, Color.White.copy(alpha = 0.26f), Color.White.copy(alpha = 0.07f)))
             } else {
-                card(back, round, falling(back, lerp(Color.White, light, 0.55f), Color.White), falling(back, deep.copy(alpha = 0.35f), Color.Transparent))
-                drawRoundRect(Color.White, face.topLeft - Offset(0f, line), face.size, CornerRadius(round))
+                if (more) card(back, round, falling(back, lerp(Color(0xFFC4C4CA), light, 0.55f), Color.White), falling(back, deep.copy(alpha = 0.35f), Color.Transparent))
+                if (more) drawRoundRect(Color.White, face.topLeft - Offset(0f, line), face.size, CornerRadius(round))
                 card(face, round, falling(face, Color.White, lerp(Color.White, light, 0.34f), lerp(Color.White, light, 0.1f)), falling(face, Color.Black.copy(alpha = 0.10f), Color.Black.copy(alpha = 0.18f)))
             }
         }
-        Box(Modifier.align(Alignment.BottomCenter).size(wide, high), Alignment.Center) {
+        Box(Modifier.align(Alignment.BottomCenter).padding(bottom = below).size(wide, high), Alignment.Center) {
             val share = if (text.length > 1) 0.5f else 0.62f
             Txt(text, size = (high.value * share).sp, color = if (dark) Color(0xFFE9E9EC) else Color(0xFF2A2A2D), weight = FontWeight.SemiBold, lines = 1)
         }

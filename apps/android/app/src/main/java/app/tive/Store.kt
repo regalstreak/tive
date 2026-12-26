@@ -1,5 +1,6 @@
 package app.tive
 
+import androidx.compose.runtime.derivedStateOf
 import android.app.Application
 import android.content.ClipData
 import android.content.ClipboardManager
@@ -551,6 +552,12 @@ class Store(private val context: Context) {
     // --- next to the chat ---
 
     /** Terminals of the open chat's folder, and the one to show. */
+    /** The projects in which a terminal is open, also those whose terminal is in a copy. */
+    val withTerminal by derivedStateOf {
+        shells.filter { it.job?.hasEnded != true }.map { shell ->
+            sessions.firstOrNull { it.cwd == shell.folder }?.folder ?: shell.folder
+        }.map { if (projectName(it) == "Scratch") "" else it }.toSet()
+    }
     val ownShells get() = shells.filter { it.folder == meta.cwd }
     val shell get() = ownShells.let { own -> own.firstOrNull { it.id == chosenShell[meta.cwd] } ?: own.firstOrNull() }
 

@@ -153,6 +153,14 @@ impl Composer {
         self.state.text_size.set(size as f32);
     }
 
+    /// Hidden, it keeps the keyboard here.
+    pub fn lost_keyboard(&self) -> bool {
+        false
+    }
+
+    /// What grows over it is drawn above it here.
+    pub fn set_opacity(&self, _: f32) {}
+
     pub fn set_visible(&self, visible: bool) {
         self.state.is_visible.set(visible);
     }

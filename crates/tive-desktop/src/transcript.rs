@@ -1093,7 +1093,7 @@ impl Transcript {
                                     .flex()
                                     .items_center()
                                     .gap_2()
-                                    .child(div().size(px(7.)).rounded_full().bg(theme.removed))
+                                    .child(ui::dot(theme.removed))
                                     .child(div().font_weight(FontWeight::SEMIBOLD).child(problem.title.clone())),
                             )
                             .child(div().text_size(px(13.)).text_color(theme.muted).child(problem.advice.clone()))

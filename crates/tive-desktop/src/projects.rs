@@ -52,11 +52,11 @@ fn mixed(color: u32, other: u32, share: f32) -> gpui::Rgba {
 
 /// So high is the card of an icon, for each point it is wide; and so much of the
 /// one behind it shows.
-const CARD: (f32, f32) = (0.75, 0.12);
+const CARD: (f32, f32) = (0.75, 0.15);
 
 /// A folder: a black card, wider than high, with a little of its color rising from
-/// below, and one more behind it.
-fn cards(color: usize, wide: f32, plate: Option<gpui::Hsla>, dark: bool) -> impl IntoElement + use<> {
+/// below. A brighter one shows behind it while a terminal is open there.
+fn cards(color: usize, wide: f32, plate: Option<gpui::Hsla>, more: bool, dark: bool) -> impl IntoElement + use<> {
     let (light, deep) = COLORS[color.min(GREY)];
     let stop = gpui::linear_color_stop;
     let falling = |top: gpui::Hsla, bottom: gpui::Hsla| gpui::linear_gradient(180., stop(top, 0.), stop(bottom, 1.));
@@ -66,12 +66,12 @@ fn cards(color: usize, wide: f32, plate: Option<gpui::Hsla>, dark: bool) -> impl
     let black = |alpha: f32| gpui::hsla(0., 0., 0., alpha);
     let (back, face, rims) = match dark {
         true => (
-            falling(mixed(0x111113, deep, 0.36).into(), rgb(0x111113).into()),
+            falling(mixed(0x77777e, light, 0.45).into(), rgb(0x2a2a2e).into()),
             falling(rgb(0x19191c).into(), mixed(0x111113, deep, 0.27).into()),
-            (gpui::Hsla::from(mixed(light, 0xffffff, 0.3)).opacity(0.26), white(0.15)),
+            (gpui::Hsla::from(mixed(light, 0xffffff, 0.5)).opacity(0.5), white(0.15)),
         ),
         false => (
-            falling(mixed(0xffffff, light, 0.55).into(), white(1.)),
+            falling(mixed(0xc4c4ca, light, 0.55).into(), white(1.)),
             falling(white(1.), mixed(0xffffff, light, 0.26).into()),
             (gpui::Hsla::from(rgb(deep)).opacity(0.3), black(0.14)),
         ),
@@ -82,9 +82,17 @@ fn cards(color: usize, wide: f32, plate: Option<gpui::Hsla>, dark: bool) -> impl
     div()
         .absolute()
         .inset_0()
-        .child(card(back, rims.0).top_0().left(px(wide * 0.12)).right(px(wide * 0.12)).h(px(high)))
-        .child(div().absolute().top(px(behind - 1.)).left_0().right_0().h(px(high)).rounded(round).bg(page))
-        .child(card(plate.map_or(face, Into::into), rims.1).top(px(behind)).left_0().right_0().h(px(high)))
+        .when(more, |d| {
+            d.child(card(back, rims.0).top_0().left(px(wide * 0.12)).right(px(wide * 0.12)).h(px(high)))
+                .child(div().absolute().top(px(behind - 1.)).left_0().right_0().h(px(high)).rounded(round).bg(page))
+        })
+        .child(
+            card(plate.map_or(face, Into::into), rims.1)
+                .top(px(if more { behind } else { behind / 2. }))
+                .left_0()
+                .right_0()
+                .h(px(high)),
+        )
 }
 
 /// For what is no project of its own.
@@ -139,7 +147,7 @@ pub struct IconPanel {
 }
 
 /// What a project goes by in the settings.
-fn key(path: &str) -> &str {
+pub fn key(path: &str) -> &str {
     if project(path) == "Scratch" { "Scratch" } else { path }
 }
 
@@ -326,6 +334,11 @@ impl Workspace {
 
     /// The icon of the project in this folder, `size` points on a side.
     pub fn project_icon(&self, path: &str, size: f32, theme: &Theme, cx: &gpui::App) -> AnyElement {
+        self.project_card(path, size, false, theme, cx)
+    }
+
+    /// The same, and whether `more` is going on there.
+    pub fn project_card(&self, path: &str, size: f32, more: bool, theme: &Theme, cx: &gpui::App) -> AnyElement {
         let key = key(path);
         let look = cx.global::<Prefs>().projects.get(key).cloned();
         let look = look.unwrap_or(Look { color: GREY, face: Face::Auto });
@@ -337,11 +350,11 @@ impl Workspace {
                 .flex_none()
                 .w(px(wide))
                 .h(px(high + wide * CARD.1))
-                .pt(px(wide * CARD.1))
+                .when(more, |d| d.pt(px(wide * CARD.1)))
                 .flex()
                 .items_center()
                 .justify_center()
-                .child(cards(look.color, wide, plate, theme.dark))
+                .child(cards(look.color, wide, plate, more, theme.dark))
         };
         let logo = match &look.face {
             Face::Auto => self.logos.0.get(key),

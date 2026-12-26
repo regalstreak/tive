@@ -45,7 +45,7 @@ use crate::welcome::Progress;
 
 pub const HEADER: f32 = 52.;
 /// What the buttons of the window take at the left, on a Mac.
-pub const LIGHTS: f32 = if cfg!(mac) { 80. } else { 12. };
+pub const LIGHTS: f32 = if cfg!(mac) { 88. } else { 12. };
 /// Largest file attached to a message.
 const MAX_ATTACHMENT: u64 = 12 * 1024 * 1024;
 const MAX_TEXT_ATTACHMENT: u64 = 512 * 1024;
@@ -56,7 +56,7 @@ pub const RADIUS: f32 = 12.;
 pub const TITLE: f32 = 36.;
 const LONGEST_TITLE: f32 = 340.;
 /// What the buttons of the window and ours take up when there is no sidebar.
-const BUTTONS: f32 = LIGHTS + 60.;
+const BUTTONS: f32 = LIGHTS + 66.;
 /// Below the composer.
 pub const MARGIN: f32 = 14.;
 /// Chats offered below the composer of a new one.
@@ -123,6 +123,8 @@ pub struct Workspace {
     pub resizing_panel: Option<f32>,
     /// 1 while it shows.
     panel_shown: Glide,
+    /// From beside the chat to all of the window.
+    pub panel_wide: Glide,
     pub turn: crate::panel::Turn,
     pub changes: Option<Changes>,
     pub files: Option<Files>,
@@ -267,6 +269,7 @@ impl Workspace {
             panel_full: false,
             resizing_panel: None,
             panel_shown: Glide::default(),
+            panel_wide: Glide::default(),
             turn: Default::default(),
             changes: None,
             files: None,
@@ -825,11 +828,10 @@ impl Workspace {
         cx.notify();
     }
 
-    /// Typing anywhere in a chat goes to the composer.
-    fn key_down(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
-        let keys = &event.keystroke;
+    /// The keyboard is, or belongs, in something other than the message box.
+    fn types_elsewhere(&self, window: &Window, cx: &Context<Self>) -> bool {
         let searching = gpui::Focusable::focus_handle(self.search.read(cx), cx).is_focused(window);
-        let elsewhere = self.page != Page::Chat
+        self.page != Page::Chat
             || searching
             || self.palette.is_some()
             || self.icon_panel.is_some()
@@ -837,7 +839,13 @@ impl Workspace {
             || self.changes.as_ref().is_some_and(|changes| changes.is_typing(window, cx))
             || self.files.as_ref().is_some_and(|files| files.is_typing(window, cx))
             || self.browser.as_ref().is_some_and(|browser| browser.is_typing(window, cx))
-            || self.transcript.read(cx).answer_field().is_some();
+            || self.transcript.read(cx).answer_field().is_some()
+    }
+
+    /// Typing anywhere in a chat goes to the composer.
+    fn key_down(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        let keys = &event.keystroke;
+        let elsewhere = self.types_elsewhere(window, cx);
         if elsewhere || keys.modifiers.platform || keys.modifiers.control || keys.modifiers.function {
             return;
         }
@@ -1403,8 +1411,12 @@ impl Render for Workspace {
         let shows_panel = self.panel.is_some() && self.page == Page::Chat;
         let panel_shown = self.panel_shown.to(if shows_panel { 1. } else { 0. }, window, cx);
         let full = self.panel_full && shows_panel;
-        let panel_width = if full { room } else { panel::fitting(self.resizing_panel.unwrap_or(panel_width), room) };
-        let available = room - panel_width * panel_shown;
+        let beside = panel::fitting(self.resizing_panel.unwrap_or(panel_width), room);
+        let wide = self.panel_wide.to(if full { 1. } else { 0. }, window, cx);
+        // It grows over the chat, which stays as it is below.
+        let panel_width = between(beside, room, wide);
+        let panel_left = room - panel_width * panel_shown;
+        let available = if wide == 1. { panel_left } else { room - beside * panel_shown };
         let places = self.place_columns(available, window, cx);
         let at = places.iter().position(|place| place.id == self.active).unwrap_or(0);
         let (place, is_last) = (places[at], at + 1 == places.len());
@@ -1443,6 +1455,7 @@ impl Render for Workspace {
         // Where the page ends.
         let bottom = f32::from(viewport.height) - terminal_height * terminal_shown;
         let mut composer_height = 0.;
+        let mut regains = false;
         let mut below = MARGIN;
         if let Some(composer) = &self.composer {
             composer.set_dark(theme.dark);
@@ -1450,7 +1463,11 @@ impl Render for Workspace {
             // It is always on top, so it makes room for a list in the middle.
             let covered =
                 welcome && self.palette.as_ref().is_some_and(|p| matches!(p.kind, Kind::Commands | Kind::Rename(_)));
-            composer.set_visible(self.page == Page::Chat && !covered && !(full && panel_shown > 0.));
+            // Above all of ours, it would lie on the panel that grows below it.
+            let left = 1. - (4. * wide * panel_shown).min(1.);
+            composer.set_opacity(left);
+            composer.set_visible(self.page == Page::Chat && !covered && left > 0.);
+            regains = composer.lost_keyboard();
             composer.set_return_sends(return_sends);
             composer.set_labels(&model, &thinking, access);
             composer_height = composer.height(width);
@@ -1461,6 +1478,10 @@ impl Render for Workspace {
             let origin = point(px(page_left + place.left + left), px(top));
             composer.place(Bounds::new(origin, size(px(width), px(composer_height))), window);
             composer.set_busy(busy && self.attachments.is_empty());
+        }
+        // A button that was clicked meanwhile has no use for it.
+        if regains && !self.types_elsewhere(window, cx) && !self.has_terminal_focus(window, cx) {
+            self.focus_main(window, cx);
         }
         let above_composer = composer_height + below + 10.;
         let chips = self.render_attachments(theme, cx);
@@ -1626,9 +1647,9 @@ impl Render for Workspace {
             );
         }
         let drop = (self.page == Page::Chat).then(|| self.render_drop(theme, cx));
-        let panel = (panel_shown > 0.)
-            .then(|| self.render_panel(panel_width, if full { beside_buttons } else { 0. }, theme, window, cx));
-        let panel = panel.map(|panel| div().absolute().top_0().bottom_0().left(px(available)).child(panel));
+        let panel =
+            (panel_shown > 0.).then(|| self.render_panel(panel_width, beside_buttons * wide, theme, window, cx));
+        let panel = panel.map(|panel| div().absolute().top_0().bottom_0().left(px(panel_left)).child(panel));
         let main = div()
             .absolute()
             .left(px(card_left))
@@ -1680,7 +1701,7 @@ impl Render for Workspace {
             .children(top_bar)
             .children(composer)
             .children((shown == 1.).then(|| self.render_edge(sidebar_width, cx)))
-            .children((panel_shown == 1. && !full).then(|| self.render_panel_edge(page_left + available, cx)))
+            .children((panel_shown == 1. && wide == 0.).then(|| self.render_panel_edge(page_left + available, cx)))
             .children(self.render_terminal_drag(cx))
             .children(self.render_split_drag(cx))
             .children(self.render_palette(theme, window, cx))

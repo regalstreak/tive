@@ -607,13 +607,7 @@ impl Workspace {
             ui::setting(
                 "Status",
                 Some(self.endpoint.clone()),
-                div()
-                    .flex()
-                    .items_center()
-                    .gap_2()
-                    .text_color(theme.muted)
-                    .child(div().size(px(7.)).rounded_full().bg(color))
-                    .child(status),
+                div().flex().items_center().gap_2().text_color(theme.muted).child(ui::dot(color)).child(status),
                 &theme,
             )
             .into_any_element(),

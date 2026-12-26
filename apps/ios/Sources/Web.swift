@@ -362,30 +362,43 @@ struct WebPage: View {
     @Environment(Store.self) private var store
     @Environment(Navigator.self) private var nav
     @State private var typed = ""
+    /// Where the next tab comes in from.
+    @State private var side: CGFloat = 1
     @FocusState private var focused: Bool
 
     var body: some View {
         let tabs = WebTabs.of(store.meta.cwd ?? "", store), tab = tabs.tab
         VStack(spacing: 0) {
-            HStack(spacing: 0) {
-                TabStrip(all: tabs.all, chosen: tab.id, name: \.name, closing: "Close this tab", onChoose: { tabs.chosen = $0.id }, onClose: tabs.close) { if !tab.address.isEmpty { tabs.add() } }
+            // One page needs no tab, and the tools above already have theirs.
+            if tabs.all.count > 1 { HStack(spacing: 0) {
+                TabStrip(all: tabs.all, chosen: tab.id, name: \.name, closing: "Close this tab", onChoose: { next in
+                    let at = { id in tabs.all.firstIndex { $0.id == id } ?? 0 }
+                    side = at(next.id) < at(tab.id) ? -1 : 1
+                    withAnimation(.glide) { tabs.chosen = next.id }
+                }, onClose: tabs.close) { if !tab.address.isEmpty { tabs.add() } }
                 Spacer(minLength: 0)
-            }
+            } }
             VStack(spacing: 0) {
             HStack(spacing: 0) {
                 if tab.canGoBack { RoundButton("back", "Back", onTap: tab.back) } else { Color.clear.frame(width: 8, height: 44) }
                 TextField("", text: $typed, prompt: Text("Port, address or search").foregroundStyle(Color.faint)).type(15).tint(.accent).focused($focused).accessibilityLabel("Port, address or search")
                     .keyboardType(.webSearch).textInputAutocapitalization(.never).autocorrectionDisabled().submitLabel(.go).onSubmit { if let to = Tive.address(typed) { tab.visit(to) } }
-                    .padding(.horizontal, 15).frame(height: 38).lit(focused ? .typing : .well, 19)
+                    .padding(.leading, 15).padding(.trailing, tab.web == nil ? 15 : 42).frame(height: 38).lit(focused ? .typing : .well, 19)
+                    .overlay(alignment: .trailing) {
+                        if tab.web != nil {
+                            if tab.progress < 1 && tab.problem == nil { RoundButton("close", "Stop", glyph: 15, color: .muted, onTap: tab.stop) }
+                            else { RoundButton("reload", "Reload", glyph: 17, color: .muted, onTap: tab.again) }
+                        }
+                    }
                 if tab.web != nil {
-                    if tab.progress < 1 && tab.problem == nil { RoundButton("close", "Stop", onTap: tab.stop) }
-                    else { RoundButton("reload", "Reload", onTap: tab.again) }
                     RoundButton("camera", "Add a picture of it to the message") { picture(tab) }
+                    if tabs.all.count == 1 { RoundButton("plus", "New tab") { tabs.add() } }
                 }
             }.padding(.leading, 2).padding(.trailing, 10)
             GeometryReader { room in if tab.progress < 1 && tab.web != nil && tab.problem == nil { Color.accent.frame(width: room.size.width * tab.progress) } }.frame(height: 2).padding(.top, 6)
             ZStack {
-                if let web = tab.web { WebScreen(web: web).id(tab.id).transition(.opacity) }
+                if let web = tab.web { WebScreen(web: web).id(tab.id)
+                    .transition(.asymmetric(insertion: .offset(x: 14 * side).combined(with: .opacity), removal: .offset(x: -14 * side).combined(with: .opacity))) }
                 if let problem = tab.problem { failed(problem, tab).transition(.opacity) } else if tab.address.isEmpty { servers(tab) } else if !tab.painted { Color.canvas }
             }.frame(maxHeight: .infinity).animation(.glide, value: tab.id)
             }.background(Color.canvas.ignoresSafeArea(edges: .bottom))

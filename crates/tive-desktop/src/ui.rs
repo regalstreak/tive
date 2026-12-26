@@ -242,12 +242,12 @@ pub fn turning_arrow(id: impl Into<ElementId>, open: bool, theme: &Theme) -> gpu
         .into_any_element()
 }
 
-/// Can be got to with the Tab key, and says so with a ring. Return and space
-/// press it.
-pub trait Reachable: InteractiveElement + StatefulInteractiveElement + Sized {
+/// Can be pressed: with a hand for a cursor, or got to with the Tab key, which
+/// a ring shows. Return and space press it.
+pub trait Reachable: InteractiveElement + StatefulInteractiveElement + Styled + Sized {
     fn reachable(self, theme: &Theme) -> Self {
         let accent = theme.accent;
-        self.tab_index(0).focus_visible(move |s| {
+        self.cursor_pointer().tab_index(0).focus_visible(move |s| {
             s.shadow(vec![gpui::BoxShadow {
                 color: accent.opacity(0.9),
                 offset: gpui::point(px(0.), px(0.)),
@@ -260,7 +260,7 @@ pub trait Reachable: InteractiveElement + StatefulInteractiveElement + Sized {
     }
 }
 
-impl<T: InteractiveElement + StatefulInteractiveElement + Sized> Reachable for T {}
+impl<T: InteractiveElement + StatefulInteractiveElement + Styled + Sized> Reachable for T {}
 
 pub fn button(id: impl Into<ElementId>, label: impl Into<SharedString>, theme: &Theme) -> Stateful<Div> {
     let (hover, pressed) = (theme.active, theme.pressed);
@@ -342,6 +342,14 @@ impl Render for Tip {
             .text_color(theme.soft)
             .child(self.0.clone())
     }
+}
+
+/// How something is, in one color: a small lamp, lit from above like all else.
+pub fn dot(color: gpui::Hsla) -> Div {
+    let top = color.blend(gpui::white().opacity(0.32));
+    let bottom = color.blend(gpui::black().opacity(0.2));
+    let stop = gpui::linear_color_stop;
+    div().flex_none().size(px(7.)).rounded_full().bg(gpui::linear_gradient(180., stop(top, 0.), stop(bottom, 1.)))
 }
 
 /// Something is happening: three dots that light up in turn.
@@ -464,7 +472,8 @@ pub fn tabs(id: &'static str, strip: &Strip, chosen: usize, tabs: Vec<Stateful<D
         .children(tabs)
 }
 
-/// One of several things open in a tool, with a button to close it.
+/// One of several things open in a tool, with a button to close it. Only words, as
+/// the tool itself is chosen among tabs with a mark.
 pub fn tab(
     id: impl Into<ElementId>,
     name: impl Into<SharedString>,
@@ -491,9 +500,45 @@ pub fn tab(
         .rounded(px(7.))
         .cursor_pointer()
         .text_color(if chosen { text } else { theme.muted })
-        .when(chosen, |d| d.glass(Glass::Row, 7., theme))
+        .when(chosen, |d| d.font_weight(FontWeight::MEDIUM))
         .when(!chosen, |d| d.hover(move |s| s.bg(hover)))
         .active(move |s| s.bg(pressed))
         .child(div().min_w_0().truncate().child(name.into()))
         .child(div().flex_none().when(!chosen, |d| d.invisible().group_hover("tab", |s| s.visible())).child(close))
+}
+
+/// The mark behind the chosen one of a few tabs, which glides over to the next.
+/// The row they are in is `relative`, and so is each tab.
+#[derive(Default)]
+pub struct Slide {
+    mark: std::cell::RefCell<[crate::motion::Glide; 2]>,
+    /// Where the chosen tab is in its row, as it was drawn.
+    tab: std::rc::Rc<std::cell::Cell<Option<(f32, f32)>>>,
+    row: std::rc::Rc<std::cell::Cell<gpui::Bounds<gpui::Pixels>>>,
+}
+
+impl Slide {
+    /// Goes into the row before its tabs.
+    pub fn mark(&self, theme: &Theme, window: &Window, cx: &App) -> Div {
+        let row = self.row.clone();
+        let measure = gpui::canvas(move |bounds, _, _| row.set(bounds), |_, (), _, _| {});
+        let mark = self.tab.get().map(|(left, width)| {
+            let mut mark = self.mark.borrow_mut();
+            let (left, width) = (mark[0].to(left, window, cx), mark[1].to(width, window, cx));
+            div().absolute().top_0().bottom_0().left(px(left)).w(px(width)).glass(Glass::Row, 8., theme)
+        });
+        div().absolute().inset_0().child(measure.absolute().inset_0()).children(mark)
+    }
+
+    /// Goes into the chosen tab; `view` is what draws them.
+    pub fn chosen(&self, view: gpui::EntityId) -> impl IntoElement + use<> {
+        let (tab, row) = (self.tab.clone(), self.row.clone());
+        let measure = move |bounds: gpui::Bounds<gpui::Pixels>, window: &mut Window, _: &mut App| {
+            let at = (f32::from(bounds.origin.x - row.get().origin.x), f32::from(bounds.size.width));
+            if tab.replace(Some(at)) != Some(at) {
+                window.on_next_frame(move |_, cx| cx.notify(view));
+            }
+        };
+        gpui::canvas(measure, |_, (), _, _| {}).absolute().inset_0()
+    }
 }

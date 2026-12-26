@@ -1,12 +1,9 @@
 //! The panel at the right of the page, with a tab for each tool.
 
 use gpui::{
-    AnyElement, Bounds, Context, CursorStyle, FontWeight, MouseButton, MouseDownEvent, MouseMoveEvent, Pixels, Window,
-    canvas, div, prelude::*, px,
+    AnyElement, Context, CursorStyle, FontWeight, MouseButton, MouseDownEvent, MouseMoveEvent, Pixels, Window, div,
+    prelude::*, px,
 };
-
-use std::cell::Cell;
-use std::rc::Rc;
 
 use crate::glass::{Glass, Material as _};
 use crate::motion::Glide;
@@ -47,10 +44,7 @@ pub struct Turn {
     before: Option<Tool>,
     side: f32,
     done: Glide,
-    mark: [Glide; 2],
-    /// Where the chosen tab is in its row, as it was drawn.
-    tab: Rc<Cell<Option<(f32, f32)>>>,
-    row: Rc<Cell<Bounds<Pixels>>>,
+    slide: ui::Slide,
 }
 
 /// The panel leaves room for the page.
@@ -96,8 +90,7 @@ impl Workspace {
 
     pub fn render_panel_button(&self, theme: Theme, cx: &Context<Self>) -> impl IntoElement + use<> {
         ui::icon_button("panel", "panel", &theme)
-            .size(px(26.))
-            .when(self.panel.is_some(), |d| d.glass(Glass::Row, 9., &theme))
+            .glass(if self.panel.is_some() { Glass::Row } else { Glass::Quiet }, 9., &theme)
             .tooltip(ui::tip_of(crate::sidebar::tip("panel", cx)))
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .on_click(cx.listener(|this, _, window, cx| this.toggle_panel(window, cx)))
@@ -136,10 +129,7 @@ impl Workspace {
             turn.before = None;
         }
         let before = turn.before;
-        let mark =
-            turn.tab.get().map(|(left, width)| [turn.mark[0].to(left, window, cx), turn.mark[1].to(width, window, cx)]);
-        let row = turn.row.clone();
-        let measure_row = canvas(move |bounds, _, _| row.set(bounds), |_, (), _, _| {});
+        let mark = turn.slide.mark(&theme, window, cx);
         // Names only where there is room for all of them.
         let named = width >= 420.;
         let tabs = TOOLS.map(|(each, shortcut, icon, name)| {
@@ -157,17 +147,7 @@ impl Workspace {
                 .text_color(if chosen { theme.text } else { theme.muted })
                 .relative()
                 .when(chosen, |d| d.font_weight(FontWeight::MEDIUM))
-                .when(chosen && mark.is_none(), |d| d.glass(Glass::Row, 8., &theme))
-                .when(chosen, |d| {
-                    let (tab, row, page) = (self.turn.tab.clone(), self.turn.row.clone(), cx.entity().downgrade());
-                    let measure = move |bounds: Bounds<Pixels>, window: &mut Window, _: &mut gpui::App| {
-                        let at = (f32::from(bounds.origin.x - row.get().origin.x), f32::from(bounds.size.width));
-                        if tab.replace(Some(at)) != Some(at) {
-                            window.on_next_frame(move |_, cx| drop(page.update(cx, |_, cx| cx.notify())));
-                        }
-                    };
-                    d.child(canvas(measure, |_, (), _, _| {}).absolute().inset_0())
-                })
+                .when(chosen, |d| d.child(self.turn.slide.chosen(cx.entity_id())))
                 .hover(move |s| s.text_color(theme.text))
                 .tooltip(ui::tip_of(crate::sidebar::tip(shortcut, cx)))
                 .child(ui::icon(icon, &theme).size(px(14.)).when(chosen, |d| d.text_color(theme.text)))
@@ -184,18 +164,7 @@ impl Workspace {
             .items_center()
             .gap(px(2.))
             .text_size(px(12.5))
-            .child(
-                div()
-                    .relative()
-                    .flex()
-                    .items_center()
-                    .gap(px(2.))
-                    .child(measure_row.absolute().inset_0())
-                    .children(mark.map(|[left, width]| {
-                        div().absolute().top_0().bottom_0().left(px(left)).w(px(width)).glass(Glass::Row, 8., &theme)
-                    }))
-                    .children(tabs),
-            )
+            .child(div().relative().flex().items_center().gap(px(2.)).child(mark).children(tabs))
             .child(div().flex_1())
             .child(
                 ui::icon_button("full-panel", if full { "shrink" } else { "grow" }, &theme)
@@ -215,7 +184,7 @@ impl Workspace {
         let mut body = |tool| match tool {
             Tool::Changes => self.render_changes(theme, window, cx),
             Tool::Files => self.render_files(width, theme, cx),
-            Tool::Browser => self.render_browser(theme, cx),
+            Tool::Browser => self.render_browser(theme, window, cx),
             Tool::Terminal => self.render_terminal(theme, cx),
         };
         let layer = |body, left: f32, opacity: f32| {
@@ -230,7 +199,7 @@ impl Workspace {
             .bg(theme.canvas)
             .flex()
             .flex_col()
-            .when(!full, |d| d.border_l_1().border_color(theme.hairline))
+            .when(!full || !self.panel_wide.is_there(), |d| d.border_l_1().border_color(theme.hairline))
             .text_size(px(13.))
             .text_color(theme.text)
             .child(head)

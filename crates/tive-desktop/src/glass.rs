@@ -48,7 +48,7 @@ impl Glass {
             let (fill, top, side) = match self {
                 Glass::Menu => (falling(rgb(0x161618), rgb(0x0b0b0d)), 0.22, 0.07),
                 Glass::Card => (falling(rgb(0x111113), rgb(0x09090b)), 0.16, 0.055),
-                Glass::Well { typing: false } => (falling(rgb(0x060607), rgb(0x0f0f11)), 0.03, 0.13),
+                Glass::Well { typing: false } => (falling(rgb(0x060607), rgb(0x0f0f11)), 0.03, 0.1),
                 Glass::Well { typing: true } => (falling(rgb(0x08080a), rgb(0x131316)), 0.09, 0.3),
                 Glass::Chosen => (falling(rgb(0x1f1f22), rgb(0x0e0e10)), 0.27, 0.06),
                 Glass::Row => (falling(white(0.114), white(0.055)), 0.17, 0.05),
@@ -105,12 +105,19 @@ pub fn more_below(list: &UniformListScrollHandle, theme: &Theme) -> gpui::Div {
 fn paint_rim(bounds: Bounds<Pixels>, radius: Pixels, (top, side): (Hsla, Hsla), window: &mut Window) {
     let height = f32::from(bounds.size.height);
     // A border has one color, so it is painted in slices, each a little darker.
+    // They meet between two pixels of the screen: in the middle of one, both
+    // would paint a part of it, which shows as a seam.
+    let scale = window.scale_factor();
+    let whole = |y: Pixels| px((f32::from(y) * scale).round() / scale);
     let lit = (height * 0.7).min(56.);
     let slices = (lit / 3.).clamp(4., 14.).round();
     let mut from = bounds.top();
     for slice in 0..=slices as usize {
-        let until =
-            if slice as f32 == slices { bounds.bottom() } else { bounds.top() + px(lit * (slice + 1) as f32 / slices) };
+        let until = if slice as f32 == slices {
+            bounds.bottom()
+        } else {
+            whole(bounds.top() + px(lit * (slice + 1) as f32 / slices))
+        };
         // Light fades quickly at first.
         let left = (1. - slice as f32 / slices).powi(2);
         let color = side.opacity(1.).alpha(side.a + (top.a - side.a) * left);

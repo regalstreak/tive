@@ -1,5 +1,12 @@
 package app.tive
 
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.AnimationVector1D
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.SolidColor
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.Orientation
@@ -41,15 +48,27 @@ import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.launch
 
-/** What rises from the bottom, follows a finger, and goes where it is thrown. */
+/** What a sheet lies on steps back while it is there: a card of its own, a little smaller. `at` is where the sheet is, out of sight at 1. */
 @Composable
-fun <T : Any> SheetHost(sheet: T?, onClose: () -> Unit, content: @Composable (T) -> Unit) {
+fun Modifier.behindSheet(at: Animatable<Float, AnimationVector1D>): Modifier {
+    val lifted by remember { derivedStateOf { at.value < 1f } }
+    val shape = RoundedCornerShape(26.dp)
+    return graphicsLayer {
+        val back = 1f - at.value
+        scaleX = 1f - 0.075f * back
+        scaleY = scaleX
+        this.shape = shape
+        clip = lifted
+    }.then(if (lifted) Modifier.drawWithContent { drawContent(); drawRoundRect(Color.White, alpha = 0.3f * (1f - at.value), cornerRadius = CornerRadius(26.dp.toPx()), style = Stroke(1.5.dp.toPx())) } else Modifier)
+}
+
+/** What rises from the bottom, follows a finger, and goes where it is thrown. `at` is 1 while it is out of sight. */
+@Composable
+fun <T : Any> SheetHost(sheet: T?, onClose: () -> Unit, at: Animatable<Float, AnimationVector1D> = remember { bounded(1f) }, content: @Composable (T) -> Unit) {
     val scope = rememberCoroutineScope()
     val focus = LocalFocusManager.current
     var shown by remember { mutableStateOf(sheet) }
     var height by remember { mutableIntStateOf(1) }
-    // 1 is out of sight.
-    val at = remember { bounded(1f) }
     LaunchedEffect(sheet) {
         if (sheet != null) {
             if (shown == null) at.snapTo(1f)
@@ -92,7 +111,7 @@ fun <T : Any> SheetHost(sheet: T?, onClose: () -> Unit, content: @Composable (T)
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val most = maxHeight * 0.88f
         Box(
-            Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.6f * (1f - at.value)))
+            Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.5f * (1f - at.value)))
                 .tap(shrink = 1f, label = "Close", onTap = onClose),
         )
         // One surface with the edge of the screen: nothing around it, as it is no thing on the page but another one.
@@ -106,7 +125,7 @@ fun <T : Any> SheetHost(sheet: T?, onClose: () -> Unit, content: @Composable (T)
                 .fillMaxWidth()
                 .heightIn(max = most)
                 .clip(shape)
-                .background(colors.sheet)
+                .background((if (colors.dark) Lit.Menu.look.fill else SolidColor(colors.sheet)))
                 .solid()
                 .nestedScroll(nested)
                 .draggable(rememberDraggableState { move(it) }, Orientation.Vertical, onDragStopped = { drop(it) })

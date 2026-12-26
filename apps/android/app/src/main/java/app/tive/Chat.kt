@@ -174,8 +174,8 @@ private fun Header(
         ) {
             val urgent = store.sessions.any { it.sid != store.open && store.markOf(it) in listOf(Mark.Blocked, Mark.Unseen) }
             Box {
-                RoundButton("sidebar", "Chats", size = 44.dp, color = colors.text, onTap = onSidebar)
-                if (urgent) Box(Modifier.align(Alignment.TopEnd).padding(9.dp)) { Dot(colors.working, 8.dp, "A chat needs you") }
+                RoundButton("sidebar", "Chats", size = 38.dp, glyph = 19.dp, color = colors.text, lit = Lit.Quiet, onTap = onSidebar)
+                if (urgent) Box(Modifier.align(Alignment.TopEnd).padding(7.dp)) { Dot(colors.working, label = "A chat needs you") }
             }
             // What is quick needs no telling.
             var behind by remember { mutableStateOf(false) }
@@ -218,7 +218,7 @@ private fun Header(
                         Alignment.Center,
                     ) { Counts(changes.additions, changes.deletions) }
                 }
-                RoundButton("panel", "Files, browser and terminal", size = 44.dp, color = colors.text) { nav.show(nav.tool) }
+                RoundButton("panel", "Files, browser and terminal", size = 38.dp, glyph = 19.dp, color = colors.text, lit = Lit.Quiet) { nav.show(nav.tool) }
             }
         }
         Lost(store, nav)

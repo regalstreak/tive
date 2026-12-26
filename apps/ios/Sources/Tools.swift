@@ -45,11 +45,10 @@ struct MarkTabs<Tab: Identifiable>: View {
     }
 }
 
-/// Several things open in one tool, and a button for another.
+/// Several things open in one tool, and a button for another. Only words, as the tool itself is chosen among tabs with a mark.
 struct TabStrip<Tab: Identifiable>: View {
     let all: [Tab], chosen: Tab.ID?, name: (Tab) -> String, closing: String
     let onChoose: (Tab) -> Void, onClose: (Tab) -> Void, onNew: () -> Void
-    @Namespace private var room
 
     var body: some View {
         HStack(spacing: 0) {
@@ -73,7 +72,6 @@ struct TabStrip<Tab: Identifiable>: View {
                     Text(name(one)).type(13, isChosen ? .ink : .muted, .medium).lineLimit(1).frame(maxWidth: 140).fixedSize()
                     if isChosen { Icon("close", 10, .muted).frame(width: 30, height: 30).tap(closing) { onClose(one) } }
                 }.padding(.leading, 12).padding(.trailing, isChosen ? 2 : 12).frame(height: 30)
-                    .background { if isChosen { Pane(lit: .quiet, corner: 10).matchedGeometryEffect(id: "chosen", in: room) } }
                     .frame(height: 40).tap { onChoose(one) }.id(one.id)
             }
         }.padding(.horizontal, 12)

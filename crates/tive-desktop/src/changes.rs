@@ -648,6 +648,7 @@ impl Workspace {
                     .child(match confirming {
                         true => div()
                             .id(("undo", at))
+                            .cursor_pointer()
                             .px(px(6.))
                             .text_size(px(12.))
                             .text_color(theme.removed)
@@ -747,16 +748,21 @@ impl Workspace {
         Some(
             div()
                 .flex_none()
-                .p(px(12.))
+                .m(px(10.))
+                .p(px(6.))
                 .flex()
                 .flex_col()
-                .gap(px(10.))
-                .border_t_1()
-                .border_color(theme.hairline)
-                .when(asks, |d| d.child(ui::field(&changes.message, &theme)))
+                .gap(px(6.))
+                // One thing, as the message box is: what is written, where it goes, and the button.
+                .glass(Glass::Card, 14., &theme)
+                .when(asks, |d| {
+                    let message = changes.message.clone();
+                    d.child(div().px(px(7.)).pt(px(5.)).text_size(px(13.)).line_height(px(20.)).child(message))
+                })
                 .child(
                     div()
                         .h(px(28.))
+                        .pl(px(7.))
                         .flex()
                         .items_center()
                         .gap(px(6.))

@@ -440,12 +440,15 @@ private fun Chip(file: Outgoing, onRemove: () -> Unit) = Box {
 fun Field(
     value: String, hint: String, modifier: Modifier = Modifier, single: Boolean = true, lines: Int = 1,
     // A search or a path wants no correcting, capitalising or return key; prose does.
-    keys: KeyboardOptions = KeyboardOptions(), onChange: (String) -> Unit,
+    keys: KeyboardOptions = KeyboardOptions(),
+    // Part of a card, which is what can be seen of it.
+    bare: Boolean = false, onChange: (String) -> Unit,
 ) {
     var typing by remember { mutableStateOf(false) }
     Box(
-        modifier.fillMaxWidth().onFocusChanged { typing = it.hasFocus }.lit(if (typing) Lit.Typing else Lit.Well, RoundedCornerShape(12.dp))
-            .padding(horizontal = 14.dp, vertical = 11.dp),
+        modifier.fillMaxWidth().onFocusChanged { typing = it.hasFocus }
+            .then(if (bare) Modifier else Modifier.lit(if (typing) Lit.Typing else Lit.Well, RoundedCornerShape(12.dp)))
+            .padding(horizontal = if (bare) 8.dp else 14.dp, vertical = if (bare) 7.dp else 11.dp),
     ) {
         if (value.isEmpty()) Txt(hint, color = colors.faint, size = 16.sp)
         BasicTextField(

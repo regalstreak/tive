@@ -153,7 +153,7 @@ impl Workspace {
                         BlockState::Failed => theme.removed,
                         _ => theme.added,
                     };
-                    div().flex_none().size(px(6.)).rounded_full().bg(color).into_any_element()
+                    ui::dot(color).into_any_element()
                 }
             };
             let sign = match block.kind {

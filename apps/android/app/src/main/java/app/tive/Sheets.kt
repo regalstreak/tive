@@ -131,12 +131,20 @@ private fun Thinking(store: Store, close: () -> Unit) = Column(Modifier.padding(
 private fun Models(store: Store, close: () -> Unit) {
     var agent by remember { mutableStateOf(store.meta.agent) }
     var query by remember { mutableStateOf("") }
-    val offered = store.agents.firstOrNull { it.id == agent }
     Column(Modifier.fillMaxHeight(0.86f).padding(horizontal = 8.dp)) {
         MarkTabs(
-            store.agents, offered, { "agent-${it.id}" }, { it.name }, Modifier.horizontalScroll(rememberScrollState()).padding(bottom = 6.dp),
-            { it.problem != null },
+            store.agents, store.agents.firstOrNull { it.id == agent }, { "agent-${it.id}" }, { it.name },
+            Modifier.horizontalScroll(rememberScrollState()).padding(bottom = 6.dp), { it.problem != null }, { it.id },
         ) { agent = it.id; query = "" }
+        // The models of the next agent come in from its side.
+        Swap(agent, Modifier.weight(1f), at = { id -> store.agents.indexOfFirst { it.id == id } }) { shown -> Offered(store, shown, query, { query = it }, close) }
+    }
+}
+
+@Composable
+private fun Offered(store: Store, agent: String, query: String, onQuery: (String) -> Unit, close: () -> Unit) {
+    val offered = store.agents.firstOrNull { it.id == agent }
+    Column(Modifier.fillMaxSize()) {
         val problem = offered?.problem
         if (problem != null) {
             Column(Modifier.padding(14.dp), Arrangement.spacedBy(14.dp)) {
@@ -148,7 +156,7 @@ private fun Models(store: Store, close: () -> Unit) {
             }
             return@Column
         }
-        Search(query, hint = "Search models") { query = it }
+        Search(query, hint = "Search models", onChange = onQuery)
         if (agent != store.meta.agent && store.messages.isNotEmpty()) {
             val edge = Modifier.padding(start = 14.dp, end = 14.dp, top = 10.dp)
             Txt("Starts a new chat that is told what was said in this one", edge, size = 13.sp, color = colors.muted)

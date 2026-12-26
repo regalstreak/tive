@@ -154,13 +154,28 @@ private struct Models: View {
     @Environment(\.dismiss) private var dismiss
     @State private var picked: String?
     @State private var query = ""
+    /// Where the models of the next agent come in from.
+    @State private var side: CGFloat = 1
 
     var body: some View {
         let agent = picked ?? store.meta.agent, offered = store.agents.first { $0.id == agent }
         VStack(alignment: .leading, spacing: 0) {
             ScrollView(.horizontal, showsIndicators: false) {
-                MarkTabs(all: store.agents, chosen: agent, icon: { "agent-" + $0.id }, name: \.name, faint: { $0.problem != nil }) { picked = $0.id; query = "" }
+                MarkTabs(all: store.agents, chosen: agent, icon: { "agent-" + $0.id }, name: \.name, faint: { $0.problem != nil }) { next in
+                    let at = { id in store.agents.firstIndex { $0.id == id } ?? 0 }
+                    side = at(next.id) < at(agent) ? -1 : 1
+                    withAnimation(.glide) { picked = next.id; query = "" }
+                }
             }.padding(.bottom, 6)
+            ZStack(alignment: .top) {
+                offers(offered, agent).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading).id(agent)
+                    .transition(.asymmetric(insertion: .offset(x: 14 * side).combined(with: .opacity), removal: .offset(x: -14 * side).combined(with: .opacity)))
+            }
+        }.padding(.horizontal, 8).padding(.top, 24).presentationDragIndicator(.visible).modifier(SheetBack())
+    }
+
+    private func offers(_ offered: Agent?, _ agent: String) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
             if let problem = offered?.problem {
                 VStack(alignment: .leading, spacing: 14) {
                     Text(problem.replacing("in a terminal", with: "on your computer")).type(15, .muted)
@@ -183,7 +198,7 @@ private struct Models: View {
                     }.padding(.top, 6)
                 }.scrollDismissesKeyboard(.immediately)
             }
-        }.padding(.horizontal, 8).padding(.top, 24).presentationDragIndicator(.visible).modifier(SheetBack())
+        }
     }
 
     private func isChosen(_ model: Model) -> Bool { model.id == store.meta.model?.id }

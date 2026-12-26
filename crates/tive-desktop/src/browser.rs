@@ -1,5 +1,6 @@
 //! A web page beside the chat: mostly the one that is being made.
 
+use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
 use std::time::Duration;
@@ -12,6 +13,7 @@ use serde_json::{Value, json};
 
 use crate::glass::{Glass, Material as _};
 use crate::input::{InputEvent, TextInput};
+use crate::motion::Glide;
 use crate::panel::Tool;
 use crate::panes::{Visit, Web, Wish};
 use crate::theme::Theme;
@@ -75,8 +77,23 @@ pub struct Browser {
     servers: Vec<Server>,
     strip: ui::Strip,
     wishes: UnboundedSender<Wish>,
+    turn: RefCell<Turn>,
     _typed: Subscription,
 }
+
+/// From one tab to the next, as between terminals.
+#[derive(Default)]
+struct Turn {
+    folder: String,
+    /// The tab in sight: which, and the how many-th.
+    id: usize,
+    at: usize,
+    side: f32,
+    done: Glide,
+}
+
+/// How far a page comes in from the side its tab is on.
+const AWAY: f32 = 18.;
 
 pub use tive_proto::address::of as address;
 
@@ -186,6 +203,7 @@ impl Workspace {
                 servers: Vec::new(),
                 strip: ui::Strip::default(),
                 wishes,
+                turn: RefCell::default(),
                 _typed: typed,
             });
             cx.spawn_in(window, async move |this, cx| {
@@ -591,11 +609,24 @@ impl Workspace {
         .detach();
     }
 
-    pub fn render_browser(&self, theme: Theme, cx: &Context<Self>) -> AnyElement {
+    pub fn render_browser(&self, theme: Theme, window: &Window, cx: &Context<Self>) -> AnyElement {
         let Some(browser) = &self.browser else { return div().into_any_element() };
         let Some((tabs, tab)) = browser.tabs.get(&browser.folder).zip(browser.tab()) else {
             return div().into_any_element();
         };
+        let mut turn = browser.turn.borrow_mut();
+        if turn.folder != browser.folder {
+            *turn = Turn { folder: browser.folder.clone(), id: tab.id, ..Turn::default() };
+        } else if turn.id != tab.id {
+            turn.side = if turn.at > tabs.chosen { -1. } else { 1. };
+            (turn.id, turn.done) = (tab.id, Glide::from(0.));
+        }
+        turn.at = tabs.chosen;
+        let turned = turn.done.to(1., window, cx).clamp(0., 1.);
+        let left = turn.side * AWAY * (1. - turned);
+        if let Some(web) = tab.web.as_ref().filter(|_| turned < 1.) {
+            web.set_opacity(turned);
+        }
         let visit = &tab.visit;
         let pages = tabs.all.iter().enumerate().map(|(ix, tab)| {
             let id = tab.id;
@@ -606,6 +637,15 @@ impl Workspace {
             ui::tab(("page-tab", id), tab.name(), ix == tabs.chosen, "Close this tab", close, &theme)
                 .on_click(cx.listener(move |this, _, _, cx| this.choose_page(ix, cx)))
         });
+        let plus = || {
+            ui::icon_button("new-page", "plus", &theme)
+                .size(px(26.))
+                .flex_none()
+                .tooltip(ui::tip_of(crate::sidebar::tip("new-tab", cx)))
+                .on_click(cx.listener(|this, _, window, cx| this.new_page(window, cx)))
+        };
+        // One page needs no tab, and the tools above already have theirs.
+        let several = tabs.all.len() > 1;
         let strip = div()
             .flex_none()
             .px(px(6.))
@@ -615,13 +655,7 @@ impl Workspace {
             .gap(px(2.))
             .text_size(px(12.))
             .child(ui::tabs("page-tabs", &browser.strip, tabs.chosen, pages.collect::<Vec<_>>()))
-            .child(
-                ui::icon_button("new-page", "plus", &theme)
-                    .size(px(24.))
-                    .flex_none()
-                    .tooltip(ui::tip_of(crate::sidebar::tip("new-tab", cx)))
-                    .on_click(cx.listener(|this, _, window, cx| this.new_page(window, cx))),
-            );
+            .child(plus());
         let tool = |id: &'static str, icon: &'static str, tip: &'static str, enabled: bool| {
             ui::icon_button(id, icon, &theme).size(px(26.)).when(!enabled, |d| d.opacity(0.35)).tooltip(ui::tip_of(tip))
         };
@@ -639,12 +673,15 @@ impl Workspace {
             .flex()
             .items_center()
             .gap(px(2.))
-            .child(tool("page-back", "back", "Back", visit.can_go_back).on_click(go(Web::back)))
-            .child(tool("page-forward", "right", "Forward", visit.can_go_forward).on_click(go(Web::forward)))
-            .child(
-                tool("page-reload", if visit.loading { "clock" } else { "reload" }, "Reload", has_page)
-                    .on_click(go(Web::reload)),
-            )
+            // There is nowhere to go from what was nowhere yet.
+            .when(tab.web.is_some(), |d| {
+                d.child(tool("page-back", "back", "Back", visit.can_go_back).on_click(go(Web::back)))
+                    .child(tool("page-forward", "right", "Forward", visit.can_go_forward).on_click(go(Web::forward)))
+                    .child(
+                        tool("page-reload", if visit.loading { "clock" } else { "reload" }, "Reload", has_page)
+                            .on_click(go(Web::reload)),
+                    )
+            })
             .child(div().flex_1().min_w_0().px_1().child(ui::field(&browser.address, &theme).py(px(3.))))
             .when(has_page, |d| {
                 let phone =
@@ -660,7 +697,8 @@ impl Workspace {
                         tool("page-outside", "open", "Open in your browser", true)
                             .on_click(move |_, _, cx| cx.open_url(&outside)),
                     )
-            });
+            })
+            .when(!several && tab.web.is_some(), |d| d.child(plus()));
         let body = if let Some(web) = tab.web.clone().filter(|_| has_page) {
             let drawn = web.clone();
             let place = canvas(move |bounds, window, _| web.place(bounds, window), |_, (), _, _| {});
@@ -694,7 +732,14 @@ impl Workspace {
         } else {
             self.render_servers(browser, theme, cx)
         };
-        div().size_full().flex().flex_col().child(strip).child(bar).child(body).into_any_element()
+        div()
+            .size_full()
+            .flex()
+            .flex_col()
+            .when(several, |d| d.child(strip))
+            .child(bar)
+            .child(div().flex_1().min_h_0().relative().left(px(left)).opacity(turned).flex().flex_col().child(body))
+            .into_any_element()
     }
 
     /// Instead of an empty page: what runs here.
@@ -730,7 +775,7 @@ impl Workspace {
                 .cursor_pointer()
                 .hover(move |s| s.bg(theme.hover))
                 .active(move |s| s.bg(theme.pressed))
-                .child(div().size(px(7.)).rounded_full().bg(if server.ours { theme.added } else { theme.faint }))
+                .child(ui::dot(if server.ours { theme.added } else { theme.faint }))
                 .child(div().font_weight(FontWeight::MEDIUM).child(format!("localhost:{}", server.port)))
                 .child(div().flex_1())
                 .child(div().text_size(px(12.)).text_color(theme.faint).child(server.name.clone()))

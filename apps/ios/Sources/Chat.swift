@@ -246,10 +246,10 @@ private struct Header: View {
     var body: some View {
         let meta = store.meta
         HStack(spacing: 4) {
-            RoundButton("sidebar", "Chats", size: 44, color: .ink) { nav.showSidebar(true) }
+            RoundButton("sidebar", "Chats", size: 38, glyph: 19, color: .ink, lit: .quiet) { nav.showSidebar(true) }
                 .overlay(alignment: .topTrailing) {
                     let urgent = store.sessions.contains { $0.sid != store.open && [.blocked, .unseen].contains(store.markOf($0)) }
-                    if urgent { Dot(.working, 8).padding(9).allowsHitTesting(false) }
+                    if urgent { Dot(.working).padding(5).allowsHitTesting(false) }
                 }
             if isNew {
                 if behind && !store.defaultCwd.isEmpty { catchingUp }
@@ -277,7 +277,7 @@ private struct Header: View {
                     Counts(added: changes.additions, removed: changes.deletions).padding(.horizontal, 12).frame(height: 34)
                         .lit(.quiet, 17).frame(height: 44).tap("Changes") { nav.show(.changes) }
                 }
-                RoundButton("panel", "Files, browser and terminal", size: 44, color: .ink) { nav.show(nav.tool) }
+                RoundButton("panel", "Files, browser and terminal", size: 38, glyph: 19, color: .ink, lit: .quiet) { nav.show(nav.tool) }
             }
         }
         .padding(EdgeInsets(top: 2, leading: 8, bottom: 14, trailing: 10))

@@ -112,7 +112,7 @@ private fun look(top: Long, bottom: Long, ink: Color, bright: Float, dim: Float)
 private val DarkLooks = mapOf(
     Lit.Menu to look(0xFF161618, 0xFF0B0B0D, Color.White, 0.22f, 0.07f),
     Lit.Card to look(0xFF111113, 0xFF09090B, Color.White, 0.16f, 0.055f),
-    Lit.Well to look(0xFF060607, 0xFF0F0F11, Color.White, 0.03f, 0.13f),
+    Lit.Well to look(0xFF060607, 0xFF0F0F11, Color.White, 0.03f, 0.10f),
     Lit.Typing to look(0xFF08080A, 0xFF131316, Color.White, 0.09f, 0.30f),
     Lit.Chosen to look(0xFF1F1F22, 0xFF0E0E10, Color.White, 0.27f, 0.06f),
     Lit.Row to look(0x1DFFFFFF, 0x0EFFFFFF, Color.White, 0.17f, 0.05f),

@@ -540,7 +540,8 @@ fun WebPage(store: Store, nav: Navigator) {
     BackHandler(tab.back) { back() }
 
     Column(Modifier.fillMaxSize()) {
-        TabStrip(
+        // One page needs no tab, and the tools above already have theirs.
+        if (tabs.all.size > 1) TabStrip(
             tabs.all, tab, { it.id }, { it.name }, "Close this tab", { tabs.chosen = it }, { tabs.close(it) },
             { if (tab.address.isNotEmpty()) tabs.add() }, Modifier.fillMaxWidth(),
         )
@@ -548,14 +549,15 @@ fun WebPage(store: Store, nav: Navigator) {
         Row(Modifier.padding(start = 2.dp, end = 10.dp), Arrangement.spacedBy(0.dp), Alignment.CenterVertically) {
             if (tab.back) RoundButton("back", "Back") { back() } else Spacer(Modifier.width(8.dp))
             Box(
-                Modifier.weight(1f).height(38.dp).lit(if (writing) Lit.Typing else Lit.Well, CircleShape).padding(horizontal = 15.dp),
+                Modifier.weight(1f).height(38.dp).lit(if (writing) Lit.Typing else Lit.Well, CircleShape)
+                    .padding(start = 15.dp, end = if (web != null) 0.dp else 15.dp),
                 Alignment.CenterStart,
             ) {
                 val hint = "Port, address or search"
                 if (typed.text.isEmpty()) Txt(hint, color = colors.faint, lines = 1)
                 BasicTextField(
                     typed, { typed = it },
-                    Modifier.fillMaxWidth().onFocusChanged {
+                    Modifier.fillMaxWidth().padding(end = if (web != null) 40.dp else 0.dp).onFocusChanged {
                         writing = it.isFocused
                         // After the tap has put the cursor somewhere.
                         if (it.isFocused) scope.launch { delay(80); typed = typed.copy(selection = TextRange(0, typed.text.length)) }
@@ -564,10 +566,16 @@ fun WebPage(store: Store, nav: Navigator) {
                     keyboardOptions = KeyboardOptions(autoCorrectEnabled = false, keyboardType = KeyboardType.Uri, imeAction = ImeAction.Go),
                     keyboardActions = KeyboardActions { address(typed.text)?.let { visit(tab, it) } },
                 )
+                if (web != null) {
+                    val loads = tab.progress < 100 && tab.problem == null
+                    val end = Modifier.align(Alignment.CenterEnd)
+                    if (loads) RoundButton("close", "Stop", end, glyph = 15.dp, color = colors.muted) { web.stopLoading() }
+                    else RoundButton("reload", "Reload", end, glyph = 17.dp, color = colors.muted) {
+                        if (tab.problem != null) visit(tab, tab.address) else web.reload()
+                    }
+                }
             }
             if (web != null) {
-                if (tab.progress < 100 && tab.problem == null) RoundButton("close", "Stop") { web.stopLoading() }
-                else RoundButton("reload", "Reload") { if (tab.problem != null) visit(tab, tab.address) else web.reload() }
                 RoundButton("camera", "Add a picture of it to the message") {
                     // Chromium draws the page on the GPU, so it is copied from the window rather than drawn.
                     val window = (context as? Activity)?.window
@@ -587,6 +595,7 @@ fun WebPage(store: Store, nav: Navigator) {
                         }, Handler(Looper.getMainLooper()),
                     )
                 }
+                if (tabs.all.size == 1) RoundButton("plus", "New tab") { tabs.add() }
             }
         }
         Box(Modifier.fillMaxWidth().padding(top = 6.dp).height(2.dp)) {

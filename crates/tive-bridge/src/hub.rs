@@ -438,6 +438,11 @@ impl Session {
 
     /// Whether it waits for an answer, and what it is doing in a few words.
     fn doing(&self) -> (bool, String) {
+        // Whether to trust its folder is only pressing once there is something to do.
+        if self.asks(TRUST) {
+            let waits = !self.queue.is_empty();
+            return (waits, if waits { text_of(&self.dialog, "title").to_owned() } else { String::new() });
+        }
         if self.dialog.is_object() {
             let asked = [text_of(&self.dialog, "message"), text_of(&self.dialog, "title")];
             return (true, brief(asked.into_iter().find(|t| !t.trim().is_empty()).unwrap_or_default()));

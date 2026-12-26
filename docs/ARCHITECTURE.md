@@ -375,6 +375,11 @@ one that has the keyboard, and GPUI's view takes them although it does not have 
 go on to the chat. `TIVE_KEYS="!alt-left"` presses keys the way the system does and
 prints the text and what is selected.
 
+All of the composer but its buttons is the text view to the mouse (`ComposerBody`), as the
+text itself is only as high as its lines and lies under the placeholder. The system takes the
+keyboard from what is hidden, so the composer asks for it back (`lost_keyboard`), unless one
+types elsewhere by then.
+
 ## 5k. What it looks like (`glass.rs`, `Glass.kt`, `Glass.swift`)
 
 Near-black glass (white in the light) under light from above, with the same numbers in every
@@ -395,8 +400,15 @@ above all. Tabs of which there are few are marks, and only the chosen one says i
 (`MarkTabs`). Whatever is tapped is felt (`Touch`, `Feel.tap`), unless what it did is.
 
 Color is for what means something, and then a dot is enough: the state of a chat, added and
-removed, the accent. A project is a small black card, wider than high, with one more behind it
-and a little of its color rising from below.
+removed, the accent. The dot is a small lamp (`Dot`, `ui::dot`), the words beside it are not
+colored, and work is three dots wherever it shows. A project is a small black card, wider than
+high, with a little of its color rising from below; a brighter one shows behind it while a
+terminal is open there.
+
+Rows of tabs do not repeat each other: a tool is chosen among tabs with a mark, and what is
+open in it among plain words, which a single page of the browser does without. What belongs
+together is one card, as the message box is, such as a commit with its branch and button.
+On phones, what a sheet lies on steps back while it is there (`behindSheet`, `StepsBack`).
 What opens is uncovered like a curtain: it stands still and at most a screen of it is drawn.
 
 ## 5l. Blocks (`hub/blocks.rs`, `Block` in the core)
@@ -476,7 +488,7 @@ looked at. Columns under 300 points make way for a while.
   is not this computer by name. There always is a token (`Config::with_token`).
 - **Folders** (`trust.rs`). A project can make git and agents run things by settings it
   brings. So before either starts in a folder, the chat asks "Do you trust this folder?";
-  messages wait until then. `trusted.json` keeps the answers, which hold for folders further
+  messages wait until then, and only then does the chat count as waiting. `trusted.json` keeps the answers, which hold for folders further
   down unless those are projects of their own. Folders with chats from before this existed
   count as trusted. `TIVE_TRUSTED` names more. Files can be looked at without.
 - **Git** always runs through `git::git`, which turns off what it can of the above.

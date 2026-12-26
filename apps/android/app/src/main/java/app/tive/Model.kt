@@ -245,7 +245,14 @@ data class Problem(val title: String = "", val advice: String = "", val detail: 
 
 @Immutable
 @Serializable
-data class Shell(val id: String = "", val folder: String = "", val number: Int = 1, val name: String? = null)
+data class Shell(
+    val id: String = "", val folder: String = "", val number: Int = 1, val name: String? = null, val job: Job? = null,
+) {
+    /** A command, unlike a shell, can be over while its terminal still shows it. */
+    @Immutable
+    @Serializable
+    data class Job(@SerialName("has_ended") val hasEnded: Boolean = false)
+}
 
 /** What a terminal shows. A run is `[line, column, text, color, looks]`, a fill `[line, from, to, color]`. */
 @Immutable

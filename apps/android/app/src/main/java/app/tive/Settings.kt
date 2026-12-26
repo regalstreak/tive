@@ -144,7 +144,7 @@ private fun Computers(store: Store, nav: Navigator) {
                 }
                 val pick = { store.select(computer.id) }
                 Line(computer.name, detail, "laptop", !current, pick.takeIf { !current }) {
-                    if (current) Dot(if (store.connected) colors.added else colors.working, 8.dp)
+                    if (current) Dot(if (store.connected) colors.added else colors.working)
                     val color = if (asks) colors.removed else colors.faint
                     RoundButton("trash", "Forget ${computer.name}", glyph = 17.dp, color = color) {
                         if (asks) store.forget(computer.id) else leaving = computer.id
