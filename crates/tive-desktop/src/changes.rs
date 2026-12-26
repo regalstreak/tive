@@ -1,7 +1,9 @@
 //! What agents changed: files, their diffs, and the way from there to a pull
 //! request. A panel at the right of the page.
 
+use std::cell::OnceCell;
 use std::collections::{HashMap, HashSet};
+use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
@@ -12,7 +14,7 @@ use gpui::{
 use serde::Deserialize;
 use serde_json::{Value, json};
 use tive_core::diff::{self, Kind, Line};
-use tive_core::highlight::highlight;
+use tive_core::highlight::{Token, highlight};
 use tive_core::kind;
 
 use crate::input::{InputEvent, TextInput};
@@ -57,8 +59,31 @@ enum Row {
     /// A line of the diff of a file.
     Line(usize, usize),
     /// Said instead of a diff.
-    Note(usize, &'static str),
+    Note(&'static str),
+    /// A diff on its way open or closed: as much of it as fits on the screen,
+    /// uncovered from the top.
+    Curtain(usize),
 }
+
+/// A line of a diff, with what it takes to draw it.
+struct Shown {
+    line: Line,
+    text: SharedString,
+    colors: OnceCell<Vec<(Range<usize>, Token)>>,
+}
+
+impl Shown {
+    fn new(line: Line) -> Self {
+        // Tabs as wide as most code has them.
+        let text = line.text.replace('\t', "    ");
+        let text = if text.is_empty() { " ".into() } else { text.into() };
+        Self { line, text, colors: OnceCell::new() }
+    }
+}
+
+const BINARY: &str = "Not text, so there is nothing to show";
+const NO_LINES: &str = "Only its name or permissions changed";
+const LOADING: &str = "Loading…";
 
 struct Unfolding {
     path: String,
@@ -75,13 +100,15 @@ pub struct Changes {
     loading: bool,
     standing: Standing,
     open: HashSet<String>,
-    diffs: HashMap<String, Rc<Vec<Line>>>,
+    diffs: HashMap<String, Rc<Vec<Shown>>>,
+    /// Files whose diff takes so long that it has to be said.
+    late: HashSet<String>,
     /// The diff that is opening or closing, and how much of it shows.
     unfolding: Option<Unfolding>,
     rows: Rc<Vec<Row>>,
     list: ListState,
     /// Of the list, which cannot be asked while it draws.
-    width: gpui::Pixels,
+    room: gpui::Size<gpui::Pixels>,
     message: Entity<TextInput>,
     /// The name of a new branch to commit to.
     branch: Option<Entity<TextInput>>,
@@ -114,11 +141,17 @@ impl Changes {
             if !self.open.contains(&file.path) {
                 continue;
             }
+            if self.unfolding.as_ref().is_some_and(|it| it.path == file.path) {
+                rows.push(Row::Curtain(ix));
+                continue;
+            }
             match self.diffs.get(&file.path) {
-                _ if file.binary => rows.push(Row::Note(ix, "Not text, so there is nothing to show")),
-                Some(lines) if lines.is_empty() => rows.push(Row::Note(ix, "Only its name or permissions changed")),
+                _ if file.binary => rows.push(Row::Note(BINARY)),
+                Some(lines) if lines.is_empty() => rows.push(Row::Note(NO_LINES)),
                 Some(lines) => rows.extend((0..lines.len()).map(|line| Row::Line(ix, line))),
-                None => rows.push(Row::Note(ix, "Loading…")),
+                // It opens once it is here, which is mostly at once.
+                None if !self.late.contains(&file.path) => {}
+                None => rows.push(Row::Note(LOADING)),
             }
         }
         let at = self.list.logical_scroll_top();
@@ -130,20 +163,13 @@ impl Changes {
     }
 
     fn unfold(&mut self, path: &str, opens: bool) {
-        let start = if opens { 0. } else { 1. };
-        self.unfolding = Some(Unfolding { path: path.to_owned(), opens, share: Glide::from(start), now: start });
-    }
-
-    /// A row of a diff, or as much of it as shows by now.
-    fn unfolded(&self, file: usize, row: AnyElement) -> AnyElement {
-        let path = &self.standing.files[file].path;
-        match self.unfolding.as_ref().filter(|it| it.path == *path && self.width > px(0.)) {
-            Some(it) => {
-                let row = div().opacity(it.now).child(row).into_any_element();
-                motion::unfolds(it.now, self.width, row).into_any_element()
-            }
-            None => row,
+        // Whoever changes their mind halfway goes on from there.
+        if let Some(it) = self.unfolding.as_mut().filter(|it| it.path == path) {
+            it.opens = opens;
+            return;
         }
+        let start = if opens { 0. } else { 1. };
+        self.unfolding = Some(Unfolding { path: path.to_owned(), opens, share: Glide::calm(start), now: start });
     }
 
     /// Moves on what is opening or closing.
@@ -151,19 +177,38 @@ impl Changes {
         let Some(unfolding) = &mut self.unfolding else { return };
         let target = if unfolding.opens { 1. } else { 0. };
         unfolding.now = unfolding.share.to(target, window, cx);
-        let (path, opens, is_there) = (unfolding.path.clone(), unfolding.opens, unfolding.share.is_there());
-        if is_there {
+        if unfolding.share.is_there() {
+            let (path, opens) = (unfolding.path.clone(), unfolding.opens);
             self.unfolding = None;
             if !opens {
                 self.open.remove(&path);
-                return self.rebuild();
             }
+            return self.rebuild();
         }
-        let Some(file) = self.standing.files.iter().position(|file| file.path == path) else { return };
-        let is_its = |row: &Row| matches!(row, Row::File(ix) | Row::Line(ix, _) | Row::Note(ix, _) if *ix == file);
-        let start = self.rows.iter().position(is_its).unwrap_or(0);
-        let count = self.rows[start..].iter().take_while(|row| is_its(row)).count();
-        self.list.remeasure_items(start..start + count);
+        if let Some(at) = self.rows.iter().position(|row| matches!(row, Row::Curtain(_))) {
+            self.list.remeasure_items(at..at + 1);
+        }
+    }
+
+    /// The first lines of a diff that fill the screen, or what is said instead,
+    /// and as much of them as shows by now.
+    fn curtain(&self, at: usize, theme: &Theme, size: f32) -> AnyElement {
+        let file = &self.standing.files[at];
+        let Some(it) = &self.unfolding else { return div().into_any_element() };
+        let fits = (f32::from(self.room.height) / line_height(size)).ceil() as usize + 1;
+        let content = match self.diffs.get(&file.path) {
+            _ if file.binary => note(BINARY, theme),
+            Some(lines) if lines.is_empty() => note(NO_LINES, theme),
+            Some(lines) => {
+                let language = kind::language(&file.path);
+                let shown = lines.iter().take(fits).map(|line| render_line(line, &language, theme, size));
+                div().flex().flex_col().children(shown).when(lines.len() <= fits, |d| d.pb(px(8.)))
+            }
+            None => note(LOADING, theme),
+        };
+        // Soft at first, so that a short one does not pop up.
+        let content = div().w(self.room.width).opacity((it.now * 2.5).min(1.)).child(content).into_any_element();
+        motion::unfolds(it.now, self.room.width, content).into_any_element()
     }
 
     /// The keyboard is in the commit message.
@@ -205,10 +250,11 @@ impl Workspace {
             standing: Standing::default(),
             open: HashSet::new(),
             diffs: HashMap::new(),
+            late: HashSet::new(),
             unfolding: None,
             rows: Rc::default(),
             list: ListState::new(0, ListAlignment::Top, px(400.)),
-            width: px(0.),
+            room: gpui::Size::default(),
             message,
             branch: None,
             confirming: None,
@@ -291,7 +337,8 @@ impl Workspace {
                 if changes.open.contains(&path) && !changes.diffs.contains_key(&path) {
                     changes.unfold(&path, true);
                 }
-                changes.diffs.insert(path, Rc::new(lines));
+                changes.late.remove(&path);
+                changes.diffs.insert(path, Rc::new(lines.into_iter().map(Shown::new).collect()));
                 changes.rebuild();
             }
             Some("pull_request") => {
@@ -322,15 +369,34 @@ impl Workspace {
         let is_closing = changes.unfolding.as_ref().is_some_and(|it| it.path == path && !it.opens);
         let opens = !changes.open.contains(path) || is_closing;
         // Another one that is still on its way is there at once.
-        if let Some(other) = changes.unfolding.take().filter(|it| !it.opens && it.path != path) {
+        if let Some(other) = changes.unfolding.take_if(|it| it.path != path).filter(|it| !it.opens) {
             changes.open.remove(&other.path);
         }
         changes.open.insert(path.to_owned());
-        changes.unfold(path, opens);
         let asks = opens && !changes.diffs.contains_key(path);
+        changes.late.remove(path);
+        if asks {
+            changes.unfolding = None;
+        } else {
+            changes.unfold(path, opens);
+        }
         changes.rebuild();
         if asks {
             self.ask_diff(path, cx);
+            let path = path.to_owned();
+            cx.spawn(async move |this, cx| {
+                cx.background_executor().timer(std::time::Duration::from_millis(300)).await;
+                this.update(cx, |this, cx| {
+                    let waits = |c: &&mut Changes| c.open.contains(&path) && !c.diffs.contains_key(&path);
+                    if let Some(changes) = this.changes.as_mut().filter(waits) {
+                        changes.late.insert(path);
+                        changes.rebuild();
+                        cx.notify();
+                    }
+                })
+                .ok();
+            })
+            .detach();
         }
         cx.notify();
     }
@@ -449,7 +515,7 @@ impl Workspace {
 
     pub fn render_changes(&mut self, theme: Theme, window: &Window, cx: &mut Context<Self>) -> AnyElement {
         if let Some(changes) = &mut self.changes {
-            changes.width = changes.list.viewport_bounds().size.width;
+            changes.room = changes.list.viewport_bounds().size;
             changes.step(window, cx);
         }
         let Some(changes) = &self.changes else { return div().into_any_element() };
@@ -627,26 +693,17 @@ impl Workspace {
                     .children(counts(file.additions, file.deletions, &theme));
                 div().when(at > 0, |d| d.pt(px(2.))).child(line).into_any_element()
             }
-            Row::Note(at, note) => {
-                let note = div()
-                    .pl(px(32.))
-                    .py(px(6.))
-                    .text_size(px(12.5))
-                    .text_color(theme.faint)
-                    .child(note)
-                    .into_any_element();
-                changes.unfolded(at, note)
-            }
+            Row::Note(text) => note(text, &theme).into_any_element(),
+            Row::Curtain(at) => changes.curtain(at, &theme, cx.global::<Prefs>().code_size()),
             Row::Line(at, line) => {
                 let file = &changes.standing.files[at];
                 let Some(lines) = changes.diffs.get(&file.path) else { return div().into_any_element() };
                 let is_last = line + 1 == lines.len();
                 let Some(line) = lines.get(line) else { return div().into_any_element() };
                 let language = kind::language(&file.path);
-                let (path, number) = (file.path.clone(), line.number);
+                let (path, number) = (file.path.clone(), line.line.number);
                 let line = render_line(line, &language, &theme, cx.global::<Prefs>().code_size())
                     .id(("line", ix))
-                    .when(is_last, |d| d.mb(px(8.)))
                     .on_mouse_down(
                         MouseButton::Left,
                         cx.listener(move |this, event: &gpui::MouseDownEvent, _, cx| {
@@ -654,9 +711,8 @@ impl Workspace {
                                 this.open_in_editor(&path, Some(number), cx);
                             }
                         }),
-                    )
-                    .into_any_element();
-                changes.unfolded(at, line)
+                    );
+                div().when(is_last, |d| d.pb(px(8.))).child(line).into_any_element()
             }
         }
     }
@@ -766,7 +822,16 @@ fn counts(added: u32, removed: u32, theme: &Theme) -> Vec<gpui::Div> {
     [count(added, "+", theme.added), count(removed, "−", theme.removed)].into_iter().flatten().collect()
 }
 
-fn render_line(line: &Line, language: &str, theme: &Theme, size: f32) -> gpui::Div {
+fn note(text: &'static str, theme: &Theme) -> gpui::Div {
+    div().pl(px(32.)).py(px(6.)).text_size(px(12.5)).text_color(theme.faint).child(text)
+}
+
+fn line_height(size: f32) -> f32 {
+    (size * 1.565).round()
+}
+
+fn render_line(shown: &Shown, language: &str, theme: &Theme, size: f32) -> gpui::Div {
+    let line = &shown.line;
     if line.kind == Kind::Gap {
         let hidden = if line.number == 1 { "1 line".into() } else { format!("{} lines", line.number) };
         let rule = || div().flex_1().h(px(1.)).bg(theme.hairline);
@@ -787,26 +852,22 @@ fn render_line(line: &Line, language: &str, theme: &Theme, size: f32) -> gpui::D
         Kind::Removed => ("−", theme.removed.opacity(if theme.dark { 0.11 } else { 0.1 }), theme.removed),
         _ => ("", gpui::transparent_black(), theme.faint),
     };
-    // Tabs as wide as most code has them.
-    let text = line.text.replace('\t', "    ");
-    let colors: Vec<_> = highlight(&text, language)
-        .into_iter()
-        .map(|(range, token)| (range, HighlightStyle { color: Some(theme.token(token)), ..HighlightStyle::default() }))
-        .collect();
-    let text: SharedString = if text.is_empty() { " ".into() } else { text.into() };
+    let tokens = shown.colors.get_or_init(|| highlight(&shown.text, language));
+    let style = |token| HighlightStyle { color: Some(theme.token(token)), ..HighlightStyle::default() };
+    let colors: Vec<_> = tokens.iter().map(|(range, token)| (range.clone(), style(*token))).collect();
     div()
         .w_full()
         .flex()
         .bg(tint)
         .font_family(MONO)
         .text_size(px(size))
-        .line_height(px((size * 1.565).round()))
+        .line_height(px(line_height(size)))
         .text_color(theme.soft)
         .child(
             div().flex_none().w(px(44.)).pr(px(6.)).text_right().text_color(theme.faint).child(line.number.to_string()),
         )
         .child(div().flex_none().w(px(14.)).text_color(mark).child(sign))
-        .child(div().flex_1().min_w_0().pr(px(12.)).child(StyledText::new(text).with_highlights(colors)))
+        .child(div().flex_1().min_w_0().pr(px(12.)).child(StyledText::new(shown.text.clone()).with_highlights(colors)))
 }
 
 const EDITORS: [(&str, &str); 4] =

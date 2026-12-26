@@ -96,6 +96,8 @@ pub fn press_keys(workspace: Entity<Workspace>, window: &Window, cx: &mut App) {
                     _ if step.starts_with("draw@") => {
                         let mut times: Vec<f32> = Vec::new();
                         for _ in 0..step["draw@".len()..].parse().unwrap_or(20) {
+                            // As often as a fast screen, so that what moves gets there.
+                            cx.background_executor().timer(Duration::from_millis(7)).await;
                             let start = std::time::Instant::now();
                             cx.update(|window, cx| window.draw(cx).clear(cx)).ok();
                             times.push(start.elapsed().as_micros() as f32 / 1000.);

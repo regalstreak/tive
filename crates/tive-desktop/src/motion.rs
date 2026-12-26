@@ -15,6 +15,9 @@ use gpui::{
 /// Radians per second.
 const PACE: f32 = 31.;
 const SPRING: SpringConfig = SpringConfig::new(PACE * PACE, 2. * PACE, 1.);
+/// For what crosses half the window, which is a blur any faster.
+const CALM: f32 = 21.;
+const CALM_SPRING: SpringConfig = SpringConfig::new(CALM * CALM, 2. * CALM, 1.);
 /// How long something new takes to appear, and something gone to fade.
 pub const FADE: Duration = Duration::from_millis(150);
 /// How far from its place something new starts.
@@ -40,12 +43,18 @@ pub struct Glide {
     placed: bool,
     /// So close to its target that nobody sees the rest.
     near: f32,
+    is_calm: bool,
 }
 
 impl Glide {
     /// One that starts from somewhere, for what is new.
     pub fn from(position: f32) -> Self {
-        Self { state: SpringState { position, velocity: 0. }, last: None, placed: true, near: 0. }
+        Self { state: SpringState { position, velocity: 0. }, last: None, placed: true, near: 0., is_calm: false }
+    }
+
+    /// One that takes its time, from 0 to 1.
+    pub fn calm(position: f32) -> Self {
+        Self { near: 0.0005, is_calm: true, ..Self::from(position) }
     }
 
     /// One of points on the screen, of which there is no telling a quarter.
@@ -55,7 +64,7 @@ impl Glide {
 
     /// There at once, as what a hand drags.
     pub fn snap(&mut self, position: f32) {
-        *self = Self { near: self.near, ..Self::from(position) };
+        *self = Self { near: self.near, is_calm: self.is_calm, ..Self::from(position) };
     }
 
     pub fn is_there(&self) -> bool {
@@ -72,7 +81,8 @@ impl Glide {
         }
         let now = Instant::now();
         let elapsed = self.last.replace(now).map_or(1. / 120., |last| (now - last).as_secs_f32());
-        self.state = SPRING.step(self.state, target, elapsed);
+        let spring = if self.is_calm { CALM_SPRING } else { SPRING };
+        self.state = spring.step(self.state, target, elapsed);
         window.request_animation_frame();
         self.state.position
     }
