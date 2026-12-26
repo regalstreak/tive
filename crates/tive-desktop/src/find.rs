@@ -168,6 +168,7 @@ impl Workspace {
         let count = match find.at.len() {
             _ if is_empty || find.answered != find.field.read(cx).text().trim() => String::new(),
             0 => "None".into(),
+            // Numbered from the top of the chat, the way it is read.
             count => format!("{} of {count}", find.shown + 1),
         };
         let step = |id: &'static str, icon: &'static str, by: isize, cx: &mut Context<Self>| {
