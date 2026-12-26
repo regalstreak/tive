@@ -184,10 +184,7 @@ fun Composer(store: Store, nav: Navigator, shared: Intent?, onShared: () -> Unit
         Column(Modifier.grows(), Arrangement.spacedBy(8.dp)) {
             Suggestions(store, word) { draft.replaceWord(it) }
             Running(store, nav)
-            Waiting(store) { queued ->
-                store.command("unqueue", "message" to JsonPrimitive(queued.id))
-                draft.put((queued.text + "\n" + draft.text).trim())
-            }
+            Waiting(store, nav)
             if (nav.editing != null) {
                 Strip("edit", "Sends as a branch from this point") {
                     RoundButton("close", "Stop editing", size = 36.dp, glyph = 15.dp) { stopEditing() }
@@ -310,45 +307,68 @@ private fun Choice(text: String, color: Color = colors.muted, weight: FontWeight
 }
 
 @Composable
-private fun Strip(icon: String, text: String, modifier: Modifier = Modifier, end: @Composable () -> Unit) = Row(
+private fun Strip(icon: String, text: String, modifier: Modifier = Modifier, detail: String = "", end: @Composable () -> Unit) = Row(
     modifier.appears().fillMaxWidth().heightIn(min = 44.dp).glass(CircleShape).padding(start = 14.dp, end = 4.dp),
     Arrangement.spacedBy(10.dp), Alignment.CenterVertically,
 ) {
     Icon(icon, size = 15.dp, color = colors.faint)
-    Txt(text, Modifier.weight(1f), size = 14.sp, color = colors.soft, lines = 1)
+    Txt(text, if (detail.isEmpty()) Modifier.weight(1f) else Modifier.widthIn(max = 215.dp), size = 14.sp, color = colors.soft, lines = 1)
+    if (detail.isNotEmpty()) Txt(detail, Modifier.weight(1f), size = 13.sp, color = colors.faint, lines = 1)
     end()
 }
 
-/** What the agent started and still runs, or went wrong. */
+/** What was started from this chat, agents and commands alike: how it stands, and a tap away. */
 @Composable
 private fun Running(store: Store, nav: Navigator) {
-    store.jobs.take(3).forEach { job ->
-        key(job.id) {
-            val open = {
-                store.meta.cwd?.let { store.chosenShell[it] = job.id }
-                nav.show(Tool.Terminal)
+    store.parent?.let { above ->
+        key(above.sid) {
+            Strip("back", "Started from ${above.title}", Modifier.tap(label = "Back to ${above.title}") { store.open(above.sid) }) {
+                Spacer(Modifier.size(36.dp))
             }
-            Strip("terminal", job.text, Modifier.tap(label = "Open its terminal", onTap = open)) {
-                if (job.runs) Working()
-                RoundButton(if (job.runs) "stop" else "close", if (job.runs) "Stop it" else "Close it", size = 36.dp, glyph = 14.dp) {
-                    store.request("terminal_close", "terminal" to JsonPrimitive(job.id))
+        }
+    }
+    // What needs the user first, and then what still works.
+    val order = listOf("waiting", "working", "failed", "done")
+    val blocks = store.blocks.sortedBy { order.indexOf(it.state) }
+    var all by remember(store.open) { mutableStateOf(false) }
+    (if (all) blocks else blocks.take(3)).forEach { block ->
+        key(block.id) {
+            val open = {
+                if (block.isChat) store.open(block.id) else {
+                    store.meta.cwd?.let { store.chosenShell[it] = block.id }
+                    nav.show(Tool.Terminal)
+                }
+            }
+            val icon = if (block.isChat) "agent-${block.agent}" else "terminal"
+            val text = if (block.isChat) tidyTitle(block.title) else block.title
+            Strip(icon, text, Modifier.tap(label = "Open it", onTap = open), block.detail.replace('\n', ' ')) {
+                if (block.branch != null) Icon("branch", Modifier.padding(end = 8.dp), 14.dp, colors.faint)
+                if (block.state == "working") Working() else Dot(
+                    when (block.state) { "waiting" -> colors.working; "failed" -> colors.removed; else -> colors.added }, label = block.state,
+                )
+                RoundButton(if (block.runs) "stop" else "close", if (block.runs) "Stop it" else "Put it away", size = 36.dp, glyph = 14.dp) {
+                    store.command("block_close", "block" to JsonPrimitive(block.id))
                 }
             }
         }
     }
-    if (store.jobs.size > 3) Txt("${store.jobs.size - 3} more running", Modifier.padding(start = 14.dp), size = 13.sp, color = colors.faint)
+    if (blocks.size > 3) {
+        val more = Modifier.tap { all = !all }.padding(horizontal = 14.dp, vertical = 6.dp)
+        Txt(if (all) "Show less" else "${blocks.size - 3} more", more, size = 13.sp, color = colors.muted)
+    }
 }
 
 /** Messages for when the agent is done. */
 @Composable
-private fun Waiting(store: Store, onEdit: (Queued) -> Unit) {
+private fun Waiting(store: Store, nav: Navigator) {
     val queue = store.meta.queue
     queue.take(3).forEach { queued ->
         val id = "message" to JsonPrimitive(queued.id)
-        Strip("clock", queued.text.ifEmpty { "Files" }.replace('\n', ' ')) {
+        val more = Modifier.tap(label = "What to do with it") { nav.sheet = Sheet.Queued(queued) }
+        Strip("clock", queued.text.ifEmpty { "Files" }.replace('\n', ' '), more) {
             Row {
                 RoundButton("send", "Send now", size = 36.dp, glyph = 15.dp) { store.command("send_queued", id) }
-                RoundButton("edit", "Edit", size = 36.dp, glyph = 15.dp) { onEdit(queued) }
+                RoundButton("parallel", "Do it in parallel", size = 36.dp, glyph = 15.dp) { store.command("start_beside", id) }
                 RoundButton("close", "Remove", size = 36.dp, glyph = 15.dp) { store.command("unqueue", id) }
             }
         }

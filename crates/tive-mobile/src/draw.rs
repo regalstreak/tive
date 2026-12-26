@@ -73,7 +73,8 @@ fn status(replica: &Replica) -> Value {
 }
 
 fn sessions(replica: &Replica) -> Value {
-    json!({"t": "sessions", "sessions": replica.sessions})
+    let sessions = tive_core::replica::nested(replica.sessions.clone());
+    json!({"t": "sessions", "sessions": sessions, "blocks": replica.blocks()})
 }
 
 fn schedules(replica: &Replica) -> Value {
@@ -81,21 +82,13 @@ fn schedules(replica: &Replica) -> Value {
 }
 
 fn terminals(replica: &Replica) -> Value {
-    json!({"t": "terminals", "terminals": replica.terminals, "jobs": jobs(replica)})
-}
-
-/// What the agent of the open chat started. It changes with either.
-fn jobs(replica: &Replica) -> Value {
-    let jobs = replica.jobs().map(|shell| {
-        let runs = shell.job.as_ref().is_some_and(|job| !job.has_ended);
-        json!({"id": shell.id, "text": shell.said(), "runs": runs})
-    });
-    jobs.collect()
+    json!({"t": "terminals", "terminals": replica.terminals, "blocks": replica.blocks()})
 }
 
 fn meta(replica: &Replica) -> Value {
+    let parent = replica.parent().map(|row| json!({"sid": row.sid, "title": row.title()}));
     json!({"t": "meta", "open": replica.open, "creating": replica.is_creating(), "loading": replica.is_loading(),
-        "meta": replica.meta, "jobs": jobs(replica)})
+        "meta": replica.meta, "blocks": replica.blocks(), "parent": parent})
 }
 
 fn reset(replica: &Replica, live: Option<&Live>) -> Value {

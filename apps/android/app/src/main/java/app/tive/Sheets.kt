@@ -60,7 +60,27 @@ fun Sheets(store: Store, nav: Navigator, pickers: Pickers, sheet: Sheet) {
         is Sheet.Chat -> ChatMenu(store, sheet.session, { nav.finding = true }, close)
         is Sheet.Said -> SaidMenu(sheet.message, nav, close)
         is Sheet.Project -> ProjectMenu(store, sheet.folder, close)
+        is Sheet.Queued -> QueuedMenu(store, sheet.message, close)
     }
+}
+
+/** A message that waits until the agent is done. */
+@Composable
+private fun QueuedMenu(store: Store, queued: Queued, close: () -> Unit) = Column(Modifier.padding(8.dp)) {
+    val id = "message" to JsonPrimitive(queued.id)
+    SheetTitle(queued.text.ifEmpty { "Files" }.lineSequence().first())
+    Option("Do it in parallel", "Another agent, beside this one", "parallel") { store.command("start_beside", id); close() }
+    Option("In parallel, in a copy", "So that they do not change the same files", "branch") {
+        store.command("start_beside", id, "copy" to JsonPrimitive(true))
+        close()
+    }
+    Option("Send it now", "The agent hears it while it works", "send") { store.command("send_queued", id); close() }
+    Option("Edit", icon = "edit") {
+        store.command("unqueue", id)
+        draft.put((queued.text + "\n" + draft.text).trim())
+        close()
+    }
+    Option("Remove", icon = "trash") { store.command("unqueue", id); close() }
 }
 
 @Composable

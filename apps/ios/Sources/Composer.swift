@@ -91,7 +91,7 @@ struct Composer: View {
             LinearGradient(colors: [.canvas.opacity(0), .canvas.opacity(0.85)], startPoint: .top, endPoint: .bottom).ignoresSafeArea().allowsHitTesting(false)
         }
         .animation(.glide, value: focused).animation(.glide, value: draft.text.isEmpty).animation(.glide, value: draft.files.count)
-        .animation(.glide, value: nav.editing?.id).animation(.glide, value: meta.queue).animation(.glide, value: store.jobs)
+        .animation(.glide, value: nav.editing?.id).animation(.glide, value: meta.queue).animation(.glide, value: store.blocks)
         // Every chat keeps what was typed in it.
         .onChange(of: store.open, initial: true) { _, next in
             guard let next, next != sid else { return }
@@ -181,41 +181,59 @@ private struct Box: Layout {
 
 private struct Strip<End: View>: View {
     let icon: String, text: String
+    var detail = ""
     @ViewBuilder let end: End
 
     var body: some View {
         HStack(spacing: 10) {
             Icon(icon, 15, .faint)
-            Text(text).type(14, .soft).lineLimit(1).frame(maxWidth: .infinity, alignment: .leading)
+            Text(text).type(14, .soft).lineLimit(1).frame(maxWidth: detail.isEmpty ? .infinity : nil, alignment: .leading).layoutPriority(1)
+            if !detail.isEmpty { Text(detail).type(13, .faint).lineLimit(1).frame(maxWidth: .infinity, alignment: .leading) }
             end
         }.padding(.leading, 14).padding(.trailing, 4).frame(height: 44).glass(Capsule()).appears()
     }
 }
 
-/// What the agent started and still runs, or went wrong.
+/// What was started from this chat, agents and commands alike: how it stands, and a tap away.
 private struct Running: View {
     @Environment(Store.self) private var store
     let nav: Navigator
+    @State private var all = false
 
     var body: some View {
-        ForEach(store.jobs.prefix(3)) { job in
-            Strip(icon: "terminal", text: job.text) {
+        if let above = store.parent {
+            Strip(icon: "back", text: "Started from \(above.title)") { Color.clear.frame(width: 36, height: 36) }
+                .tap("Back to \(above.title)") { store.open(above.sid) }
+        }
+        // What needs the user first, and then what still works.
+        let order = ["waiting", "working", "failed", "done"]
+        let blocks = store.blocks.sorted { order.firstIndex(of: $0.state) ?? 9 < order.firstIndex(of: $1.state) ?? 9 }
+        ForEach(blocks.prefix(all ? blocks.count : 3)) { block in
+            Strip(icon: block.isChat ? "agent-\(block.agent)" : "terminal", text: block.isChat ? tidyTitle(block.title) : block.title, detail: block.detail.replacing("\n", with: " ")) {
                 HStack(spacing: 0) {
-                    if job.runs { Working() }
-                    RoundButton(job.runs ? "stop" : "close", job.runs ? "Stop it" : "Close it", size: 36, glyph: 14) { store.request("terminal_close", ["terminal": job.id]) }
+                    if block.branch != nil { Icon("branch", 14, .faint).padding(.trailing, 8) }
+                    if block.state == "working" { Working() } else {
+                        Dot(block.state == "waiting" ? .working : block.state == "failed" ? .removed : .added).accessibilityLabel(block.state)
+                    }
+                    RoundButton(block.runs ? "stop" : "close", block.runs ? "Stop it" : "Put it away", size: 36, glyph: 14) { store.command("block_close", ["block": block.id]) }
                 }
-            }.tap("Open its terminal: \(job.text)") {
-                if let folder = store.meta.cwd { store.chosenShell[folder] = job.id }
+            }.tap("Open it: \(block.title)") {
+                if block.isChat { store.open(block.id); return }
+                if let folder = store.meta.cwd { store.chosenShell[folder] = block.id }
                 nav.show(.terminal)
             }
         }
-        if store.jobs.count > 3 { Text("\(store.jobs.count - 3) more running").type(13, .faint).frame(maxWidth: .infinity, alignment: .leading).padding(.leading, 14) }
+        if blocks.count > 3 {
+            Text(all ? "Show less" : "\(blocks.count - 3) more").type(13, .muted).padding(.horizontal, 14).padding(.vertical, 6)
+                .tap { withAnimation(.glide) { all.toggle() } }.frame(maxWidth: .infinity, alignment: .leading)
+        }
     }
 }
 
 /// Messages for when the agent is done.
 private struct Waiting: View {
     @Environment(Store.self) private var store
+    @Environment(Navigator.self) private var nav
 
     var body: some View {
         let queue = store.meta.queue
@@ -223,13 +241,10 @@ private struct Waiting: View {
             Strip(icon: "clock", text: queued.text.isEmpty ? "Files" : queued.text.replacing("\n", with: " ")) {
                 HStack(spacing: 0) {
                     RoundButton("send", "Send now", size: 36, glyph: 15) { store.command("send_queued", ["message": queued.id]) }
-                    RoundButton("edit", "Edit", size: 36, glyph: 15) {
-                        store.command("unqueue", ["message": queued.id])
-                        store.draft.put((queued.text + "\n" + store.draft.text).trimmingCharacters(in: .whitespacesAndNewlines))
-                    }
+                    RoundButton("parallel", "Do it in parallel", size: 36, glyph: 15) { store.command("start_beside", ["message": queued.id]) }
                     RoundButton("close", "Remove", size: 36, glyph: 15) { store.command("unqueue", ["message": queued.id]) }
                 }
-            }
+            }.tap("What to do with it") { nav.sheet = .queued(queued) }
         }
         if queue.count > 3 { Text("\(queue.count - 3) more waiting").type(13, .faint).frame(maxWidth: .infinity, alignment: .leading).padding(.leading, 14) }
     }

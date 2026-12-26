@@ -51,7 +51,8 @@ enum Mark: Int { case blocked, working, unseen }
 
     private(set) var shells: [Shell] = []
     /// What the agent of the open chat started.
-    private(set) var jobs: [Job] = []
+    private(set) var blocks: [Started] = []
+    private(set) var parent: Parent?
     private(set) var screen: Screen?
     var chosenShell: [String: String] = [:]
 
@@ -118,8 +119,9 @@ enum Mark: Int { case blocked, working, unseen }
         case "refused": return { [self] in refused = u["why"].text; connected = false }
         case "lost": return { [self] in connected = false }
         case "sessions":
-            let list = u["sessions"].list.map(Session.init)
+            let list = u["sessions"].list.map(Session.init), started = u["blocks"].list.map(Started.init)
             return { [self] in
+                if started != blocks { blocks = started }
                 if list != sessions { sessions = list }
                 prefs.giveColors(list.map(\.folder))
                 openFirst()
@@ -128,13 +130,15 @@ enum Mark: Int { case blocked, working, unseen }
             let list = u["schedules"].list.map(Schedule.init)
             return { [self] in schedules = list }
         case "meta":
-            let started = u["jobs"].list.map(Job.init)
+            let started = u["blocks"].list.map(Started.init)
+            let above = Parent(u["parent"])
             let next = Meta(u["meta"]), sid = u["open"].text, loads = u["loading"].flag
             return { [self] in
                 let before = meta, isSame = open == sid && !loading
                 (open, loading) = (sid, loads)
                 if next != meta { meta = next }
-                if started != jobs { jobs = started }
+                if started != blocks { blocks = started }
+                if above != parent { parent = above }
                 if isSame, let dialog = next.dialog, dialog.id != before.dialog?.id { feel(.asked) }
                 if standing != nil && before.changes != next.changes { refreshChanges() }
             }
@@ -161,9 +165,9 @@ enum Mark: Int { case blocked, working, unseen }
             return { [self] in if messages.indices.contains(at) { messages[at].write(blocks, from: from) } }
         case "remove": return { [self] in if messages.indices.contains(u["at"].int) { messages.remove(at: u["at"].int) } }
         case "terminals":
-            let started = u["jobs"].list.map(Job.init)
+            let started = u["blocks"].list.map(Started.init)
             let list = u["terminals"].list.map(Shell.init)
-            return { [self] in (shells, jobs) = (list, started) }
+            return { [self] in (shells, blocks) = (list, started) }
         case "terminal_started": return { [self] in if let cwd = meta.cwd { chosenShell[cwd] = u["terminal"].str } }
         case "screen":
             let next = Screen(u)

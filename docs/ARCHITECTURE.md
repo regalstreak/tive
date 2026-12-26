@@ -273,8 +273,7 @@ shell command, it falls under whatever the agent has to ask for before it runs o
   tool runs a `tive` command, so there is one way in and one permission. `TIVE_CHAT` says which chat asks (`shared` in a process
   of several, where OpenCode's `OPENCODE_SESSION_ID` says it), `TIVE_HOME` where the
   bridge keeps its state; the folder is on their `PATH`.
-- **What a chat started** (`Replica::jobs`): commands of `tive run` and background tasks of
-  Claude Code that run or went wrong are strips above the message box in every app.
+- **`tive agent -- TASK`**, `list`, `read`, `wait`, `tell`, `close`: see §5l.
 - **`tive run -- COMMAND`** gives a command a terminal of its own (`terminal_new` with `run`).
   It stays when it has ended, with `job {command, by, again, has_ended, code}` in
   `terminals`; `--wait` ends as the command did. After a reboot only those with `--again`
@@ -367,6 +366,21 @@ floats, is chosen, is pressed or typed into has it, by one call (`.glass(Glass::
 `.lit(..)`) and never by a fill and a border of its own. Color is for what means something:
 the state of a chat, added and removed, the accent, and the letter on a project's tile.
 What opens is uncovered like a curtain: it stands still and at most a screen of it is drawn.
+
+## 5l. Blocks (`hub/blocks.rs`, `Block` in the core)
+
+Whatever runs is one kind of thing: a `Block` has an id, a kind (chat or terminal, and one
+day a plugin), a state (working, waiting for the user, done, failed) and the chat that
+started it. `Replica::blocks` tells those of the open chat, and every app shows them as cards
+above the message box. `blocks`, `block_text`, `block_tell` and `block_close` work on any;
+the last stops what works and puts away the card of what does not.
+
+- **An agent beside another** is a chat that belongs to a chat (`children` in `marks.json`),
+  and nothing more. `start_beside {text | message, copy?, agent?, fresh?}` starts one: it is
+  told what was said so far (`retell`), has the same model and may do as much, and works in
+  the same folder or in a copy (5h). `message` takes one that waits in the queue.
+- There is no limit on how many work at once, but agents that start agents end three deep.
+- In lists it stands below its parent (`nested`), and what it does moves the parent up.
 
 ## 5e. An answer as it is written (`stream.rs` in `tive-core`)
 

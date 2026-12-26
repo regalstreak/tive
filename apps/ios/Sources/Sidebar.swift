@@ -215,7 +215,8 @@ private struct ChatRow: View {
             if session.agent != "pi" { Icon("agent-" + session.agent, 14, .faint) }
             if let mark { MarkView(mark: mark) } else { Text(ago(session.mtime)).type(12.5, .faint) }
         }
-        .padding(.horizontal, 14).padding(.vertical, 8).frame(minHeight: 44)
+        // Below the chat that started it.
+        .padding(.leading, session.by != nil && !away ? 34 : 14).padding(.trailing, 14).padding(.vertical, 8).frame(minHeight: 44)
         .background { if isOpen { Pane(lit: .chosen, corner: 15) } }
         .press(21, onHold: { nav.sheet = .chat(session) }, onTap: onTap)
         .accessibilityHint("Hold for pin, rename, archive or remove")

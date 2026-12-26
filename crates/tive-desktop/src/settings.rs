@@ -157,6 +157,7 @@ const GROUPS: [(&str, &[&str]); 4] = [
         &[
             "new-chat",
             "beside",
+            "parallel",
             "chat-left",
             "chat-right",
             "new-window",

@@ -73,6 +73,7 @@ sealed interface Sheet {
     data class Chat(val session: Session) : Sheet
     data class Said(val message: Message) : Sheet
     data class Project(val folder: String) : Sheet
+    data class Queued(val message: app.tive.Queued) : Sheet
 }
 
 class Navigator {

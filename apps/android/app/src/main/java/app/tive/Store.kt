@@ -84,7 +84,8 @@ class Store(private val context: Context) {
 
     var shells by mutableStateOf(emptyList<Shell>())
     /** What the agent of the open chat started. */
-    var jobs by mutableStateOf(emptyList<Job>())
+    var blocks by mutableStateOf(emptyList<Started>())
+    var parent by mutableStateOf<Parent?>(null)
     var screen by mutableStateOf<Screen?>(null)
     val chosenShell = mutableStateMapOf<String, String>()
 
@@ -160,8 +161,10 @@ class Store(private val context: Context) {
             { connected = false }
         }
         "sessions" -> {
+            val started = update.read<List<Started>>("blocks").orEmpty()
             val list = update.read<List<Session>>("sessions").orEmpty();
             {
+                blocks = started
                 sessions = list
                 prefs.giveColors(list.map { it.folder })
                 openFirst()
@@ -172,7 +175,8 @@ class Store(private val context: Context) {
             { schedules = list }
         }
         "meta" -> {
-            val started = update.read<List<Job>>("jobs").orEmpty();
+            val started = update.read<List<Started>>("blocks").orEmpty();
+            val above = update.read<Parent>("parent")
             val next = update.read<Meta>("meta") ?: Meta();
             {
                 val before = meta
@@ -180,7 +184,8 @@ class Store(private val context: Context) {
                 open = update.text("open")
                 loading = update.flag("loading")
                 meta = next
-                jobs = started
+                blocks = started
+                parent = above
                 if (isSame && next.dialog != null && next.dialog.id != before.dialog?.id) feel(Feel.Asked)
                 if (standing != null && before.changes != next.changes) refreshChanges()
             }
@@ -230,11 +235,11 @@ class Store(private val context: Context) {
         }
         "remove" -> ({ if (update.number("at") in messages.indices) messages.removeAt(update.number("at")) })
         "terminals" -> {
-            val started = update.read<List<Job>>("jobs").orEmpty();
+            val started = update.read<List<Started>>("blocks").orEmpty();
             val list = update.read<List<Shell>>("terminals").orEmpty();
             {
                 shells = list
-                jobs = started
+                blocks = started
             }
         }
         "terminal_started" -> ({ meta.cwd?.let { chosenShell[it] = update.text("terminal").orEmpty() } })

@@ -9,6 +9,8 @@ struct Computer: Identifiable, Equatable {
 struct Session: Identifiable, Equatable {
     var sid: String, name: String?, preview: String?, mtime: Double, cwd: String?, busy: Bool, blocked: Bool
     var activity: String, agent: String, pinned: Bool, archived: Bool, project: String?, worktree: String?
+    /// The chat above it in the list, which started it.
+    var by: String?
 
     /// Worked out once, as lists ask for it again and again.
     let title: String
@@ -20,7 +22,7 @@ struct Session: Identifiable, Equatable {
         sid = j["sid"].str; name = j["name"].text; preview = j["preview"].text; mtime = j["mtime"].number ?? 0
         cwd = j["cwd"].text; busy = j["busy"].flag; blocked = j["blocked"].flag; activity = j["activity"].str
         agent = j["agent"].text ?? "pi"; pinned = j["pinned"].flag; archived = j["archived"].flag
-        project = j["project"].text; worktree = j["worktree"].text
+        project = j["project"].text; worktree = j["worktree"].text; by = j["by"].text
         let said = (name ?? preview ?? "").split(whereSeparator: \.isNewline).first { !$0.allSatisfy(\.isWhitespace) }
         title = tidyTitle(said.map(String.init) ?? "New chat")
     }
@@ -211,10 +213,26 @@ struct Shell: Identifiable, Equatable {
 }
 
 /// Something the agent of the open chat started.
-struct Job: Identifiable, Equatable {
-    let id: String, text: String, runs: Bool
+/// Something that was started from the open chat, an agent or a command.
+struct Started: Identifiable, Equatable {
+    /// `state`: working, waiting for an answer, done or failed.
+    let id: String, title: String, detail: String, state: String, agent: String, branch: String?, isChat: Bool
+    var runs: Bool { state == "working" || state == "waiting" }
 
-    init(_ j: J) { id = j["id"].str; text = j["text"].str; runs = j["runs"].flag }
+    init(_ j: J) {
+        id = j["id"].str; title = j["title"].str; detail = j["detail"].str; state = j["state"].str
+        agent = j["agent"].str; branch = j["branch"].text; isChat = j["kind"].str == "chat"
+    }
+}
+
+/// The chat that started the open one.
+struct Parent: Equatable {
+    let sid: String, title: String
+
+    init?(_ j: J) {
+        guard let sid = j["sid"].text else { return nil }
+        (self.sid, title) = (sid, j["title"].str)
+    }
 }
 
 /// What a terminal shows.

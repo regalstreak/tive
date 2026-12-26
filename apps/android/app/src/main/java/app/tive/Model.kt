@@ -31,6 +31,8 @@ data class Session(
     val archived: Boolean = false,
     val project: String? = null,
     val worktree: String? = null,
+    /** The chat above it in the list, which started it. */
+    val by: String? = null,
 ) {
     val folder get() = project ?: cwd ?: ""
     val title get() = tidyTitle((name ?: preview ?: "").lineSequence().firstOrNull { it.isNotBlank() } ?: "New chat")
@@ -211,7 +213,19 @@ data class Schedule(
 )
 
 @Serializable
-data class Job(val id: String = "", val text: String = "", val runs: Boolean = false)
+data class Started(
+    val id: String = "", val kind: String = "", val title: String = "", val detail: String = "",
+    /** working, waiting for an answer, done or failed. */
+    val state: String = "", val agent: String = "", val branch: String? = null,
+) {
+    val runs get() = state == "working" || state == "waiting"
+    val isChat get() = kind == "chat"
+}
+
+/** The chat that started the open one. */
+@Immutable
+@Serializable
+data class Parent(val sid: String = "", val title: String = "")
 
 /** Why the last turn ended early, and what can be done. */
 @Immutable

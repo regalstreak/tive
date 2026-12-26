@@ -320,7 +320,8 @@ private fun ChatRow(store: Store, nav: Navigator, row: Row.Chat, onTap: () -> Un
             .then(if (isOpen) Modifier.lit(Lit.Chosen, shape) else Modifier)
             .press(shape, onHold = { nav.sheet = Sheet.Chat(session) }, onTap = onTap)
             .heightIn(min = 42.dp)
-            .padding(horizontal = 14.dp, vertical = 8.dp),
+            // Below the chat that started it.
+            .padding(start = if (session.by != null && !row.away) 34.dp else 14.dp, end = 14.dp, top = 8.dp, bottom = 8.dp),
         Arrangement.spacedBy(10.dp), Alignment.CenterVertically,
     ) {
         if (row.away) ProjectTile(session.folder, store.prefs)

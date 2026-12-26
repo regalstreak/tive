@@ -113,6 +113,42 @@ pub struct Found {
     pub snippet: String,
 }
 
+/// Puts each chat that was started from another one below that, in the order
+/// they were started. One whose parent is not here stands for itself.
+pub fn nested(rows: Vec<SessionRow>) -> Vec<SessionRow> {
+    let order: Vec<_> = rows.iter().map(|row| row.sid.clone()).collect();
+    let here: std::collections::HashSet<_> = order.iter().cloned().collect();
+    let (mut children, mut top) = (Vec::new(), Vec::new());
+    for mut row in rows {
+        row.by = row.by.filter(|parent| here.contains(parent) && *parent != row.sid);
+        if row.by.is_some() { children.push(row) } else { top.push(row) }
+    }
+    fn place(row: SessionRow, children: &mut Vec<SessionRow>, all: &mut Vec<SessionRow>) {
+        let sid = row.sid.clone();
+        all.push(row);
+        while let Some(at) = children.iter().rposition(|child| child.by.as_ref() == Some(&sid)) {
+            let child = children.remove(at);
+            place(child, children, all);
+        }
+    }
+    // What a child does moves its parent up.
+    let above: HashMap<_, _> = children.iter().map(|row| (row.sid.clone(), row.by.clone())).collect();
+    let root = |sid: &str| {
+        let up = std::iter::successors(Some(sid.to_owned()), |sid| above.get(sid).cloned().flatten());
+        up.take(above.len() + 1).last().unwrap_or_default()
+    };
+    let mut latest: HashMap<String, usize> = HashMap::new();
+    for (at, sid) in order.iter().enumerate() {
+        latest.entry(root(sid)).or_insert(at);
+    }
+    top.sort_by_key(|row| latest.get(&row.sid).copied());
+    let mut all = Vec::new();
+    top.into_iter().for_each(|row| place(row, &mut children, &mut all));
+    // Only what goes around in circles is left.
+    all.extend(children);
+    all
+}
+
 impl SessionRow {
     pub fn title(&self) -> &str {
         let title = self.name.as_deref().or(self.preview.as_deref()).unwrap_or_default();
@@ -600,6 +636,11 @@ impl Replica {
         if self.open.is_none() && self.creating.is_none() {
             return Vec::new();
         }
+        if let Some(text) = text.strip_prefix("/parallel ")
+            && self.start_beside(text, &attachments, false)
+        {
+            return Vec::new();
+        }
         let id = uuid::Uuid::new_v4().to_string();
         // While the agent works, this waits for it; the bridge decides, as it
         // may have finished in the meantime.
@@ -619,6 +660,23 @@ impl Replica {
         message.text = text.to_owned();
         self.meta.busy = true;
         vec![self.upsert(message), Change::Meta]
+    }
+
+    /// Has another agent do this beside the one of the open chat, which it knows
+    /// all about. False if that cannot be now, so that nothing typed is lost.
+    pub fn start_beside(&mut self, text: &str, attachments: &[Value], copy: bool) -> bool {
+        let is_empty = text.trim().is_empty() && attachments.is_empty();
+        if !self.connected || self.open.is_none() || is_empty {
+            return false;
+        }
+        self.command("start_beside", json!({"text": text.trim(), "attachments": attachments, "copy": copy}));
+        true
+    }
+
+    /// The chat that the open one was started from.
+    pub fn parent(&self) -> Option<&SessionRow> {
+        let row = self.sessions.iter().find(|row| Some(&row.sid) == self.open.as_ref())?;
+        self.sessions.iter().find(|above| Some(&above.sid) == row.by.as_ref())
     }
 
     /// Terminals of the open chat's folder.
@@ -1065,5 +1123,46 @@ mod tests {
         assert_eq!(r.messages.iter().map(|m| m.id.as_str()).collect::<String>(), "abc");
         r.apply(json!({"type": "a", "sid": "s", "seq": 6, "id": "c", "text": "!"}));
         assert_eq!(r.messages[2].text, "!");
+    }
+
+    #[test]
+    fn chats_stand_below_the_one_that_started_them() {
+        let row = |sid: &str, by: Option<&str>| SessionRow {
+            sid: sid.into(),
+            by: by.map(str::to_owned),
+            ..SessionRow::default()
+        };
+        // The latest comes first in the list, and last below its parent, which it moves up.
+        let rows =
+            vec![row("c2", Some("a")), row("b", None), row("c1", Some("a")), row("a", None), row("d", Some("gone"))];
+        let order: Vec<_> = nested(rows).into_iter().map(|row| (row.sid, row.by.is_some())).collect();
+        let order: Vec<_> = order.iter().map(|(sid, below)| (&**sid, *below)).collect();
+        assert_eq!(order, [("a", false), ("c1", true), ("c2", true), ("b", false), ("d", false)]);
+        assert_eq!(nested(vec![row("x", Some("y")), row("y", Some("x"))]).len(), 2);
+    }
+
+    #[test]
+    fn what_a_chat_started_is_told_as_one_kind_of_thing() {
+        let mut r = Replica { open: Some("a".into()), connected: true, ..Replica::default() };
+        r.sessions = vec![
+            SessionRow {
+                sid: "k".into(),
+                by: Some("a".into()),
+                busy: true,
+                activity: "Reading".into(),
+                ..SessionRow::default()
+            },
+            SessionRow { sid: "o".into(), by: Some("other".into()), ..SessionRow::default() },
+        ];
+        r.terminals = vec![Shell {
+            id: "t".into(),
+            job: Some(Job { command: "make".into(), by: Some("a".into()), has_ended: true, code: Some(2) }),
+            ..Shell::default()
+        }];
+        let blocks: Vec<_> = r.blocks().into_iter().map(|block| (block.id, block.kind, block.state)).collect();
+        let (chat, shell) = (BlockKind::Chat, BlockKind::Terminal);
+        assert_eq!(blocks, [("k".into(), chat, BlockState::Working), ("t".into(), shell, BlockState::Failed)]);
+        assert!(r.start_beside("more", &[], true) && !r.start_beside(" ", &[], false));
+        assert_eq!(r.take_outbox()[0]["copy"], true);
     }
 }

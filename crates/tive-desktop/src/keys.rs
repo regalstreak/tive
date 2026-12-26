@@ -52,6 +52,7 @@ actions!(
         ChooseThinking,
         ChooseAccess,
         ChooseFolder,
+        InParallel,
         RenameChat,
         CompactChat,
         AttachFiles,
@@ -103,6 +104,7 @@ shortcuts! {
     "model", "Choose model", "cmd-shift-m", Some("model"), ChooseModel;
     "thinking", "Choose thinking level", "cmd-shift-t", Some("thinking"), ChooseThinking;
     "access", "Choose what the agent may do", "cmd-shift-a", Some("access"), ChooseAccess;
+    "parallel", "Do what is typed in parallel", "cmd-shift-enter", None, InParallel;
     "folder", "Choose folder", "cmd-o", Some("folder"), ChooseFolder;
     "attach", "Attach files", "cmd-u", None, AttachFiles;
     "changes", "Show changes", "cmd-shift-g", Some("changes"), ToggleChanges;
@@ -215,6 +217,7 @@ impl Shortcut {
     pub fn icon(&self) -> &'static str {
         match self.id {
             "new-chat" | "beside" => "compose",
+            "parallel" => "parallel",
             "search" => "search",
             "model" | "thinking" => "sliders",
             "folder" => "folder",

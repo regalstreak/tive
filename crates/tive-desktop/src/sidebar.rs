@@ -10,7 +10,7 @@ use gpui::{
     prelude::*, px,
 };
 use serde_json::json;
-use tive_core::replica::SessionRow;
+use tive_core::replica::{SessionRow, nested};
 
 use crate::beside::Dragged;
 use crate::glass::{Glass, Material as _};
@@ -296,7 +296,11 @@ impl Workspace {
             rows.push(Row::Project { name: name.to_owned(), path: path.to_owned(), folded, mark, more });
             if !folded {
                 let shown = chats.iter().enumerate().filter(|(ix, s)| all || brief((*ix, s)));
-                rows.extend(shown.map(|(_, s)| Row::Chat((*s).clone(), self.mark_of(s))));
+                let shown = nested(shown.map(|(_, s)| (*s).clone()).collect());
+                rows.extend(shown.into_iter().map(|s| {
+                    let mark = self.mark_of(&s);
+                    Row::Chat(s, mark)
+                }));
             }
         }
         if older > 0 && !self.show_older {
@@ -762,6 +766,10 @@ impl Workspace {
                     None => quiet(ago(session.mtime)).into_any_element(),
                 };
                 let title = div().truncate().child(tidy_title(session.title()));
+                // Below the chat that started it.
+                let line = line.when(session.by.is_some(), |d| {
+                    d.pl(px(30.)).child(div().absolute().left(px(17.)).top_0().bottom_0().w(px(1.)).bg(theme.hairline))
+                });
                 self.chat_row(line, &session, live, theme, cx)
                     .gap(px(10.))
                     .when(mark.is_some(), |d| d.text_color(theme.text))

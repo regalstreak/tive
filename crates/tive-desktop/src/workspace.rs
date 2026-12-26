@@ -24,7 +24,7 @@ use crate::files::Files;
 use crate::find::Find;
 use crate::glass::{Glass, Material as _};
 use crate::input::{InputEvent, TextInput};
-use crate::keys::{self, *};
+use crate::keys::{self, InParallel, *};
 use crate::mac::{self, ComposerEvent, Control, MenuKey};
 use crate::motion::{self, Glide, between};
 use crate::palette::{
@@ -108,6 +108,8 @@ pub struct Workspace {
     resizing_terminal: Option<f32>,
     terminal_shown: Glide,
     /// The earlier message being written again.
+    /// All that the chat started is shown, not only the first few.
+    pub all_blocks: bool,
     pub editing: Option<String>,
     pub usage_open: bool,
     /// What the panel at the right shows, if it is open.
@@ -254,6 +256,7 @@ impl Workspace {
             terminals: Terminals::default(),
             resizing_terminal: None,
             terminal_shown: Glide::default(),
+            all_blocks: false,
             editing: None,
             usage_open: false,
             panel: None,
@@ -632,11 +635,7 @@ impl Workspace {
         if text.is_empty() && self.attachments.is_empty() {
             return;
         }
-        let attachments = self
-            .attachments
-            .iter()
-            .map(|a| json!({"name": a.name, "mimeType": a.mime, "data": a.data, "isText": a.preview.is_none()}))
-            .collect();
+        let attachments = self.attachments.iter().map(Attachment::wire).collect();
         self.drop_attachments(cx);
         self.warmed = false;
         if let Some(message) = self.editing.take() {
@@ -650,6 +649,29 @@ impl Workspace {
         }
         self.replica(cx, |r| r.send(text, attachments));
         self.transcript.update(cx, |t, _| t.list.scroll_to_end());
+        self.flush(cx);
+    }
+
+    /// What is typed goes to another agent beside this one, which goes on.
+    fn send_beside(&mut self, cx: &mut Context<Self>) {
+        let Some(composer) = &self.composer else { return };
+        let text = composer.text();
+        let files: Vec<_> = self.attachments.iter().map(Attachment::wire).collect();
+        if self.transcript.read(cx).is_empty() || text.trim().is_empty() && files.is_empty() {
+            return self.show_toast("Type what another agent is to do beside this one".into(), cx);
+        }
+        let mut is_sent = false;
+        self.replica(cx, |r| {
+            is_sent = r.start_beside(&text, &files, false);
+            Vec::new()
+        });
+        if !is_sent {
+            return self.show_toast("Not now: the bridge cannot be reached".into(), cx);
+        }
+        if let Some(composer) = &self.composer {
+            composer.set_text("");
+        }
+        self.drop_attachments(cx);
         self.flush(cx);
     }
 
@@ -1281,6 +1303,7 @@ impl Workspace {
                 this.show_palette(Kind::Thinking, window, cx);
             }))
             .on_action(cx.listener(|this, _: &ChooseAccess, window, cx| this.show_palette(Kind::Access, window, cx)))
+            .on_action(cx.listener(|this, _: &InParallel, _, cx| this.send_beside(cx)))
             .on_action(cx.listener(|this, _: &ChooseFolder, window, cx| this.show_palette(Kind::Folders, window, cx)))
             .on_action(cx.listener(|this, _: &RenameChat, window, cx| {
                 if let Some(sid) = this.transcript.read(cx).replica.open.clone() {
@@ -1645,6 +1668,12 @@ impl Render for Workspace {
             .children(has_strip.then(|| crate::frame::strip(card_left, &theme)))
             .children(toast)
             .children(crate::frame::edges(window))
+    }
+}
+
+impl Attachment {
+    fn wire(&self) -> Value {
+        json!({"name": self.name, "mimeType": self.mime, "data": self.data, "isText": self.preview.is_none()})
     }
 }
 

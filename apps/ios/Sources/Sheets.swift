@@ -22,6 +22,7 @@ struct Sheets: ViewModifier {
                 case .chat(let session): ChatMenu(session: session).modifier(Fitted())
                 case .said(let message): SaidMenu(message: message).modifier(Fitted())
                 case .project(let folder): ProjectMenu(folder: folder).modifier(Fitted())
+                case .queued(let message): QueuedMenu(queued: message).modifier(Fitted())
                 }
             }
             .environment(store).environment(nav).preferredColorScheme(store.prefs.scheme)
@@ -78,6 +79,32 @@ private struct Option: View {
         }
         .padding(.horizontal, 14).padding(.vertical, 9).frame(minHeight: 50).background { if chosen { Pane(lit: .row, corner: 16) } }.press(14, onTap: onTap)
         .accessibilityAddTraits(chosen ? .isSelected : [])
+    }
+}
+
+/// A message that waits until the agent is done.
+private struct QueuedMenu: View {
+    @Environment(Store.self) private var store
+    @Environment(\.dismiss) private var dismiss
+    let queued: Queued
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            SheetTitle(queued.text.isEmpty ? "Files" : String(queued.text.prefix { !$0.isNewline }))
+            Option("Do it in parallel", "Another agent, beside this one", icon: "parallel") { tell("start_beside") }
+            Option("In parallel, in a copy", "So that they do not change the same files", icon: "branch") { tell("start_beside", ["copy": true]) }
+            Option("Send it now", "The agent hears it while it works", icon: "send") { tell("send_queued") }
+            Option("Edit", icon: "edit") {
+                store.draft.put((queued.text + "\n" + store.draft.text).trimmingCharacters(in: .whitespacesAndNewlines))
+                tell("unqueue")
+            }
+            Option("Remove", icon: "trash") { tell("unqueue") }
+        }.padding(.horizontal, 8)
+    }
+
+    private func tell(_ kind: String, _ more: [String: Any?] = [:]) {
+        store.command(kind, more.merging(["message": queued.id]) { $1 })
+        dismiss()
     }
 }
 

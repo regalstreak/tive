@@ -6,10 +6,11 @@ use gpui::{
     point, prelude::*, px,
 };
 use serde_json::{Value, json};
-use tive_core::replica::{Queued, Usage};
+use tive_core::replica::{BlockKind, BlockState, Queued, Usage};
 
 use crate::glass::{Glass, Material as _};
 use crate::motion;
+use crate::palette::tidy_title;
 use crate::theme::Theme;
 use crate::ui;
 use crate::workspace::Workspace;
@@ -88,7 +89,9 @@ impl Workspace {
     pub fn waiting_height(&self, cx: &Context<Self>) -> f32 {
         let replica = &self.transcript.read(cx).replica;
         let queue = replica.meta.queue.len();
-        let rows = replica.jobs().count().min(MOST)
+        let blocks = replica.blocks().len();
+        let rows = if self.all_blocks { blocks } else { blocks.min(MOST) }
+            + usize::from(blocks > MOST)
             + queue.min(MOST)
             + usize::from(queue > MOST)
             + usize::from(self.editing.is_some());
@@ -98,8 +101,15 @@ impl Workspace {
     pub fn render_waiting(&self, theme: Theme, cx: &mut Context<Self>) -> Option<AnyElement> {
         let meta = &self.transcript.read(cx).replica.meta;
         let (queue, busy) = (meta.queue.clone(), meta.busy);
-        let jobs = self.transcript.read(cx).replica.jobs().take(MOST).cloned().collect::<Vec<_>>();
-        if queue.is_empty() && jobs.is_empty() && self.editing.is_none() {
+        let mut blocks = self.transcript.read(cx).replica.blocks();
+        // What needs the user first, and then what still works.
+        blocks.sort_by_key(|block| match block.state {
+            BlockState::Waiting => 0,
+            BlockState::Working => 1,
+            BlockState::Failed => 2,
+            BlockState::Done => 3,
+        });
+        if queue.is_empty() && blocks.is_empty() && self.editing.is_none() {
             return None;
         }
         let strip = |id: SharedString| {
@@ -126,29 +136,59 @@ impl Workspace {
                         .on_click(cx.listener(|this, _, _, cx| this.stop_editing(cx))),
                 )
         });
-        let jobs = jobs.into_iter().map(|shell| {
-            let runs = shell.job.as_ref().is_some_and(|job| !job.has_ended);
-            let [opens, ends] = [(); 2].map(|()| shell.id.clone());
-            let (icon, tip) = if runs { ("stop", "Stop it") } else { ("close", "Close it") };
-            strip(format!("job {}", shell.id).into())
+        let more_blocks = blocks.len().saturating_sub(MOST);
+        let shown = if self.all_blocks { blocks.len() } else { MOST };
+        let blocks = blocks.into_iter().take(shown).map(|block| {
+            let runs = block.runs();
+            let is_chat = block.kind == BlockKind::Chat;
+            let (icon, tip) = if runs { ("stop", "Stop it") } else { ("close", "Put it away") };
+            let mark = match block.state {
+                BlockState::Working => ui::working("block", &theme).into_any_element(),
+                state => {
+                    let color = match state {
+                        BlockState::Waiting => theme.working,
+                        BlockState::Failed => theme.removed,
+                        _ => theme.added,
+                    };
+                    div().flex_none().size(px(6.)).rounded_full().bg(color).into_any_element()
+                }
+            };
+            let sign = if is_chat { ui::agent_icon(&block.agent, &theme) } else { ui::icon("terminal", &theme) };
+            let detail = block.detail.split_whitespace().collect::<Vec<_>>().join(" ");
+            let (opens, ends) = (block.id.clone(), block.id.clone());
+            strip(format!("block {}", block.id).into())
                 .cursor_pointer()
                 .hover(move |s| s.bg(theme.raised))
-                .child(ui::icon("terminal", &theme).size(px(13.)).text_color(theme.faint))
-                .child(div().flex_1().min_w_0().truncate().child(shell.said()))
-                .children(runs.then(|| ui::working("job", &theme)))
+                .child(sign.size(px(13.)).text_color(theme.muted))
+                .child(div().flex_none().max_w(px(260.)).truncate().text_color(theme.text).child(match is_chat {
+                    true => tidy_title(&block.title),
+                    false => block.title.clone(),
+                }))
+                .child(div().flex_1().min_w_0().truncate().text_color(theme.faint).child(detail))
+                .children(block.branch.map(|branch| {
+                    let copy = ui::icon("branch", &theme).size(px(12.)).text_color(theme.faint);
+                    div()
+                        .id(SharedString::from(format!("copy {branch}")))
+                        .tooltip(ui::tip_of(format!("Works in a copy, on {branch}")))
+                        .child(copy)
+                }))
+                .child(mark)
                 .child(
-                    ui::icon_button(SharedString::from(format!("end {}", shell.id)), icon, &theme)
+                    ui::icon_button(SharedString::from(format!("end {}", block.id)), icon, &theme)
                         .size(px(22.))
                         .rounded(px(6.))
                         .tooltip(ui::tip_of(tip))
                         .on_click(cx.listener(move |this, _, _, cx| {
                             cx.stop_propagation();
-                            this.end_terminal(&ends, cx);
+                            this.command("block_close", json!({"block": ends}), cx);
                         })),
                 )
-                .on_click(cx.listener(move |this, _, _, cx| this.open_terminal(&opens, cx)))
+                .on_click(cx.listener(move |this, _, window, cx| match is_chat {
+                    true => this.open_beside(Some(&opens), window, cx),
+                    false => this.open_terminal(&opens, cx),
+                }))
         });
-        let jobs: Vec<_> = jobs.collect();
+        let blocks: Vec<_> = blocks.collect();
         let hidden = queue.len().saturating_sub(MOST);
         let rows = queue.into_iter().take(MOST).map(|queued| {
             let tool = |name: &'static str, icon: &'static str, tip: &'static str| {
@@ -157,7 +197,7 @@ impl Workspace {
                     .rounded(px(6.))
                     .tooltip(ui::tip_of(tip))
             };
-            let [sends, removes] = [(); 2].map(|()| queued.id.clone());
+            let [sends, removes, beside, copied] = [(); 4].map(|()| queued.id.clone());
             let edits = queued.clone();
             let files = match queued.attachments {
                 0 => None,
@@ -181,6 +221,16 @@ impl Workspace {
                                 this.command("send_queued", json!({"message": sends}), cx);
                             }),
                         ))
+                        .child(tool("parallel", "parallel", "Do it now, by another agent beside this one").on_click(
+                            cx.listener(move |this, _, _, cx| {
+                                this.command("start_beside", json!({"message": beside}), cx);
+                            }),
+                        ))
+                        .child(tool("copy", "branch", "The same, in a copy of the project of its own").on_click(
+                            cx.listener(move |this, _, _, cx| {
+                                this.command("start_beside", json!({"message": copied, "copy": true}), cx);
+                            }),
+                        ))
                         .child(
                             tool("edit", "edit", "Edit")
                                 .on_click(cx.listener(move |this, _, window, cx| this.edit_queued(&edits, window, cx))),
@@ -197,7 +247,17 @@ impl Workspace {
                 .flex()
                 .flex_col()
                 .gap(px(6.))
-                .children(jobs)
+                .children(blocks)
+                .children((more_blocks > 0).then(|| {
+                    strip("more-blocks".into())
+                        .cursor_pointer()
+                        .hover(move |s| s.text_color(theme.text))
+                        .child(if self.all_blocks { "Show less".into() } else { format!("{more_blocks} more") })
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.all_blocks = !this.all_blocks;
+                            cx.notify();
+                        }))
+                }))
                 .children(rows)
                 .children((hidden > 0).then(|| strip("more".into()).child(format!("{hidden} more waiting"))))
                 .children(editing)

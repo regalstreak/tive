@@ -88,8 +88,18 @@ impl State {
     /// Starts an agent beside the one of this chat. It knows what was said here,
     /// and works in the same folder or in a copy of it.
     fn start_beside(&mut self, conn: u64, sid: &str, command: &Value) -> Result<String, &'static str> {
-        let text = text_of(command, "text");
-        let has_files = command["attachments"].as_array().is_some_and(|files| !files.is_empty());
+        // Or what already waits for the agent here.
+        let waits = string(command, "message").map(str::to_owned);
+        let given = match &waits {
+            Some(message) => {
+                let queue = self.sessions.get(sid).map(|session| &session.queue);
+                let prompt = queue.and_then(|queue| queue.iter().find(|prompt| prompt["localId"] == **message));
+                prompt.cloned().ok_or("it does not wait any more")?
+            }
+            None => json!({"text": command["text"], "attachments": command["attachments"]}),
+        };
+        let text = text_of(&given, "text");
+        let has_files = given["attachments"].as_array().is_some_and(|files| !files.is_empty());
         if text.trim().is_empty() && !has_files {
             return Err("say what it is to do");
         }
@@ -126,7 +136,11 @@ impl State {
         self.marks.children.insert(id.clone(), Child { by: sid.to_owned(), closed: false });
         let local = string(command, "localId").map_or_else(|| uuid::Uuid::new_v4().to_string(), str::to_owned);
         let prompt = json!({"type": "prompt", "sid": id, "text": text, "localId": local,
-            "attachments": command["attachments"]});
+            "attachments": given["attachments"]});
+        if let (Some(message), Some(session)) = (waits, self.sessions.get_mut(sid)) {
+            session.queue.retain(|prompt| prompt["localId"] != *message);
+            self.queue_changed(sid);
+        }
         self.client_prompt(conn, &id, &prompt);
         self.save_marks();
         Ok(id)
