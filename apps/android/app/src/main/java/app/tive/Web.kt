@@ -1,20 +1,24 @@
 package app.tive
 
 import android.annotation.SuppressLint
+import android.app.Activity
 import android.app.DownloadManager
 import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
-import android.graphics.Canvas
+import android.graphics.Rect
 import android.net.Uri
 import android.net.http.SslError
 import android.os.Build
 import android.os.Environment
+import android.os.Handler
+import android.os.Looper
 import android.os.Message
 import android.os.SystemClock
 import android.provider.MediaStore
 import android.view.MotionEvent
+import android.view.PixelCopy
 import android.view.ViewConfiguration
 import android.view.ViewGroup
 import android.webkit.CookieManager
@@ -560,11 +564,23 @@ fun WebPage(store: Store, nav: Navigator) {
             if (web != null) {
                 RoundButton("reload", "Reload") { if (tab.problem != null) visit(tab, tab.address) else web.reload() }
                 RoundButton("camera", "Add a picture of it to the message") {
+                    // Chromium draws the page on the GPU, so it is copied from the window rather than drawn.
+                    val window = (context as? Activity)?.window
                     val picture = Bitmap.createBitmap(web.width.coerceAtLeast(1), web.height.coerceAtLeast(1), Bitmap.Config.ARGB_8888)
-                    web.draw(Canvas(picture).apply { translate(-web.scrollX.toFloat(), -web.scrollY.toFloat()) })
-                    draft.files += outgoing("page.jpg", picture)
-                    draft.put("${draft.value.text.trimEnd()} ${tab.address} ".trimStart())
-                    nav.place = null
+                    val at = IntArray(2).also { web.getLocationInWindow(it) }
+                    val spot = Rect(at[0], at[1], at[0] + web.width, at[1] + web.height)
+                    if (window == null) store.toast = "Could not take a picture of the page"
+                    else PixelCopy.request(
+                        window, spot, picture, { result ->
+                            if (result != PixelCopy.SUCCESS) {
+                                store.toast = "Could not take a picture of the page"
+                            } else {
+                                draft.files += outgoing("page.jpg", picture)
+                                draft.put("${draft.value.text.trimEnd()} ${tab.address} ".trimStart())
+                                nav.place = null
+                            }
+                        }, Handler(Looper.getMainLooper()),
+                    )
                 }
             }
         }

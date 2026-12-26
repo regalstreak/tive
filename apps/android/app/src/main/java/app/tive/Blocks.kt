@@ -186,6 +186,11 @@ private fun Table(block: Block) = Card {
     }
 }
 
+/** Decoded pictures, newest last, so that a chat scrolled back does not decode them again. */
+private val decoded = object : LinkedHashMap<String, ImageBitmap>(6, 0.75f, true) {
+    override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, ImageBitmap>) = size > 6
+}
+
 @Composable
 fun Picture(store: Store, file: Attached, about: String = "") {
     val data = file.data.ifEmpty { store.pictures[file.blob] }
@@ -202,10 +207,15 @@ fun Picture(store: Store, file: Attached, about: String = "") {
         return
     }
     LaunchedEffect(file.blob, data == null) { if (data == null) store.picture(file.blob) }
-    val image by produceState<ImageBitmap?>(null, data) {
-        if (data != null) {
-            value = decode(data)
-            isMissing = value == null
+    // By blob, or by the data itself when it came inline; only what has a blob is kept.
+    val key = file.blob.ifEmpty { data.orEmpty() }
+    var image by remember(key) { mutableStateOf(decoded[file.blob]) }
+    LaunchedEffect(key, data) {
+        if (image != null || data == null) return@LaunchedEffect
+        val made = decode(data)
+        if (made == null) isMissing = true else {
+            if (file.blob.isNotEmpty()) decoded[file.blob] = made
+            image = made
         }
     }
     val shape = RoundedCornerShape(18.dp)
