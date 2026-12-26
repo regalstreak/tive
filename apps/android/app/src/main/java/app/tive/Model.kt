@@ -104,6 +104,7 @@ data class Meta(
     val changes: Totals? = null,
     val queue: List<Queued> = emptyList(),
     val worktree: Worktree? = null,
+    val problem: Problem? = null,
 ) {
     val folder get() = worktree?.project?.ifEmpty { null } ?: cwd ?: ""
 }
@@ -209,6 +210,15 @@ data class Schedule(
     val lastSid: String? = null,
 )
 
+@Serializable
+data class Job(val id: String = "", val text: String = "", val runs: Boolean = false)
+
+/** Why the last turn ended early, and what can be done. */
+@Immutable
+@Serializable
+data class Problem(val title: String = "", val advice: String = "", val detail: String = "")
+
+@Immutable
 @Serializable
 data class Shell(val id: String = "", val folder: String = "", val number: Int = 1, val name: String? = null)
 

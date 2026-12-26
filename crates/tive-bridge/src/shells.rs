@@ -333,11 +333,13 @@ impl Shells {
     }
 
     /// Shows what a program writes to a file, as if it ran here.
-    pub fn follow(&mut self, folder: &Path, file: &str, name: &str) -> anyhow::Result<String> {
+    pub fn follow(&mut self, folder: &Path, file: &str, name: &str, by: &str) -> anyhow::Result<String> {
         anyhow::ensure!(cfg!(unix), "only where there is `tail`");
         let words = ["/usr/bin/tail", "-n", "+1", "-f", file].map(str::to_owned);
         let id = self.run(&uuid::Uuid::new_v4().to_string(), &words, folder, &Value::Null)?;
         self.rename(&id, name);
+        let job = Job { command: name.into(), by: Some(by.into()), again: false, has_ended: false, code: None };
+        self.all.entry(id.clone()).and_modify(|shell| shell.job = Some(job));
         Ok(id)
     }
 
@@ -347,6 +349,14 @@ impl Shells {
             self.close(id);
             return Vec::new();
         }
+        let Some(job) = self.all.get_mut(id).and_then(|shell| shell.job.as_mut()) else { return Vec::new() };
+        job.has_ended = true;
+        job.code = match how {
+            "completed" => Some(0),
+            "failed" => Some(1),
+            _ => None,
+        };
+        self.link.end(id);
         // The agent wrote how it ended by itself.
         if how == "completed" {
             return Vec::new();

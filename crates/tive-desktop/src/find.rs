@@ -67,8 +67,9 @@ impl Workspace {
                     this.command("find", json!({"query": query}), cx);
                     this.mark_finds(&query, cx);
                 }
-                InputEvent::Submit | InputEvent::Down => this.step_find(1, cx),
-                InputEvent::Up => this.step_find(-1, cx),
+                InputEvent::Down => this.step_find(1, cx),
+                // It starts at the latest, so that goes on to earlier ones.
+                InputEvent::Submit | InputEvent::Up => this.step_find(-1, cx),
                 InputEvent::Cancel => this.close_find(window, cx),
                 InputEvent::Tab => {}
             });

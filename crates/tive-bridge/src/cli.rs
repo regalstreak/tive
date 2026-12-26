@@ -285,8 +285,11 @@ async fn start(mut bridge: Bridge, words: Words) -> anyhow::Result<()> {
     let made = bridge.ask("terminal_new", json!({"run": command, "name": name, "again": again})).await?;
     let id = made["terminal"].as_str().unwrap_or_default().to_owned();
     println!("{}", short(&id));
+    if !waits {
+        return Ok(());
+    }
     let started = Instant::now();
-    while waits {
+    loop {
         tokio::time::sleep(Duration::from_millis(150)).await;
         let all = bridge.terminals().await?;
         let job = &all.iter().find(|one| one["id"] == *id).context("the terminal was closed")?["job"];
@@ -300,7 +303,6 @@ async fn start(mut bridge: Bridge, words: Words) -> anyhow::Result<()> {
             short(&id)
         );
     }
-    Ok(())
 }
 
 async fn terminal(mut bridge: Bridge, action: &str, mut words: Words) -> anyhow::Result<()> {

@@ -71,7 +71,7 @@ fun <T> TabStrip(
         items(all, id) { one ->
             val isChosen = one == chosen
             Row(
-                slide.place(id(one)).tap { onChoose(one) }.heightIn(min = 34.dp).widthIn(max = 170.dp).clip(RoundedCornerShape(11.dp))
+                slide.place(id(one)).tap { onChoose(one) }.height(34.dp).widthIn(max = 170.dp).clip(RoundedCornerShape(11.dp))
                     .animateContentSize(glide())
                     .padding(start = 12.dp, end = if (isChosen) 2.dp else 12.dp),
                 verticalAlignment = Alignment.CenterVertically,

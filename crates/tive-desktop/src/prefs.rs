@@ -143,19 +143,6 @@ impl Prefs {
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::Prefs;
-
-    #[test]
-    fn the_other_sizes_follow_the_setting() {
-        let default = Prefs::default();
-        assert_eq!((default.terminal_size(), default.code_size(), default.editor_size()), (12., 11.5, 12.));
-        let large = Prefs { text_size: 20., ..default };
-        assert!(large.terminal_size() > 12. && large.code_size() > 11.5 && large.editor_size() > 12.);
-    }
-}
-
 fn drafts_path() -> PathBuf {
     path().with_file_name("drafts.json")
 }
@@ -174,5 +161,18 @@ pub fn save_drafts(drafts: &HashMap<String, String>) {
     let body = serde_json::to_vec(drafts).unwrap_or_default();
     if let Err(error) = std::fs::write(&partial, body).and_then(|()| std::fs::rename(partial, path)) {
         eprintln!("could not save drafts: {error}");
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Prefs;
+
+    #[test]
+    fn the_other_sizes_follow_the_setting() {
+        let default = Prefs::default();
+        assert_eq!((default.terminal_size(), default.code_size(), default.editor_size()), (12., 11.5, 12.));
+        let large = Prefs { text_size: 20., ..default };
+        assert!(large.terminal_size() > 12. && large.code_size() > 11.5 && large.editor_size() > 12.);
     }
 }

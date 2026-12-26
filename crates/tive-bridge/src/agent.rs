@@ -3,7 +3,7 @@
 use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
 use std::process::{ExitStatus, Stdio};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 use tokio::io::{AsyncBufReadExt as _, AsyncReadExt as _, AsyncWriteExt as _, BufReader};
@@ -140,6 +140,11 @@ pub async fn exit_of(
 /// So much output may have to be worked through again.
 const UNMARKED: u64 = 4 * 1024 * 1024;
 
+/// Nor is more than this lost if the computer goes off without warning.
+const UNSAVED: Duration = Duration::from_secs(15);
+/// Asks for a mark, and nothing of the agent.
+const MARK: &str = "tive_mark";
+
 /// An agent in the holder that an earlier bridge had started.
 pub struct Again {
     pub id: String,
@@ -163,6 +168,7 @@ struct Held {
     /// Commands so far, over all bridges.
     commands: u64,
     marked: u64,
+    saved: Instant,
     /// Commands an earlier bridge gave, from after the mark, and where.
     past: VecDeque<(u64, Value)>,
     /// How far that one had written answers.
@@ -192,7 +198,7 @@ impl Held {
     }
 
     fn mark(&mut self, on_output: &mut dyn FnMut(Output)) {
-        self.marked = self.at;
+        (self.marked, self.saved) = (self.at, Instant::now());
         let state = self.translator.as_ref().map(|translator| translator.state());
         on_output(Output::Mark(json!({"id": self.id, "at": self.at, "through": self.commands, "state": state,
             "speaking": self.out.speaking, "spoke": self.out.spoke})));
@@ -244,6 +250,7 @@ impl Agent {
             rest: Vec::new(),
             commands: 0,
             marked: 0,
+            saved: Instant::now(),
             past: VecDeque::new(),
             answered: 0,
         };
@@ -301,6 +308,10 @@ impl Agent {
                     // Only the hub drops the handle, and it has moved on.
                     _ = &mut killed => return link.end(&id),
                     Some(command) = commands.recv(), if !is_past => {
+                        if command["type"] == MARK {
+                            held.mark(&mut on_output);
+                            continue;
+                        }
                         held.command(&command, false, &mut on_output);
                         // Questions change nothing.
                         if !string(&command, "type").unwrap_or_default().starts_with("get_") {
@@ -319,7 +330,8 @@ impl Agent {
                                 held.rest.extend_from_slice(&bytes[known as usize..]);
                                 seen = seen.max(from + bytes.len() as u64);
                                 let settled = held.work(&mut on_output);
-                                if held.past.is_empty() && (settled || held.at - held.marked > UNMARKED) {
+                                let is_due = held.at - held.marked > UNMARKED || held.saved.elapsed() > UNSAVED;
+                                if held.past.is_empty() && (settled || is_due) {
                                     held.mark(&mut on_output);
                                 }
                             }
@@ -426,6 +438,11 @@ impl Agent {
             }
         });
         Self { input, _kill: kill }
+    }
+
+    /// Has everything so far written down.
+    pub fn mark(&self) {
+        self.write(&json!({"type": MARK}));
     }
 
     pub fn write(&self, command: &Value) {

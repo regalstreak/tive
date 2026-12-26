@@ -715,7 +715,15 @@ impl Workspace {
     }
 
     /// Ends one, and shows the one next to it if it was in sight.
-    fn end_terminal(&mut self, id: &str, cx: &mut Context<Self>) {
+    /// Shows one of the open chat, wherever terminals are shown.
+    pub fn open_terminal(&mut self, id: &str, cx: &mut Context<Self>) {
+        let Some(folder) = self.transcript.read(cx).replica.meta.cwd.clone() else { return };
+        self.terminals.open |= self.panel != Some(Tool::Terminal);
+        self.show_terminal();
+        self.choose_terminal(folder, id.to_owned(), cx);
+    }
+
+    pub fn end_terminal(&mut self, id: &str, cx: &mut Context<Self>) {
         if self.chosen_terminal(cx).as_deref() == Some(id) {
             let tabs = self.terminal_tabs(cx);
             let tab = tabs.get(self.chosen_tab(&tabs, cx)).map(Pane::shells).unwrap_or_default();

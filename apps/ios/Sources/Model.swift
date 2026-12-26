@@ -89,6 +89,8 @@ struct Meta: Equatable {
     var cwd: String?, name: String?, preview: String?, model: Model?, thinkingLevel: String?, busy = false, note: String?
     var dialog: Dialog?, agent = "pi", access: String?, usage: Usage?, carriedFrom: String?, changes: Totals?
     var queue: [Queued] = [], branch: String?, isCopy = false, project = ""
+    /// Why the last turn ended early: a title, what can be done, what the agent said.
+    var problem: [String]?
 
     var folder: String { project.isEmpty ? cwd ?? "" : project }
     var title: String { tidyTitle(name ?? preview ?? "New chat") }
@@ -103,6 +105,8 @@ struct Meta: Equatable {
         if u.isThere { usage = Usage(used: u["used"].number, size: u["size"].number, cost: u["cost"].number) }
         if c.isThere { changes = Totals(files: c["files"].int, additions: c["additions"].int, deletions: c["deletions"].int) }
         queue = j["queue"].list.map { Queued(id: $0["id"].str, text: $0["text"].str) }
+        let p = j["problem"]
+        if p.isThere { problem = [p["title"].str, p["advice"].str, p["detail"].str] }
         isCopy = w.isThere; branch = w["branch"].text; project = w["project"].str
     }
 }
@@ -204,6 +208,13 @@ struct Shell: Identifiable, Equatable {
     var title: String { name ?? (number == 1 ? "Terminal" : "Terminal \(number)") }
 
     init(_ j: J) { id = j["id"].str; folder = j["folder"].str; number = j["number"].int; name = j["name"].text }
+}
+
+/// Something the agent of the open chat started.
+struct Job: Identifiable, Equatable {
+    let id: String, text: String, runs: Bool
+
+    init(_ j: J) { id = j["id"].str; text = j["text"].str; runs = j["runs"].flag }
 }
 
 /// What a terminal shows.

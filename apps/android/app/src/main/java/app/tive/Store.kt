@@ -83,6 +83,8 @@ class Store(private val context: Context) {
     var gitBusy by mutableStateOf(false)
 
     var shells by mutableStateOf(emptyList<Shell>())
+    /** What the agent of the open chat started. */
+    var jobs by mutableStateOf(emptyList<Job>())
     var screen by mutableStateOf<Screen?>(null)
     val chosenShell = mutableStateMapOf<String, String>()
 
@@ -170,6 +172,7 @@ class Store(private val context: Context) {
             { schedules = list }
         }
         "meta" -> {
+            val started = update.read<List<Job>>("jobs").orEmpty();
             val next = update.read<Meta>("meta") ?: Meta();
             {
                 val before = meta
@@ -177,6 +180,7 @@ class Store(private val context: Context) {
                 open = update.text("open")
                 loading = update.flag("loading")
                 meta = next
+                jobs = started
                 if (isSame && next.dialog != null && next.dialog.id != before.dialog?.id) feel(Feel.Asked)
                 if (standing != null && before.changes != next.changes) refreshChanges()
             }
@@ -226,8 +230,12 @@ class Store(private val context: Context) {
         }
         "remove" -> ({ if (update.number("at") in messages.indices) messages.removeAt(update.number("at")) })
         "terminals" -> {
+            val started = update.read<List<Job>>("jobs").orEmpty();
             val list = update.read<List<Shell>>("terminals").orEmpty();
-            { shells = list }
+            {
+                shells = list
+                jobs = started
+            }
         }
         "terminal_started" -> ({ meta.cwd?.let { chosenShell[it] = update.text("terminal").orEmpty() } })
         "screen" -> {

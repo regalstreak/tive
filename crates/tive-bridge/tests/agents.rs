@@ -59,6 +59,42 @@ fn a_chat_is_kept_and_goes_on_after_a_restart() {
 }
 
 #[test]
+#[cfg(unix)]
+fn an_agent_goes_on_without_the_bridge_and_a_cut_is_told_until_it_goes_on() {
+    // One with a process for each chat.
+    let fake = env!("CARGO_BIN_EXE_fakeacp");
+    let mut bridge = Bridge::start_with(vec![("TIVE_GEMINI_BIN".into(), fake.into())]);
+    let mut app = bridge.connect();
+    let sid = new_chat(&mut app, json!({"agent": "gemini"}));
+    assert_eq!(ask(&mut app, &sid, "hello"), "small: hello");
+    let from = app.prompt(&sid, "ASK", "a1");
+    app.wait_meta(from, &sid, "a question", |meta| meta["dialog"].is_object());
+    bridge.restart();
+    let mut app = bridge.connect();
+    assert_eq!(text(&app.open(&sid)["meta"]["dialog"], "title"), "Run this command?");
+    let from = app.mark();
+    app.send(json!({"type": "ui_response", "sid": sid, "value": "Allow once"}));
+    app.wait_done(from, &sid);
+    assert_eq!(last_said(&mut app, &sid), "allowed execute");
+
+    let from = app.prompt(&sid, "HANG", "a2");
+    app.wait_text(from, &sid);
+    bridge.stop();
+    bridge.kill_all();
+    bridge.launch();
+    // However often it starts again.
+    bridge.restart();
+    let mut app = bridge.connect();
+    assert_eq!(app.open(&sid)["meta"]["problem"]["interrupted"], true);
+    assert_eq!(last_said(&mut app, &sid), "Working on it");
+    ask(&mut app, &sid, "again");
+    bridge.kill_all();
+    bridge.launch();
+    let mut app = bridge.connect();
+    assert!(app.open(&sid)["meta"]["problem"].is_null());
+}
+
+#[test]
 fn access_decides_what_is_asked() {
     let bridge = Bridge::start_with_acp(&[]);
     let mut app = bridge.connect();

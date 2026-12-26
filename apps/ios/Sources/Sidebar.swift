@@ -92,7 +92,9 @@ struct Sidebar: View {
         HStack(spacing: 7) {
             Dot(color)
             Text(text).type(13, filter == mark ? .ink : .soft)
-        }.padding(.horizontal, 12).frame(height: 44).background(filter == mark ? Color.active : .hover, in: Capsule())
+        }.padding(.horizontal, 12).frame(height: 30).background(filter == mark ? Color.active : .hover, in: Capsule())
+            // Easier to hit than it looks.
+            .frame(height: 44)
             .tap { filter = filter == mark ? nil : mark }
     }
 

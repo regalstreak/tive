@@ -165,6 +165,7 @@ fun Composer(store: Store, nav: Navigator, shared: Intent?, onShared: () -> Unit
     ) {
         Column(Modifier.grows(), Arrangement.spacedBy(8.dp)) {
             Suggestions(store, word) { draft.replaceWord(it) }
+            Running(store, nav)
             Waiting(store) { queued ->
                 store.command("unqueue", "message" to JsonPrimitive(queued.id))
                 draft.put((queued.text + "\n" + draft.value.text).trim())
@@ -291,13 +292,33 @@ private fun Choice(text: String, color: Color = colors.muted, weight: FontWeight
 }
 
 @Composable
-private fun Strip(icon: String, text: String, end: @Composable () -> Unit) = Row(
-    Modifier.appears().fillMaxWidth().heightIn(min = 44.dp).glass(CircleShape).padding(start = 14.dp, end = 4.dp),
+private fun Strip(icon: String, text: String, modifier: Modifier = Modifier, end: @Composable () -> Unit) = Row(
+    modifier.appears().fillMaxWidth().heightIn(min = 44.dp).glass(CircleShape).padding(start = 14.dp, end = 4.dp),
     Arrangement.spacedBy(10.dp), Alignment.CenterVertically,
 ) {
     Icon(icon, size = 15.dp, color = colors.faint)
     Txt(text, Modifier.weight(1f), size = 14.sp, color = colors.soft, lines = 1)
     end()
+}
+
+/** What the agent started and still runs, or went wrong. */
+@Composable
+private fun Running(store: Store, nav: Navigator) {
+    store.jobs.take(3).forEach { job ->
+        key(job.id) {
+            val open = {
+                store.meta.cwd?.let { store.chosenShell[it] = job.id }
+                nav.show(Tool.Terminal)
+            }
+            Strip("terminal", job.text, Modifier.tap(label = "Open its terminal", onTap = open)) {
+                if (job.runs) Working()
+                RoundButton(if (job.runs) "stop" else "close", if (job.runs) "Stop it" else "Close it", size = 36.dp, glyph = 14.dp) {
+                    store.request("terminal_close", "terminal" to JsonPrimitive(job.id))
+                }
+            }
+        }
+    }
+    if (store.jobs.size > 3) Txt("${store.jobs.size - 3} more running", Modifier.padding(start = 14.dp), size = 13.sp, color = colors.faint)
 }
 
 /** Messages for when the agent is done. */

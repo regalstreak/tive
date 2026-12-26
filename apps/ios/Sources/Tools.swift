@@ -46,8 +46,8 @@ struct TabStrip<Tab: Identifiable>: View {
                             HStack(spacing: 0) {
                                 Text(name(one)).type(14, isChosen ? .ink : .muted, .medium).lineLimit(1).frame(maxWidth: 130).fixedSize()
                                 if isChosen { RoundButton("close", closing, size: 32, glyph: 12, color: .faint) { onClose(one) } }
-                            }.padding(.leading, 12).padding(.trailing, isChosen ? 2 : 12).frame(height: 44)
-                                .background(isChosen ? Color.active : .clear, in: RoundedRectangle(cornerRadius: 11)).tap { onChoose(one) }.id(one.id)
+                            }.padding(.leading, 12).padding(.trailing, isChosen ? 2 : 12).frame(height: 34)
+                                .background(isChosen ? Color.active : .clear, in: RoundedRectangle(cornerRadius: 11)).frame(height: 44).tap { onChoose(one) }.id(one.id)
                         }
                     }
                 }.onChange(of: chosen, initial: true) { if let chosen { withAnimation(.glide) { reader.scrollTo(chosen) } } }

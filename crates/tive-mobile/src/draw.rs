@@ -81,12 +81,21 @@ fn schedules(replica: &Replica) -> Value {
 }
 
 fn terminals(replica: &Replica) -> Value {
-    json!({"t": "terminals", "terminals": replica.terminals})
+    json!({"t": "terminals", "terminals": replica.terminals, "jobs": jobs(replica)})
+}
+
+/// What the agent of the open chat started. It changes with either.
+fn jobs(replica: &Replica) -> Value {
+    let jobs = replica.jobs().map(|shell| {
+        let runs = shell.job.as_ref().is_some_and(|job| !job.has_ended);
+        json!({"id": shell.id, "text": shell.said(), "runs": runs})
+    });
+    jobs.collect()
 }
 
 fn meta(replica: &Replica) -> Value {
     json!({"t": "meta", "open": replica.open, "creating": replica.is_creating(), "loading": replica.is_loading(),
-        "meta": replica.meta})
+        "meta": replica.meta, "jobs": jobs(replica)})
 }
 
 fn reset(replica: &Replica, live: Option<&Live>) -> Value {

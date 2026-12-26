@@ -518,6 +518,7 @@ private fun Tail(store: Store) {
     val dialog = meta.dialog
     when {
         dialog != null -> Question(store, dialog)
+        meta.problem != null && !meta.busy -> Trouble(store, meta.problem)
         meta.note != null -> Txt(meta.note, Modifier.padding(vertical = 10.dp), size = 14.sp, color = colors.muted)
         meta.busy -> {
             var seconds by remember(store.open) { mutableIntStateOf(0) }
@@ -534,6 +535,20 @@ private fun Tail(store: Store) {
             }
         }
         else -> Box(Modifier.height(1.dp))
+    }
+}
+
+/** Why the last turn ended early, with a way on. */
+@Composable
+private fun Trouble(store: Store, problem: Problem) = Card(Modifier.appears().fillMaxWidth().padding(vertical = 10.dp)) {
+    Column(Modifier.padding(16.dp), Arrangement.spacedBy(4.dp)) {
+        Row(horizontalArrangement = Arrangement.spacedBy(9.dp), verticalAlignment = Alignment.CenterVertically) {
+            Dot(colors.removed)
+            Txt(problem.title, weight = FontWeight.SemiBold)
+        }
+        Txt(problem.advice, size = 14.5.sp, color = colors.muted)
+        if (problem.detail.isNotEmpty()) SelectionContainer { Txt(problem.detail, size = 13.sp, color = colors.faint, lines = 6) }
+        Pill("Continue", Modifier.padding(top = 8.dp), height = 38.dp) { store.send("Continue", emptyList()) }
     }
 }
 

@@ -48,6 +48,7 @@ struct Composer: View {
         let meta = store.meta, empty = draft.text.allSatisfy(\.isWhitespace) && draft.files.isEmpty
         VStack(spacing: 8) {
             Suggestions(word: draft.word)
+            Running(nav: nav)
             Waiting()
             if nav.editing != nil {
                 Strip(icon: "edit", text: "Sends as a branch from this point") {
@@ -89,7 +90,7 @@ struct Composer: View {
             LinearGradient(colors: [.canvas.opacity(0), .canvas.opacity(0.85)], startPoint: .top, endPoint: .bottom).ignoresSafeArea().allowsHitTesting(false)
         }
         .animation(.glide, value: focused).animation(.glide, value: draft.text.isEmpty).animation(.glide, value: draft.files.count)
-        .animation(.glide, value: nav.editing?.id).animation(.glide, value: meta.queue)
+        .animation(.glide, value: nav.editing?.id).animation(.glide, value: meta.queue).animation(.glide, value: store.jobs)
         // Every chat keeps what was typed in it.
         .onChange(of: store.open, initial: true) { _, next in
             guard let next, next != sid else { return }
@@ -180,6 +181,27 @@ private struct Strip<End: View>: View {
             Text(text).type(14, .soft).lineLimit(1).frame(maxWidth: .infinity, alignment: .leading)
             end
         }.padding(.leading, 14).padding(.trailing, 4).frame(height: 44).glass(Capsule()).appears()
+    }
+}
+
+/// What the agent started and still runs, or went wrong.
+private struct Running: View {
+    @Environment(Store.self) private var store
+    let nav: Navigator
+
+    var body: some View {
+        ForEach(store.jobs.prefix(3)) { job in
+            Strip(icon: "terminal", text: job.text) {
+                HStack(spacing: 0) {
+                    if job.runs { Working() }
+                    RoundButton(job.runs ? "stop" : "close", job.runs ? "Stop it" : "Close it", size: 36, glyph: 14) { store.request("terminal_close", ["terminal": job.id]) }
+                }
+            }.tap("Open its terminal: \(job.text)") {
+                if let folder = store.meta.cwd { store.chosenShell[folder] = job.id }
+                nav.show(.terminal)
+            }
+        }
+        if store.jobs.count > 3 { Text("\(store.jobs.count - 3) more running").type(13, .faint).frame(maxWidth: .infinity, alignment: .leading).padding(.leading, 14) }
     }
 }
 

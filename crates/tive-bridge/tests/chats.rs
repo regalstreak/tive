@@ -373,6 +373,7 @@ fn a_reply_goes_on_while_the_bridge_is_gone() {
     // Switched off in the middle, it says so.
     bridge.kill_all();
     bridge.launch();
+    bridge.restart();
     let mut app = bridge.connect();
     let meta = app.open(&sid)["meta"].clone();
     assert_eq!((&meta["busy"], &meta["problem"]["interrupted"]), (&json!(false), &json!(true)), "{meta}");

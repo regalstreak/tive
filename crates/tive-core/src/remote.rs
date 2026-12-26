@@ -26,6 +26,10 @@ const SETTLES: Duration = Duration::from_millis(300);
 /// Quiet for this long after that, and the connection is gone.
 const QUIET: Duration = Duration::from_millis(1200);
 
+/// Both sides give a sign of life every 5 seconds. Without any for this long,
+/// it is worth asking.
+const SILENT: Duration = Duration::from_secs(6);
+
 /// Where a bridge is and who asks.
 #[derive(Clone, Debug)]
 pub struct Bridge {
@@ -239,13 +243,23 @@ async fn session(
             }
         }
     };
-    // A connection that died while the phone slept does not say so itself for
-    // half a minute.
+    // A connection that died while the phone slept, or with the bridge, does not
+    // say so itself for half a minute.
     let checking = async {
-        while let Some(()) = woken.recv().await {
-            while woken.try_recv().is_ok() {}
-            if let Some(endpoint) = endpoint.as_ref() {
-                endpoint.network_change().await;
+        loop {
+            let heard = connection.stats().udp_rx.datagrams;
+            tokio::select! {
+                Some(()) = woken.recv() => {
+                    while woken.try_recv().is_ok() {}
+                    if let Some(endpoint) = endpoint.as_ref() {
+                        endpoint.network_change().await;
+                    }
+                }
+                () = tokio::time::sleep(SILENT) => {
+                    if connection.stats().udp_rx.datagrams != heard {
+                        continue;
+                    }
+                }
             }
             answers.mark_unchanged();
             ask.send(json!({"type": "ping"})).ok();
@@ -253,8 +267,6 @@ async fn session(
                 return Ended::Stale("the connection was gone");
             }
         }
-        // Nobody is left to wake it.
-        std::future::pending().await
     };
     let remembering = async {
         let mut paths = connection.paths_stream();

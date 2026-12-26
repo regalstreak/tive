@@ -273,8 +273,8 @@ private struct Header: View {
                     Ring(share: share, color: share > 0.8 ? .working : .muted).frame(width: 44, height: 44).tap("Context") { nav.sheet = .usage }
                 }
                 if let changes = meta.changes, changes.files > 0 {
-                    Counts(added: changes.additions, removed: changes.deletions).padding(.horizontal, 12).frame(height: 44)
-                        .background(Color.raised, in: Capsule()).tap("Changes") { nav.show(.changes) }
+                    Counts(added: changes.additions, removed: changes.deletions).padding(.horizontal, 12).frame(height: 34)
+                        .background(Color.raised, in: Capsule()).frame(height: 44).tap("Changes") { nav.show(.changes) }
                 }
                 RoundButton("panel", "Files, browser and terminal", size: 44, color: .ink) { nav.show(nav.tool) }
             }
@@ -564,6 +564,15 @@ private struct Tail: View {
         Group {
             if let dialog = meta.dialog {
                 Asked(dialog: dialog).id(dialog.id)
+            } else if let problem = meta.problem, !meta.busy {
+                Card {
+                    VStack(alignment: .leading, spacing: 4) {
+                        HStack(spacing: 9) { Dot(.removed); Text(problem[0]).type(16, .ink, .semibold) }
+                        Text(problem[1]).type(14.5, .muted)
+                        if !problem[2].isEmpty { Text(problem[2]).type(13, .faint).lineLimit(6).textSelection(.enabled) }
+                        Pill("Continue", height: 38) { store.send("Continue", []) }.padding(.top, 8)
+                    }.padding(16)
+                }.padding(.vertical, 10).appears()
             } else if let note = meta.note {
                 Text(note).type(14, .muted).padding(.vertical, 10)
             } else if meta.busy {

@@ -17,6 +17,16 @@ the project (worktree) of its own, and the list shows which one waits for you.
 - State lives in the bridge, so that phones see the same. A limit on how many run at once.
 - Runs an agent starts by itself (`pi -p ...`) belong under the chat that started them.
 
+## OpenCode in the holder
+
+It ends with the bridge, as one process has many chats (`shared.rs`). The process, the
+switch and all translators have to be marked as one.
+
+## Polish that is left
+
+From a review of every screen on 2026-12-26: moving through the Mac app by keyboard alone
+(focus rings, activation), swiping chats in the list on iPhone, and what is worth little.
+
 ## Background tasks of Codex and pi
 
 Shown and stopped as those of Claude Code are (section 5i of the architecture).

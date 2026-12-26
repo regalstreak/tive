@@ -279,9 +279,41 @@ pub struct Shell {
     pub folder: String,
     pub number: usize,
     pub name: Option<String>,
+    /// What it runs, if that is not a shell for the user.
+    pub job: Option<Job>,
+}
+
+/// A command with a terminal of its own.
+#[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq)]
+#[serde(default)]
+pub struct Job {
+    pub command: String,
+    /// The chat that started it.
+    pub by: Option<String>,
+    pub has_ended: bool,
+    /// None if something ended it.
+    pub code: Option<i64>,
+}
+
+impl Job {
+    /// Whether the chat still has to show it: it runs, or it went wrong.
+    pub fn matters(&self) -> bool {
+        !self.has_ended || self.code != Some(0)
+    }
 }
 
 impl Shell {
+    /// Its name, and how it ended if that was not well.
+    pub fn said(&self) -> String {
+        match &self.job {
+            Some(Job { has_ended: true, code: Some(code), .. }) if *code != 0 => {
+                format!("{} failed ({code})", self.title())
+            }
+            Some(Job { has_ended: true, code: None, .. }) => format!("{} was stopped", self.title()),
+            _ => self.title(),
+        }
+    }
+
     pub fn title(&self) -> String {
         match &self.name {
             Some(name) => name.clone(),
@@ -512,6 +544,12 @@ impl Replica {
     /// Terminals of the open chat's folder.
     pub fn shells(&self) -> impl Iterator<Item = &Shell> {
         self.terminals.iter().filter(|shell| Some(&shell.folder) == self.meta.cwd.as_ref())
+    }
+
+    /// What the agent of the open chat started, as far as it still matters.
+    pub fn jobs(&self) -> impl Iterator<Item = &Shell> {
+        let of_chat = |job: &Job| job.by.is_some() && job.by == self.open && job.matters();
+        self.terminals.iter().filter(move |shell| shell.job.as_ref().is_some_and(of_chat))
     }
 
     /// Sends a command that is not about the open chat.

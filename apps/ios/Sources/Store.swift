@@ -50,6 +50,8 @@ enum Mark: Int { case blocked, working, unseen }
     private(set) var gitBusy = false
 
     private(set) var shells: [Shell] = []
+    /// What the agent of the open chat started.
+    private(set) var jobs: [Job] = []
     private(set) var screen: Screen?
     var chosenShell: [String: String] = [:]
 
@@ -126,11 +128,13 @@ enum Mark: Int { case blocked, working, unseen }
             let list = u["schedules"].list.map(Schedule.init)
             return { [self] in schedules = list }
         case "meta":
+            let started = u["jobs"].list.map(Job.init)
             let next = Meta(u["meta"]), sid = u["open"].text, loads = u["loading"].flag
             return { [self] in
                 let before = meta, isSame = open == sid && !loading
                 (open, loading) = (sid, loads)
                 if next != meta { meta = next }
+                if started != jobs { jobs = started }
                 if isSame, let dialog = next.dialog, dialog.id != before.dialog?.id { feel(.asked) }
                 if standing != nil && before.changes != next.changes { refreshChanges() }
             }
@@ -157,8 +161,9 @@ enum Mark: Int { case blocked, working, unseen }
             return { [self] in if messages.indices.contains(at) { messages[at].write(blocks, from: from) } }
         case "remove": return { [self] in if messages.indices.contains(u["at"].int) { messages.remove(at: u["at"].int) } }
         case "terminals":
+            let started = u["jobs"].list.map(Job.init)
             let list = u["terminals"].list.map(Shell.init)
-            return { [self] in shells = list }
+            return { [self] in (shells, jobs) = (list, started) }
         case "terminal_started": return { [self] in if let cwd = meta.cwd { chosenShell[cwd] = u["terminal"].str } }
         case "screen":
             let next = Screen(u)

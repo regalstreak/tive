@@ -273,6 +273,8 @@ shell command, it falls under whatever the agent has to ask for before it runs o
   tool runs a `tive` command, so there is one way in and one permission. `TIVE_CHAT` says which chat asks (`shared` in a process
   of several, where OpenCode's `OPENCODE_SESSION_ID` says it), `TIVE_HOME` where the
   bridge keeps its state; the folder is on their `PATH`.
+- **What a chat started** (`Replica::jobs`): commands of `tive run` and background tasks of
+  Claude Code that run or went wrong are strips above the message box in every app.
 - **`tive run -- COMMAND`** gives a command a terminal of its own (`terminal_new` with `run`).
   It stays when it has ended, with `job {command, by, again, has_ended, code}` in
   `terminals`; `--wait` ends as the command did. After a reboot only those with `--again`
@@ -315,8 +317,11 @@ leaves when it has nothing to hold and no bridge.
 - A translator is written down with `serde` and must do no more than that from its state:
   no clocks, no randomness. If a new version cannot read it, the agent is ended and the
   chat says so.
+- A mark is also made when the bridge is told to stop, and every 15 seconds of a reply, so
+  that little of it is lost when the computer goes off. `<sid>.done` says that a turn got to
+  its end before the mark of that was written.
 - With no holder left, as after a reboot, a chat that was busy gets
-  `meta.problem.interrupted`. It is not continued by itself: a step may be half done.
+  `meta.problem.interrupted` until it goes on (`cut_off` in `marks.json`). It is not continued by itself: a step may be half done.
 - OpenCode is not in it yet, as one process has many chats (`shared.rs`). It ends with the
   bridge.
 

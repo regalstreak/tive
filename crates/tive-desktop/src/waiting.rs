@@ -85,15 +85,20 @@ impl Workspace {
 
     /// How tall [`Self::render_waiting`] is.
     pub fn waiting_height(&self, cx: &Context<Self>) -> f32 {
-        let queue = self.transcript.read(cx).replica.meta.queue.len();
-        let rows = queue.min(MOST) + usize::from(queue > MOST) + usize::from(self.editing.is_some());
+        let replica = &self.transcript.read(cx).replica;
+        let queue = replica.meta.queue.len();
+        let rows = replica.jobs().count().min(MOST)
+            + queue.min(MOST)
+            + usize::from(queue > MOST)
+            + usize::from(self.editing.is_some());
         rows as f32 * ROW
     }
 
     pub fn render_waiting(&self, theme: Theme, cx: &mut Context<Self>) -> Option<AnyElement> {
         let meta = &self.transcript.read(cx).replica.meta;
         let (queue, busy) = (meta.queue.clone(), meta.busy);
-        if queue.is_empty() && self.editing.is_none() {
+        let jobs = self.transcript.read(cx).replica.jobs().take(MOST).cloned().collect::<Vec<_>>();
+        if queue.is_empty() && jobs.is_empty() && self.editing.is_none() {
             return None;
         }
         let strip = |id: SharedString| {
@@ -123,6 +128,29 @@ impl Workspace {
                         .on_click(cx.listener(|this, _, _, cx| this.stop_editing(cx))),
                 )
         });
+        let jobs = jobs.into_iter().map(|shell| {
+            let runs = shell.job.as_ref().is_some_and(|job| !job.has_ended);
+            let [opens, ends] = [(); 2].map(|()| shell.id.clone());
+            let (icon, tip) = if runs { ("stop", "Stop it") } else { ("close", "Close it") };
+            strip(format!("job {}", shell.id).into())
+                .cursor_pointer()
+                .hover(move |s| s.bg(theme.raised))
+                .child(ui::icon("terminal", &theme).size(px(13.)).text_color(theme.faint))
+                .child(div().flex_1().min_w_0().truncate().child(shell.said()))
+                .children(runs.then(|| ui::working("job", &theme)))
+                .child(
+                    ui::icon_button(SharedString::from(format!("end {}", shell.id)), icon, &theme)
+                        .size(px(22.))
+                        .rounded(px(6.))
+                        .tooltip(ui::tip_of(tip))
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            cx.stop_propagation();
+                            this.end_terminal(&ends, cx);
+                        })),
+                )
+                .on_click(cx.listener(move |this, _, _, cx| this.open_terminal(&opens, cx)))
+        });
+        let jobs: Vec<_> = jobs.collect();
         let hidden = queue.len().saturating_sub(MOST);
         let rows = queue.into_iter().take(MOST).map(|queued| {
             let tool = |name: &'static str, icon: &'static str, tip: &'static str| {
@@ -171,6 +199,7 @@ impl Workspace {
                 .flex()
                 .flex_col()
                 .gap(px(6.))
+                .children(jobs)
                 .children(rows)
                 .children((hidden > 0).then(|| strip("more".into()).child(format!("{hidden} more waiting"))))
                 .children(editing)

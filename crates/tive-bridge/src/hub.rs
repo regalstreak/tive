@@ -546,6 +546,13 @@ struct Marks {
     /// Latest first.
     pinned: Vec<String>,
     archived: HashSet<String>,
+    /// Their agents ended with the computer, in the middle of something.
+    cut_off: HashSet<String>,
+}
+
+fn cut_off() -> Value {
+    json!({"title": "Cut off by a restart", "advice": "Its last step may be half done. Ask it to check and go on.",
+        "interrupted": true})
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -664,8 +671,16 @@ pub async fn run(config: Config) -> anyhow::Result<()> {
             () = &mut stop => break,
         }
     }
-    // Agents and terminals go on in the holder. What it was told last has to
-    // get there first.
+    // Agents and terminals go on in the holder. But if this is the computer
+    // going off, what they said until now is all there will be.
+    let busy = state.sessions.values().filter(|session| session.busy && !session.kind.is_shared());
+    busy.filter_map(|session| session.process.as_ref()).for_each(|process| process.agent.mark());
+    let last = tokio::time::Instant::now() + Duration::from_millis(200);
+    while let Ok(Some(message)) = tokio::time::timeout_at(last, messages.recv()).await {
+        if state.handle(message).is_break() {
+            break;
+        }
+    }
     state.shells.save_output();
     state.link.leave();
     tokio::time::sleep(Duration::from_millis(100)).await;
@@ -750,6 +765,7 @@ impl State {
             Msg::FollowedEnded(id, how) => {
                 let frames = self.shells.finish(&id, &how);
                 self.send_all(frames);
+                self.terminals_changed();
             }
             Msg::Agent { sid, run, output } => {
                 let current = self.sessions.get(&sid).and_then(|s| s.process.as_ref()).is_some_and(|p| p.run == run);
@@ -1194,6 +1210,11 @@ impl State {
             session.queue = queue;
             session.queue_held = true;
         }
+        if self.marks.cut_off.contains(sid)
+            && let Some(session) = self.sessions.get_mut(sid)
+        {
+            session.problem = cut_off();
+        }
         found
     }
 
@@ -1251,7 +1272,11 @@ impl State {
         if let Some(Transcript { meta, messages }) = transcript {
             session.messages.replace(messages);
             session.cwd = meta.cwd.map_or_else(|| std::mem::take(&mut session.cwd), PathBuf::from);
-            session.problem = meta.error.as_deref().map(problems::explain).unwrap_or_default();
+            session.problem = match meta.error.as_deref() {
+                Some(error) => problems::explain(error),
+                None if self.marks.cut_off.contains(sid) => cut_off(),
+                None => Value::Null,
+            };
             session.name = meta.name.or(session.name.take());
             session.preview = meta.preview.or(session.preview.take());
             session.thinking = meta.thinking_level.or(session.thinking.take());
@@ -1557,7 +1582,9 @@ impl State {
         match write_private(&file, live.to_string().as_bytes()) {
             // Only now is what came before not needed any more.
             Ok(()) => {
-                self.link.say(json!({"type": "mark", "id": mark["id"], "at": mark["at"], "through": mark["through"]}))
+                std::fs::remove_file(file.with_extension("done")).ok();
+                let (at, through) = (&mark["at"], &mark["through"]);
+                self.link.say(json!({"type": "mark", "id": mark["id"], "at": at, "through": through}));
             }
             Err(error) => log!("could not write down {}: {error}", short(sid)),
         }
@@ -1580,6 +1607,13 @@ impl State {
             session.queue = self.queues.get(&sid).cloned().unwrap_or_default();
             let there = held.remove(text_of(&live["mark"], "id"));
             let was_busy = session.busy;
+            let done = path.with_extension("done");
+            if there.is_none() && done.exists() {
+                // It got to the end, and the chat on disk has that.
+                std::fs::remove_file(done).ok();
+                std::fs::remove_file(&path).ok();
+                continue;
+            }
             self.sessions.insert(sid.clone(), session);
             match there {
                 Some(there) => self.reattach(&sid, &live, there),
@@ -1654,8 +1688,9 @@ impl State {
         // The user decides what happens with those.
         session.queue_held = !session.queue.is_empty();
         if was_busy {
-            session.problem = json!({"title": "Cut off by a restart",
-                "advice": "Its last step may be half done. Ask it to check and go on.", "interrupted": true});
+            session.problem = cut_off();
+            self.marks.cut_off.insert(sid.to_owned());
+            self.save_marks();
         }
         self.save_chat(sid);
     }
@@ -1699,7 +1734,7 @@ impl State {
     fn task_started(&mut self, sid: &str, event: &Value) {
         let Some(session) = self.sessions.get_mut(sid) else { return };
         let (task, file) = (text_of(event, "task").to_owned(), text_of(event, "file"));
-        let started = self.shells.follow(&session.cwd, file, text_of(event, "name"));
+        let started = self.shells.follow(&session.cwd, file, text_of(event, "name"), sid);
         match started {
             Ok(terminal) => {
                 session.tasks.insert(task, terminal);
@@ -2064,6 +2099,9 @@ impl State {
                 session.problem = Value::Null;
                 session.mtime = now_ms();
                 self.emit_meta(sid);
+                if self.marks.cut_off.remove(sid) {
+                    self.save_marks();
+                }
                 return self.broadcast_status(sid, false);
             }
             "agent_settled" => {
@@ -2087,6 +2125,10 @@ impl State {
                 self.turn_ended(sid);
                 // Whoever hears that it is done may rely on it being kept.
                 self.save_chat(sid);
+                // The mark of it comes a moment later; until then the last one says busy.
+                if self.live_file(sid).exists() {
+                    std::fs::write(self.live_file(sid).with_extension("done"), "").ok();
+                }
                 self.broadcast_status(sid, true);
                 self.ask_usage(sid);
                 self.schedule_scan();
