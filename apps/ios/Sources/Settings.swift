@@ -84,7 +84,7 @@ struct SettingsPage: View {
                         Rule(inset: 16)
                         Switch(title: "Vibration", detail: "When an agent is done or asks, and for what you send, answer and swipe", on: Binding { prefs.vibrates } set: { prefs.vibrates = $0; store.feel(.yes) })
                         Rule(inset: 16)
-                        Switch(title: "Programs may copy", detail: "Lets what runs in a terminal change your clipboard. Otherwise Tive shows it and you decide.", on: $prefs.programsCopy)
+                        Switch(title: "Programs in the terminal may copy", detail: "Lets what runs in a terminal change your clipboard. Otherwise Tive shows it and you decide.", on: $prefs.programsCopy)
                         Rule(inset: 16)
                         let looks = ["system", "light", "dark"]
                         Line(title: "Appearance") { Choices(names: ["Auto", "Light", "Dark"], chosen: looks.firstIndex(of: prefs.appearance) ?? 0) { prefs.appearance = looks[$0] } }

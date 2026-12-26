@@ -34,7 +34,6 @@ pub enum ComposerEvent {
     /// Paste was pressed with something other than text on the clipboard.
     PasteFiles,
     /// Tab, to whatever comes next; or with shift, before.
-    #[allow(dead_code)]
     Leave {
         back: bool,
     },
@@ -93,6 +92,8 @@ struct State {
     wants_keyboard: Cell<Option<bool>>,
     has_keyboard: Cell<bool>,
     before: RefCell<Vec<String>>,
+    /// When a letter was last typed, as words go back together.
+    typed: Cell<Option<std::time::Instant>>,
     after: RefCell<Vec<String>>,
     height: Cell<f32>,
     bounds: Cell<Bounds<Pixels>>,
@@ -286,7 +287,7 @@ impl Composer {
         if let Some(field) = &*self.field.borrow() {
             return field.input.clone();
         }
-        let input = cx.new(|cx| TextInput::new("Message Tive", "", cx).multiline());
+        let input = cx.new(|cx| TextInput::new("Message Tive", "", cx).multiline().leaves_undo());
         let (state, events) = (self.state.clone(), self.events.clone());
         let changes = cx.subscribe(&input, move |input, event: &InputEvent, cx| {
             if !matches!(event, InputEvent::Changed) || state.is_ahead.get() {
@@ -296,7 +297,15 @@ impl Composer {
             state.caret.set(input.caret());
             if *state.text.borrow() != input.text() {
                 let old = state.text.replace(input.text().to_owned());
-                state.remember(old);
+                let letter = input.text().chars().count() == old.chars().count() + 1
+                    && !input.text()[..input.caret()].ends_with(char::is_whitespace);
+                let now = std::time::Instant::now();
+                let last = state.typed.replace(letter.then_some(now));
+                if letter && last.is_some_and(|last| now - last < std::time::Duration::from_millis(700)) {
+                    state.after.borrow_mut().clear();
+                } else {
+                    state.remember(old);
+                }
                 events.unbounded_send(ComposerEvent::Changed).ok();
             }
         });
@@ -435,6 +444,7 @@ impl Composer {
         let (up, down, choose) = (menu(MenuKey::Up), menu(MenuKey::Down), menu(MenuKey::Choose));
         let (complete, close) = (menu(MenuKey::Complete), menu(MenuKey::Close));
         let (state, events, pasted) = (self.state.clone(), self.events.clone(), self.events.clone());
+        let (leaves, goes_back) = (self.events.clone(), self.events.clone());
         frame
             .capture_action(move |_: &input::Up, _, cx| {
                 up(cx);
@@ -443,7 +453,14 @@ impl Composer {
                 down(cx);
             })
             .capture_action(move |_: &input::Tab, _, cx| {
-                complete(cx);
+                if !complete(cx) {
+                    leaves.unbounded_send(ComposerEvent::Leave { back: false }).ok();
+                    cx.stop_propagation();
+                }
+            })
+            .capture_action(move |_: &keys::FocusPrevious, _, cx| {
+                goes_back.unbounded_send(ComposerEvent::Leave { back: true }).ok();
+                cx.stop_propagation();
             })
             .capture_action(move |_: &input::Escape, _, cx| {
                 close(cx);

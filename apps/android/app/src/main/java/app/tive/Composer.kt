@@ -426,10 +426,14 @@ private fun Chip(file: Outgoing, onRemove: () -> Unit) = Box {
         }
     }
     Box(
-        Modifier.align(Alignment.TopEnd).padding(4.dp).size(22.dp).tap(label = "Remove", onTap = onRemove)
-            .clip(CircleShape).background(Color.Black.copy(alpha = 0.65f)),
-        Alignment.Center,
-    ) { Icon("close", size = 12.dp, color = Color.White) }
+        // Larger to a finger than to the eye.
+        Modifier.align(Alignment.TopEnd).size(44.dp).tap(label = "Remove", onTap = onRemove).padding(4.dp),
+        Alignment.TopEnd,
+    ) {
+        Box(Modifier.size(22.dp).clip(CircleShape).background(Color.Black.copy(alpha = 0.65f)), Alignment.Center) {
+            Icon("close", size = 12.dp, color = Color.White)
+        }
+    }
 }
 
 @Composable

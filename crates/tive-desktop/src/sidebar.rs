@@ -622,6 +622,7 @@ impl Workspace {
         let has_detail = row.has_detail();
         let line = div()
             .id(ElementId::Name(format!("row {}", row.key()).into()))
+            .reachable(&theme)
             .mx_2()
             .h(px(row.height() - 2.))
             .px(px(10.))
@@ -706,6 +707,7 @@ impl Workspace {
                         let label = if more > 0 { format!("{more} more") } else { "Show less".into() };
                         quiet(label)
                             .id("more")
+                            .reachable(&theme)
                             .font_weight(FontWeight::NORMAL)
                             .hover(move |s| s.text_color(theme.text))
                             .on_click(cx.listener(move |this, _, _, cx| {
@@ -821,6 +823,7 @@ impl Workspace {
             };
             div()
                 .id(one)
+                .reachable(&theme)
                 .h(px(24.))
                 .px(px(9.))
                 .flex()
@@ -891,6 +894,7 @@ impl Workspace {
         let item = |id: &'static str, label: &'static str| {
             div()
                 .id(id)
+                .reachable(&theme)
                 .px_3()
                 .h(px(30.))
                 .flex()

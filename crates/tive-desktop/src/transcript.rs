@@ -27,7 +27,7 @@ use crate::keys::{Copy, SelectAll};
 use crate::motion::{self, Glide};
 use crate::prefs::Prefs;
 use crate::theme::{COLUMN, MONO, Theme};
-use crate::ui;
+use crate::ui::{self, Reachable as _};
 use crate::waiting::Asked;
 
 /// Identifies one run of selectable text: message index, then position in it.
@@ -1020,6 +1020,7 @@ impl Transcript {
                 let value = option.clone();
                 div()
                     .id(("option", ix))
+                    .reachable(theme)
                     .px_3()
                     .py(px(6.))
                     .rounded(px(10.))

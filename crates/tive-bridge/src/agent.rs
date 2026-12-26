@@ -3,11 +3,12 @@
 use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
 use std::process::{ExitStatus, Stdio};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 use tokio::io::{AsyncBufReadExt as _, AsyncReadExt as _, AsyncWriteExt as _, BufReader};
-use tokio::process::{ChildStdout, Command};
+use tokio::process::{ChildStderr, ChildStdout, Command};
 use tokio::sync::{mpsc, oneshot};
 use tokio::task::JoinHandle;
 
@@ -18,7 +19,7 @@ use crate::translate::{Out, Translate};
 /// How long output may keep arriving after the process itself has exited.
 pub const DRAIN: Duration = Duration::from_millis(200);
 /// Kept of what an agent complains about, to explain an exit.
-const COMPLAINT: u64 = 4096;
+const COMPLAINT: usize = 4096;
 
 pub enum Output {
     Event(Value),
@@ -57,12 +58,45 @@ fn environment(own: &[(&'static str, String)], state: &Path) -> serde_json::Map<
     env
 }
 
+/// The last things a process complained about.
+pub struct Complaint {
+    said: Arc<Mutex<Vec<u8>>>,
+    reading: JoinHandle<()>,
+}
+
+impl Complaint {
+    pub fn of(stderr: Option<ChildStderr>) -> Self {
+        let said = Arc::new(Mutex::new(Vec::new()));
+        let hears = said.clone();
+        let reading = tokio::spawn(async move {
+            let Some(mut stderr) = stderr else { return };
+            let mut chunk = [0; 1024];
+            while let Ok(read @ 1..) = stderr.read(&mut chunk).await {
+                let mut last = hears.lock().unwrap();
+                last.extend_from_slice(&chunk[..read]);
+                let extra = last.len().saturating_sub(COMPLAINT);
+                last.drain(..extra);
+            }
+        });
+        Self { said, reading }
+    }
+
+    /// Once the process is gone. What it left behind may hold this open for
+    /// long, but what was said until then counts.
+    pub async fn last(mut self) -> String {
+        if tokio::time::timeout(DRAIN, &mut self.reading).await.is_err() {
+            self.reading.abort();
+        }
+        String::from_utf8_lossy(&self.said.lock().unwrap()).trim().to_owned()
+    }
+}
+
 /// A process that was started, whoever it is for.
 pub struct Child {
     pub process: tokio::process::Child,
     pub stdout: ChildStdout,
     pub lines: mpsc::UnboundedSender<String>,
-    pub complaint: JoinHandle<String>,
+    pub complaint: Complaint,
 }
 
 impl Child {
@@ -106,18 +140,7 @@ impl Child {
                 }
             }
         });
-        let complaint = tokio::spawn(async move {
-            let mut last = Vec::new();
-            if let Some(mut stderr) = stderr {
-                let mut chunk = [0; 1024];
-                while let Ok(read @ 1..) = stderr.read(&mut chunk).await {
-                    last.extend_from_slice(&chunk[..read]);
-                    let extra = last.len().saturating_sub(COMPLAINT as usize);
-                    last.drain(..extra);
-                }
-            }
-            String::from_utf8_lossy(&last).trim().to_owned()
-        });
+        let complaint = Complaint::of(stderr);
         Ok(Self { process, stdout, lines, complaint })
     }
 }
@@ -126,14 +149,13 @@ impl Child {
 pub async fn exit_of(
     status: Option<std::io::Result<ExitStatus>>,
     process: &mut tokio::process::Child,
-    complaint: JoinHandle<String>,
+    complaint: Complaint,
 ) -> (String, String) {
     let status = match status {
         Some(status) => status,
         None => process.wait().await,
     };
-    let complaint = tokio::time::timeout(DRAIN, complaint).await.ok().and_then(Result::ok);
-    (status.map_or_else(|e| e.to_string(), |s| s.to_string()), complaint.unwrap_or_default())
+    (status.map_or_else(|e| e.to_string(), |s| s.to_string()), complaint.last().await)
 }
 
 /// So much output may have to be worked through again.

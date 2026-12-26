@@ -24,7 +24,7 @@ use crate::palette::tidy_title;
 use crate::panel::Tool;
 use crate::prefs::Prefs;
 use crate::theme::{MONO, Theme};
-use crate::ui;
+use crate::ui::{self, Reachable as _};
 use crate::workspace::Workspace;
 
 #[derive(Clone, Debug, Default, Deserialize, PartialEq)]
@@ -578,6 +578,7 @@ impl Workspace {
             let chosen = changes.turn == turn;
             div()
                 .id(id)
+                .reachable(&theme)
                 .cursor_pointer()
                 .text_color(if chosen { theme.text } else { theme.muted })
                 .hover(move |s| s.text_color(theme.text))
@@ -601,6 +602,7 @@ impl Workspace {
                 d.child(
                     div()
                         .id("undo-turn")
+                        .reachable(&theme)
                         .cursor_pointer()
                         .text_color(if confirming { theme.removed } else { theme.muted })
                         .hover(move |s| s.text_color(if confirming { theme.removed } else { theme.text }))
@@ -667,6 +669,7 @@ impl Workspace {
                 };
                 let line = div()
                     .id(("file", at))
+                    .reachable(&theme)
                     .group("file")
                     .mx(px(6.))
                     .h(px(30.))

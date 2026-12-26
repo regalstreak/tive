@@ -178,7 +178,7 @@ private fun Chips(names: List<String>, chosen: Int, onChoose: (Int) -> Unit) =
         names.forEachIndexed { ix, name ->
             val on = ix == chosen
             Box(
-                Modifier.tap { onChoose(ix) }.heightIn(min = 36.dp).then(if (on) Modifier.lit(colors.accent, CircleShape) else Modifier.lit(Lit.Button, CircleShape))
+                Modifier.tap { onChoose(ix) }.heightIn(min = 44.dp).then(if (on) Modifier.lit(colors.accent, CircleShape) else Modifier.lit(Lit.Button, CircleShape))
                     .padding(horizontal = 14.dp),
                 Alignment.Center,
             ) { Txt(name, size = 14.sp, color = if (on) Color.White else colors.soft) }

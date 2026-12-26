@@ -1,5 +1,7 @@
 package app.tive
 
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.selected
 import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyRow
@@ -37,7 +39,7 @@ fun ToolsPage(store: Store, nav: Navigator, tool: Tool, onBack: () -> Unit) = Co
         Tool.entries.forEach { one ->
             val chosen = one == tool
             Row(
-                slide.place(one).tap(label = one.title) { nav.show(one) }.heightIn(min = 38.dp).clip(RoundedCornerShape(12.dp))
+                slide.place(one).tap(label = one.title) { nav.show(one) }.semantics { selected = chosen }.heightIn(min = 44.dp).clip(RoundedCornerShape(12.dp))
                     .animateContentSize(glide()).padding(horizontal = 13.dp),
                 Arrangement.spacedBy(7.dp), Alignment.CenterVertically,
             ) {
@@ -71,7 +73,7 @@ fun <T> TabStrip(
         items(all, id) { one ->
             val isChosen = one == chosen
             Row(
-                slide.place(id(one)).tap { onChoose(one) }.height(34.dp).widthIn(max = 170.dp).clip(RoundedCornerShape(11.dp))
+                slide.place(id(one)).tap { onChoose(one) }.semantics { selected = isChosen }.height(44.dp).widthIn(max = 170.dp).clip(RoundedCornerShape(11.dp))
                     .animateContentSize(glide())
                     .padding(start = 12.dp, end = if (isChosen) 2.dp else 12.dp),
                 verticalAlignment = Alignment.CenterVertically,

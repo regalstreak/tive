@@ -56,8 +56,6 @@ impl Editor {
 
     pub fn undo(&self, _: bool) {}
 
-    pub fn place(&self, _: Bounds<Pixels>, _: &Window) {}
-
     pub fn set_visible(&self, visible: bool) {
         self.is_visible.set(visible);
     }

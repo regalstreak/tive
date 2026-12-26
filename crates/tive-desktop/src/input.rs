@@ -11,7 +11,7 @@ use gpui::{
 };
 use unicode_segmentation::UnicodeSegmentation as _;
 
-use crate::keys::{Copy, Cut, Paste, SelectAll};
+use crate::keys::{Copy, Cut, Paste, Redo, SelectAll, Undo};
 use crate::theme::Theme;
 
 actions!(
@@ -181,6 +181,13 @@ pub struct TextInput {
     keeps_tab: bool,
     /// The first click selects everything, to be typed over.
     selects_all: bool,
+    /// What it was before and, once undone, after; with where the cursor was.
+    before: Vec<(String, usize)>,
+    after: Vec<(String, usize)>,
+    /// Whoever has this field undoes.
+    leaves_undo: bool,
+    /// When it was last typed in, as words go back together.
+    typed: Option<std::time::Instant>,
 }
 
 impl EventEmitter<InputEvent> for TextInput {}
@@ -205,6 +212,10 @@ impl TextInput {
             selecting: false,
             keeps_tab: false,
             selects_all: false,
+            before: Vec::new(),
+            after: Vec::new(),
+            typed: None,
+            leaves_undo: false,
         }
     }
 
@@ -227,6 +238,47 @@ impl TextInput {
         self.placeholder = placeholder.into();
     }
 
+    /// Remembers what it is now. Letters typed in one go are one step.
+    fn remember(&mut self, adds: &str) {
+        if self.leaves_undo {
+            return;
+        }
+        let is_going_on = self.typed.is_some_and(|last| last.elapsed().as_millis() < 700);
+        let is_letter = adds.chars().count() == 1 && !adds.contains(char::is_whitespace);
+        self.typed = is_letter.then(std::time::Instant::now);
+        self.after.clear();
+        if !(is_going_on && is_letter) {
+            self.before.push((self.text.clone(), self.cursor()));
+            if self.before.len() > 200 {
+                self.before.remove(0);
+            }
+        }
+    }
+
+    #[cfg(not(mac))]
+    pub fn leaves_undo(mut self) -> Self {
+        self.leaves_undo = true;
+        self
+    }
+
+    pub fn undo(&mut self, redo: bool, cx: &mut Context<Self>) {
+        if self.leaves_undo {
+            return cx.propagate();
+        }
+        let step = if redo { self.after.pop() } else { self.before.pop() };
+        let Some((text, caret)) = step else { return };
+        let now = (std::mem::replace(&mut self.text, text), self.cursor());
+        if redo {
+            self.before.push(now)
+        } else {
+            self.after.push(now)
+        }
+        let caret = within(&self.text, caret);
+        (self.selected, self.reversed, self.marked, self.typed) = (caret..caret, false, None, None);
+        cx.emit(InputEvent::Changed);
+        cx.notify();
+    }
+
     pub fn text(&self) -> &str {
         &self.text
     }
@@ -234,6 +286,8 @@ impl TextInput {
     pub fn set_text(&mut self, text: &str, cx: &mut Context<Self>) {
         self.text = text.to_owned();
         self.selected = text.len()..text.len();
+        self.before.clear();
+        self.after.clear();
         self.marked = None;
         cx.emit(InputEvent::Changed);
         cx.notify();
@@ -309,6 +363,10 @@ impl TextInput {
 
     fn replace(&mut self, range: Range<usize>, with: &str, cx: &mut Context<Self>) {
         let with = if self.multiline { with.to_owned() } else { with.replace('\n', " ") };
+        // What a keyboard still composes is no step of its own.
+        if self.marked.is_none() {
+            self.remember(&with);
+        }
         self.text.replace_range(range.clone(), &with);
         self.selected = range.start + with.len()..range.start + with.len();
         self.reversed = false;
@@ -709,6 +767,8 @@ impl Render for TextInput {
                 cx.notify();
             }))
             .on_action(cx.listener(|this, _: &Copy, _, cx| this.copy(cx)))
+            .on_action(cx.listener(|this, _: &Undo, _, cx| this.undo(false, cx)))
+            .on_action(cx.listener(|this, _: &Redo, _, cx| this.undo(true, cx)))
             .on_action(cx.listener(|this, _: &Cut, _, cx| {
                 this.copy(cx);
                 this.delete_to(this.cursor(), cx);

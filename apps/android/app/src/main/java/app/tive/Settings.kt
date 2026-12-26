@@ -1,5 +1,6 @@
 package app.tive
 
+import kotlinx.serialization.json.JsonPrimitive
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -61,7 +62,11 @@ fun SettingsPage(store: Store, nav: Navigator, askToNotify: () -> Unit, onBack: 
                     val pick = { chosen = agent.id; store.prefs.agent = agent.id }
                     val detail = if (ready) "${agent.models.size} models" else "Not ready on your computer"
                     Line(agent.name, detail, "agent-${agent.id}", !ready, pick.takeIf { ready }) {
-                        if (chosen == agent.id) Icon("check", size = 19.dp, color = colors.accent)
+                        if (chosen == agent.id) Icon("check", size = 19.dp, color = colors.text)
+                        if (!ready) Pill("Check again", height = 36.dp) {
+                            store.request("models", "refresh" to JsonPrimitive(true))
+                            store.toast = "Asking your agents again…"
+                        }
                     }
                 }
                 if (store.agents.isEmpty()) Line("Not connected", "Your agents show up here once it is")
@@ -102,8 +107,8 @@ fun SettingsPage(store: Store, nav: Navigator, askToNotify: () -> Unit, onBack: 
                     }
                 }
                 Rule(16.dp)
-                Line("Programs may copy", "Lets what runs in a terminal change your clipboard. Otherwise Tive shows it and you decide.") {
-                    Toggle(store.prefs.programsCopy, "Programs may copy") { store.prefs.programsCopy = it }
+                Line("Programs in the terminal may copy", "Lets what runs in a terminal change your clipboard. Otherwise Tive shows it and you decide.") {
+                    Toggle(store.prefs.programsCopy, "Programs in the terminal may copy") { store.prefs.programsCopy = it }
                 }
                 Rule(16.dp)
                 val looks = listOf("system", "light", "dark")
@@ -114,7 +119,9 @@ fun SettingsPage(store: Store, nav: Navigator, askToNotify: () -> Unit, onBack: 
                 }
             }
         }
-        val version = "Tive 3.4. Connects straight to your computer when it can, and is always encrypted."
+        val context = androidx.compose.ui.platform.LocalContext.current
+        val number = remember { context.packageManager.getPackageInfo(context.packageName, 0).versionName }
+        val version = "Tive $number. Connects straight to your computer when it can, and is always encrypted."
         Txt(version, Modifier.padding(horizontal = 6.dp, vertical = 18.dp), size = 13.sp, color = colors.faint)
     }
 }

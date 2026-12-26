@@ -562,7 +562,8 @@ fun WebPage(store: Store, nav: Navigator) {
                 )
             }
             if (web != null) {
-                RoundButton("reload", "Reload") { if (tab.problem != null) visit(tab, tab.address) else web.reload() }
+                if (tab.progress < 100 && tab.problem == null) RoundButton("close", "Stop") { web.stopLoading() }
+                else RoundButton("reload", "Reload") { if (tab.problem != null) visit(tab, tab.address) else web.reload() }
                 RoundButton("camera", "Add a picture of it to the message") {
                     // Chromium draws the page on the GPU, so it is copied from the window rather than drawn.
                     val window = (context as? Activity)?.window

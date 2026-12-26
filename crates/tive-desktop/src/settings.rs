@@ -228,6 +228,7 @@ impl Workspace {
         let page_shown = self.page;
         let back = div()
             .id("leave-settings")
+            .reachable(&theme)
             .h(px(26.))
             .px(px(8.))
             .flex()
@@ -308,7 +309,7 @@ impl Workspace {
             )
             .into_any_element(),
             ui::setting(
-                "Notify me when an agent finishes",
+                "Tell me when an agent is done",
                 Some("Only when you are looking at something else".into()),
                 ui::toggle("notifications", prefs.notifications, &theme)
                     .on_click(|_, _, cx| Prefs::change(cx, |p| p.notifications = !p.notifications)),
@@ -375,6 +376,7 @@ impl Workspace {
                 let control = match ready {
                     true => div()
                         .id(gpui::ElementId::Name(format!("use {id}").into()))
+                        .reachable(&theme)
                         .flex()
                         .items_center()
                         .gap(px(7.))
@@ -554,6 +556,7 @@ impl Workspace {
             let color = Theme::accent_of(ix, theme.dark);
             div()
                 .id(("colour", ix))
+                .reachable(&theme)
                 .size(px(24.))
                 .p(px(3.))
                 .rounded_full()
@@ -580,9 +583,19 @@ impl Workspace {
         let restart = cx.listener(|this: &mut Self, _: &gpui::ClickEvent, _, cx| this.restart_bridge(cx));
         let controls = div().flex().gap_2().map(|d| match connected {
             true => d.child(button("restart-bridge", "Restart").on_click(restart)).child(
-                button("stop-bridge", "Stop")
-                    .text_color(theme.removed)
-                    .on_click(cx.listener(|this, _, _, cx| this.stop_bridge(cx))),
+                button(
+                    "stop-bridge",
+                    if self.stopping_bridge { "Click again: chats and phones lose it" } else { "Stop" },
+                )
+                .text_color(theme.removed)
+                .on_click(cx.listener(|this, _, _, cx| {
+                    let confirmed = this.stopping_bridge;
+                    this.stopping_bridge = !confirmed;
+                    if confirmed {
+                        this.stop_bridge(cx);
+                    }
+                    cx.notify();
+                })),
             ),
             false => d.child(ui::primary("start-bridge", "Start", &theme).on_click(restart)),
         });

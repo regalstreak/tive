@@ -36,6 +36,9 @@ struct Chat {
 }
 
 fn main() {
+    if std::env::args().any(|arg| arg == "linger") {
+        return std::thread::sleep(std::time::Duration::from_secs(3));
+    }
     let mut chats: HashMap<String, Chat> = HashMap::new();
     for line in std::io::stdin().lock().lines().map_while(Result::ok) {
         let Ok(message) = serde_json::from_str::<Value>(&line) else { continue };
@@ -94,6 +97,9 @@ fn main() {
                     }
                     () if text.contains("DIE") => {
                         eprintln!("fakeacp: out of luck");
+                        // It leaves something behind that holds its output open.
+                        let mut left = std::process::Command::new(std::env::current_exe().unwrap());
+                        left.arg("linger").stdin(std::process::Stdio::null()).spawn().unwrap();
                         std::process::exit(3);
                     }
                     () => {

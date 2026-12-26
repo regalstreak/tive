@@ -1021,6 +1021,11 @@ impl Workspace {
                     .into_any_element(),
             );
         }
+        // One that is being started takes a moment.
+        if terminals.placed.is_empty() && terminals.leaving.is_empty() {
+            let waits = div().absolute().inset_0().flex().items_center().justify_center();
+            all.push(waits.child(ui::working("terminal-starts", &theme)).into_any_element());
+        }
         all.extend(on_top);
         for edge in &terminals.edges {
             let (edge, [x, y, w, h]) = (*edge, edge.room);

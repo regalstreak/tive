@@ -12,7 +12,7 @@ use crate::glass::{Glass, Material as _};
 use crate::motion;
 use crate::palette::tidy_title;
 use crate::theme::Theme;
-use crate::ui;
+use crate::ui::{self, Reachable as _};
 use crate::workspace::Workspace;
 
 /// Height of one waiting message, with the gap below it.
@@ -164,6 +164,7 @@ impl Workspace {
             let detail = block.detail.split_whitespace().collect::<Vec<_>>().join(" ");
             let (opens, ends) = (block.id.clone(), block.id.clone());
             strip(format!("block {}", block.id).into())
+                .reachable(&theme)
                 .cursor_pointer()
                 .hover(move |s| s.bg(theme.raised))
                 .child(sign.size(px(13.)).text_color(theme.muted))

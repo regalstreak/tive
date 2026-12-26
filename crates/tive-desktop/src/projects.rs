@@ -18,7 +18,7 @@ use crate::input::{InputEvent, TextInput};
 use crate::prefs::Prefs;
 use crate::sidebar::project;
 use crate::theme::Theme;
-use crate::ui;
+use crate::ui::{self, Reachable as _};
 use crate::workspace::{Page, Workspace};
 
 /// Top and bottom of a tile. New projects take the first colour used least, so
@@ -424,6 +424,7 @@ impl Workspace {
             let fill = ink(ix, theme.dark);
             div()
                 .id(("color", ix))
+                .reachable(&theme)
                 .size(px(32.))
                 .p(px(3.))
                 .rounded_full()

@@ -12,7 +12,7 @@ use crate::glass::{Glass, Material as _};
 use crate::motion::Glide;
 use crate::prefs::Prefs;
 use crate::theme::Theme;
-use crate::ui;
+use crate::ui::{self, Reachable as _};
 use crate::workspace::{Page, TITLE, Workspace};
 
 pub const WIDTH: f32 = 440.;
@@ -146,6 +146,7 @@ impl Workspace {
             let chosen = each == tool;
             div()
                 .id(name)
+                .reachable(&theme)
                 .h(px(26.))
                 .px(px(8.))
                 .flex()

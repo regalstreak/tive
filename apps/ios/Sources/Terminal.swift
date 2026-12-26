@@ -224,7 +224,7 @@ struct TerminalPage: View {
 
     private func button(_ name: String, on: Bool = false, onTap: @escaping () -> Void) -> some View {
         Text(name).type(14, on ? .white : .soft, .medium).padding(.horizontal, 11).frame(minWidth: 44).frame(height: 44)
-            .background { if on { RoundedRectangle(cornerRadius: 12).fill(Color.accent) } else { Pane(lit: .button, corner: 12) } }.tap(name, shrink: 0.92, onTap: onTap)
+            .background { if on { Color.clear.lit(Color.accent, 12) } else { Pane(lit: .button, corner: 12) } }.tap(name, shrink: 0.92, onTap: onTap)
     }
 }
 

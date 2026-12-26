@@ -40,7 +40,7 @@ use crate::sidebar::{self, Listed, Mark, RowMenu, Sidebar, ago, drag_window};
 use crate::terminal::Terminals;
 use crate::theme::{COLUMN, Theme};
 use crate::transcript::Transcript;
-use crate::ui;
+use crate::ui::{self, Reachable as _};
 use crate::welcome::Progress;
 
 pub const HEADER: f32 = 52.;
@@ -108,6 +108,8 @@ pub struct Workspace {
     resizing_terminal: Option<f32>,
     terminal_shown: Glide,
     /// The earlier message being written again.
+    /// Stopping the bridge was asked for once.
+    pub stopping_bridge: bool,
     /// All that the chat started is shown, not only the first few.
     pub all_blocks: bool,
     pub editing: Option<String>,
@@ -256,6 +258,7 @@ impl Workspace {
             terminals: Terminals::default(),
             resizing_terminal: None,
             terminal_shown: Glide::default(),
+            stopping_bridge: false,
             all_blocks: false,
             editing: None,
             usage_open: false,
@@ -1082,6 +1085,7 @@ impl Workspace {
         let place = can_copy.then(|| {
             div()
                 .id("place")
+                .reachable(&theme)
                 .occlude()
                 .h(px(26.))
                 .px(px(10.))
@@ -1114,6 +1118,7 @@ impl Workspace {
             .child(
                 div()
                     .id("headline-folder")
+                    .reachable(&theme)
                     .occlude()
                     .flex()
                     .items_center()
@@ -1145,6 +1150,7 @@ impl Workspace {
                 let sid = chat.sid.clone();
                 div()
                     .id(("recent", ix))
+                    .reachable(&theme)
                     .h(px(34.))
                     .px(px(14.))
                     .flex()

@@ -30,8 +30,6 @@ const TERMINAL: usize = 1024 * 1024;
 const AGENT: usize = 64 * 1024 * 1024;
 /// Output of a terminal that the bridge may have and not have worked through.
 const AHEAD: u64 = 256 * 1024;
-/// Kept of what a program complains about.
-const COMPLAINT: usize = 4096;
 /// Output may arrive this long after its program ended.
 const DRAIN: std::time::Duration = std::time::Duration::from_millis(200);
 
@@ -202,7 +200,6 @@ fn with_pipes(
     let mut process = command.spawn()?;
     let mut stdin = process.stdin.take().expect("stdin is piped");
     let mut stdout = process.stdout.take().expect("stdout is piped");
-    let mut stderr = process.stderr.take().expect("stderr is piped");
     let (kill, mut killed) = oneshot::channel();
     tokio::spawn(async move {
         while let Some(bytes) = typed.recv().await {
@@ -211,14 +208,7 @@ fn with_pipes(
             }
         }
     });
-    let complaint = tokio::spawn(async move {
-        let (mut last, mut chunk) = (Vec::new(), [0; 1024]);
-        while let Ok(read @ 1..) = stderr.read(&mut chunk).await {
-            last.extend_from_slice(&chunk[..read]);
-            last.drain(..last.len().saturating_sub(COMPLAINT));
-        }
-        String::from_utf8_lossy(&last).trim().to_owned()
-    });
+    let complaint = crate::agent::Complaint::of(process.stderr.take());
     let (sender, name) = (events.clone(), id.clone());
     let mut reading = tokio::spawn(async move {
         let mut buffer = vec![0; PIECE];
@@ -252,7 +242,7 @@ fn with_pipes(
             }
         }
         reading.abort();
-        let complaint = tokio::time::timeout(DRAIN, complaint).await.ok().and_then(Result::ok).unwrap_or_default();
+        let complaint = complaint.last().await;
         let code = status.as_ref().ok().and_then(|status| status.code()).map(i64::from);
         let status = status.map_or_else(|error| error.to_string(), |status| status.to_string());
         events.send(Event::Exited(id, Ended { status, code, complaint })).ok();

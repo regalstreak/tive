@@ -160,6 +160,12 @@ fun Sidebar(store: Store, nav: Navigator, onOpened: () -> Unit) {
                         else -> "No chats yet"
                     }
                     Txt(text, Modifier.padding(12.dp), color = colors.muted)
+                    if (query.isEmpty() && !store.connected) Row(
+                        Modifier.padding(horizontal = 12.dp), Arrangement.spacedBy(14.dp), Alignment.CenterVertically,
+                    ) {
+                        Working()
+                        Pill("Try again", height = 36.dp) { store.wake() }
+                    }
                 }
             }
         }
@@ -275,7 +281,7 @@ fun Search(
 
 @Composable
 private fun Count(text: String, color: androidx.compose.ui.graphics.Color, on: Boolean, onTap: () -> Unit) = Row(
-    Modifier.tap(onTap = onTap).heightIn(min = 30.dp).lit(if (on) Lit.Chosen else Lit.Card, CircleShape)
+    Modifier.tap(onTap = onTap).heightIn(min = 48.dp).padding(vertical = 8.dp).heightIn(min = 32.dp).lit(if (on) Lit.Chosen else Lit.Card, CircleShape)
         .padding(horizontal = 12.dp),
     Arrangement.spacedBy(7.dp), Alignment.CenterVertically,
 ) {

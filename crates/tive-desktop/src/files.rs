@@ -10,7 +10,7 @@ use std::time::Instant;
 use gpui::{
     AnimationExt as _, AnyElement, ClickEvent, Context, ElementId, Entity, FontWeight, HighlightStyle, Image,
     ImageFormat, ObjectFit, RenderImage, ScrollHandle, SharedString, StyledText, Subscription, UniformListScrollHandle,
-    Window, canvas, div, img, prelude::*, px, uniform_list,
+    Window, div, img, prelude::*, px, uniform_list,
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -25,7 +25,7 @@ use crate::panes::Editor;
 use crate::prefs::Prefs;
 use crate::theme::{MONO, Theme};
 use crate::transcript::{Transcript, decode_picture};
-use crate::ui;
+use crate::ui::{self, Reachable as _};
 use crate::workspace::Workspace;
 
 /// From here on, the tree stays beside the file.
@@ -100,6 +100,8 @@ pub struct Files {
     found: (String, Vec<String>),
     shown: Option<Shown>,
     editor: Option<Rc<Editor>>,
+    /// Leaving the editor was asked for once, with something not saved.
+    discarding: bool,
     _typed: Subscription,
 }
 
@@ -218,6 +220,7 @@ impl Workspace {
                 found: Default::default(),
                 shown: None,
                 editor: None,
+                discarding: false,
                 _typed: typed,
             });
         }
@@ -430,7 +433,18 @@ impl Workspace {
 
     /// Leaves the editor. What was not saved is gone, as the button says.
     fn stop_editing_file(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(shown) = self.files.as_mut().and_then(|files| files.shown.as_mut()) else { return };
+        let Some(files) = self.files.as_mut() else { return };
+        let is_changed = files
+            .editor
+            .as_ref()
+            .zip(files.shown.as_ref())
+            .is_some_and(|(editor, shown)| shown.editing && editor.text() != shown.text);
+        // What was typed and not saved is only thrown away when asked twice.
+        if is_changed && !std::mem::replace(&mut files.discarding, true) {
+            return self.show_toast("Click Close again to discard the changes".into(), cx);
+        }
+        files.discarding = false;
+        let Some(shown) = files.shown.as_mut() else { return };
         shown.editing = false;
         shown.modified = 0;
         let path = shown.path.clone();
@@ -545,6 +559,7 @@ impl Workspace {
             .child(
                 div()
                     .id(ElementId::Name(format!("file {}", row.path).into()))
+                    .reachable(&theme)
                     .h_full()
                     .pl(px(6. + 14. * row.depth as f32))
                     .pr_2()
@@ -661,7 +676,7 @@ impl Workspace {
                 #[cfg(mac)]
                 let editor = files.editor.clone();
                 #[cfg(mac)]
-                let place = canvas(
+                let place = gpui::canvas(
                     move |bounds, window, _| editor.iter().for_each(|editor| editor.place(bounds, window)),
                     |_, (), _, _| {},
                 );

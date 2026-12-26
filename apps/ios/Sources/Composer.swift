@@ -295,7 +295,7 @@ private struct Chip: View {
                     FileIcon(file.name, 17)
                     Spacer()
                     Text(file.name).type(12.5).lineLimit(1)
-                }.padding(10).frame(height: 64).frame(maxWidth: 160).background(Color.active)
+                }.padding(10).frame(height: 64).frame(maxWidth: 160).lit(.card, 14)
             }
         }
         .clipShape(RoundedRectangle(cornerRadius: 14)).accessibilityLabel(file.name)

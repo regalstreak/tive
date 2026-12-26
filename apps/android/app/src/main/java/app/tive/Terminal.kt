@@ -95,6 +95,14 @@ private class TerminalView(context: Context) : View(context) {
         contentDescription = "Terminal"
     }
 
+    /** For those who hear rather than see it. */
+    override fun onInitializeAccessibilityNodeInfo(info: android.view.accessibility.AccessibilityNodeInfo) {
+        super.onInitializeAccessibilityNodeInfo(info)
+        info.text = heard()
+    }
+
+    var heard: () -> String = { "" }
+
     fun type() {
         requestFocus()
         context.getSystemService(InputMethodManager::class.java).showSoftInput(this, 0)
@@ -312,7 +320,7 @@ fun TerminalPage(store: Store, nav: Navigator) = Column(Modifier.fillMaxSize().n
             }
         }
         val moved = Modifier.graphicsLayer { alpha = at.value; translationX = 14.dp.toPx() * (1f - at.value) }
-        AndroidView({ TerminalView(it).also { made -> view = made } }, Modifier.fillMaxSize().then(moved)) { it ->
+        AndroidView({ TerminalView(it).also { made -> view = made; made.heard = { store.terminalText().trimEnd().takeLast(4000) } } }, Modifier.fillMaxSize().then(moved)) { it ->
             it.show(screen)
             it.onSize = { columns, lines -> room = columns to lines }
             // One letter can go with Ctrl; more are what a keyboard made of a word.
@@ -354,7 +362,7 @@ fun TerminalPage(store: Store, nav: Navigator) = Column(Modifier.fillMaxSize().n
 
 @Composable
 private fun Key(name: String, on: Boolean = false, onTap: () -> Unit) = Box(
-    Modifier.tap(label = name, shrink = 0.92f, onTap = onTap).heightIn(min = 38.dp).widthIn(min = 42.dp)
+    Modifier.tap(label = name, shrink = 0.92f, onTap = onTap).heightIn(min = 44.dp).widthIn(min = 44.dp)
         .then(RoundedCornerShape(12.dp).let { if (on) Modifier.lit(colors.accent, it) else Modifier.lit(Lit.Button, it) }).padding(horizontal = 11.dp),
     Alignment.Center,
 ) { Txt(name, size = 14.sp, color = if (on) Color.White else colors.soft, weight = FontWeight.Medium) }

@@ -10,7 +10,7 @@ use crate::input::TextInput;
 use crate::palette::{Kind, short_path};
 use crate::sidebar::ago;
 use crate::theme::Theme;
-use crate::ui;
+use crate::ui::{self, Reachable as _};
 use crate::workspace::Workspace;
 
 const PRESETS: [(&str, &str); 5] = [
@@ -221,6 +221,7 @@ impl Workspace {
             .child(match deleting {
                 true => div()
                     .id(("delete", ix))
+                    .reachable(&theme)
                     .px(px(8.))
                     .text_size(px(12.))
                     .text_color(theme.removed)
@@ -238,6 +239,7 @@ impl Workspace {
             });
         div()
             .id(("schedule", ix))
+            .reachable(&theme)
             .group("schedule")
             .px(px(14.))
             .py(px(11.))

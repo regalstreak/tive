@@ -25,7 +25,13 @@ struct SchedulesPage: View {
         } else {
             VStack(spacing: 0) {
                 PageHead(title: "Schedules", onBack: nav.leave) { if !store.schedules.isEmpty { RoundButton("plus", "New schedule", size: 44, color: .ink, onTap: new) } }
-                if store.schedules.isEmpty {
+                if store.schedules.isEmpty && !store.connected {
+                    VStack(spacing: 4) {
+                        Text("Cannot reach your computer").type(17, .ink, .medium)
+                        Text("Is it awake and online?").type(15, .muted).multilineTextAlignment(.center)
+                        Pill("Try again", height: 36) { store.wake() }.padding(.top, 6)
+                    }.padding(36).frame(maxHeight: .infinity)
+                } else if store.schedules.isEmpty {
                     VStack(spacing: 5) {
                         Icon("clock", 27, .soft).frame(width: 60, height: 60).lit(.button, 19).padding(.bottom, 13)
                         Text("Let an agent work on its own").type(17, .ink, .medium)
@@ -132,7 +138,7 @@ private struct Form: View {
             HStack(spacing: 7) {
                 ForEach(names.indices, id: \.self) { ix in
                     Text(names[ix]).type(14, ix == chosen ? .white : .soft).padding(.horizontal, 14).frame(height: 44)
-                        .background { if ix == chosen { Capsule().fill(Color.accent) } else { Pane(lit: .button, corner: 18) } }.tap { onChoose(ix) }
+                        .background { if ix == chosen { Color.clear.lit(Color.accent, 18) } else { Pane(lit: .button, corner: 18) } }.tap { onChoose(ix) }
                 }
             }
         }

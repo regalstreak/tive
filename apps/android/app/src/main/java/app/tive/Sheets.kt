@@ -21,6 +21,7 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.ClipEntry
 import androidx.compose.ui.platform.LocalClipboard
 import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -95,7 +96,7 @@ private fun Option(
     name: String, detail: String = "", icon: String? = null, chosen: Boolean = false, onTap: () -> Unit,
 ) = Row(
     Modifier.fillMaxWidth().then(if (chosen) Modifier.lit(Lit.Row, RoundedCornerShape(16.dp)) else Modifier)
-        .press(RoundedCornerShape(16.dp), onTap = onTap).heightIn(min = 50.dp)
+        .press(RoundedCornerShape(16.dp), onTap = onTap).semantics { selected = chosen }.heightIn(min = 50.dp)
         .padding(horizontal = 14.dp, vertical = 9.dp),
     Arrangement.spacedBy(14.dp), Alignment.CenterVertically,
 ) {

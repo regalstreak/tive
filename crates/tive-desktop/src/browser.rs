@@ -15,7 +15,7 @@ use crate::input::{InputEvent, TextInput};
 use crate::panel::Tool;
 use crate::panes::{Visit, Web, Wish};
 use crate::theme::Theme;
-use crate::ui;
+use crate::ui::{self, Reachable as _};
 use crate::workspace::Workspace;
 
 /// A program on this machine that serves something.
@@ -721,6 +721,7 @@ impl Workspace {
             let address = format!("http://localhost:{}", server.port);
             div()
                 .id(("server", ix))
+                .reachable(&theme)
                 .h(px(40.))
                 .px_3()
                 .flex()

@@ -146,14 +146,26 @@ private fun FilePage(store: Store, nav: Navigator, file: Opened) {
             else -> store.saves.show(context, save)
         }
     }
-    BackHandler { if (writing != null) writing = null else store.file = null }
+    // What was typed and not saved is only thrown away when asked twice.
+    var sure by remember { mutableStateOf(false) }
+    fun leave() {
+        val typed = writing
+        if (typed == null) store.file = null
+        else if (sure || typed == before.text) {
+            writing = null
+            sure = false
+        } else {
+            sure = true
+            store.toast = "Tap again to discard the changes"
+        }
+    }
+    LaunchedEffect(writing) { sure = false }
+    BackHandler { leave() }
     Column(Modifier.fillMaxSize().imePadding()) {
         Row(
             Modifier.fillMaxWidth().padding(start = 6.dp, end = 12.dp), Arrangement.spacedBy(6.dp), Alignment.CenterVertically,
         ) {
-            RoundButton(if (writing != null) "close" else "back", "Back to the files") {
-                if (writing != null) writing = null else store.file = null
-            }
+            RoundButton(if (writing != null) "close" else "back", if (writing != null) "Discard the changes" else "Back to the files") { leave() }
             FileIcon(file.path)
             Column(Modifier.weight(1f)) {
                 Txt(file.path.substringAfterLast('/'), weight = FontWeight.Medium, lines = 1)
