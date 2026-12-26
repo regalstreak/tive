@@ -72,6 +72,7 @@ sealed interface Sheet {
     data object Add : Sheet
     data object Folders : Sheet
     data object Usage : Sheet
+    data object Dictation : Sheet
     data class Chat(val session: Session) : Sheet
     data class Said(val message: Message) : Sheet
     data class Project(val folder: String) : Sheet

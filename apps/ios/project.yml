@@ -42,6 +42,7 @@ targets:
         # Pages of the computer come through a port of this phone, without encryption between the two.
         NSAppTransportSecurity: { NSAllowsLocalNetworking: true, NSAllowsArbitraryLoadsInWebContent: true }
         NSLocalNetworkUsageDescription: Tive connects straight to your computer when both are on the same network.
+        NSMicrophoneUsageDescription: So that you can say a message instead of typing it.
         NSCameraUsageDescription: To scan the code your computer shows, and to add photos to a message.
         NSFaceIDUsageDescription: To make sure that it is you before Tive opens.
         # Files saved from the computer show up in the Files app.

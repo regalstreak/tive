@@ -37,6 +37,11 @@ enum Mark: Int { case blocked, working, unseen }
     /// How often a notification led to a chat, which is then what should be on screen.
     private(set) var called = 0
     var toast: String?
+    /// Nil until the computer was asked.
+    private(set) var speech: Speech?
+    @ObservationIgnored private(set) lazy var voice = Voice(self)
+    /// What the message box does with what is in it.
+    @ObservationIgnored var sendDraft: () -> Void = {}
 
     /// What a program in the terminal wants on the clipboard.
     var offered: Offer?
@@ -101,7 +106,7 @@ enum Mark: Int { case blocked, working, unseen }
         case "computers":
             let list = u["computers"].list.map(Computer.init), next = u["current"].text
             return { [self] in
-                if current != nil && current != next { saves.cancelAll() }
+                if current != nil && current != next { saves.cancelAll(); speech = nil }
                 // The first list is of those from before.
                 if knowsComputers && list.count > computers.count { feel(.yes) }
                 knowsComputers = true
@@ -119,7 +124,13 @@ enum Mark: Int { case blocked, working, unseen }
             }
         case "behind": return { [self] in behind = u["behind"].flag }
         case "refused": return { [self] in refused = u["why"].text; connected = false }
-        case "lost": return { [self] in connected = false }
+        case "lost": return { [self] in connected = false; voice.interrupted() }
+        case "speech":
+            let next = Speech(u["speech"])
+            return { [self] in speech = next }
+        case "transcribed":
+            let (id, text, why) = (u["id"].str, u["text"].text, u["problem"].text)
+            return { [self] in voice.written(id, text, why) }
         case "sessions":
             let list = u["sessions"].list.map(Session.init), started = u["blocks"].list.map(Started.init)
             return { [self] in

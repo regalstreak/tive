@@ -62,6 +62,7 @@ struct Composer: View {
                             .padding(EdgeInsets(top: 14, leading: 14, bottom: 0, trailing: 14))
                     }
                 }
+                if store.voice.stage != nil { VoiceBar().transition(.opacity) } else {
                 Box(tall: focused || !draft.files.isEmpty || !draft.text.isEmpty ? 1 : 0) {
                     MessageField(draft: draft, focused: $focused) { pictures in
                         for picture in pictures { add { outgoing("Pasted image", picture) } }
@@ -74,15 +75,19 @@ struct Composer: View {
                             if let access = access.first(where: { $0.id == meta.access }) { choice(access.name) { nav.sheet = .access } }
                         }.frame(height: 44)
                     }
+                    HStack(spacing: 0) {
+                    RoundButton("mic", "Dictate", size: 40, glyph: 19) { store.voice.start(nav) }
                     if empty && meta.busy {
                         RoundedRectangle(cornerRadius: 3).fill(.white).frame(width: 13, height: 13).frame(width: 40, height: 40)
                             .bead().tap("Stop", shrink: 0.9) { store.stop() }
                     } else {
                         Icon("send", 20, empty ? .muted : .white).frame(width: 40, height: 40).bead(!empty).tap("Send", shrink: 0.9, onTap: send)
                     }
+                    }
+                }
                 }
             }
-            .contentShape(RoundedRectangle(cornerRadius: 28)).onTapGesture { focused = true }
+            .contentShape(RoundedRectangle(cornerRadius: 28)).onTapGesture { if store.voice.stage == nil { focused = true } }
             .glass(RoundedRectangle(cornerRadius: 28, style: .continuous))
         }
         .padding(EdgeInsets(top: 14, leading: 12, bottom: 8, trailing: 12)).column()
@@ -90,6 +95,9 @@ struct Composer: View {
             // What passes beneath can still be seen, and ends at the edge of the screen.
             LinearGradient(colors: [.canvas.opacity(0), .canvas.opacity(0.85)], startPoint: .top, endPoint: .bottom).ignoresSafeArea().allowsHitTesting(false)
         }
+        .animation(.glide, value: store.voice.stage)
+        .onAppear { store.sendDraft = send }
+        .onChange(of: store.speech) { if store.speech != nil && store.voice.isWanted { store.voice.isWanted = false; store.voice.start(nav) } }
         .animation(.glide, value: focused).animation(.glide, value: draft.text.isEmpty).animation(.glide, value: draft.files.count)
         .animation(.glide, value: nav.editing?.id).animation(.glide, value: meta.queue).animation(.glide, value: store.blocks)
         // Every chat keeps what was typed in it.

@@ -43,7 +43,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: rustup toolchain install stable --profile minimal && rustup default stable
-      - run: sudo apt-get update -qq && sudo apt-get install -y -qq clang cmake pkg-config libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev libfontconfig-dev libssl-dev libx11-xcb-dev libxcb1-dev
+      - run: sudo apt-get update -qq && sudo apt-get install -y -qq clang cmake pkg-config libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev libfontconfig-dev libssl-dev libx11-xcb-dev libxcb1-dev libasound2-dev
       - uses: Swatinem/rust-cache@v2
       - run: cargo test --locked --no-fail-fast -p tive-bridge -p tive-core -p tive-proto
       - run: scripts/build-linux.sh

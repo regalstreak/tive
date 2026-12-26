@@ -73,6 +73,19 @@ fun SettingsPage(store: Store, nav: Navigator, askToNotify: () -> Unit, onBack: 
             }
         }
 
+        Heading("Dictation")
+        Card(Modifier.fillMaxWidth()) {
+            LaunchedEffect(store.connected) { if (store.connected) store.request("speech") }
+            val speech = store.speech
+            val model = speech?.models?.firstOrNull { it.id == speech.model }
+            val (name, detail) = when {
+                store.prefs.ownDictation -> "This phone's own" to "One language at a time, the one of your phone"
+                model != null -> model.name to "${model.place}, for all your devices"
+                else -> "Not chosen yet" to "What turns your words into text"
+            }
+            Line(name, detail, "mic", onTap = { nav.sheet = Sheet.Dictation }) { Icon("right", size = 15.dp, color = colors.faint) }
+        }
+
         Heading("This phone")
         Card(Modifier.fillMaxWidth()) {
             Column {

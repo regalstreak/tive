@@ -19,6 +19,7 @@ struct Sheets: ViewModifier {
                 case .thinking: Thinking().modifier(Fitted())
                 case .access: AccessSheet().modifier(Fitted())
                 case .usage: UsageSheet().modifier(Fitted())
+                case .dictation: DictationSheet().modifier(Fitted())
                 case .chat(let session): ChatMenu(session: session).modifier(Fitted())
                 case .said(let message): SaidMenu(message: message).modifier(Fitted())
                 case .project(let folder): ProjectMenu(folder: folder).modifier(Fitted())

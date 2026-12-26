@@ -2,7 +2,6 @@ package app.tive
 
 import android.content.Intent
 import android.graphics.BitmapFactory
-import android.speech.RecognizerIntent
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -85,9 +84,6 @@ class Draft {
 
 val draft = Draft()
 
-private val speech = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
-    .putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-
 @OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
 fun Composer(store: Store, nav: Navigator, shared: Intent?, onShared: () -> Unit) {
@@ -118,12 +114,7 @@ fun Composer(store: Store, nav: Navigator, shared: Intent?, onShared: () -> Unit
         }
         onShared()
     }
-    val listening = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
-        val heard = result.data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)?.firstOrNull()
-        heard?.let { draft.put("${draft.text.trimEnd()} $it".trimStart()) }
-    }
-    // Not every phone has something that listens.
-    val voice = remember { listening.takeIf { speech.resolveActivity(context.packageManager) != null } }
+    val dictate = rememberDictation(store, nav)
     val word = draft.word
     LaunchedEffect(word) {
         if (word.startsWith("@")) store.command("files", "query" to JsonPrimitive(word.drop(1)))
@@ -144,6 +135,8 @@ fun Composer(store: Store, nav: Navigator, shared: Intent?, onShared: () -> Unit
         draft.put("")
         draft.files.clear()
     }
+
+    SideEffect { store.sendDraft = ::send }
 
     // Pictures come from the clipboard, from a keyboard, or are dragged here.
     val pasted = remember {
@@ -210,6 +203,7 @@ fun Composer(store: Store, nav: Navigator, shared: Intent?, onShared: () -> Unit
                     draft.files.toList().forEach { file -> Chip(file) { draft.files.remove(file) } }
                 }
             }
+            if (store.voice.stage != null) return@Column VoiceBar(store, nav)
             Capsule(
                 tall, { room = it },
                 text = {
@@ -238,9 +232,7 @@ fun Composer(store: Store, nav: Navigator, shared: Intent?, onShared: () -> Unit
                 end = {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         val empty = text.isBlank() && draft.files.isEmpty()
-                        if (empty && voice != null) {
-                            RoundButton("mic", "Dictate", size = 40.dp, glyph = 19.dp) { voice.launch(speech) }
-                        }
+                        RoundButton("mic", "Dictate", size = 40.dp, glyph = 19.dp, onTap = dictate)
                         if (empty && meta.busy) {
                             Box(
                                 Modifier.size(40.dp).tap(label = "Stop", shrink = 0.9f) { store.stop() }

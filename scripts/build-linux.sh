@@ -33,7 +33,7 @@ Package: tive
 Version: $version
 Architecture: $arch
 Maintainer: Tive <tive@localhost>
-Depends: libc6, libfontconfig1, libxkbcommon0, libxkbcommon-x11-0, libwayland-client0, libx11-xcb1, libxcb1, libvulkan1, git
+Depends: libc6, libfontconfig1, libxkbcommon0, libxkbcommon-x11-0, libwayland-client0, libx11-xcb1, libxcb1, libvulkan1, git, libasound2 | libasound2t64
 Recommends: xdg-utils, iproute2, mesa-vulkan-drivers
 Section: devel
 Priority: optional

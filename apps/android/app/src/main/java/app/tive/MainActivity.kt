@@ -144,6 +144,8 @@ class MainActivity : ComponentActivity() {
     override fun onStop() {
         super.onStop()
         store.visible = false
+        // Nobody is listened to out of sight.
+        store.voice.finish(false)
         left = SystemClock.elapsedRealtime()
         store.keep()
         if (store.prefs.stay && !store.prefs.pushes && store.computers.isNotEmpty()) Keep.start(this)

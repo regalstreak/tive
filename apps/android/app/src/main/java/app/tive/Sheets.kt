@@ -58,6 +58,7 @@ fun Sheets(store: Store, nav: Navigator, pickers: Pickers, sheet: Sheet) {
         Sheet.Add -> Add(store, nav, pickers, close)
         Sheet.Folders -> Folders(store, close)
         Sheet.Usage -> UsageSheet(store, close)
+        Sheet.Dictation -> DictationSheet(store)
         is Sheet.Chat -> ChatMenu(store, sheet.session, { nav.finding = true }, close)
         is Sheet.Said -> SaidMenu(sheet.message, nav, close)
         is Sheet.Project -> ProjectMenu(store, sheet.folder, close)

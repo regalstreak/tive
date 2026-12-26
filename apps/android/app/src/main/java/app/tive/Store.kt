@@ -74,6 +74,13 @@ class Store(private val context: Context) {
     var called by mutableIntStateOf(0)
     var toast by mutableStateOf<String?>(null)
 
+    /** Null until the computer was asked. */
+    var speech by mutableStateOf<Speech?>(null)
+    val voice = Voice(context, this)
+
+    /** What the message box does with what is in it. */
+    var sendDraft: () -> Unit = {}
+
     /** What a program in the terminal wants on the clipboard. */
     var offered by mutableStateOf<Offer?>(null)
     val questions = mutableStateListOf<Question>()
@@ -137,7 +144,10 @@ class Store(private val context: Context) {
         "computers" -> {
             val list = update.read<List<Computer>>("computers").orEmpty();
             {
-                if (current != null && current != update.text("current")) saves.cancelAll()
+                if (current != null && current != update.text("current")) {
+                    saves.cancelAll()
+                    speech = null
+                }
                 // The first list is of those from before.
                 if (knowsComputers && list.size > computers.size) feel(Feel.Yes)
                 knowsComputers = true
@@ -163,7 +173,10 @@ class Store(private val context: Context) {
         "refused" -> ({ refused = update.text("why"); connected = false })
         "lost" -> {
             Log.i("Tive", "not connected: ${update.text("why")}");
-            { connected = false }
+            {
+                connected = false
+                voice.interrupted()
+            }
         }
         "sessions" -> {
             val started = update.read<List<Started>>("blocks").orEmpty()
@@ -313,6 +326,11 @@ class Store(private val context: Context) {
             val at = update.read<List<Int>>("at").orEmpty();
             { matches = update.text("query").orEmpty() to at }
         }
+        "speech" -> {
+            val next = update.read<Speech>("speech");
+            { speech = next }
+        }
+        "transcribed" -> ({ voice.written(update.text("id"), update.text("text"), update.text("problem"), sendDraft) })
         "toast" -> ({ toast = update.text("text"); gitBusy = false })
         "files" -> {
             val list = update.read<List<String>>("files").orEmpty();
@@ -671,6 +689,15 @@ class Prefs(context: Context) {
         set(value) {
             lockState = value
             stored.edit { putBoolean("lock", value) }
+        }
+
+    /** Dictation by the phone rather than by the computer. */
+    private var ownDictationState by mutableStateOf(stored.getBoolean("ownDictation", false))
+    var ownDictation: Boolean
+        get() = ownDictationState
+        set(value) {
+            ownDictationState = value
+            stored.edit { putBoolean("ownDictation", value) }
         }
 
     private var vibratesState by mutableStateOf(stored.getBoolean("vibrates", true))

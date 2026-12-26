@@ -65,6 +65,11 @@ struct SettingsPage: View {
                         }
                         if store.agents.isEmpty { Line(title: "Not connected", detail: "Your agents show up here once it is") {} }
                     }
+                    Heading(text: "Dictation")
+                    Card {
+                        let speech = store.speech, model = speech?.models.first { $0.id == speech?.model }
+                        Line(title: model?.name ?? "Not chosen yet", detail: model.map { "\($0.place), for all your devices" } ?? "What turns your words into text", icon: "mic", onTap: { nav.sheet = .dictation }) { Icon("right", 15, .faint) }
+                    }.onChange(of: store.connected, initial: true) { if store.connected { store.request("speech") } }
                     Heading(text: "This phone")
                     Card {
                         Switch(title: "Tell me when an agent is done", detail: "For a short while after you leave Tive, as iOS then puts it to sleep", on: Binding { prefs.stay } set: { on in

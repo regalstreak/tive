@@ -155,6 +155,9 @@ Transport: WS text frames, one JSON object each. Auth via `?token=`.
 | `set_session_name {sid, name}` | Rename a chat; forwarded to Pi when a process is live. |
 | `delete_session {sid}` | Hide from Tive’s list (tombstone in `~/.tivecode/hidden-sessions.json`). Refused while busy. Does not unlink Pi’s jsonl. |
 | `list_schedules` / `save_schedule {schedule}` / `delete_schedule {scheduleId}` / `run_schedule {scheduleId}` | Schedules. `save_schedule` answers `schedule_saved` or an `error` carrying a message meant for the user. |
+| `speech` / `speech_set {model?, tidy?, key?}` / `speech_download`, `speech_stop`, `speech_remove {model}` / `speech_warm` | What writes down what is said. Answered with `speech`; see §5n. |
+| `transcribe {id, sid?, mime, data}` | A recording, WAV or M4A in base64. Answered with `transcribed {id, text \| problem}`. |
+| `list_dir {path}` | The folders in a folder, for an app on another computer: `dir_listing`. |
 | `models {refresh?}` | The catalog again; with `refresh`, looks for installed agents and asks each what it offers. |
 | `ping` | Heartbeat; replies `pong`. |
 
@@ -460,6 +463,32 @@ names another program.
 - **Using one:** `page_input {do: move | down | up | scroll | text | key, x, y, ..}`, in points
   of the page and handled in order.
 - Agents have the same commands as with the Mac app, by the same scripts (`agents.js`).
+
+## 5n. Dictation (`speech.rs` and `ears.rs` in the bridge)
+
+While someone speaks, a wave takes the place of the message box (`voice.rs`, `Voice.kt`,
+`Voice.swift`). Stop puts the text in the box, after what was there; send sends it unseen. The
+bridge writes it down, so there is one choice of model for all devices, and one kind of quality.
+
+- **Models.** `gemini-transcribe-1` with a key of the user; the same by way of OpenRouter, if pi
+  is signed in there; Qwen3-ASR or Whisper Turbo on the computer, downloaded once and checked by
+  hash; and models other apps have downloaded (`PLACES`). Nothing is chosen until the user does,
+  as some of them send what is said to a company. The Mac and Android can also use the dictation
+  of the system, which is a setting of that device alone.
+- **What is sent to Google:** the recording, and up to 200 names of files, so that they are spelled
+  right. `store: false`, or Google keeps recordings. `verbatim`, as its other mode obeys what
+  sounds like an order: "delete the last function" would delete what was said before.
+  Users can turn that on ("Tidy up").
+- **On the computer** the model runs in a process of its own, `tive-bridge hear <file>`
+  (transcribe.cpp): it takes up to a gigabyte, and must not take the bridge along if it fails. It
+  is loaded when someone starts to speak and leaves after four quiet minutes. The first load after
+  an update takes ten seconds, so the bridge does that by itself.
+- **Silence is not sent anywhere**, as models make up words for it.
+- **What was said is not lost**: a recording stays until it is text, also when the connection goes.
+- Phones record M4A at 16 kHz. Computers send WAV (`mic.rs`), and the bridge brings both to the
+  16 kHz that models want.
+- `TIVE_MIC=/file.wav` speaks for the microphone in the app for computers. A debug build on Android
+  takes `files/mic.m4a`, the iPhone's simulator `Documents/mic.m4a`.
 
 ## 5e. An answer as it is written (`stream.rs` in `tive-core`)
 

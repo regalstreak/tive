@@ -61,7 +61,7 @@ audited at `e1742a7`. **?** means that nobody could confirm it, not that it is m
 | Allow or deny in the notification | **no** | **no** | **no** |
 | Live progress on the lock screen | no | not found | **yes, both** |
 | Widgets | no | not found | yes |
-| Voice | the system's dictation | dictation and voice mode | dictation, reads aloud |
+| Voice | dictation: Gemini, or on the computer | dictation and voice mode | dictation, reads aloud |
 | **By itself** | | | |
 | Schedules | yes | yes | yes |
 | Start on a webhook, issue or message | no | **yes** | yes |
@@ -124,7 +124,7 @@ So speed, calm and not losing anything are worth more than one more feature.
 9. The same task to several agents, and keep the best.
 10. Agents that start agents, through the `tive` command they already know.
 11. Start on a webhook or an issue.
-12. Several computers in the desktop app.
+12. Several computers in the desktop app: done.
 
 **Small and worth it any time:** saved prompts, pictures in full screen, cost across all
 chats, pointing at a thing on a page, labels for screen readers on the Mac.

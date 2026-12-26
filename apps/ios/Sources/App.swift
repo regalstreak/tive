@@ -51,6 +51,8 @@ final class Delegate: NSObject, UIApplicationDelegate, UNUserNotificationCenterD
             nav.covered = store.prefs.lock
         case .background:
             store.visible = false
+            // Nobody is listened to out of sight.
+            store.voice.finish(false)
             left = .now
             store.keep()
             // The system lets it go on for half a minute, in which an agent may well finish.
