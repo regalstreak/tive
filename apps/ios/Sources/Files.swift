@@ -66,7 +66,10 @@ struct FilesPage: View {
             Text(folderName(row.entry.name)).type(13, .faint).lineLimit(1).frame(maxWidth: .infinity, alignment: .leading)
         }.padding(.leading, 10 + 18 * CGFloat(row.depth)).padding(.trailing, 10).frame(minHeight: 44)
             .press(onHold: { store.draft.put("\(store.draft.text)@\(row.id) "); nav.leave() }) {
-                if !row.entry.isDir { store.readFile(row.id) } else if store.openFolders.remove(row.id) == nil { store.openFolders.insert(row.id); store.listFolder(row.id) }
+                if !row.entry.isDir {
+                    let beside = rows.filter { !$0.entry.isDir && folderName($0.id) == folderName(row.id) }.map(\.id)
+                    if !store.look(row.id, among: beside) { store.readFile(row.id) }
+                } else if store.openFolders.remove(row.id) == nil { store.openFolders.insert(row.id); store.listFolder(row.id) }
             }
     }
 
@@ -95,6 +98,7 @@ private struct FilePage: View {
     /// As it was when the writing began: what is on disk may move on.
     @State private var before = 0
     @State private var shown: URL?
+    @State private var getting = false
     /// Looks at what a page is written as.
     @State private var source = false
     /// A changed text that was asked to be thrown away once.
@@ -122,15 +126,23 @@ private struct FilePage: View {
                     FileIcon(file.path, 52)
                     Text("Cannot be shown here · \(megabytes(file.size))").type(15, .muted)
                     Pill(save == nil ? "Save to Files" : save?.saved == nil ? "Stop" : "Open", primary: save == nil || save?.saved != nil, onTap: act)
+                    // The system can show more than we do: documents, tables, slides, models.
+                    Pill(getting ? "Getting it…" : "Have a look", enabled: !getting) {
+                        getting = true
+                        Task {
+                            do { shown = try await store.saves.copy(store.thing(file.path)) } catch { store.toast = "Could not get it: \(error.localizedDescription)" }
+                            getting = false
+                        }
+                    }
                 }.frame(maxWidth: .infinity, maxHeight: .infinity)
             }
         }.quickLookPreview($shown)
     }
 
-    private var save: Save? { store.saves.of(file.path) }
+    private var save: Save? { store.saves.of(store.thing(file.path)) }
 
     private func act() {
-        guard let save else { return store.saves.start(file.path) }
+        guard let save else { return store.saves.start(store.thing(file.path)) }
         if let saved = save.saved { shown = saved } else { store.saves.cancel(save) }
     }
 

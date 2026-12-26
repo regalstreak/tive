@@ -116,7 +116,6 @@ enum Mark: Int { case blocked, working, unseen }
         case "status":
             let list = u["agents"].list.map(Agent.init), now = u["connected"].flag, cwd = u["defaultCwd"].str
             return { [self] in
-                if now && !connected { saves.goOn() }
                 connected = now
                 if now { refused = nil }
                 if !list.isEmpty && list != agents { agents = list }
@@ -211,11 +210,6 @@ enum Mark: Int { case blocked, working, unseen }
         case "file":
             let next = Opened(u)
             return { [self] in if file?.path == next.path { file = next } }
-        case "file_part":
-            let data = u["data"].text.flatMap { Data(base64Encoded: $0) }
-            return { [self] in
-                saves.take(u["sid"].str, u["path"].str, from: u["from"].int, size: u["size"].int, modified: u["modified"].int, data, u["problem"].text)
-            }
         case "file_saved":
             return { [self] in
                 let problem = u["problem"].text
@@ -232,7 +226,12 @@ enum Mark: Int { case blocked, working, unseen }
         case "found":
             let list = u["chats"].list.map { Found(sid: $0["sid"].str, snippet: $0["snippet"].str) }
             return { [self] in found = (u["query"].str, list) }
-        case "blob": return { [self] in pictures[u["blob"].str] = u["data"].str }
+        case "blob":
+            let (blob, data) = (u["blob"].str, u["data"].str)
+            return { [self] in
+                pictures[blob] = data
+                wanted.removeValue(forKey: blob)?.forEach { $0.resume(returning: data) }
+            }
         case "done": return { [self] in finished(u["sid"].str, u["title"].str, u["snippet"].str) }
         case "git": return git(u["frame"])
         default: return nil
@@ -407,6 +406,47 @@ enum Mark: Int { case blocked, working, unseen }
         feel(.step)
     }
 
+    @ObservationIgnored private var wanted: [String: [CheckedContinuation<String, Never>]] = [:]
+
+    /// A picture of the chat as large as it is.
+    @MainActor func bytes(_ blob: String) async -> Data? {
+        let data = await withCheckedContinuation { got in
+            wanted[blob, default: []].append(got)
+            command("blob", ["blob": blob, "most": 4000])
+            DispatchQueue.main.asyncAfter(deadline: .now() + 20) { [weak self] in
+                self?.wanted.removeValue(forKey: blob)?.forEach { $0.resume(returning: "") }
+            }
+        }
+        return data.isEmpty ? nil : Data(base64Encoded: data, options: .ignoreUnknownCharacters)
+    }
+
+    // MARK: Files, wherever they are
+
+    /// A path of the project, as a whole one.
+    func thing(_ path: String) -> Thing {
+        var folder = meta.cwd ?? ""
+        while folder.hasSuffix("/") { folder.removeLast() }
+        return Thing(path: isWhole(path) ? path : folder + "/" + path)
+    }
+
+    /// Where players and downloads find it. With `side`, a picture of it that is no larger than that.
+    func address(_ thing: Thing, side: Int? = nil) async -> URL? {
+        let fields: [String: Any?] = ["path": thing.path, "entry": thing.entry, "thumb": side.map(String.init)]
+        // Can take a moment.
+        return await Task.detached { Core.call("address", fields)["address"].text.flatMap(URL.init(string:)) }.value
+    }
+
+    /// On all of the screen, over everything.
+    var viewing: Viewing?
+
+    /// Shows it on all of the screen, if it is of that kind. `among` are those one can swipe to from there.
+    func look(_ path: String, among: [String] = []) -> Bool {
+        if sortOf(path) == nil { return false }
+        let some = among.filter { sortOf($0) != nil }, all = some.isEmpty ? [path] : some
+        viewing = Viewing(all: all.map(thing), at: all.firstIndex(of: path) ?? 0)
+        return true
+    }
+
     // MARK: Next to the chat
 
     /// Terminals of the open chat's folder, and the one to show.
@@ -429,7 +469,7 @@ enum Mark: Int { case blocked, working, unseen }
 
     func readFile(_ path: String) {
         if file?.path != path { file = Opened(path: path) }
-        command("read_file", ["path": path])
+        command("read_file", ["path": path, "byAddress": true])
     }
 
     /// Makes a port of the computer one of this phone. Can take a moment, so not on the main thread.

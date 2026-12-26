@@ -1,71 +1,126 @@
 import Foundation
 
+/// Something of the computer: a file, or one in an archive; or a picture of a chat, which is nowhere but here.
+struct Thing: Hashable, Identifiable {
+    var path = "", entry: String?, blob: String?, called: String?
+    var id: Self { self }
+
+    var name: String {
+        let name = plain(called ?? fileName((entry ?? path).replacingOccurrences(of: "\\", with: "/")), 120)
+        return name.isEmpty ? "File" : name.hasPrefix(".") ? "_" + name : name
+    }
+}
+
+/// Said to whoever wanted it.
+struct Unreadable: LocalizedError {
+    let why: String
+    init(_ why: String) { self.why = why }
+    var errorDescription: String? { why }
+}
+
 /// A file of the computer on its way to this phone, where the Files app shows it under Tive.
 @Observable final class Save {
-    let sid: String, path: String
+    let thing: Thing
     var got = 0
     var size = 0
     /// Where it is, once all of it is there.
     var saved: URL?
-    @ObservationIgnored var partial: URL?
-    @ObservationIgnored var handle: FileHandle?
-    @ObservationIgnored var modified = 0
+    @ObservationIgnored var task: Task<Void, Never>?
 
-    var name: String {
-        let name = plain(fileName(path), 120)
-        return name.hasPrefix(".") ? "_" + name : name
-    }
-
-    init(sid: String, path: String) { (self.sid, self.path) = (sid, path) }
+    init(_ thing: Thing) { self.thing = thing }
 }
 
-/// Files come in parts, each asked for when the one before is written, so a lost connection loses nothing.
+/// A lost connection loses nothing: it goes on from where it was.
 @Observable final class Saves {
-    /// By chat and path.
-    private(set) var all: [String: Save] = [:]
+    private(set) var all: [Thing: Save] = [:]
     @ObservationIgnored private unowned let store: Store
+    /// Of each piece that is asked for.
+    private static let piece = 2 << 20
 
     init(_ store: Store) { self.store = store }
 
-    func of(_ path: String) -> Save? { all[(store.open ?? "") + "\n" + path] }
+    func of(_ thing: Thing) -> Save? { all[thing] }
 
-    func start(_ path: String) {
-        guard let sid = store.open else { return }
-        if let save = of(path), save.saved == nil { return }
-        let save = Save(sid: sid, path: path)
-        all[sid + "\n" + path] = save
-        ask(save)
+    func start(_ thing: Thing) {
+        if let save = all[thing], save.saved == nil { return }
+        let save = Save(thing)
+        all[thing] = save
+        save.task = Task { @MainActor in
+            do {
+                let partial = try await get(thing) { (save.got, save.size) = ($0, $1) }
+                let place = Self.free(thing.name)
+                try FileManager.default.moveItem(at: partial, to: place)
+                save.saved = place
+                store.toast = "Saved \(thing.name) to Files"
+                store.feel(.yes)
+            } catch {
+                if all[thing] === save { all[thing] = nil }
+                if Task.isCancelled { return }
+                store.toast = "Could not save \(thing.name): \(error.localizedDescription)"
+                store.feel(.no)
+            }
+        }
     }
 
-    private func ask(_ save: Save) { store.request("fetch_file", ["sid": save.sid, "path": save.path, "from": save.got]) }
-
-    /// After a new connection, which knows nothing of what was asked over the last.
-    func goOn() { all.values.filter { $0.saved == nil }.forEach(ask) }
-
-    func take(_ sid: String, _ path: String, from: Int, size: Int, modified: Int, _ data: Data?, _ problem: String?) {
-        guard let save = all[sid + "\n" + path], save.saved == nil else { return }
-        guard let data, problem == nil else { return stop(save, problem ?? "it could not be read") }
-        // Asked for twice, around a lost connection.
-        if from != save.got { return }
-        if from > 0 && modified != save.modified { return stop(save, "it changed meanwhile") }
-        if data.isEmpty && from < size { return stop(save, "it could not be read") }
+    /// All of it, however often the connection is lost on the way.
+    @MainActor private func get(_ thing: Thing, onMore: @escaping (Int, Int) -> Void) async throws -> URL {
+        let partial = URL.temporaryDirectory.appending(path: UUID().uuidString)
+        FileManager.default.createFile(atPath: partial.path, contents: nil)
+        let file = try FileHandle(forWritingTo: partial)
+        defer { try? file.close() }
         do {
-            if from == 0 {
-                try? save.handle?.close()
-                let partial = URL.temporaryDirectory.appending(path: UUID().uuidString)
-                FileManager.default.createFile(atPath: partial.path, contents: nil)
-                (save.partial, save.handle, save.modified) = (partial, try FileHandle(forWritingTo: partial), modified)
+            if let blob = thing.blob {
+                guard let bytes = await store.bytes(blob) else { throw Unreadable("it is not there any more") }
+                try file.write(contentsOf: bytes)
+                onMore(bytes.count, bytes.count)
+                return partial
             }
-            try save.handle?.write(contentsOf: data)
-            (save.size, save.got) = (size, from + data.count)
-            if save.got < size { return ask(save) }
-            try save.handle?.close()
-            let place = Self.free(save.name)
-            try FileManager.default.moveItem(at: save.partial!, to: place)
-            save.saved = place
-            store.toast = "Saved \(save.name) to Files"
-            store.feel(.yes)
-        } catch { stop(save, "there may be no room for it") }
+            var got = 0, tag: String?, failed = 0
+            while true {
+                try Task.checkCancellation()
+                do {
+                    guard let address = await store.address(thing) else { throw URLError(.notConnectedToInternet) }
+                    var asked = URLRequest(url: address, cachePolicy: .reloadIgnoringLocalAndRemoteCacheData, timeoutInterval: 40)
+                    asked.setValue("bytes=\(got)-\(got + Self.piece - 1)", forHTTPHeaderField: "Range")
+                    if let tag { asked.setValue(tag, forHTTPHeaderField: "If-Range") }
+                    let (bytes, answer) = try await URLSession.shared.data(for: asked)
+                    guard let answer = answer as? HTTPURLResponse else { throw URLError(.badServerResponse) }
+                    switch answer.statusCode {
+                    case 206: break
+                    // Nothing in it, or it has changed since.
+                    case 200: if got > 0 { try file.truncate(atOffset: 0); got = 0 }
+                    case 416: return partial
+                    case 404: throw Unreadable(J.parse(String(decoding: bytes, as: UTF8.self))["error"].text ?? "it could not be read")
+                    default: throw URLError(.badServerResponse)
+                    }
+                    do { try file.write(contentsOf: bytes) } catch { throw Unreadable("there may be no room for it") }
+                    (got, failed) = (got + bytes.count, 0)
+                    tag = answer.value(forHTTPHeaderField: "ETag")
+                    let size = answer.value(forHTTPHeaderField: "Content-Range").flatMap { Int($0.split(separator: "/").last ?? "") } ?? got
+                    onMore(got, size)
+                    if got >= size { return partial }
+                } catch let error as URLError where error.code != .cancelled {
+                    // Away for a while is no reason to give up, but no answer at all is.
+                    failed = store.connected ? failed + 1 : 0
+                    if failed > 4 { throw Unreadable("your computer does not send it. Is Tive up to date there?") }
+                    try await Task.sleep(for: .milliseconds(700))
+                }
+            }
+        } catch {
+            try? FileManager.default.removeItem(at: partial)
+            throw error
+        }
+    }
+
+    /// A copy for a moment, for other apps and for what cannot be shown from afar.
+    @MainActor func copy(_ thing: Thing, onMore: @escaping (Int, Int) -> Void = { _, _ in }) async throws -> URL {
+        let folder = URL.temporaryDirectory.appending(path: "looked/\(UInt(bitPattern: thing.hashValue))")
+        let place = folder.appending(path: thing.name.replacing("/", with: "_"))
+        let partial = try await get(thing, onMore: onMore)
+        try? FileManager.default.removeItem(at: folder)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        try FileManager.default.moveItem(at: partial, to: place)
+        return place
     }
 
     /// Replaces nothing that is there.
@@ -80,16 +135,10 @@ import Foundation
         return place
     }
 
-    private func stop(_ save: Save, _ why: String?) {
-        try? save.handle?.close()
-        if let partial = save.partial { try? FileManager.default.removeItem(at: partial) }
-        all[save.sid + "\n" + save.path] = nil
-        guard let why else { return }
-        store.toast = "Could not save \(save.name): \(why)"
-        store.feel(.no)
+    func cancel(_ save: Save) {
+        save.task?.cancel()
+        all[save.thing] = nil
     }
-
-    func cancel(_ save: Save) { stop(save, nil) }
 
     /// They belong to the computer that was left.
     func cancelAll() { all.values.filter { $0.saved == nil }.forEach(cancel) }

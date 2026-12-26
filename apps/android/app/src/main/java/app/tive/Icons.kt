@@ -96,7 +96,6 @@ val ICONS: Map<String, String> = mapOf(
     "file-font" to "M4.5 19l5.5-14h1.5L17 19M6.7 13.5h8M17 19h3",
     "image" to "M6 4h12a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2zM4 16l4.5-4.5 8 8M13.5 15.5l2.5-2.5 4 4M15.5 8v.1",
     "at" to "M12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8zM16 8v5a2.5 2.5 0 0 0 5 0v-1a9 9 0 1 0-3.5 7.1",
-    "laptop" to "M7 5h10a2 2 0 0 1 2 2v8H5V7a2 2 0 0 1 2-2zM2.5 19h19",
     "panel" to "M6 4h12a3 3 0 0 1 3 3v10a3 3 0 0 1-3 3H6a3 3 0 0 1-3-3V7a3 3 0 0 1 3-3zM15 4v16",
     "split-right" to "M6 4h12a3 3 0 0 1 3 3v10a3 3 0 0 1-3 3H6a3 3 0 0 1-3-3V7a3 3 0 0 1 3-3zM12 4v16",
     "split-down" to "M6 4h12a3 3 0 0 1 3 3v10a3 3 0 0 1-3 3H6a3 3 0 0 1-3-3V7a3 3 0 0 1 3-3zM3 12h18",

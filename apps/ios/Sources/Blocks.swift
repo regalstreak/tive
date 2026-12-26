@@ -25,7 +25,10 @@ private func rich(_ block: Block, _ size: CGFloat, project: String) -> Attribute
             if !span.style.isEmpty { part.font = font }
             if span.style.contains("s") { part.strikethroughStyle = .single }
             let said = String(units.dropFirst(span.start).prefix(max(0, span.end - span.start))) ?? ""
-            if let link = span.link {
+            if let link = span.link, let file = fileLinked(link, project: project) {
+                part.link = inner("file", file, "")
+                part.foregroundColor = .accent
+            } else if let link = span.link {
                 part.link = inner("follow", link, said)
                 part.foregroundColor = .accent
             } else if span.style.contains("c"), let file = fileNamed(said, project: project) {
@@ -55,7 +58,7 @@ struct Following: ViewModifier {
             let items = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems
             let to = items?.first?.value ?? ""
             switch url.host() {
-            case "file" where url.scheme == "tive-inner": store.readFile(to); nav.show(.files)
+            case "file" where url.scheme == "tive-inner": if !store.look(to) { store.readFile(to); nav.show(.files) }
             case "follow" where url.scheme == "tive-inner": store.follow(to, said: items?.last?.value ?? "")
             default: break
             }
@@ -167,7 +170,7 @@ struct Picture: View {
                 if let image {
                     let scale = min(280 / image.size.width, 340 / image.size.height, 1)
                     Image(uiImage: image).resizable().frame(width: image.size.width * scale, height: image.size.height * scale)
-                        .clipShape(RoundedRectangle(cornerRadius: 18)).accessibilityLabel(about.isEmpty ? "Picture" : about)
+                        .clipShape(RoundedRectangle(cornerRadius: 18)).tap(about.isEmpty ? "Picture" : about, shrink: 0.98) { look() }
                 } else {
                     RoundedRectangle(cornerRadius: 18).fill(Color.raised).frame(width: 200, height: 140)
                 }
@@ -179,6 +182,16 @@ struct Picture: View {
                 if let image, !file.blob.isEmpty { Self.known.setObject(image, forKey: file.blob as NSString) }
             }
         }
+    }
+}
+
+extension Picture {
+    private func look() {
+        if file.blob.isEmpty { return }
+        // One that an agent named is a file of the computer; the others are only in the chat.
+        let parts = file.blob.split(separator: "/", maxSplits: 2, omittingEmptySubsequences: false)
+        let thing = parts.count == 3 && parts[0] == "picture" ? store.thing(String(parts[2])) : Thing(blob: file.blob, called: file.name.isEmpty ? "Picture.png" : file.name)
+        store.viewing = Viewing(all: [thing], at: 0)
     }
 }
 

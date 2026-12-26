@@ -244,5 +244,13 @@ fun fileNamed(code: String, project: String): String? {
     return path
 }
 
+/** The file that a link of an answer leads to, if it is one of the computer and not of the web. */
+fun fileLinked(link: String, project: String): String? {
+    val path = link.removePrefix("file://")
+    if ("://" in path || path.startsWith("#") || path.startsWith("mailto:")) return null
+    val plain = runCatching { java.net.URLDecoder.decode(path.substringBefore('#').replace("+", "%2B"), "UTF-8") }.getOrDefault(path)
+    return fileNamed(plain.replace(' ', '\u00a0'), project)?.replace('\u00a0', ' ')
+}
+
 /** Whether a path says itself where it is, wherever the project may be. */
 fun isWhole(path: String) = path.startsWith("/") || path.startsWith("~/") || Regex("""[A-Za-z]:[\\/].*""").matches(path)

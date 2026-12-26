@@ -77,6 +77,15 @@ class WordsTest {
     }
 
     @Test
+    fun linksToFilesAreNotOfTheWeb() {
+        val linked = { link: String -> fileLinked(link, "/home/me/app") }
+        assertEquals("/tmp/my film.mp4", linked("file:///tmp/my%20film.mp4"))
+        assertEquals("src/main.rs", linked("src/main.rs#L12"))
+        assertEquals("docs/a.md", linked("/home/me/app/docs/a.md:3"))
+        listOf("https://a.example/b.html", "#top", "mailto:a@b.example", "javascript://x/a.js").forEach { assertNull(it, linked(it)) }
+    }
+
+    @Test
     fun aRefusalIsOneInAnyWords() {
         listOf("No", "Deny", "Don't allow", "Don’t allow", "Reject", "No, and tell it why").forEach { assertTrue(it, refuses(it)) }
         listOf("Allow once", "Always allow", "Yes", "Trust this folder", "Node", "Notify me").forEach { assertFalse(it, refuses(it)) }

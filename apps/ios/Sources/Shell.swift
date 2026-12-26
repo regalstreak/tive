@@ -116,6 +116,7 @@ struct Main: View {
         .modifier(Sheets())
         .modifier(Questions())
         .modifier(Pickers())
+        .fullScreenCover(item: Binding { store.viewing } set: { store.viewing = $0 }) { Viewer($0) }
         .onChange(of: still, initial: true) { nav.still = still }
         .onChange(of: store.called) {
             nav.sheet = nil

@@ -113,19 +113,31 @@ func refuses(_ answer: String) -> Bool {
 }
 
 private let kinds = Set((
-    "md txt pdf csv tsv json toml yaml yml xml html css scss js jsx mjs ts tsx rs py rb go java kt kts swift c h cc cpp hpp sh sql lock log "
-        + "png jpg jpeg gif webp svg ico mp3 wav mp4 mov webm zip gz tgz tar apk aab dmg ipa ttf otf docx xlsx pptx"
+    "md txt pdf csv tsv json jsonl toml yaml yml xml html css scss js jsx mjs ts tsx rs py rb go java kt kts swift c h cc cpp hpp sh sql lock log "
+        + "png jpg jpeg gif webp svg ico bmp tiff heic avif mp3 wav m4a flac ogg mp4 mov m4v webm mkv zip gz tgz tar apk aab dmg ipa ttf otf docx xlsx pptx "
+        + "sqlite sqlite3 db"
 ).split(separator: " ").map(String.init))
 
-/// The file of the project that a piece of code names, if it looks like one.
+/// The file that a piece of code names, if it looks like one: in the project, or anywhere by its whole path.
 func fileNamed(_ code: String, project: String) -> String? {
-    guard let match = code.wholeMatch(of: /[^\s`'"<>|*?:]*[^\s`'"<>|*?:\/]\.([A-Za-z0-9]{1,8})(:\d+(:\d+)?)?/),
+    guard let match = code.wholeMatch(of: /(?:[A-Za-z]:\\)?[^\s`'"<>|*?:]*[^\s`'"<>|*?:\/]\.([A-Za-z0-9]{1,8})(:\d+(:\d+)?)?/),
           kinds.contains(match.1.lowercased()) else { return nil }
     var path = code.replacing(/:\d+(:\d+)?$/, with: "")
     for front in [project + "/", "./"] where path.hasPrefix(front) { path = String(path.dropFirst(front.count)) }
-    if path.hasPrefix("/") || path.hasPrefix("~") || path.split(separator: "/").contains("..") { return nil }
+    if path.hasPrefix("//") || path.split(separator: "/").contains("..") { return nil }
     return path
 }
+
+/// The file that a link of an answer leads to, if it is one of the computer and not of the web.
+func fileLinked(_ link: String, project: String) -> String? {
+    var path = link.hasPrefix("file://") ? String(link.dropFirst(7)) : link
+    if path.contains("://") || path.hasPrefix("#") || path.hasPrefix("mailto:") { return nil }
+    path = String(path.split(separator: "#", omittingEmptySubsequences: false)[0])
+    return fileNamed(path.removingPercentEncoding?.replacing(" ", with: "\u{1}") ?? path, project: project)?.replacing("\u{1}", with: " ")
+}
+
+/// Whether a path says itself where it is, wherever the project may be.
+func isWhole(_ path: String) -> Bool { path.hasPrefix("/") || path.hasPrefix("~/") || path.prefixMatch(of: /[A-Za-z]:[\\\/]/) != nil }
 
 /// As in the other apps: a port, an address, or else something to search for.
 func address(_ typed: String) -> String? {

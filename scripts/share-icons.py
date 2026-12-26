@@ -8,6 +8,8 @@ source = (root / "crates/tive-desktop/src/ui.rs").read_text()
 start = source.index("const ICONS")
 block = source[start : source.index("\n];", start)]
 icons = re.findall(r'\(\s*"([a-z-]+)",\s*"([^"]+)",?\s*\)', block)
+twice = {name for name, _ in icons if [other for other, _ in icons].count(name) > 1}
+assert not twice, f"icons with the same name, which Swift does not start with: {twice}"
 lines = "".join(f'    "{name}" to "{path}",\n' for name, path in icons)
 (root / "apps/android/app/src/main/java/app/tive/Icons.kt").write_text(
     "package app.tive\n\n"

@@ -80,7 +80,8 @@ private fun rich(block: Block): AnnotatedString {
                 link.jsonPrimitive.contentOrNull?.let { url ->
                     val said = block.text.substring(from, to)
                     val blue = TextLinkStyles(SpanStyle(color = colors.accent))
-                    addLink(LinkAnnotation.Clickable("link", blue) { store.follow(context, url, said) }, from, to)
+                    val file = fileLinked(url, project)
+                    addLink(LinkAnnotation.Clickable("link", blue) { if (file != null) openFile(file) else store.follow(context, url, said) }, from, to)
                 }
             }
         }

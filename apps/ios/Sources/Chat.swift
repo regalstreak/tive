@@ -507,8 +507,8 @@ private struct Step: View {
                 if isOpen, let path = step.path {
                     Text("Open").type(14, .accent).tap {
                         let cwd = (store.meta.cwd ?? "") + "/"
-                        store.readFile(path.hasPrefix(cwd) ? String(path.dropFirst(cwd.count)) : path)
-                        nav.show(.files)
+                        let file = path.hasPrefix(cwd) ? String(path.dropFirst(cwd.count)) : path
+                        if !store.look(file) { store.readFile(file); nav.show(.files) }
                     }
                 }
                 Counts(added: step.added, removed: step.removed)
