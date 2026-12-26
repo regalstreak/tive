@@ -103,7 +103,7 @@ data class Colors(
     val removed: Color,
 )
 
-private val Dark = Colors(
+val Dark = Colors(
     dark = true, canvas = Color.Black, frame = Color(0xFF0A0A0B), popover = Color(0xFF141416), sheet = Color(0xFF19191C),
     text = Color(0xFFEDEDF0), soft = Color(0xFFB8B8BE), muted = Color(0xFF8E8E96), faint = Color(0xFF65656C),
     hairline = Color(0x1CFFFFFF), raised = Color(0xFF1A1A1C), code = Color(0xFF0C0C0E), hover = Color(0x0DFFFFFF),

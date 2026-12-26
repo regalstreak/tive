@@ -12,7 +12,7 @@ use std::time::{Duration, Instant};
 
 use anyhow::Context as _;
 use iroh::endpoint::{Connection, RecvStream, SendStream, presets};
-use iroh::{Endpoint, RelayMode, RelayUrl, SecretKey};
+use iroh::{Endpoint, RelayConfig, RelayMode, RelayUrl, SecretKey};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use tive_proto::link::{self, ALPN, Link};
@@ -359,14 +359,17 @@ impl Remote {
     }
 }
 
-/// The fastest of these becomes the place to be met. If ours is gone, the others
+/// The nearest of these becomes the place to be met. If ours is gone, the others
 /// still do.
 fn relay_mode(ours: &str) -> RelayMode {
     let (only, ours) = ours.strip_prefix("only ").map_or((false, ours), |ours| (true, ours));
-    let ours: Vec<RelayUrl> = ours.split([',', ' ']).filter_map(|url| url.trim().parse().ok()).collect();
+    let ours = ours.split([',', ' ']).filter_map(|url| url.trim().parse::<RelayUrl>().ok());
+    // No UDP gets to ours, so it does not help to find direct ways; see `vendor/iroh/TIVE.md`.
+    let ours = ours.map(|url| RelayConfig::new(url, None));
     let public = RelayMode::Default.relay_map();
-    let public: Vec<RelayUrl> = if only { Vec::new() } else { public.urls() };
-    RelayMode::custom(ours.into_iter().chain(public))
+    let public: Vec<_> = if only { Vec::new() } else { public.relays() };
+    let public = public.into_iter().map(|relay| (*relay).clone());
+    RelayMode::Custom(ours.chain(public).collect())
 }
 
 /// Joins a stream with the port it names first, or answers what it asks about files.

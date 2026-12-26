@@ -223,7 +223,14 @@ fun Picture(store: Store, file: Attached, about: String = "") {
     if (shown == null) {
         Box(Modifier.width(200.dp).height(140.dp).clip(shape).background(colors.raised))
     } else {
-        Image(shown, about.ifBlank { "Picture" }, Modifier.widthIn(max = 280.dp).heightIn(max = 340.dp).clip(shape))
+        // One that an agent named is a file of the computer; the others are only in the chat.
+        val named = file.blob.removePrefix("picture/").takeIf { it != file.blob }?.substringAfter('/')
+        val thing = if (named != null) store.thing(named) else Thing("", blob = file.blob, called = file.name.ifBlank { "Picture.png" })
+        Image(
+            shown, about.ifBlank { "Picture" },
+            Modifier.tap(enabled = file.blob.isNotEmpty(), shrink = 0.98f) { store.viewing = Viewing(listOf(thing), 0) }
+                .widthIn(max = 280.dp).heightIn(max = 340.dp).clip(shape),
+        )
     }
 }
 

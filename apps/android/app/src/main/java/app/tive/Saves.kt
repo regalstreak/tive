@@ -7,119 +7,209 @@ import android.content.Intent
 import android.net.Uri
 import android.os.Build
 import android.provider.MediaStore
-import android.util.Base64
 import android.webkit.MimeTypeMap
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.core.content.FileProvider
+import java.io.File
+import java.io.IOException
 import java.io.OutputStream
-import kotlinx.serialization.json.JsonPrimitive
+import java.net.HttpURLConnection
+import java.net.URL
+import kotlin.coroutines.coroutineContext
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.MainScope
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+
+/** Something of the computer: a file, or one in an archive; or a picture of a chat, which is nowhere but here. */
+data class Thing(val path: String, val entry: String? = null, val blob: String? = null, val called: String? = null) {
+    val name get() = plain(called ?: (entry ?: path).substringAfterLast('/').substringAfterLast('\\'), 120).ifEmpty { "File" }
+}
+
+fun mimeOf(name: String) =
+    MimeTypeMap.getSingleton().getMimeTypeFromExtension(name.substringAfterLast('.', "").lowercase()) ?: "application/octet-stream"
+
+/** Said to whoever wanted it. */
+class Unreadable(why: String) : Exception(why)
 
 /** A file of the computer on its way to Downloads. */
-class Save(val sid: String, val path: String) {
-    val name = plain(path.substringAfterLast('/'), 120)
-    val mime = MimeTypeMap.getSingleton().getMimeTypeFromExtension(name.substringAfterLast('.', "").lowercase()) ?: "application/octet-stream"
+class Save(val thing: Thing) {
+    val name = thing.name
+    val mime = mimeOf(name)
     var got by mutableLongStateOf(0L)
     var size by mutableLongStateOf(0L)
 
     /** Where it is, once all of it is there. */
     var saved by mutableStateOf<Uri?>(null)
-    var place: Uri? = null
-
-    /** Where the next part starts. Apart from `got`, which is only to be looked at. */
-    @Volatile var next = 0L
-    var stream: OutputStream? = null
-    var modified = 0L
+    var job: Job? = null
 }
 
-/** Files come in parts, each asked for when the one before is written, so a lost connection loses nothing. */
+/** A lost connection loses nothing: it goes on from where it was. */
 class Saves(private val context: Context, private val store: Store) {
-    /** By chat and path. */
-    val all = mutableStateMapOf<Pair<String, String>, Save>()
+    val all = mutableStateMapOf<Thing, Save>()
     private val resolver get() = context.contentResolver
+    private val scope = MainScope()
 
-    fun start(path: String) {
-        val sid = store.open ?: return
+    fun of(thing: Thing) = all[thing]
+
+    fun start(thing: Thing) {
         if (Build.VERSION.SDK_INT < 29) {
             store.toast = "Saving files of your computer needs Android 10"
             return
         }
-        if (all[sid to path]?.let { it.saved == null } == true) return
-        val save = Save(sid, path)
-        all[sid to path] = save
-        ask(save, 0)
-    }
-
-    private fun ask(save: Save, from: Long) = store.request(
-        "fetch_file", "sid" to JsonPrimitive(save.sid), "path" to JsonPrimitive(save.path), "from" to JsonPrimitive(from),
-    )
-
-    /** After a new connection, which knows nothing of what was asked over the last. */
-    fun goOn() = all.values.filter { it.saved == null }.forEach { ask(it, it.next) }
-
-    /** Off the main thread, with one part at a time. Returns what is to happen on it. */
-    fun take(sid: String, path: String, from: Long, size: Long, modified: Long, data: String?, problem: String?): () -> Unit {
-        val save = all[sid to path]?.takeIf { it.saved == null } ?: return {}
-        if (problem != null || data == null) return stop(save, problem ?: "it could not be read")
-        // Asked for twice, around a lost connection.
-        if (from != save.next) return {}
-        if (from > 0 && modified != save.modified) return stop(save, "it changed meanwhile")
-        val bytes = Base64.decode(data, Base64.DEFAULT)
-        val now = from + bytes.size
-        val isDone = now >= size
-        val written = runCatching {
-            if (from == 0L) open(save, modified)
-            save.stream!!.write(bytes)
-            if (isDone) {
-                save.stream!!.close()
-                resolver.update(save.place!!, ContentValues().apply { put(MediaStore.Downloads.IS_PENDING, 0) }, null, null)
+        if (all[thing]?.let { it.saved == null } == true) return
+        val save = Save(thing)
+        all[thing] = save
+        save.job = scope.launch {
+            var place: Uri? = null
+            val done = runCatching {
+                val about = ContentValues().apply {
+                    put(MediaStore.Downloads.DISPLAY_NAME, save.name)
+                    put(MediaStore.Downloads.MIME_TYPE, save.mime)
+                    put(MediaStore.Downloads.IS_PENDING, 1)
+                }
+                withContext(Dispatchers.IO) {
+                    place = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, about) ?: throw Unreadable("there may be no room for it")
+                    // From the start again: what was written before is of a file that has changed since.
+                    get(thing, { resolver.openOutputStream(place!!, "wt") ?: throw Unreadable("there may be no room for it") }) { got, size ->
+                        save.got = got
+                        save.size = size
+                    }
+                    resolver.update(place!!, ContentValues().apply { put(MediaStore.Downloads.IS_PENDING, 0) }, null, null)
+                }
             }
-        }
-        if (written.isFailure) return stop(save, "there may be no room for it")
-        if (!isDone && bytes.isEmpty()) return stop(save, "it could not be read")
-        save.next = now
-        return {
-            save.size = size
-            save.got = now
-            if (isDone) {
-                save.saved = save.place
+            val why = done.exceptionOrNull()
+            if (why == null) {
+                save.saved = place
                 store.toast = "Saved ${save.name} to Downloads"
                 store.feel(Feel.Yes)
-            } else if (all[sid to path] === save) {
-                ask(save, now)
+                return@launch
             }
+            place?.let { runCatching { resolver.delete(it, null, null) } }
+            all.remove(thing, save)
+            if (why is kotlinx.coroutines.CancellationException) throw why
+            store.toast = "Could not save ${save.name}: ${why.message}"
+            store.feel(Feel.No)
         }
     }
 
-    private fun open(save: Save, modified: Long) {
-        val about = ContentValues().apply {
-            put(MediaStore.Downloads.DISPLAY_NAME, save.name)
-            put(MediaStore.Downloads.MIME_TYPE, save.mime)
-            put(MediaStore.Downloads.IS_PENDING, 1)
+    /** All of it, however often the connection is lost on the way. Off the main thread. */
+    private suspend fun get(thing: Thing, open: () -> OutputStream, onMore: (Long, Long) -> Unit) {
+        thing.blob?.let { blob ->
+            val bytes = store.bytes(blob) ?: throw Unreadable("it is not there any more")
+            open().use { it.write(bytes) }
+            return onMore(bytes.size.toLong(), bytes.size.toLong())
         }
-        // A part that came twice leaves nothing behind.
-        save.stream?.close()
-        save.place?.let { resolver.delete(it, null, null) }
-        save.place = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, about)!!
-        save.stream = resolver.openOutputStream(save.place!!)!!
-        save.modified = modified
-    }
-
-    private fun stop(save: Save, why: String?): () -> Unit {
-        runCatching { save.stream?.close() }
-        save.place?.let { runCatching { resolver.delete(it, null, null) } }
-        return {
-            all.remove(save.sid to save.path, save)
-            if (why != null) {
-                store.toast = "Could not save ${save.name}: $why"
-                store.feel(Feel.No)
+        var out = open()
+        var got = 0L
+        var tag: String? = null
+        var failed = 0
+        try {
+            while (true) {
+                coroutineContext.ensureActive()
+                val before = got
+                try {
+                    val address = store.address(thing) ?: throw IOException()
+                    val asked = URL(address).openConnection() as HttpURLConnection
+                    asked.connectTimeout = 15_000
+                    asked.readTimeout = 40_000
+                    if (got > 0) {
+                        asked.setRequestProperty("Range", "bytes=$got-")
+                        tag?.let { asked.setRequestProperty("If-Range", it) }
+                    }
+                    try {
+                        val code = asked.responseCode
+                        if (code == 404) throw Unreadable(reason(asked))
+                        if (code != 200 && code != 206) throw IOException()
+                        if (code == 200 && got > 0) {
+                            out.close()
+                            out = open()
+                            got = 0
+                        }
+                        tag = asked.getHeaderField("ETag")
+                        val size = got + asked.contentLengthLong
+                        asked.inputStream.use { from ->
+                            val piece = ByteArray(64 shl 10)
+                            var told = 0L
+                            while (true) {
+                                coroutineContext.ensureActive()
+                                val read = from.read(piece)
+                                if (read < 0) break
+                                out.write(piece, 0, read)
+                                got += read
+                                if (got - told > (256 shl 10) || got == size) {
+                                    told = got
+                                    onMore(got, size)
+                                }
+                            }
+                        }
+                        if (got < size) throw IOException()
+                        return onMore(got, size)
+                    } finally {
+                        asked.disconnect()
+                    }
+                } catch (lost: IOException) {
+                    // Away for a while is no reason to give up, but no answer at all is.
+                    failed = if (got > before || !store.connected) 0 else failed + 1
+                    if (failed > 4) throw Unreadable("your computer does not send it. Is Tive up to date there?")
+                    delay(700)
+                }
             }
+        } finally {
+            runCatching { out.close() }
         }
     }
 
-    fun cancel(save: Save) = stop(save, null)()
+    private fun reason(asked: HttpURLConnection) = runCatching {
+        json.parseToJsonElement(asked.errorStream.bufferedReader().readText()).jsonObject["error"]!!.jsonPrimitive.content
+    }.getOrDefault("it could not be read")
+
+    /** A copy for a moment, for other apps and for what cannot be shown from afar. */
+    suspend fun copy(thing: Thing, onMore: (Long, Long) -> Unit = { _, _ -> }): File = withContext(Dispatchers.IO) {
+        val folder = File(context.cacheDir, "looked/${Integer.toHexString(thing.hashCode())}")
+        val file = File(folder, thing.name.replace(Regex("""[/\\:*?"<>|]"""), "_"))
+        // Nothing stays for longer than a day.
+        folder.parentFile?.listFiles().orEmpty().filter { System.currentTimeMillis() - it.lastModified() > 86_400_000 }.forEach { it.deleteRecursively() }
+        folder.mkdirs()
+        val partial = File(folder, "part")
+        get(thing, { partial.outputStream() }, onMore)
+        partial.renameTo(file)
+        folder.setLastModified(System.currentTimeMillis())
+        file
+    }
+
+    /** To another app: to `send` it to someone, or to open it there. */
+    fun hand(activity: Context, thing: Thing, send: Boolean) {
+        store.toast = "Getting ${thing.name}…"
+        scope.launch {
+            val file = runCatching { copy(thing) }.getOrElse {
+                store.toast = "Could not get ${thing.name}: ${it.message}"
+                return@launch
+            }
+            store.toast = null
+            val uri = FileProvider.getUriForFile(context, "${context.packageName}.files", file)
+            val mime = mimeOf(thing.name)
+            val intent = if (send) Intent(Intent.ACTION_SEND).setType(mime).putExtra(Intent.EXTRA_STREAM, uri) else Intent(Intent.ACTION_VIEW).setDataAndType(uri, mime)
+            intent.clipData = android.content.ClipData.newRawUri(null, uri)
+            intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            runCatching { activity.startActivity(Intent.createChooser(intent, null).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)) }
+                .onFailure { store.toast = "No app here can open it" }
+        }
+    }
+
+    fun cancel(save: Save) {
+        save.job?.cancel()
+        all.remove(save.thing, save)
+    }
 
     /** They belong to the computer that was left. */
     fun cancelAll() = all.values.filter { it.saved == null }.forEach { cancel(it) }
@@ -135,19 +225,24 @@ class Saves(private val context: Context, private val store: Store) {
 fun megabytes(bytes: Long) = when {
     bytes < 1_000 -> "$bytes bytes"
     bytes < 1_000_000 -> "${bytes / 1_000} KB"
-    else -> "%.1f MB".format(bytes / 1_000_000.0)
+    bytes < 1_000_000_000 -> "%.1f MB".format(bytes / 1_000_000.0)
+    else -> "%.2f GB".format(bytes / 1_000_000_000.0)
 }
 
-private val NAMED = Regex("""[^\s`'"<>|*?:]*[^\s`'"<>|*?:/]\.([A-Za-z0-9]{1,8})(:\d+(:\d+)?)?""")
+private val NAMED = Regex("""(?:[A-Za-z]:\\)?[^\s`'"<>|*?:]*[^\s`'"<>|*?:/]\.([A-Za-z0-9]{1,8})(:\d+(:\d+)?)?""")
 private val KINDS = (
-    "md txt pdf csv tsv json toml yaml yml xml html css scss js jsx mjs ts tsx rs py rb go java kt kts swift c h cc cpp hpp sh sql lock log " +
-        "png jpg jpeg gif webp svg ico mp3 wav mp4 mov webm zip gz tgz tar apk aab dmg ipa ttf otf docx xlsx pptx"
+    "md txt pdf csv tsv json jsonl toml yaml yml xml html css scss js jsx mjs ts tsx rs py rb go java kt kts swift c h cc cpp hpp sh sql lock log " +
+        "png jpg jpeg gif webp svg ico bmp tiff heic avif mp3 wav m4a flac ogg mp4 mov m4v webm mkv zip gz tgz tar apk aab dmg ipa ttf otf docx xlsx pptx " +
+        "sqlite sqlite3 db"
     ).split(' ').toSet()
 
-/** The file of the project that a piece of code names, if it looks like one. */
+/** The file that a piece of code names, if it looks like one: in the project, or anywhere by its whole path. */
 fun fileNamed(code: String, project: String): String? {
     val kind = NAMED.matchEntire(code)?.groupValues?.get(1)?.lowercase() ?: return null
     val path = code.replace(Regex(""":\d+(:\d+)?$"""), "").removePrefix("$project/").removePrefix("./")
-    if (kind !in KINDS || path.startsWith("/") || path.startsWith("~") || ".." in path.split('/')) return null
+    if (kind !in KINDS || ".." in path.split('/') || path.startsWith("//")) return null
     return path
 }
+
+/** Whether a path says itself where it is, wherever the project may be. */
+fun isWhole(path: String) = path.startsWith("/") || path.startsWith("~/") || Regex("""[A-Za-z]:[\\/].*""").matches(path)

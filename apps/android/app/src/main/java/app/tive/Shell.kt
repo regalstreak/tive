@@ -250,8 +250,10 @@ fun Shell(store: Store, shared: Intent?, onShared: () -> Unit, askToNotify: () -
                     .background(canvas),
             ) {
                 val openFile = { path: String ->
-                    store.readFile(path)
-                    nav.show(Tool.Files)
+                    if (!store.look(path)) {
+                        store.readFile(path)
+                        nav.show(Tool.Files)
+                    }
                 }
                 CompositionLocalProvider(LocalOpenFile provides openFile) {
                     ChatPage(store, nav, shared, onShared) { show(true) }
@@ -270,6 +272,7 @@ fun Shell(store: Store, shared: Intent?, onShared: () -> Unit, askToNotify: () -
         }
         val pickers = rememberPickers(store)
         SheetHost(nav.sheet, { nav.sheet = null }, sheet) { Sheets(store, nav, pickers, it) }
+        Viewer(store, nav)
         Toast(store)
         Offered(store)
     }

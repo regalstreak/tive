@@ -386,6 +386,13 @@ async fn answers_in_time(answers: &mut watch::Receiver<()>, quiet: Duration, arr
 pub struct Tunnels(watch::Sender<Option<Connection>>);
 
 impl Tunnels {
+    /// Whether it leads straight there, and not by way of a relay. None without a connection.
+    pub fn is_direct(&self) -> Option<bool> {
+        let connection = self.0.borrow().clone()?;
+        let paths = connection.paths();
+        Some(paths.iter().any(|path| path.is_selected() && matches!(path.remote_addr(), TransportAddr::Ip(_))))
+    }
+
     /// A stream on which the bridge answers one request about a file.
     pub async fn files(&self) -> std::io::Result<(RecvStream, SendStream)> {
         let connection = self.0.borrow().clone();

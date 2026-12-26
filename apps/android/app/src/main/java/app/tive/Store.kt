@@ -20,6 +20,8 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshots.Snapshot
 import androidx.core.content.edit
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
@@ -105,6 +107,9 @@ class Store(private val context: Context) {
     val folders = mutableStateMapOf<String, List<Entry>>()
     val openFolders = mutableStateMapOf<String, Boolean>()
     var file by mutableStateOf<Opened?>(null)
+
+    /** On all of the screen, over everything. */
+    var viewing by mutableStateOf<Viewing?>(null)
     var servers by mutableStateOf<List<Server>?>(null)
 
     /** What was searched for in the open chat, and which messages say it. */
@@ -120,6 +125,12 @@ class Store(private val context: Context) {
 
     /** The app is on screen. */
     var visible = false
+        set(value) {
+            field = value
+            isInFront = value
+        }
+    var isInFront by mutableStateOf(false)
+        private set
     private val main = Handler(Looper.getMainLooper())
 
     fun start() {
@@ -158,7 +169,6 @@ class Store(private val context: Context) {
         "status" -> {
             val list = update.read<List<Agent>>("agents").orEmpty();
             {
-                if (update.flag("connected") && !connected) saves.goOn()
                 connected = update.flag("connected")
                 if (connected) refused = null
                 if (list.isNotEmpty()) agents = list
@@ -306,10 +316,6 @@ class Store(private val context: Context) {
             val next = json.decodeFromJsonElement<Opened>(update);
             { if (file?.path == next.path) file = next }
         }
-        "file_part" -> saves.take(
-            update.text("sid").orEmpty(), update.text("path").orEmpty(), update.long("from"), update.long("size"), update.long("modified"),
-            update.text("data"), update.text("problem"),
-        )
         "file_saved" -> {
             val next = json.decodeFromJsonElement<Opened>(update);
             {
@@ -340,7 +346,13 @@ class Store(private val context: Context) {
             val list = update.read<List<Found>>("chats").orEmpty();
             { found = update.text("query").orEmpty() to list }
         }
-        "blob" -> ({ pictures[update.text("blob").orEmpty()] = update.text("data").orEmpty() })
+        "blob" -> {
+            val (blob, data) = update.text("blob").orEmpty() to update.text("data").orEmpty();
+            {
+                pictures[blob] = data
+                wanted.remove(blob)?.complete(data)
+            }
+        }
         "done" -> ({ finished(update.text("sid").orEmpty(), update.text("title"), update.text("snippet")) })
         "git" -> update["frame"]?.jsonObject?.let { frame -> git(frame) }
         else -> null
@@ -567,6 +579,36 @@ class Store(private val context: Context) {
         if (blob.isNotEmpty() && asked.add(blob)) command("blob", "blob" to text(blob), "most" to JsonPrimitive(1100))
     }
 
+    private val wanted = java.util.concurrent.ConcurrentHashMap<String, CompletableDeferred<String>>()
+
+    /** A picture of the chat as large as it is. */
+    suspend fun bytes(blob: String): ByteArray? {
+        val data = CompletableDeferred<String>()
+        wanted[blob] = data
+        command("blob", "blob" to text(blob), "most" to JsonPrimitive(4000))
+        val got = withTimeoutOrNull(20_000) { data.await() } ?: pictures[blob]
+        return got?.takeIf { it.isNotEmpty() }?.let { android.util.Base64.decode(it, android.util.Base64.DEFAULT) }
+    }
+
+    // --- files, wherever they are ---
+
+    /** A path of the project, as a whole one. */
+    fun thing(path: String) = Thing(if (isWhole(path)) path else "${meta.cwd.orEmpty().trimEnd('/')}/$path")
+
+    /** Where players and downloads find it. With `side`, a picture of it that is no larger than that. Can take a moment. */
+    fun address(thing: Thing, side: Int? = null): String? {
+        val asked = call("address", "path" to text(thing.path), "entry" to text(thing.entry), "thumb" to text(side?.toString()))
+        return (json.parseToJsonElement(Native.call(asked)) as? JsonObject)?.text("address")
+    }
+
+    /** Shows it on all of the screen, if it is of that kind. `among` are those one can swipe to from there. */
+    fun look(path: String, among: List<String> = emptyList()): Boolean {
+        if (lookOf(path) == null) return false
+        val all = among.filter { lookOf(it) != null }.ifEmpty { listOf(path) }
+        viewing = Viewing(all.map(::thing), all.indexOf(path).coerceAtLeast(0))
+        return true
+    }
+
     // --- next to the chat ---
 
     /** Terminals of the open chat's folder, and the one to show. */
@@ -587,7 +629,7 @@ class Store(private val context: Context) {
 
     fun readFile(path: String) {
         if (file?.path != path) file = Opened(path)
-        command("read_file", "path" to text(path))
+        command("read_file", "path" to text(path), "byAddress" to JsonPrimitive(true))
     }
 
     /** Makes a port of the computer one of this phone. Can take a moment. `foreign` if a website is why. */

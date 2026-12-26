@@ -68,7 +68,10 @@ class WordsTest {
         assertEquals("dist/Tive-0.1.0.apk", named("dist/Tive-0.1.0.apk"))
         assertEquals("src/main.rs", named("/home/me/app/src/main.rs:12"))
         assertEquals("README.md", named("./README.md"))
-        listOf("console.log(x)", "foo.bar", "0.1.0", "cargo test", "/etc/hosts.txt", "../secret.txt", "https://a.example/b.html", "*.rs").forEach {
+        assertEquals("/tmp/film.mp4", named("/tmp/film.mp4"))
+        assertEquals("~/renders/a.png", named("~/renders/a.png"))
+        assertEquals("C:\\a\\b.txt", named("C:\\a\\b.txt"))
+        listOf("console.log(x)", "foo.bar", "0.1.0", "cargo test", "//a.example/b.txt", "../secret.txt", "https://a.example/b.html", "*.rs").forEach {
             assertNull(it, named(it))
         }
     }

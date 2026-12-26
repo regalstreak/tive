@@ -1,6 +1,7 @@
 [workspace]
 resolver = "3"
 members = ["crates/*"]
+exclude = ["vendor"]
 
 [workspace.package]
 version = "0.1.1"
@@ -24,3 +25,7 @@ codegen-units = 1
 # Dependencies stay optimised in dev so the desktop app is usable unoptimised.
 [profile.dev.package."*"]
 opt-level = 2
+
+# See vendor/iroh/TIVE.md.
+[patch.crates-io]
+iroh = { path = "vendor/iroh" }

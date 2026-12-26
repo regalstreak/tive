@@ -82,6 +82,9 @@ dependencies {
     implementation("androidx.camera:camera-lifecycle:1.5.0")
     implementation("androidx.camera:camera-view:1.5.0")
     implementation("com.google.zxing:core:3.5.3")
+    // Films and sounds.
+    implementation("androidx.media3:media3-exoplayer:1.10.2")
+    implementation("androidx.media3:media3-ui-compose:1.10.2")
     implementation("com.google.firebase:firebase-messaging:25.0.1")
     // Firebase brings one from before permissions were asked for as we do.
     constraints { implementation("androidx.fragment:fragment:1.8.9") }

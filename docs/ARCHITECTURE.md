@@ -185,7 +185,8 @@ goes to everyone, and content ops go to that session's viewers.
 
 - **Connection.** iroh: QUIC between two public keys, straight through when the
   networks allow it and otherwise by a relay, which sees only encrypted bytes: ours
-  or a public one of n0, whichever answers the bridge fastest. `TIVE_RELAYS` names
+  or a public one of n0, whichever is nearest to the bridge. iroh left out ours when it
+  measured that, which `vendor/iroh` changes (`TIVE.md` there). `tests/speed.rs` measures. `TIVE_RELAYS` names
   others to add, or with `only ` before them to use alone. The bridge does not listen
   for phones until one is paired.
 - **Our relay** is `iroh-relay`, unchanged, on our server: `tive-relay.service` with
@@ -236,9 +237,15 @@ goes to everyone, and content ops go to that session's viewers.
   website never has it, and so cannot use the ports; to send the browser to one, it has to
   ask (`Web.swift`). Nobody tells which ports a page asks for, so all that `servers`
   knows are led through.
-- **Saving files.** `fetch_file {sid, path, from}` answers with `file_part`: up to 1 MiB
-  from there, the size and when the file was changed. The phone asks for the next part
-  once one is written, and after a lost connection for the one it was at (`Saves.kt`).
+- **Files.** A stream that starts with `{"http": true}` is one request about a file
+  (`media.rs`): `GET /file?path=` with ranges, `entry` for a file in an archive (`archive.rs`),
+  `thumb=300` for a small picture of whatever can have one, and `PUT` to save one, never over
+  another. On the computer itself the same is at the bridge's port, with the token. `gate.rs` in
+  the core opens a port on the device that leads there, with a secret in its addresses
+  (`Gate::address`), so that players, picture views and downloads of the system simply have an
+  address. `Viewer.kt` and `Viewer.swift` show pictures, films, sounds and PDFs on all of the
+  screen; `Saves` goes on where a lost connection left it. Paths are of the project, or anywhere
+  if they say so themselves (`/..`, `~/..`), as whoever asks is the user.
 - **Waking.** A phone that sleeps loses connections without hearing of it. When the app
   is back on screen the core sends a `ping`; without an answer within a second and a
   half it connects anew at once, to the direct address it had before if there was one.

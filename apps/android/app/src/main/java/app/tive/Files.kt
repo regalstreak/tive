@@ -105,7 +105,8 @@ private fun Tree(
                 Row(
                     moves.fillMaxWidth().press(onHold = { draft.put("${draft.text}@$path "); nav.place = null }) {
                         if (!entry.isDir) {
-                            store.readFile(path)
+                            val beside = { rows.filter { !it.second.isDir && it.first.substringBeforeLast('/', "") == path.substringBeforeLast('/', "") }.map { it.first } }
+                            if (!store.look(path, beside())) store.readFile(path)
                         } else if (open.remove(path) == null) {
                             open[path] = true
                             store.listFolder(path)
@@ -138,10 +139,11 @@ private fun FilePage(store: Store, nav: Navigator, file: Opened) {
     var source by remember(file.path) { mutableStateOf(false) }
     val isPage = file.blocks.isNotEmpty() && !source
     val context = LocalContext.current
-    val save = store.saves.all[store.open.orEmpty() to file.path]
+    val thing = store.thing(file.path)
+    val save = store.saves.of(thing)
     val act = {
         when {
-            save == null -> store.saves.start(file.path)
+            save == null -> store.saves.start(thing)
             save.saved == null -> store.saves.cancel(save)
             else -> store.saves.show(context, save)
         }
@@ -252,6 +254,7 @@ private fun FilePage(store: Store, nav: Navigator, file: Opened) {
                 Txt("Cannot be shown here · ${megabytes(file.size)}", color = colors.muted, align = TextAlign.Center)
                 val label = if (save == null) "Save to Downloads" else if (save.saved == null) "Stop" else "Open"
                 Pill(label, primary = save == null || save.saved != null) { act() }
+                Pill("Open in another app") { store.saves.hand(context, thing, false) }
             }
         }
         SideEffect { Chosen.value = chosen }
