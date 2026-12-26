@@ -1,4 +1,5 @@
 import SwiftUI
+import UniformTypeIdentifiers
 
 // The same as in the Mac app's `terminal.rs`.
 private let darkInks: [UInt32] = [
@@ -192,7 +193,10 @@ struct TerminalPage: View {
                     button("^C") { key("c", hold: true) }
                     ForEach([("left", "←"), ("up", "↑"), ("down", "↓"), ("right", "→")], id: \.0) { name, sign in button(sign) { key(name) } }
                     ForEach(["/", "-", "|", "~"], id: \.self) { sign in button(sign) { key(sign, sign) } }
-                    button("paste") { if let text = UIPasteboard.general.string { store.terminal("paste", ["text": text]) } }
+                    PasteKey { text in store.terminal("paste", ["text": text]) } onPicture: { picture in
+                        guard let picture, let file = outgoing("picture", picture) else { store.toast = "That picture could not be read"; return }
+                        store.terminal("picture", ["mimeType": file.mime, "data": file.data])
+                    }.frame(width: 62, height: 44)
                 }.padding(.horizontal, 8).padding(.vertical, 7)
             }
         }
@@ -221,5 +225,57 @@ struct TerminalPage: View {
     private func button(_ name: String, on: Bool = false, onTap: @escaping () -> Void) -> some View {
         Text(name).type(14, on ? .white : .soft, .medium).padding(.horizontal, 11).frame(minWidth: 44).frame(height: 44)
             .background(on ? Color.accent : .raised, in: RoundedRectangle(cornerRadius: 11)).tap(name, shrink: 0.92, onTap: onTap)
+    }
+}
+
+/// The system's own button, as only that may look at the clipboard without asking each time.
+private struct PasteKey: UIViewRepresentable {
+    let onText: (String) -> Void
+    /// Nothing if it could not be read.
+    let onPicture: (Data?) -> Void
+
+    func makeCoordinator() -> Target { Target() }
+
+    func makeUIView(context: Context) -> UIPasteControl {
+        let look = UIPasteControl.Configuration()
+        look.displayMode = .labelOnly
+        look.cornerStyle = .fixed
+        look.cornerRadius = 11
+        look.baseBackgroundColor = UIColor(Color.raised)
+        look.baseForegroundColor = UIColor(Color.soft)
+        let button = UIPasteControl(configuration: look)
+        button.target = context.coordinator
+        return button
+    }
+
+    func updateUIView(_ button: UIPasteControl, context: Context) {
+        context.coordinator.onText = onText
+        context.coordinator.onPicture = onPicture
+    }
+
+    final class Target: UIResponder {
+        var onText: (String) -> Void = { _ in }
+        var onPicture: (Data?) -> Void = { _ in }
+
+        override var pasteConfiguration: UIPasteConfiguration? {
+            get { UIPasteConfiguration(acceptableTypeIdentifiers: [UTType.image.identifier, UTType.text.identifier]) }
+            set {}
+        }
+
+        override func canPaste(_ providers: [NSItemProvider]) -> Bool { true }
+
+        override func paste(itemProviders: [NSItemProvider]) {
+            for one in itemProviders {
+                if one.canLoadObject(ofClass: String.self) {
+                    _ = one.loadObject(ofClass: String.self) { text, _ in
+                        DispatchQueue.main.async { if let text { self.onText(text) } }
+                    }
+                } else {
+                    one.loadDataRepresentation(forTypeIdentifier: UTType.image.identifier) { picture, _ in
+                        DispatchQueue.main.async { self.onPicture(picture) }
+                    }
+                }
+            }
+        }
     }
 }

@@ -32,6 +32,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
+import kotlinx.coroutines.launch
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.int
 import kotlinx.serialization.json.jsonPrimitive
@@ -322,7 +323,8 @@ fun TerminalPage(store: Store, nav: Navigator) = Column(Modifier.fillMaxSize().n
         }
         if (id == null) Box(Modifier.fillMaxSize(), Alignment.Center) { Working() }
     }
-    val clipboard = LocalContext.current.getSystemService(android.content.ClipboardManager::class.java)
+    val context = LocalContext.current.applicationContext
+    val clipboard = context.getSystemService(android.content.ClipboardManager::class.java)
     Row(
         Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 8.dp, vertical = 7.dp),
         Arrangement.spacedBy(6.dp),
@@ -334,7 +336,18 @@ fun TerminalPage(store: Store, nav: Navigator) = Column(Modifier.fillMaxSize().n
         listOf("left" to "←", "up" to "↑", "down" to "↓", "right" to "→").forEach { (name, sign) -> Key(sign) { key(name) } }
         listOf("/", "-", "|", "~").forEach { sign -> Key(sign) { key(sign, sign) } }
         Key("paste") {
-            clipboard.primaryClip?.getItemAt(0)?.coerceToText(view?.context)?.let { store.terminal("paste", "text" to JsonPrimitive("$it")) }
+            val clip = clipboard.primaryClip ?: return@Key
+            val item = clip.getItemAt(0)
+            val picture = item.uri?.takeIf { clip.description.hasMimeType("image/*") }
+            if (picture == null) {
+                item.coerceToText(context)?.let { store.terminal("paste", "text" to JsonPrimitive("$it")) }
+            } else {
+                picking.launch {
+                    val file = attach(context, picture)?.takeIf { !it.isText }
+                    if (file == null) store.toast = "That picture could not be read"
+                    else store.terminal("picture", "mimeType" to JsonPrimitive(file.mime), "data" to JsonPrimitive(file.data))
+                }
+            }
         }
     }
 }

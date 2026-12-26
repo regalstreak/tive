@@ -42,7 +42,8 @@ struct ChatPage: View {
 
     var body: some View {
         let isNew = store.messages.isEmpty && !store.loading
-        Group {
+        // Not a group: that would make a new message box, without the keyboard, for each of these.
+        ZStack {
             if isNew && store.defaultCwd.isEmpty {
                 // Never connected yet.
                 VStack { if store.refused == nil { Working() } }.frame(maxWidth: .infinity, maxHeight: .infinity)

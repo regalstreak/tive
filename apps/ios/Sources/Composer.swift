@@ -3,18 +3,18 @@ import SwiftUI
 /// What is being written, for the message box and the sheet behind its `+`.
 @Observable final class Draft {
     var text = ""
-    var selection: TextSelection?
+    /// Where the cursor is, in UTF-16. At the end when nothing is said.
+    var at: Int?
     var files: [Outgoing] = []
 
     func put(_ text: String) {
         self.text = text
-        selection = nil
+        at = nil
     }
 
     private var cursor: String.Index {
-        // An index of a text that is no more could be anywhere.
-        guard case .selection(let range)? = selection?.indices, range.lowerBound <= text.endIndex else { return text.endIndex }
-        return range.lowerBound
+        guard let at, at <= text.utf16.count else { return text.endIndex }
+        return String.Index(utf16Offset: at, in: text)
     }
 
     /// The word up to the cursor.
@@ -41,10 +41,10 @@ struct Composer: View {
     @Environment(Store.self) private var store
     @Environment(Navigator.self) private var nav
     @State private var sid: String?
-    @FocusState private var focused: Bool
+    @State private var focused = false
 
     var body: some View {
-        @Bindable var draft = store.draft
+        let draft = store.draft
         let meta = store.meta, empty = draft.text.allSatisfy(\.isWhitespace) && draft.files.isEmpty
         VStack(spacing: 8) {
             Suggestions(word: draft.word)
@@ -63,8 +63,9 @@ struct Composer: View {
                     }
                 }
                 Box(tall: focused || !draft.files.isEmpty || !draft.text.isEmpty ? 1 : 0) {
-                    TextField("", text: $draft.text, selection: $draft.selection, prompt: Text("Message Tive").foregroundStyle(Color.muted), axis: .vertical)
-                        .type(16.5).tint(.accent).lineLimit(1...8).focused($focused).accessibilityLabel("Message").accessibilityIdentifier("message")
+                    MessageField(draft: draft, focused: $focused) { pictures in
+                        for picture in pictures { add { outgoing("Pasted image", picture) } }
+                    }
                     RoundButton("plus", "Add to the message", size: 42, glyph: 21) { nav.sheet = .add }
                     choice(meta.model?.short ?? "Model", .soft, .medium) { nav.sheet = .models }
                     ScrollView(.horizontal, showsIndicators: false) {
@@ -113,6 +114,13 @@ struct Composer: View {
 
     private func choice(_ text: String, _ color: Color = .muted, _ weight: Font.Weight = .regular, onTap: @escaping () -> Void) -> some View {
         Text(text).type(14, color, weight).lineLimit(1).padding(.horizontal, 7).padding(.vertical, 11).tap(onTap: onTap)
+    }
+
+    private func add(_ read: @escaping () -> Outgoing?) {
+        DispatchQueue.global(qos: .userInitiated).async {
+            let file = read()
+            DispatchQueue.main.async { if let file { store.draft.files.append(file) } else { store.toast = "That picture could not be read" } }
+        }
     }
 
     private func send() {

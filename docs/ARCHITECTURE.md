@@ -279,6 +279,8 @@ shell command, it falls under whatever the agent has to ask for before it runs o
   It stays when it has ended, with `job {command, by, again, has_ended, code}` in
   `terminals`; `--wait` ends as the command did. After a reboot only those with `--again`
   start again: anything else could do harm a second time.
+- **Pictures pasted into a terminal** go as `terminal_picture`; the bridge keeps them for a week
+  in `pasted/` of its state folder and pastes the path, which agents take for the picture.
 - **Terminals** are the bridge's: `terminal_text`, `terminal_type`, `project`.
 - **The browser** is the Mac app's. It says `browser_host {on}` as its settings have it;
   the bridge passes `browser` from a connection on this machine on as `browser_ask`, and

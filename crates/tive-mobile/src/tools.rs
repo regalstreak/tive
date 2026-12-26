@@ -123,6 +123,10 @@ impl State {
         let Some(Viewed { id, engine }) = &mut self.viewed else { return };
         let bytes = match text("do") {
             "terminal_leave" => return self.leave_terminal(),
+            "terminal_picture" => {
+                let picture = engine.picture(id, text("mimeType"), text("data"));
+                return self.replica.request(picture);
+            }
             "terminal_paste" => Some(engine.pasted(text("text"))),
             "terminal_scroll" => {
                 let lines = call["lines"].as_i64().unwrap_or(0) as i32;

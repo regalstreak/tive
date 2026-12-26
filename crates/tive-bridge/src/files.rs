@@ -105,6 +105,32 @@ pub fn any_picture(path: &Path) -> Option<(&'static str, String)> {
     fits.then(|| std::fs::read(path).ok())?.map(|bytes| (mime, BASE64_STANDARD.encode(bytes)))
 }
 
+/// Writes a picture down that was pasted into a terminal, and says where.
+/// None is kept for longer than a week.
+pub fn keep_picture(folder: &Path, command: &Value) -> Result<String> {
+    const KEPT: std::time::Duration = std::time::Duration::from_secs(7 * 24 * 3600);
+    let extension = match command["mimeType"].as_str().unwrap_or_default() {
+        "image/png" => "png",
+        "image/jpeg" => "jpg",
+        "image/gif" => "gif",
+        "image/webp" => "webp",
+        _ => anyhow::bail!("use PNG, JPEG, WebP or GIF"),
+    };
+    let data = command["data"].as_str().unwrap_or_default();
+    ensure!(data.len() as u64 <= LARGEST_PICTURE / 3 * 4 + 4, "it is too large");
+    let bytes = BASE64_STANDARD.decode(data).ok().filter(|bytes| !bytes.is_empty()).context("it is damaged")?;
+    crate::config::private_folder(folder)?;
+    for old in std::fs::read_dir(folder)?.flatten() {
+        let age = old.metadata().and_then(|about| about.modified()).ok().and_then(|then| then.elapsed().ok());
+        if age.is_some_and(|age| age > KEPT) {
+            std::fs::remove_file(old.path()).ok();
+        }
+    }
+    let path = folder.join(format!("{}.{extension}", uuid::Uuid::new_v4().simple()));
+    crate::config::write_private(&path, &bytes)?;
+    Ok(path.to_string_lossy().into_owned())
+}
+
 /// A smaller copy of a picture, if it is large to send to a phone, with sides
 /// of at most so many pixels. Type and base64, as given.
 pub fn shrunk(mime: &str, data: &str, most: u32) -> Option<(String, String)> {

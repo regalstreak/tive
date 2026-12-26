@@ -10,10 +10,10 @@ use alacritty_terminal::grid::Scroll;
 use alacritty_terminal::index::{Column, Line, Point as Cell, Side};
 use alacritty_terminal::selection::{Selection, SelectionType};
 use gpui::{
-    AnyElement, App, Bounds, ClipboardItem, Context, Entity, EventEmitter, FocusHandle, Focusable, FontStyle,
-    FontWeight, Hsla, KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, Pixels, Point, Render, ScrollEvent,
-    SharedString, TextAlign, TextRun, UnderlineStyle, Window, canvas, div, fill, font, point, prelude::*, px, rgb,
-    size,
+    AnyElement, App, Bounds, ClipboardEntry, ClipboardItem, Context, Entity, EventEmitter, FocusHandle, Focusable,
+    FontStyle, FontWeight, Hsla, KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, Pixels, Point, Render,
+    ScrollEvent, SharedString, TextAlign, TextRun, UnderlineStyle, Window, canvas, div, fill, font, point, prelude::*,
+    px, rgb, size,
 };
 use serde_json::{Value, json};
 use tive_core::replica::Pane;
@@ -265,8 +265,30 @@ impl Terminal {
     }
 
     fn paste(&self, cx: &mut Context<Self>) {
-        if let Some(text) = cx.read_from_clipboard().and_then(|item| item.text()) {
-            self.write(&self.engine.pasted(&text), cx);
+        let Some(item) = cx.read_from_clipboard() else { return };
+        let files = item.entries().iter().find_map(|entry| match entry {
+            ClipboardEntry::ExternalPaths(paths) => Some(paths.paths()),
+            _ => None,
+        });
+        if let Some(files) = files {
+            let quoted = files.iter().map(|path| path.to_string_lossy()).map(|path| match path.contains(' ') {
+                true => format!("\"{path}\""),
+                false => path.into_owned(),
+            });
+            let paths = quoted.collect::<Vec<_>>().join(" ");
+            return self.write(&self.engine.pasted(&paths), cx);
+        }
+        if let Some(text) = item.text().filter(|text| !text.is_empty()) {
+            return self.write(&self.engine.pasted(&text), cx);
+        }
+        for entry in item.into_entries() {
+            let ClipboardEntry::Image(image) = entry else { continue };
+            match crate::workspace::image_attachment("Pasted image", image.format, image.bytes) {
+                Ok(picture) => cx.emit(Say(self.engine.picture(&self.id, picture.mime, &picture.data))),
+                Err(why) => {
+                    cx.emit(Say(json!({"type": "problem", "text": format!("Could not paste the image: {why}")})))
+                }
+            }
         }
     }
 
@@ -777,6 +799,9 @@ impl Workspace {
                         ),
                     },
                     Some("copied") => this.show_toast("Copied".into(), cx),
+                    Some("problem") => {
+                        this.show_toast(command["text"].as_str().unwrap_or_default().to_owned(), cx);
+                    }
                     _ => this.request_home(command.clone()),
                 })
                 .detach();

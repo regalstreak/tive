@@ -451,7 +451,8 @@ impl App {
                 drop(state);
                 self.tell(updates);
             }
-            "terminal_view" | "terminal_leave" | "terminal_key" | "terminal_paste" | "terminal_scroll" => {
+            "terminal_view" | "terminal_leave" | "terminal_key" | "terminal_paste" | "terminal_picture"
+            | "terminal_scroll" => {
                 self.terminal(&call);
             }
             "terminal_text" => return Value::from(self.terminal_text()).to_string(),

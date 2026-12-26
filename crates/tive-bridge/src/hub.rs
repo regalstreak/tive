@@ -127,6 +127,12 @@ pub enum Msg {
         prompt: Value,
         copy: Result<(PathBuf, Worktree), String>,
     },
+    /// A picture for a terminal was written down, or not.
+    Pasted {
+        conn: u64,
+        command: Value,
+        path: Result<String, String>,
+    },
     /// The working tree when a turn started.
     TurnBegan {
         sid: String,
@@ -846,6 +852,18 @@ impl State {
                 }
             }
             Msg::Reply { conn, frame } => self.send(conn, &frame),
+            Msg::Pasted { conn, command, path } => match path {
+                Ok(path) => {
+                    // Programs take a pasted path to a picture for the picture.
+                    let path = if path.contains(' ') { format!("\"{path}\"") } else { path };
+                    let text = if command["marked"] == true { format!("\x1b[200~{path}\x1b[201~") } else { path + " " };
+                    self.shells.write(text_of(&command, "terminal"), text.as_bytes());
+                }
+                Err(why) => {
+                    let error = format!("Could not paste the picture: {why}");
+                    self.send(conn, &json!({"type": "error", "id": command["id"], "error": error}));
+                }
+            },
             Msg::Copied { conn, sid, prompt, copy } => {
                 let copy = copy.and_then(|(folder, tree)| self.worktrees.add(folder.clone(), tree).map(|()| folder));
                 let Some(session) = self.sessions.get_mut(&sid) else { return std::ops::ControlFlow::Continue(()) };
@@ -3169,6 +3187,14 @@ impl State {
                     }
                     Err(why) => self.send(conn, &error(&format!("Could not start a terminal: {why}"))),
                 }
+            }
+            "terminal_picture" => {
+                let (folder, hub) = (self.config.state_dir.join("pasted"), self.hub.clone());
+                tokio::task::spawn_blocking(move || {
+                    let path = crate::files::keep_picture(&folder, &command).map_err(|why| why.to_string());
+                    hub.send(Msg::Pasted { conn, command: json!({"id": command["id"], "terminal": command["terminal"],
+                        "marked": command["marked"]}), path });
+                });
             }
             "terminal_view" | "terminal_leave" | "terminal_got" | "terminal_input" | "terminal_resize"
             | "terminal_close" | "terminal_split" | "terminal_rename" | "terminal_text" | "terminal_type" => {

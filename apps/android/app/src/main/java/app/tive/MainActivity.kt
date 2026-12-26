@@ -57,6 +57,9 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // The new menu looks at the clipboard too late: "Paste" is missing the first time after something was copied.
+        @OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
+        androidx.compose.foundation.ComposeFoundationFlags.isNewContextMenuEnabled = false
         locked = store.prefs.lock && canLock(this)
         hideFromRecents()
         handle(intent)

@@ -200,6 +200,32 @@ fn a_command_gets_a_terminal_that_says_how_it_ended() {
 }
 
 #[test]
+fn a_picture_is_pasted_as_the_path_of_a_file() {
+    let bridge = Bridge::start();
+    let project = bridge.project("picture");
+    let mut app = bridge.connect();
+    let (sid, _) = app.new_chat(&project);
+    let from = app.mark();
+    app.send(json!({"type": "terminal_new", "sid": sid}));
+    let terminal = text(&app.wait_type(from, "terminal_started"), "terminal").to_owned();
+    view(&mut app, &terminal);
+    // Says so once it really reads. What is typed says it in two parts.
+    run(&mut app, &terminal, "printf 'rea''dy'; read -r p; echo \"got $(wc -c < $p | tr -d ' ') bytes\"");
+    read_until(&mut app, &terminal, from, "ready");
+    let from = app.mark();
+    let data = BASE64_STANDARD.encode(b"12345");
+    let picture = json!({"type": "terminal_picture", "terminal": terminal, "mimeType": "image/png", "data": data});
+    app.send(picture.clone());
+    read_until(&mut app, &terminal, from, ".png");
+    run(&mut app, &terminal, "");
+    read_until(&mut app, &terminal, from, "got 5 bytes");
+    let mut wrong = picture;
+    wrong["mimeType"] = "text/html".into();
+    app.send(wrong);
+    app.wait_type(from, "error");
+}
+
+#[test]
 fn files_are_listed_read_and_saved() {
     let bridge = Bridge::start();
     let project = bridge.project("files");

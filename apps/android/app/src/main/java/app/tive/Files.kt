@@ -50,7 +50,7 @@ private fun join(folder: String, name: String) = if (folder.isEmpty()) name else
 fun quote(intro: String, language: String, text: String) {
     var fence = "```"
     while (fence in text) fence += "`"
-    val before = draft.value.text.trimEnd().let { if (it.isEmpty()) "" else "$it\n\n" }
+    val before = draft.text.trimEnd().let { if (it.isEmpty()) "" else "$it\n\n" }
     draft.put("$before$intro\n$fence$language\n${text.trimEnd()}\n$fence\n")
 }
 
@@ -103,7 +103,7 @@ private fun Tree(
             items(rows, { it.first }) { (path, entry, depth) ->
                 val moves = if (query.isBlank()) Modifier.animateItem(glide(), glide(), glide()) else Modifier
                 Row(
-                    moves.fillMaxWidth().press(onHold = { draft.put("${draft.value.text}@$path "); nav.place = null }) {
+                    moves.fillMaxWidth().press(onHold = { draft.put("${draft.text}@$path "); nav.place = null }) {
                         if (!entry.isDir) {
                             store.readFile(path)
                         } else if (open.remove(path) == null) {
@@ -200,7 +200,7 @@ private fun FilePage(store: Store, nav: Navigator, file: Opened) {
                 Pill("Add", height = 36.dp) {
                     val lines = chosen
                     if (lines == null || text == null) {
-                        draft.put("${draft.value.text}@${file.path} ")
+                        draft.put("${draft.text}@${file.path} ")
                     } else {
                         val (first, last) = minOf(lines.first, lines.second) to maxOf(lines.first, lines.second)
                         val place = if (first == last) "line ${first + 1}" else "lines ${first + 1}–${last + 1}"

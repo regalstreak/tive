@@ -178,7 +178,7 @@ private fun Add(store: Store, nav: Navigator, pickers: Pickers, close: () -> Uni
             }
         }
         Option("Mention a file", "Type @ and part of its name", "at") {
-            val typed = draft.value.text.trimEnd()
+            val typed = draft.text.trimEnd()
             draft.put(if (typed.isEmpty()) "@" else "$typed @")
             close()
         }
@@ -194,7 +194,7 @@ private fun Add(store: Store, nav: Navigator, pickers: Pickers, close: () -> Uni
             items(found, { it.name }) { command ->
                 val icon = if (isSkill(command)) "spark" else "terminal"
                 Option(command.name.removePrefix("skill:"), command.description.lineSequence().first(), icon) {
-                    draft.put("/${command.name} ${draft.value.text}".trimEnd() + " ")
+                    draft.put("/${command.name} ${draft.text}".trimEnd() + " ")
                     close()
                 }
             }

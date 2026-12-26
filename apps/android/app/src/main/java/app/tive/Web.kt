@@ -576,7 +576,7 @@ fun WebPage(store: Store, nav: Navigator) {
                                 store.toast = "Could not take a picture of the page"
                             } else {
                                 draft.files += outgoing("page.jpg", picture)
-                                draft.put("${draft.value.text.trimEnd()} ${tab.address} ".trimStart())
+                                draft.put("${draft.text.trimEnd()} ${tab.address} ".trimStart())
                                 nav.place = null
                             }
                         }, Handler(Looper.getMainLooper()),

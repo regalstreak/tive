@@ -125,10 +125,21 @@ impl Terminal {
         self.term.mode().contains(TermMode::ALT_SCREEN)
     }
 
+    /// Whether the program here wants to know what was pasted and what typed.
+    pub fn marks_pastes(&self) -> bool {
+        self.term.mode().contains(TermMode::BRACKETED_PASTE)
+    }
+
+    /// Pastes a picture: the bridge keeps it as a file and types where that is.
+    pub fn picture(&self, terminal: &str, mime: &str, data: &str) -> Value {
+        json!({"type": "terminal_picture", "terminal": terminal, "mimeType": mime, "data": data,
+            "marked": self.marks_pastes()})
+    }
+
     /// Text as it has to be sent when pasted.
     pub fn pasted(&self, text: &str) -> Vec<u8> {
         let text = text.replace("\r\n", "\r").replace('\n', "\r");
-        match self.term.mode().contains(TermMode::BRACKETED_PASTE) {
+        match self.marks_pastes() {
             // Nothing in it may end the paste early and be run.
             true => format!("\x1b[200~{}\x1b[201~", text.replace('\x1b', "")).into_bytes(),
             false => text.into_bytes(),

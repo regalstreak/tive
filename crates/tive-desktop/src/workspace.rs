@@ -70,9 +70,9 @@ pub enum Page {
 
 pub struct Attachment {
     name: String,
-    mime: &'static str,
+    pub mime: &'static str,
     /// Base64 for an image, the text itself for a text file.
-    data: String,
+    pub data: String,
     preview: Option<Arc<Image>>,
 }
 

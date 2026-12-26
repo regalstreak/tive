@@ -29,6 +29,8 @@ final class Drive: XCTestCase {
             case "where": said += "\(rest): \(find(rest).map { "\($0.frame)" } ?? "none")\n"
             case "tree": said += app.debugDescription + "\n"
             case "shot": try app.screenshot().pngRepresentation.write(to: URL(filePath: rest))
+            case "copy": UIPasteboard.general.image = UIImage(contentsOfFile: rest)
+            case "springboard": XCUIApplication(bundleIdentifier: "com.apple.springboard").buttons[rest].tap()
             case "open": app.open(URL(string: rest)!)
             default: said += "what is \(step)?\n"
             }

@@ -28,7 +28,12 @@ import java.io.File
 /** Ways to add files to a message. */
 class Pickers(val photos: () -> Unit, val camera: () -> Unit, val files: () -> Unit)
 
-private val picking = MainScope()
+val picking = MainScope()
+
+suspend fun add(context: Context, store: Store, uri: Uri) {
+    val file = attach(context, uri)
+    if (file != null) draft.files += file else store.toast = "That file could not be read"
+}
 
 /** Has to live as long as the screen: the sheet that asks is gone by the time something is picked. */
 @Composable
@@ -36,10 +41,7 @@ fun rememberPickers(store: Store): Pickers {
     val context = LocalContext.current.applicationContext
     fun add(uris: List<Uri>) {
         picking.launch {
-            for (uri in uris) {
-                val file = attach(context, uri)
-                if (file != null) draft.files += file else store.toast = "That file could not be read"
-            }
+            for (uri in uris) add(context, store, uri)
         }
     }
     val photos = rememberLauncherForActivityResult(ActivityResultContracts.PickMultipleVisualMedia(6)) { add(it) }

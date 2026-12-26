@@ -16,7 +16,15 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.content.MediaType
+import androidx.compose.foundation.content.ReceiveContentListener
+import androidx.compose.foundation.content.consume
+import androidx.compose.foundation.content.contentReceiver
+import androidx.compose.foundation.content.hasMediaType
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.input.TextFieldState
+import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
+import kotlinx.coroutines.launch
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.*
@@ -56,20 +64,22 @@ import kotlinx.serialization.json.JsonPrimitive
 
 /** What is being written, for the message box and the sheet behind its `+`. */
 class Draft {
-    var value by mutableStateOf(TextFieldValue())
+    val field = TextFieldState()
+    val text get() = field.text.toString()
     val files = mutableStateListOf<Outgoing>()
 
-    fun put(text: String) {
-        value = TextFieldValue(text, TextRange(text.length))
-    }
+    fun put(text: String) = field.setTextAndPlaceCursorAtEnd(text)
 
     /** The word up to the cursor. */
-    val word get() = value.text.take(value.selection.start).takeLastWhile { !it.isWhitespace() }
+    val word get() = text.take(field.selection.start).takeLastWhile { !it.isWhitespace() }
 
     fun replaceWord(with: String) {
-        val end = value.selection.start
+        val end = field.selection.start
         val start = end - word.length
-        value = TextFieldValue(value.text.replaceRange(start, end, with), TextRange(start + with.length))
+        field.edit {
+            replace(start, end, with)
+            placeCursorBeforeCharAt(start + with.length)
+        }
     }
 }
 
@@ -78,6 +88,7 @@ val draft = Draft()
 private val speech = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
     .putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
 
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
 fun Composer(store: Store, nav: Navigator, shared: Intent?, onShared: () -> Unit) {
     val context = LocalContext.current
@@ -88,19 +99,19 @@ fun Composer(store: Store, nav: Navigator, shared: Intent?, onShared: () -> Unit
     LaunchedEffect(store.open) {
         val next = store.open ?: return@LaunchedEffect
         if (next == sid) return@LaunchedEffect
-        if (sid != null) store.prefs.keepDraft(sid, draft.value.text)
+        if (sid != null) store.prefs.keepDraft(sid, draft.text)
         draft.put(store.prefs.draft(next))
         if (sid != null) nav.editing = null
         sid = next
     }
-    LaunchedEffect(draft.value.text) {
-        if (draft.value.text.length == 1) store.command("warm")
+    LaunchedEffect(draft.text) {
+        if (draft.text.length == 1) store.command("warm")
         delay(700)
-        if (sid == store.open) store.prefs.keepDraft(sid, draft.value.text)
+        if (sid == store.open) store.prefs.keepDraft(sid, draft.text)
     }
     LaunchedEffect(shared) {
         val intent = shared ?: return@LaunchedEffect
-        intent.getStringExtra(Intent.EXTRA_TEXT)?.let { draft.put((draft.value.text + "\n" + it).trim()) }
+        intent.getStringExtra(Intent.EXTRA_TEXT)?.let { draft.put((draft.text + "\n" + it).trim()) }
         intent.picture()?.let { uri ->
             val file = attach(context, uri)
             if (file != null) draft.files += file else store.toast = "That file could not be read"
@@ -109,7 +120,7 @@ fun Composer(store: Store, nav: Navigator, shared: Intent?, onShared: () -> Unit
     }
     val listening = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
         val heard = result.data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)?.firstOrNull()
-        heard?.let { draft.put("${draft.value.text.trimEnd()} $it".trimStart()) }
+        heard?.let { draft.put("${draft.text.trimEnd()} $it".trimStart()) }
     }
     // Not every phone has something that listens.
     val voice = remember { listening.takeIf { speech.resolveActivity(context.packageManager) != null } }
@@ -124,7 +135,7 @@ fun Composer(store: Store, nav: Navigator, shared: Intent?, onShared: () -> Unit
     BackHandler(nav.editing != null) { stopEditing() }
 
     fun send() {
-        val text = draft.value.text.trim()
+        val text = draft.text.trim()
         if (text.isEmpty() && draft.files.isEmpty()) return
         nav.editing?.let { store.branch(it.id, true) }
         nav.editing = null
@@ -134,6 +145,13 @@ fun Composer(store: Store, nav: Navigator, shared: Intent?, onShared: () -> Unit
         draft.files.clear()
     }
 
+    // Pictures come from the clipboard, from a keyboard, or are dragged here.
+    val pasted = remember {
+        ReceiveContentListener { content ->
+            if (!content.hasMediaType(MediaType.Image)) return@ReceiveContentListener content
+            content.consume { item -> item.uri?.let { picking.launch { add(context, store, it) } } != null }
+        }
+    }
     var focused by remember { mutableStateOf(false) }
     val focus = LocalFocusManager.current
     val field = remember { FocusRequester() }
@@ -168,7 +186,7 @@ fun Composer(store: Store, nav: Navigator, shared: Intent?, onShared: () -> Unit
             Running(store, nav)
             Waiting(store) { queued ->
                 store.command("unqueue", "message" to JsonPrimitive(queued.id))
-                draft.put((queued.text + "\n" + draft.value.text).trim())
+                draft.put((queued.text + "\n" + draft.text).trim())
             }
             if (nav.editing != null) {
                 Strip("edit", "Sends as a branch from this point") {
@@ -179,7 +197,7 @@ fun Composer(store: Store, nav: Navigator, shared: Intent?, onShared: () -> Unit
         }
         val style = TextStyle(color = colors.text, fontSize = 16.5.sp, lineHeight = 1.4.em)
         val measurer = rememberTextMeasurer()
-        val text = draft.value.text
+        val text = draft.text
         val length = remember(text, style, density) {
             if ('\n' in text) Int.MAX_VALUE else measurer.measure(text.take(200), style, softWrap = false).size.width
         }
@@ -202,8 +220,8 @@ fun Composer(store: Store, nav: Navigator, shared: Intent?, onShared: () -> Unit
                         val hint = "Message Tive"
                         if (text.isEmpty()) Txt(hint, size = 16.5.sp, color = colors.muted, lines = 1)
                         BasicTextField(
-                            draft.value, { draft.value = it },
-                            Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).focusRequester(field)
+                            draft.field,
+                            Modifier.fillMaxWidth().contentReceiver(pasted).focusRequester(field)
                                 .onFocusChanged { focused = it.isFocused }.semantics { contentDescription = "Message" },
                             textStyle = style, cursorBrush = SolidColor(colors.accent),
                             keyboardOptions = KeyboardOptions(KeyboardCapitalization.Sentences),
@@ -345,7 +363,7 @@ private fun Suggestions(store: Store, word: String, onPick: (String) -> Unit) {
         word.startsWith("@") && store.files.first == word.drop(1) -> store.files.second.take(6).map {
             Triple(it.substringAfterLast('/'), it.substringBeforeLast('/', ""), "@$it ")
         }
-        word.startsWith("/") && draft.value.text.startsWith(word) -> {
+        word.startsWith("/") && draft.text.startsWith(word) -> {
             val query = word.drop(1).lowercase()
             val commands = store.agents.firstOrNull { it.id == store.meta.agent }?.commands.orEmpty()
             commands.filter { query in it.name.lowercase() }.sortedBy { !it.name.lowercase().startsWith(query) }.take(6)
