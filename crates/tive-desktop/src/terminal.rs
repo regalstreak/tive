@@ -28,10 +28,14 @@ use crate::ui;
 use crate::workspace::{Page, Workspace};
 
 const TEXT: f32 = 12.;
-const LINE: f32 = 17.;
 const PADDING: f32 = 12.;
 /// Between terminals that share a tab.
 const APART: f32 = 6.;
+
+/// The line between rows, which follows the text size.
+fn line(size: f32) -> f32 {
+    (size * 1.42).round()
+}
 
 /// A part of the room: left, top, width and height, each of 1.
 type Part = [f32; 4];
@@ -118,6 +122,8 @@ pub struct Terminal {
     scrolled: f32,
     /// Drawn smaller, text and all, while it comes or goes.
     zoom: f32,
+    /// The text size, from the settings, set as it is drawn.
+    size: f32,
     /// Pieces of output so far, for measuring.
     pub pieces: usize,
 }
@@ -139,6 +145,7 @@ impl Terminal {
             selecting: false,
             scrolled: 0.,
             zoom: 1.,
+            size: TEXT,
             pieces: 0,
         }
     }
@@ -154,7 +161,8 @@ impl Terminal {
             if let Some(text) = self.engine.output(frame) {
                 match cx.global::<crate::prefs::Prefs>().terminals_copy {
                     true => cx.write_to_clipboard(ClipboardItem::new_string(text)),
-                    false => cx.emit(Say(json!({"type": "wants_to_copy"}))),
+                    // The text goes with it, so that it can still be offered.
+                    false => cx.emit(Say(json!({"type": "wants_to_copy", "text": text}))),
                 }
             }
             cx.emit(Say(json!({"type": "terminal_got", "terminal": self.id})));
@@ -176,7 +184,7 @@ impl Terminal {
         let bounds = Bounds::new(bounds.origin, bounds.size / self.zoom);
         let room = Size {
             columns: (bounds.size.width / cell).floor().max(8.) as usize,
-            lines: (bounds.size.height / px(LINE)).floor().max(2.) as usize,
+            lines: (bounds.size.height / px(line(self.size))).floor().max(2.) as usize,
         };
         if self.room != Some(room) {
             let kind = if self.room.is_none() { "terminal_view" } else { "terminal_resize" };
@@ -197,7 +205,7 @@ impl Terminal {
         let at = position - self.origin;
         let size = self.engine.size();
         let column = (at.x / self.cell).max(0.);
-        let line = ((at.y / px(LINE)).max(0.) as usize).min(size.lines - 1);
+        let line = ((at.y / px(line(self.size))).max(0.) as usize).min(size.lines - 1);
         let side = if column.fract() < 0.5 { Side::Left } else { Side::Right };
         let offset = self.engine.term.grid().display_offset() as i32;
         (Cell::new(Line(line as i32 - offset), Column((column as usize).min(size.columns - 1))), side)
@@ -230,7 +238,7 @@ impl Terminal {
 
     fn scroll(&mut self, event: &ScrollEvent, cx: &mut Context<Self>) {
         cx.stop_propagation();
-        self.scrolled += f32::from(event.delta.pixel_delta(px(LINE)).y) / LINE;
+        self.scrolled += f32::from(event.delta.pixel_delta(px(line(self.size))).y) / line(self.size);
         let lines = self.scrolled.trunc();
         self.scrolled -= lines;
         if lines == 0. {
@@ -252,6 +260,7 @@ impl Terminal {
     fn copy(&self, cx: &mut Context<Self>) {
         if let Some(text) = self.selected() {
             cx.write_to_clipboard(ClipboardItem::new_string(text));
+            cx.emit(Say(json!({"type": "copied"})));
         }
     }
 
@@ -316,12 +325,18 @@ impl Render for Terminal {
                 canvas(
                     move |bounds, window, cx| {
                         let system = window.text_system();
+                        let size = cx.global::<crate::prefs::Prefs>().terminal_size();
                         let id = system.resolve_font(&font(MONO));
-                        let cell = system.advance(id, px(TEXT), 'm').map_or(px(7.), |advance| advance.width);
-                        entity.update(cx, |this, cx| this.fit(bounds, cell, cx));
-                        cell
+                        let cell = system.advance(id, px(size), 'm').map_or(px(7.), |advance| advance.width);
+                        entity.update(cx, |this, cx| {
+                            this.size = size;
+                            this.fit(bounds, cell, cx);
+                        });
+                        (cell, size)
                     },
-                    move |bounds, cell, window, cx| draw(&screen, bounds, cell, zoom, focused, &theme, window, cx),
+                    move |bounds, (cell, size), window, cx| {
+                        draw(&screen, bounds, cell, size, zoom, focused, &theme, window, cx)
+                    },
                 )
                 .size_full(),
             )
@@ -333,13 +348,14 @@ fn draw(
     screen: &Screen,
     bounds: Bounds<Pixels>,
     cell: Pixels,
+    text: f32,
     zoom: f32,
     focused: bool,
     theme: &Theme,
     window: &mut Window,
     cx: &mut App,
 ) {
-    let (cell, height, text_size) = (cell * zoom, px(LINE * zoom), px(TEXT * zoom));
+    let (cell, height, text_size) = (cell * zoom, px(line(text) * zoom), px(text * zoom));
     let at = |line: usize, column: usize| bounds.origin + point(cell * column as f32, height * line as f32);
     for (line, columns, ink) in &screen.fills {
         let area = size(cell * columns.len() as f32, height);
@@ -740,10 +756,19 @@ impl Workspace {
             if !self.terminals.all.contains_key(&id) {
                 let terminal = cx.new(|cx| Terminal::new(id.clone(), cx));
                 cx.subscribe(&terminal, |this, _, Say(command), cx| match command["type"].as_str() {
-                    Some("wants_to_copy") => this.show_toast(
-                        "A program in the terminal wanted to change the clipboard. Settings can allow that.".into(),
-                        cx,
-                    ),
+                    // The setting stays for people who want this automatic.
+                    Some("wants_to_copy") => match command["text"].as_str() {
+                        Some(text) => this.show_toast_copy(
+                            "A program in the terminal wanted to change the clipboard.".into(),
+                            text.to_owned(),
+                            cx,
+                        ),
+                        None => this.show_toast(
+                            "A program in the terminal wanted to change the clipboard. Settings can allow that.".into(),
+                            cx,
+                        ),
+                    },
+                    Some("copied") => this.show_toast("Copied".into(), cx),
                     _ => this.request_home(command.clone()),
                 })
                 .detach();
@@ -1050,6 +1075,12 @@ impl Workspace {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_line_grows_with_the_text() {
+        assert_eq!(super::line(12.), 17.);
+        assert!(super::line(20.) > super::line(12.));
+    }
+
     use super::{Pane, divide};
     use serde_json::json;
 

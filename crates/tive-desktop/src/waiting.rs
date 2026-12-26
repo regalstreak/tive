@@ -2,11 +2,13 @@
 //! being edited, and how much room the conversation has left.
 
 use gpui::{
-    AnyElement, Context, FontWeight, MouseButton, PathBuilder, SharedString, Window, canvas, div, point, prelude::*, px,
+    AnimationExt as _, AnyElement, Context, FontWeight, MouseButton, PathBuilder, SharedString, Window, canvas, div,
+    point, prelude::*, px,
 };
 use serde_json::{Value, json};
 use tive_core::replica::{Queued, Usage};
 
+use crate::motion;
 use crate::theme::Theme;
 use crate::ui;
 use crate::workspace::Workspace;
@@ -28,11 +30,15 @@ pub enum Asked {
     Edit(String),
     /// Show a file of the project.
     File(String),
+    /// Something was put on the clipboard; say so.
+    Copied,
 }
 
 impl Workspace {
     pub fn transcript_asked(&mut self, asked: &Asked, window: &mut Window, cx: &mut Context<Self>) {
         match asked {
+            // Copying keeps the keyboard where it is, so that it can be done again.
+            Asked::Copied => return self.show_toast("Copied".into(), cx),
             Asked::Continue => self.send("Continue", window, cx),
             Asked::Branch(message) => {
                 self.stash_draft(cx);
@@ -168,6 +174,7 @@ impl Workspace {
                 .children(rows)
                 .children((hidden > 0).then(|| strip("more".into()).child(format!("{hidden} more waiting"))))
                 .children(editing)
+                .with_animation("waiting", motion::fade(), |d, t| d.opacity(t))
                 .into_any_element(),
         )
     }

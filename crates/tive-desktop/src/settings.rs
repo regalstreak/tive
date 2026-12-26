@@ -48,7 +48,8 @@ pub fn choices<T: Copy + PartialEq + 'static>(
             .text_size(px(12.5))
             .cursor_pointer()
             .when(value == current, |d| d.bg(theme.active).font_weight(FontWeight::MEDIUM))
-            .when(value != current, |d| d.text_color(theme.muted))
+            .when(value != current, |d| d.text_color(theme.muted).hover(move |s| s.bg(theme.hover)))
+            .active(move |s| s.bg(theme.pressed))
             .on_click(move |_, _, cx| {
                 Prefs::change(cx, |prefs| choose(value, prefs));
                 cx.global::<Prefs>().show_appearance();
@@ -381,9 +382,10 @@ impl Workspace {
                         .when(is_chosen, |d| d.child(ui::icon("check", &theme).size(px(13.)).text_color(theme.accent)))
                         .into_any_element(),
                     false => ui::button(gpui::ElementId::Name(format!("login {id}").into()), "Copy command", &theme)
-                        .on_click(move |_, _, cx| {
+                        .on_click(cx.listener(move |this, _, _, cx| {
                             cx.write_to_clipboard(gpui::ClipboardItem::new_string(login.clone()));
-                        })
+                            this.show_toast("Copied".into(), cx);
+                        }))
                         .into_any_element(),
                 };
                 row(ui::agent_icon(&agent.id, &theme), agent.name, detail, control, ready, theme)
@@ -472,9 +474,12 @@ impl Workspace {
                             .flex()
                             .gap_2()
                             .mt(px(6.))
-                            .child(ui::button("copy-link", "Copy link", &theme).on_click(move |_, _, cx| {
-                                cx.write_to_clipboard(gpui::ClipboardItem::new_string(link.clone()));
-                            }))
+                            .child(ui::button("copy-link", "Copy link", &theme).on_click(cx.listener(
+                                move |this, _, _, cx| {
+                                    cx.write_to_clipboard(gpui::ClipboardItem::new_string(link.clone()));
+                                    this.show_toast("Copied".into(), cx);
+                                },
+                            )))
                             .child(ui::button("stop-pairing", "Cancel", &theme).on_click(cx.listener(
                                 |this, _, _, cx| {
                                     this.stop_pairing(cx);
@@ -503,11 +508,25 @@ impl Workspace {
                     format!("Last here {} ago", crate::sidebar::ago(device.seen_at)).replace("now ago", "just now")
                 }
             };
-            let remove = ui::button(gpui::ElementId::Name(format!("remove {}", device.id).into()), "Remove", &theme)
-                .text_color(theme.removed)
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    this.request(serde_json::json!({"type": "remove_device", "device": device.id}), cx);
-                }));
+            // A paired phone can do everything the user can, so this asks twice
+            // as the other destructive actions do.
+            let id = device.id.clone();
+            let confirming = self.removing_phone.as_deref() == Some(&*id);
+            let first = id.clone();
+            let element = gpui::ElementId::Name(format!("remove {id}").into());
+            let label = if confirming { "Click again to remove" } else { "Remove" };
+            let remove = ui::button(element, label, &theme).text_color(theme.removed).on_click(cx.listener(
+                move |this, _, _, cx| match confirming {
+                    true => {
+                        this.removing_phone = None;
+                        this.request(serde_json::json!({"type": "remove_device", "device": id.clone()}), cx);
+                    }
+                    false => {
+                        this.removing_phone = Some(first.clone());
+                        cx.notify();
+                    }
+                },
+            ));
             row(ui::icon("phone", &theme), device.name, detail, remove.into_any_element(), device.online, theme)
         });
         let rows: Vec<_> = rows.collect();

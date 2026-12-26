@@ -121,10 +121,38 @@ impl Prefs {
         cx.refresh_windows();
     }
 
+    /// A terminal's text, a little below the chat's own.
+    pub fn terminal_size(&self) -> f32 {
+        (self.text_size - 2.).max(9.)
+    }
+
+    /// Code and diffs, a touch smaller still.
+    pub fn code_size(&self) -> f32 {
+        (self.text_size - 2.5).max(9.)
+    }
+
+    /// The file editor, which AppKit draws.
+    pub fn editor_size(&self) -> f32 {
+        (self.text_size - 2.).max(10.)
+    }
+
     pub fn used_model(&mut self, model: String) {
         self.recent_models.retain(|m| *m != model);
         self.recent_models.insert(0, model);
         self.recent_models.truncate(RECENT_MODELS);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Prefs;
+
+    #[test]
+    fn the_other_sizes_follow_the_setting() {
+        let default = Prefs::default();
+        assert_eq!((default.terminal_size(), default.code_size(), default.editor_size()), (12., 11.5, 12.));
+        let large = Prefs { text_size: 20., ..default };
+        assert!(large.terminal_size() > 12. && large.code_size() > 11.5 && large.editor_size() > 12.);
     }
 }
 

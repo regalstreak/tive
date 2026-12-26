@@ -245,6 +245,8 @@ impl Workspace {
             .items_center()
             .gap(px(12.))
             .cursor_pointer()
+            .hover(move |s| s.bg(theme.hover))
+            .active(move |s| s.bg(theme.pressed))
             .on_click(cx.listener(move |this, _, window, cx| this.edit_schedule(Some(&edited), window, cx)))
             .child(self.project_icon(&folder, 30., cx))
             .child(

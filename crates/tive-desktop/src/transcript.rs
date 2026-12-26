@@ -11,9 +11,9 @@ use std::time::{Duration, Instant};
 use base64::Engine as _;
 use gpui::{
     AnyElement, App, ClipboardItem, Context, Entity, FocusHandle, FollowMode, FontStyle, FontWeight, HighlightStyle,
-    InteractiveText, IntoElement, ListAlignment, ListState, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent,
-    Pixels, Point, Render, RenderImage, SharedString, StrikethroughStyle, StyledText, Subscription, TextLayout,
-    UnderlineStyle, Window, combine_highlights, div, img, list, prelude::*, px,
+    InteractiveText, IntoElement, KeyDownEvent, ListAlignment, ListState, MouseButton, MouseDownEvent, MouseMoveEvent,
+    MouseUpEvent, Pixels, Point, Render, RenderImage, SharedString, StrikethroughStyle, StyledText, Subscription,
+    TextLayout, UnderlineStyle, Window, combine_highlights, div, img, list, prelude::*, px,
 };
 use serde_json::json;
 use tive_core::markdown::{self, Block, Marker, Rich, picture_id};
@@ -542,8 +542,72 @@ impl Transcript {
     fn copy(&mut self, _: &Copy, _: &mut Window, cx: &mut Context<Self>) {
         if let Some(text) = self.selected_text() {
             cx.write_to_clipboard(ClipboardItem::new_string(text));
+            cx.emit(Asked::Copied);
         } else {
             cx.propagate();
+        }
+    }
+
+    /// The page and end keys move through the chat, as the wheel does.
+    fn key_down(&mut self, event: &KeyDownEvent, _: &mut Window, cx: &mut Context<Self>) {
+        let key = event.keystroke.key.as_str();
+        let platform = event.keystroke.modifiers.platform;
+        let count = self.list.item_count();
+        let page = self.list.viewport_bounds().size.height * 0.9;
+        let top = gpui::ListOffset { item_ix: 0, offset_in_item: px(0.) };
+        let handled = match key {
+            // The ends, and the page keys between them.
+            "up" if platform => {
+                self.list.pause_following_tail();
+                self.list.scroll_to(top);
+                true
+            }
+            "down" if platform => {
+                self.list.set_follow_mode(FollowMode::Tail);
+                self.list.scroll_to_end();
+                true
+            }
+            "home" => {
+                self.list.pause_following_tail();
+                self.list.scroll_to(top);
+                true
+            }
+            "end" => {
+                self.list.set_follow_mode(FollowMode::Tail);
+                self.list.scroll_to_end();
+                true
+            }
+            "pageup" => {
+                // From the end `hold` moves a page and stops following it.
+                if count > 0 && self.list.logical_scroll_top().item_ix >= count {
+                    self.hold();
+                } else {
+                    self.list.pause_following_tail();
+                    self.list.scroll_by(-page);
+                }
+                true
+            }
+            "pagedown" => {
+                self.list.scroll_by(page);
+                if self.list.is_scrolled_to_end() == Some(true) {
+                    self.list.set_follow_mode(FollowMode::Tail);
+                }
+                true
+            }
+            "up" => {
+                self.hold();
+                self.list.scroll_by(px(-60.));
+                true
+            }
+            "down" => {
+                self.list.scroll_by(px(60.));
+                true
+            }
+            _ => false,
+        };
+        if handled {
+            cx.stop_propagation();
+            cx.notify();
         }
     }
 
@@ -657,7 +721,7 @@ impl Transcript {
         styled
     }
 
-    fn render_block(&self, fragment: Fragment, block: &Block, theme: &Theme) -> AnyElement {
+    fn render_block(&self, fragment: Fragment, block: &Block, theme: &Theme, cx: &mut Context<Self>) -> AnyElement {
         match block {
             Block::Paragraph(text) => div().child(self.text(fragment, text, theme)).into_any_element(),
             Block::Heading { level, text } => {
@@ -702,7 +766,10 @@ impl Transcript {
                     .id(("copy", fragment.0 * 4096 + fragment.1))
                     .cursor_pointer()
                     .hover(|s| s.text_color(theme.text))
-                    .on_click(move |_, _, cx| cx.write_to_clipboard(ClipboardItem::new_string(copied.clone())))
+                    .on_click(cx.listener(move |_, _, _, cx| {
+                        cx.write_to_clipboard(ClipboardItem::new_string(copied.clone()));
+                        cx.emit(Asked::Copied);
+                    }))
                     .child("Copy");
                 let labelled = !language.is_empty();
                 div()
@@ -1043,6 +1110,19 @@ impl Transcript {
             )
         } else if let Some(note) = &meta.note {
             Some(div().text_size(px(12.5)).text_color(theme.muted).child(note.clone()).into_any_element())
+        } else if self.replica.is_loading() && self.replica.messages.is_empty() {
+            // A chat just opened: say so rather than leave the page blank.
+            Some(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .h(px(20.))
+                    .text_size(px(13.))
+                    .text_color(theme.muted)
+                    .child(ui::working("tail-loading", theme))
+                    .into_any_element(),
+            )
         } else if meta.busy {
             let seconds = self.working_since.map_or(0, |since| since.elapsed().as_secs());
             let elapsed = match seconds {
@@ -1120,9 +1200,10 @@ impl Transcript {
                                     ui::icon_button(("copy-prompt", ix), "copy", theme)
                                         .size(px(26.))
                                         .tooltip(ui::tip_of("Copy"))
-                                        .on_click(move |_, _, cx| {
+                                        .on_click(cx.listener(move |_, _, _, cx| {
                                             cx.write_to_clipboard(ClipboardItem::new_string(copied.clone()));
-                                        }),
+                                            cx.emit(Asked::Copied);
+                                        })),
                                 )
                                 .child(
                                     ui::icon_button(("edit-prompt", ix), "edit", theme)
@@ -1176,7 +1257,7 @@ impl Transcript {
                             let name = path.rsplit('/').next().unwrap_or(path).to_owned();
                             self.render_picture(picture_id(&id, path), name, PICTURE, theme, cx)
                         }
-                        _ => self.render_block((ix, part), block, theme),
+                        _ => self.render_block((ix, part), block, theme, cx),
                     };
                     rows.push(div().pt(px(gap)).child(content));
                 }
@@ -1198,9 +1279,10 @@ impl Transcript {
                             ui::icon_button(("copy-answer", ix), "copy", theme)
                                 .size(px(26.))
                                 .tooltip(ui::tip_of("Copy"))
-                                .on_click(move |_, _, cx| {
-                                    cx.write_to_clipboard(ClipboardItem::new_string(text.clone()))
-                                }),
+                                .on_click(cx.listener(move |_, _, _, cx| {
+                                    cx.write_to_clipboard(ClipboardItem::new_string(text.clone()));
+                                    cx.emit(Asked::Copied);
+                                })),
                         )
                         .child(self.branch_button(ix, theme, cx))
                 });
@@ -1583,6 +1665,7 @@ impl Render for Transcript {
             .cursor_text()
             .on_action(cx.listener(Self::copy))
             .on_action(cx.listener(Self::select_all))
+            .on_key_down(cx.listener(Self::key_down))
             .on_mouse_down(MouseButton::Left, cx.listener(Self::mouse_down))
             .on_mouse_move(cx.listener(Self::mouse_move))
             .on_mouse_up(MouseButton::Left, cx.listener(Self::mouse_up))

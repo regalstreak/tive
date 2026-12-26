@@ -388,6 +388,8 @@ pub struct Composer {
     controls: [Retained<NSButton>; 5],
     delegate: Retained<ComposerDelegate>,
     frame: Cell<Option<NSRect>>,
+    /// The text size last applied, from the settings.
+    font_size: Cell<f64>,
     dark: Cell<Option<bool>>,
     labels: RefCell<[String; 3]>,
     /// The text outgrew a single line, so the controls moved below it.
@@ -517,6 +519,7 @@ impl Composer {
             controls,
             delegate,
             frame: Cell::new(None),
+            font_size: Cell::new(FONT_SIZE),
             dark: Cell::new(None),
             labels: RefCell::default(),
             tall: Cell::new(false),
@@ -526,6 +529,19 @@ impl Composer {
 
     /// Tints the glass, so that it is black rather than grey and what is written
     /// on it can be read over messages.
+    /// Follows the text size setting for the message box and its placeholder.
+    pub fn set_text_size(&self, size: f64) {
+        if self.font_size.get() == size {
+            return;
+        }
+        self.font_size.set(size);
+        let font = NSFont::systemFontOfSize(size);
+        self.text_view.setFont(Some(&font));
+        self.placeholder.setFont(Some(&font));
+        self.frame.set(None);
+        self.measured.take();
+    }
+
     pub fn set_dark(&self, dark: bool) {
         if self.dark.replace(Some(dark)) == Some(dark) {
             return;

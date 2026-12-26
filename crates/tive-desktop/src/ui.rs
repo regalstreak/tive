@@ -241,8 +241,8 @@ pub fn turning_arrow(id: impl Into<ElementId>, open: bool, theme: &Theme) -> gpu
 }
 
 pub fn button(id: impl Into<ElementId>, label: impl Into<SharedString>, theme: &Theme) -> Stateful<Div> {
-    let hover = theme.active;
-    plain_button(id, label, theme).hover(move |s| s.bg(hover))
+    let (hover, pressed) = (theme.active, theme.pressed);
+    plain_button(id, label, theme).hover(move |s| s.bg(hover)).active(move |s| s.bg(pressed))
 }
 
 pub fn primary(id: impl Into<ElementId>, label: impl Into<SharedString>, theme: &Theme) -> Stateful<Div> {
@@ -253,6 +253,7 @@ pub fn primary(id: impl Into<ElementId>, label: impl Into<SharedString>, theme: 
         .text_color(gpui::white())
         .font_weight(FontWeight::MEDIUM)
         .hover(move |s| s.bg(accent.opacity(0.85)))
+        .active(move |s| s.bg(accent.opacity(0.72)))
 }
 
 fn plain_button(id: impl Into<ElementId>, label: impl Into<SharedString>, theme: &Theme) -> Stateful<Div> {
@@ -273,7 +274,7 @@ fn plain_button(id: impl Into<ElementId>, label: impl Into<SharedString>, theme:
 }
 
 pub fn icon_button(id: impl Into<ElementId>, name: &'static str, theme: &Theme) -> Stateful<Div> {
-    let hover = theme.hover;
+    let (hover, pressed) = (theme.hover, theme.pressed);
     div()
         .id(id)
         .flex_none()
@@ -284,6 +285,7 @@ pub fn icon_button(id: impl Into<ElementId>, name: &'static str, theme: &Theme) 
         .rounded(px(8.))
         .cursor_pointer()
         .hover(move |s| s.bg(hover))
+        .active(move |s| s.bg(pressed))
         .child(icon(name, theme))
 }
 
@@ -352,6 +354,10 @@ pub fn working(id: &'static str, theme: &Theme) -> impl IntoElement + use<> {
 }
 
 pub fn toggle(id: impl Into<ElementId>, on: bool, theme: &Theme) -> Stateful<Div> {
+    let (accent, pressed) = (theme.accent, theme.pressed);
+    let id = id.into();
+    // The knob glides rather than jumps, as everything else here does.
+    let knob = ElementId::NamedChild(std::sync::Arc::new(id.clone()), "knob".into());
     div()
         .id(id)
         .flex_none()
@@ -361,9 +367,14 @@ pub fn toggle(id: impl Into<ElementId>, on: bool, theme: &Theme) -> Stateful<Div
         .flex()
         .rounded_full()
         .cursor_pointer()
-        .bg(if on { theme.accent } else { theme.active })
-        .when(on, |d| d.justify_end())
-        .child(div().size(px(18.)).rounded_full().bg(gpui::white()))
+        .bg(if on { accent } else { theme.active })
+        .hover(move |s| s.bg(if on { accent.opacity(0.85) } else { pressed }))
+        .active(move |s| s.bg(if on { accent.opacity(0.75) } else { pressed }))
+        .child(div().size(px(18.)).rounded_full().bg(gpui::white()).with_spring(
+            knob,
+            crate::motion::spring().to(px(if on { 16. } else { 0. })),
+            |knob, x| knob.ml(x),
+        ))
 }
 
 pub fn field(input: &Entity<TextInput>, theme: &Theme) -> Div {
@@ -459,7 +470,7 @@ pub fn tab(
     on_close: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
     theme: &Theme,
 ) -> Stateful<Div> {
-    let (text, active, hover) = (theme.text, theme.active, theme.hover);
+    let (text, active, hover, pressed) = (theme.text, theme.active, theme.hover, theme.pressed);
     let close =
         icon_button("close-tab", "close", theme).size(px(18.)).rounded(px(5.)).tooltip(tip_of(tip)).on_click(on_close);
     div()
@@ -478,6 +489,7 @@ pub fn tab(
         .text_color(if chosen { text } else { theme.muted })
         .when(chosen, |d| d.bg(active))
         .when(!chosen, |d| d.hover(move |s| s.bg(hover)))
+        .active(move |s| s.bg(pressed))
         .child(div().min_w_0().truncate().child(name.into()))
         .child(div().flex_none().when(!chosen, |d| d.invisible().group_hover("tab", |s| s.visible())).child(close))
 }

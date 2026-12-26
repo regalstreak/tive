@@ -457,28 +457,42 @@ impl Workspace {
 
         let standing = &changes.standing;
         let empty = match () {
-            () if changes.loading => Some(("", "")),
             () if !standing.is_repo => Some(("No git here", "Run `git init` in this folder to see and undo changes")),
             () if standing.files.is_empty() && turn => Some(("Nothing", "The last turn changed no files")),
             () if standing.files.is_empty() => Some(("All committed", "Changes show up here as they are made")),
             () => None,
         };
-        let body = match empty {
-            Some((title, detail)) => div()
+        // `git status` is not instant in a large repository, so say what is happening.
+        let body = if changes.loading {
+            div()
                 .flex_1()
                 .flex()
-                .flex_col()
                 .items_center()
                 .justify_center()
-                .gap(px(4.))
-                .px_6()
-                .text_center()
-                .child(div().font_weight(FontWeight::MEDIUM).text_color(theme.soft).child(title))
-                .child(div().text_size(px(12.5)).text_color(theme.faint).child(detail))
-                .into_any_element(),
-            None => {
-                let row = cx.processor(move |this: &mut Self, ix, _, cx| this.render_change_row(ix, &theme, cx));
-                div().flex_1().min_h_0().child(list(changes.list.clone(), row).size_full()).into_any_element()
+                .gap_2()
+                .text_size(px(12.5))
+                .text_color(theme.muted)
+                .child(ui::working("changes-loading", &theme))
+                .child("Reading the repository…")
+                .into_any_element()
+        } else {
+            match empty {
+                Some((title, detail)) => div()
+                    .flex_1()
+                    .flex()
+                    .flex_col()
+                    .items_center()
+                    .justify_center()
+                    .gap(px(4.))
+                    .px_6()
+                    .text_center()
+                    .child(div().font_weight(FontWeight::MEDIUM).text_color(theme.soft).child(title))
+                    .child(div().text_size(px(12.5)).text_color(theme.faint).child(detail))
+                    .into_any_element(),
+                None => {
+                    let row = cx.processor(move |this: &mut Self, ix, _, cx| this.render_change_row(ix, &theme, cx));
+                    div().flex_1().min_h_0().child(list(changes.list.clone(), row).size_full()).into_any_element()
+                }
             }
         };
         let summary = standing.is_repo.then(|| self.render_change_summary(theme, cx));
@@ -595,6 +609,7 @@ impl Workspace {
                     .rounded(px(8.))
                     .cursor_pointer()
                     .hover(move |s| s.bg(theme.hover))
+                    .active(move |s| s.bg(theme.pressed))
                     .on_click(cx.listener(move |this, _, _, cx| this.toggle_file(&toggles, cx)))
                     .child(ui::turning_arrow(("turn", at), is_open, &theme))
                     .child(ui::file_icon(&file.path, &theme).size(px(14.)))
@@ -629,7 +644,7 @@ impl Workspace {
                 let Some(line) = lines.get(line) else { return div().into_any_element() };
                 let language = kind::language(&file.path);
                 let (path, number) = (file.path.clone(), line.number);
-                let line = render_line(line, &language, &theme)
+                let line = render_line(line, &language, &theme, cx.global::<Prefs>().code_size())
                     .id(("line", ix))
                     .when(is_last, |d| d.mb(px(8.)))
                     .on_mouse_down(
@@ -751,7 +766,7 @@ fn counts(added: u32, removed: u32, theme: &Theme) -> Vec<gpui::Div> {
     [count(added, "+", theme.added), count(removed, "−", theme.removed)].into_iter().flatten().collect()
 }
 
-fn render_line(line: &Line, language: &str, theme: &Theme) -> gpui::Div {
+fn render_line(line: &Line, language: &str, theme: &Theme, size: f32) -> gpui::Div {
     if line.kind == Kind::Gap {
         let hidden = if line.number == 1 { "1 line".into() } else { format!("{} lines", line.number) };
         let rule = || div().flex_1().h(px(1.)).bg(theme.hairline);
@@ -761,7 +776,7 @@ fn render_line(line: &Line, language: &str, theme: &Theme) -> gpui::Div {
             .flex()
             .items_center()
             .gap(px(8.))
-            .text_size(px(11.))
+            .text_size(px(size))
             .text_color(theme.faint)
             .child(rule())
             .child(hidden)
@@ -784,8 +799,8 @@ fn render_line(line: &Line, language: &str, theme: &Theme) -> gpui::Div {
         .flex()
         .bg(tint)
         .font_family(MONO)
-        .text_size(px(11.5))
-        .line_height(px(18.))
+        .text_size(px(size))
+        .line_height(px((size * 1.565).round()))
         .text_color(theme.soft)
         .child(
             div().flex_none().w(px(44.)).pr(px(6.)).text_right().text_color(theme.faint).child(line.number.to_string()),

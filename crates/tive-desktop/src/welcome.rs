@@ -143,12 +143,25 @@ impl Workspace {
     /// Says that the bridge is gone, and offers a way back.
     pub fn render_lost(&self, theme: Theme, cx: &mut Context<Self>) -> Option<AnyElement> {
         // The settings say so in their own way.
-        self.lost_since.filter(|since| self.page != Page::Settings && since.elapsed() >= PATIENCE)?;
+        if self.page == Page::Settings {
+            return None;
+        }
         let ours = std::env::var_os("TIVE_URL").is_none();
         let working = self.progress == Progress::Working;
+        // Setting up or starting the bridge shows at once; one that has only
+        // just gone quiet is given a moment before it is called lost.
+        if !working && self.lost_since.is_none_or(|since| since.elapsed() < PATIENCE) {
+            return None;
+        }
         let detail = match &self.progress {
             Progress::Failed(error) => error.clone(),
+            Progress::Working => "One moment".into(),
             _ => "Chats are safe, but nothing can be sent until it is back".into(),
+        };
+        let title = match () {
+            () if working => "Setting up the bridge",
+            () if self.bridge_stopped => "The bridge is stopped",
+            () => "The bridge does not answer",
         };
         let strip = div().absolute().top(px(42.)).left_0().right_0().flex().justify_center().child(
             div()
@@ -171,9 +184,7 @@ impl Workspace {
                 .child(
                     div()
                         .min_w_0()
-                        .child(div().font_weight(FontWeight::MEDIUM).text_color(theme.text).child(
-                            if self.bridge_stopped { "The bridge is stopped" } else { "The bridge does not answer" },
-                        ))
+                        .child(div().font_weight(FontWeight::MEDIUM).text_color(theme.text).child(title))
                         .child(div().text_color(theme.muted).child(detail)),
                 )
                 .when(ours, |d| {

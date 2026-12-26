@@ -67,8 +67,8 @@ impl Workspace {
                     this.command("find", json!({"query": query}), cx);
                     this.mark_finds(&query, cx);
                 }
-                InputEvent::Submit | InputEvent::Down => this.step_find(-1, cx),
-                InputEvent::Up => this.step_find(1, cx),
+                InputEvent::Submit | InputEvent::Down => this.step_find(1, cx),
+                InputEvent::Up => this.step_find(-1, cx),
                 InputEvent::Cancel => this.close_find(window, cx),
                 InputEvent::Tab => {}
             });
@@ -168,7 +168,8 @@ impl Workspace {
         let count = match find.at.len() {
             _ if is_empty || find.answered != find.field.read(cx).text().trim() => String::new(),
             0 => "None".into(),
-            count => format!("{} of {count}", count - find.shown),
+            // Numbered from the top of the chat, the way it is read.
+            count => format!("{} of {count}", find.shown + 1),
         };
         let step = |id: &'static str, icon: &'static str, by: isize, cx: &mut Context<Self>| {
             ui::icon_button(id, icon, &theme)

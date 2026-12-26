@@ -543,6 +543,7 @@ impl Workspace {
                                     .cursor_pointer()
                                     .when(selected, |d| d.bg(theme.active))
                                     .when(!selected, |d| d.hover(|s| s.bg(theme.hover)))
+                                    .active(|s| s.bg(theme.pressed))
                                     .on_click(cx.listener(move |this, _, window, cx| {
                                         if let Some(palette) = &mut this.palette {
                                             palette.selected = ix;
@@ -762,6 +763,7 @@ impl Workspace {
                                     .cursor_pointer()
                                     .when(ix == selected, |d| d.bg(theme.active))
                                     .when(ix != selected, |d| d.hover(|s| s.bg(theme.hover)))
+                                    .active(|s| s.bg(theme.pressed))
                                     .on_click(cx.listener(move |this, _, window, cx| {
                                         if let Some(menu) = &mut this.slash {
                                             menu.selected = ix;
