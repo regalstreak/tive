@@ -167,7 +167,7 @@ private fun Late(content: @Composable () -> Unit) {
 fun Choices(names: List<String>, chosen: Int, onChoose: (Int) -> Unit) {
     val slide = remember { Slide() }
     slide.Follow(chosen)
-    Row(Modifier.clip(RoundedCornerShape(11.dp)).background(colors.raised).padding(3.dp).then(slide.behind(colors.active, 9.dp))) {
+    Row(Modifier.lit(Lit.Card, RoundedCornerShape(13.dp)).padding(3.dp).then(slide.behind(Lit.Chosen.look, 10.dp))) {
         names.forEachIndexed { ix, name ->
             val on = ix == chosen
             Box(

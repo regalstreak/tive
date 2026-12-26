@@ -92,7 +92,7 @@ struct Sidebar: View {
         HStack(spacing: 7) {
             Dot(color)
             Text(text).type(13, filter == mark ? .ink : .soft)
-        }.padding(.horizontal, 12).frame(height: 30).background(filter == mark ? Color.active : .hover, in: Capsule())
+        }.padding(.horizontal, 12).frame(height: 30).lit(filter == mark ? .chosen : .card, 15)
             // Easier to hit than it looks.
             .frame(height: 44)
             .tap { filter = filter == mark ? nil : mark }
@@ -216,7 +216,7 @@ private struct ChatRow: View {
             if let mark { MarkView(mark: mark) } else { Text(ago(session.mtime)).type(12.5, .faint) }
         }
         .padding(.horizontal, 14).padding(.vertical, 8).frame(minHeight: 44)
-        .background { if isOpen { Capsule().fill(Color.active).overlay(Capsule().strokeBorder(Color.hairline)) } }
+        .background { if isOpen { Pane(lit: .chosen, corner: 15) } }
         .press(21, onHold: { nav.sheet = .chat(session) }, onTap: onTap)
         .accessibilityHint("Hold for pin, rename, archive or remove")
     }

@@ -15,7 +15,7 @@ private struct Line<End: View>: View {
 
     var body: some View {
         let row = HStack(spacing: 13) {
-            if let icon { Icon(icon, 19, dim ? .muted : .ink).frame(width: 36, height: 36).background(Color.active, in: RoundedRectangle(cornerRadius: 11)) }
+            if let icon { Icon(icon, 19, dim ? .muted : .ink).frame(width: 36, height: 36).lit(.button, 11) }
             VStack(alignment: .leading, spacing: 1) {
                 Text(title).type(16, dim ? .soft : .ink)
                 if !detail.isEmpty { Text(detail).type(13.5, .muted) }

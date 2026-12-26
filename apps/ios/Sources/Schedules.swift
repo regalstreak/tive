@@ -27,7 +27,7 @@ struct SchedulesPage: View {
                 PageHead(title: "Schedules", onBack: nav.leave) { if !store.schedules.isEmpty { RoundButton("plus", "New schedule", size: 44, color: .ink, onTap: new) } }
                 if store.schedules.isEmpty {
                     VStack(spacing: 5) {
-                        Icon("clock", 27, .soft).frame(width: 60, height: 60).background(Color.raised, in: RoundedRectangle(cornerRadius: 19)).padding(.bottom, 13)
+                        Icon("clock", 27, .soft).frame(width: 60, height: 60).lit(.button, 19).padding(.bottom, 13)
                         Text("Let an agent work on its own").type(17, .ink, .medium)
                         Text("A summary of last night's changes every morning, or a check that runs every hour.").type(15, .muted).multilineTextAlignment(.center).padding(.bottom, 15)
                         Pill("New schedule", primary: true, onTap: new)
@@ -132,7 +132,7 @@ private struct Form: View {
             HStack(spacing: 7) {
                 ForEach(names.indices, id: \.self) { ix in
                     Text(names[ix]).type(14, ix == chosen ? .white : .soft).padding(.horizontal, 14).frame(height: 44)
-                        .background(ix == chosen ? Color.accent : .raised, in: Capsule()).tap { onChoose(ix) }
+                        .background { if ix == chosen { Capsule().fill(Color.accent) } else { Pane(lit: .button, corner: 18) } }.tap { onChoose(ix) }
                 }
             }
         }

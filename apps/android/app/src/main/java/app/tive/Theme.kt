@@ -281,8 +281,7 @@ fun Pill(
         .graphicsLayer { alpha = if (enabled) 1f else 0.5f }
         .tap(enabled, onTap = onTap)
         .heightIn(min = height)
-        .clip(RoundedCornerShape(14.dp))
-        .background(if (primary) colors.accent else colors.raised)
+        .then(RoundedCornerShape(14.dp).let { if (primary) Modifier.lit(colors.accent, it) else Modifier.lit(Lit.Button, it) })
         .padding(horizontal = 18.dp),
     Alignment.Center,
 ) { Txt(text, weight = FontWeight.Medium, color = color ?: if (primary) Color.White else colors.text, lines = 1) }
@@ -312,13 +311,20 @@ fun Dot(color: Color, size: Dp = 7.dp, label: String? = null) = Box(
         .clip(CircleShape).background(color),
 )
 
-/** Tiles of projects, top and bottom, as on the Mac. The last is for what is none. */
+/** Colours of projects, for dark and light, as on the Mac. The last is for what is none. */
 val TILES = listOf(
     0xFF5AA9FF to 0xFF1F6FEB, 0xFFFFA94D to 0xFFEC6A13, 0xFF56CF78 to 0xFF1F9D45, 0xFFBF86FF to 0xFF8240E0,
     0xFFFF82AC to 0xFFE0356D, 0xFF4FCFC9 to 0xFF12908F, 0xFFFFCC4D to 0xFFD99400, 0xFFFF7D72 to 0xFFD4342C,
     0xFF8B90FF to 0xFF4D4ED6, 0xFFABD152 to 0xFF65941A, 0xFFC49B76 to 0xFF87603D, 0xFF94949E to 0xFF565660,
 ).map { (top, bottom) -> Color(top) to Color(bottom) }
 val GREY = TILES.size - 1
+
+/** What is written on a tile: soft on black, deep on white. */
+@Composable
+fun tileInk(ix: Int): Color {
+    val (light, deep) = TILES[ix.coerceIn(0, GREY)]
+    return if (colors.dark) lerp(light, Color(0xFFE4E4E8), 0.36f) else deep
+}
 
 fun initials(name: String): String {
     val words = name.split(Regex("[^\\p{L}\\p{N}]+")).filter { it.isNotEmpty() }
@@ -327,14 +333,14 @@ fun initials(name: String): String {
 
 @Composable
 fun ProjectTile(folder: String, prefs: Prefs, size: Dp = 22.dp) {
-    val (top, bottom) = TILES[(prefs.colors[folder] ?: GREY).coerceIn(0, GREY)]
+    val ink = tileInk(prefs.colors[folder] ?: GREY)
     val text = initials(projectName(folder))
     Box(
-        Modifier.size(size).clip(RoundedCornerShape(size * 0.27f)).background(Brush.verticalGradient(listOf(top, bottom))),
+        Modifier.size(size).lit(Lit.Button, RoundedCornerShape(size * 0.29f)),
         Alignment.Center,
     ) {
         val share = if (text.length > 1) 0.44f else 0.58f
-        Txt(text, size = (size.value * share).sp, color = Color.White, weight = FontWeight.Bold, lines = 1)
+        Txt(text, size = (size.value * share).sp, color = ink, weight = FontWeight.SemiBold, lines = 1)
     }
 }
 
@@ -354,7 +360,7 @@ fun Ring(share: Float, size: Dp = 16.dp, color: Color = colors.muted) {
 /** A rounded box holding rows. */
 @Composable
 fun Card(modifier: Modifier = Modifier, content: @Composable () -> Unit) = Box(
-    modifier.clip(RoundedCornerShape(18.dp)).background(colors.code).border(1.dp, colors.hairline, RoundedCornerShape(18.dp)),
+    modifier.lit(Lit.Card, RoundedCornerShape(20.dp)),
 ) { Column { content() } }
 
 @Composable

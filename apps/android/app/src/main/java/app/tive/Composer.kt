@@ -394,7 +394,7 @@ private fun Chip(file: Outgoing, onRemove: () -> Unit) = Box {
         Image(image, file.name, Modifier.size(64.dp).clip(shape), contentScale = ContentScale.Crop)
     } else {
         Column(
-            Modifier.height(64.dp).widthIn(max = 160.dp).clip(shape).background(colors.active).padding(10.dp),
+            Modifier.height(64.dp).widthIn(max = 160.dp).lit(Lit.Card, shape).padding(10.dp),
             Arrangement.SpaceBetween,
         ) {
             FileIcon(file.name, size = 17.dp)
@@ -413,13 +413,17 @@ fun Field(
     value: String, hint: String, modifier: Modifier = Modifier, single: Boolean = true,
     // A search or a path wants no correcting, capitalising or return key; prose does.
     keys: KeyboardOptions = KeyboardOptions(), onChange: (String) -> Unit,
-) = Box(
-    modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(colors.active).padding(horizontal = 14.dp, vertical = 12.dp),
 ) {
-    if (value.isEmpty()) Txt(hint, color = colors.faint, size = 16.sp)
-    BasicTextField(
-        value, onChange, Modifier.fillMaxWidth().semantics { contentDescription = hint }, singleLine = single,
-        cursorBrush = SolidColor(colors.accent), keyboardOptions = keys,
-        textStyle = TextStyle(color = colors.text, fontSize = 16.sp, lineHeight = 1.4.em),
-    )
+    var typing by remember { mutableStateOf(false) }
+    Box(
+        modifier.fillMaxWidth().onFocusChanged { typing = it.hasFocus }.lit(if (typing) Lit.Typing else Lit.Well, RoundedCornerShape(15.dp))
+            .padding(horizontal = 14.dp, vertical = 12.dp),
+    ) {
+        if (value.isEmpty()) Txt(hint, color = colors.faint, size = 16.sp)
+        BasicTextField(
+            value, onChange, Modifier.fillMaxWidth().semantics { contentDescription = hint }, singleLine = single,
+            cursorBrush = SolidColor(colors.accent), keyboardOptions = keys,
+            textStyle = TextStyle(color = colors.text, fontSize = 16.sp, lineHeight = 1.4.em),
+        )
+    }
 }

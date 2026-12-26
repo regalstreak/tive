@@ -375,7 +375,7 @@ struct WebPage: View {
                 RoundButton("back", "Back", color: tab.canGoBack ? .soft : .faint) { if tab.canGoBack { tab.back() } }
                 TextField("", text: $typed, prompt: Text("Port, address or search").foregroundStyle(Color.faint)).type(15).tint(.accent).focused($focused).accessibilityLabel("Port, address or search")
                     .keyboardType(.webSearch).textInputAutocapitalization(.never).autocorrectionDisabled().submitLabel(.go).onSubmit { if let to = Tive.address(typed) { tab.visit(to) } }
-                    .padding(.horizontal, 14).frame(height: 42).background(Color.raised, in: RoundedRectangle(cornerRadius: 14))
+                    .padding(.horizontal, 14).frame(height: 42).lit(.well, 15)
                 if tab.web != nil {
                     if tab.progress < 1 && tab.problem == nil { RoundButton("close", "Stop", onTap: tab.stop) }
                     else { RoundButton("reload", "Reload", onTap: tab.again) }

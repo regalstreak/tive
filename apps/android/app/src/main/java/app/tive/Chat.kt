@@ -213,8 +213,8 @@ private fun Header(
                 val changes = meta.changes
                 if (changes != null && changes.files > 0) {
                     Box(
-                        Modifier.tap(label = "Changes") { nav.show(Tool.Changes) }.heightIn(min = 34.dp).clip(CircleShape)
-                            .background(colors.raised).padding(horizontal = 12.dp),
+                        Modifier.tap(label = "Changes") { nav.show(Tool.Changes) }.heightIn(min = 34.dp)
+                            .lit(Lit.Button, CircleShape).padding(horizontal = 12.dp),
                         Alignment.Center,
                     ) { Counts(changes.additions, changes.deletions) }
                 }
@@ -265,8 +265,7 @@ private fun FindBar(store: Store, nav: Navigator, items: List<Item>, list: LazyL
     val focus = remember { FocusRequester() }
     LaunchedEffect(Unit) { focus.requestFocus() }
     Row(
-        Modifier.padding(horizontal = 12.dp).fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(colors.popover)
-            .border(1.dp, colors.hairline, RoundedCornerShape(18.dp)).padding(6.dp),
+        Modifier.padding(horizontal = 12.dp).fillMaxWidth().lit(Lit.Menu, RoundedCornerShape(18.dp)).padding(6.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Search(query, Modifier.weight(1f), "Find in chat", focus) { query = it }
@@ -294,8 +293,7 @@ private fun Lost(store: Store, nav: Navigator) {
     if (refused == null && (store.connected || !late)) return
     val shape = RoundedCornerShape(16.dp)
     Row(
-        Modifier.padding(horizontal = 16.dp).fillMaxWidth().clip(shape).background(colors.popover)
-            .border(1.dp, colors.hairline, shape).padding(14.dp),
+        Modifier.padding(horizontal = 16.dp).fillMaxWidth().lit(Lit.Card, shape).padding(14.dp),
         Arrangement.spacedBy(12.dp), Alignment.CenterVertically,
     ) {
         Dot(colors.working)
@@ -347,7 +345,7 @@ private fun Welcome(store: Store, nav: Navigator, below: Dp) = Column(
         val color = if (copy) colors.text else colors.muted
         Row(
             Modifier.padding(top = 8.dp).tap { store.command("set_worktree", "on" to JsonPrimitive(!copy)) }.heightIn(min = 34.dp)
-                .clip(CircleShape).background(if (copy) colors.active else Color.Transparent).padding(horizontal = 14.dp),
+                .then(if (copy) Modifier.lit(Lit.Chosen, CircleShape) else Modifier).padding(horizontal = 14.dp),
             Arrangement.spacedBy(7.dp), Alignment.CenterVertically,
         ) {
             Icon("branch", size = 15.dp, color = color)
@@ -364,7 +362,7 @@ private fun Said(store: Store, nav: Navigator, message: Message) {
             if (message.text.isNotEmpty()) {
                 Box(
                     Modifier.widthIn(max = 320.dp).tap(shrink = 0.985f, onHold = { nav.sheet = Sheet.Said(message) }) {}
-                        .clip(RoundedCornerShape(22.dp)).background(colors.raised)
+                        .lit(Lit.Button, RoundedCornerShape(22.dp))
                         .padding(horizontal = 16.dp, vertical = 11.dp),
                 ) { Txt(message.text, size = 16.sp) }
             }

@@ -76,8 +76,8 @@ class Slide {
     }
 
     /** For what holds them all. */
-    fun behind(color: Color, corner: Dp) = Modifier.onPlaced { room = it }.clipToBounds().drawBehind {
-        now()?.let { drawRoundRect(color, it.topLeft, it.size, CornerRadius(corner.toPx())) }
+    fun behind(look: Look, corner: Dp) = Modifier.onPlaced { room = it }.clipToBounds().drawBehind {
+        now()?.let { drawLit(look, it, corner.toPx()) }
     }
 
     /** For each of them. */

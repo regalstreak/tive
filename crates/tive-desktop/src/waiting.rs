@@ -8,6 +8,7 @@ use gpui::{
 use serde_json::{Value, json};
 use tive_core::replica::{Queued, Usage};
 
+use crate::glass::{Glass, Material as _};
 use crate::motion;
 use crate::theme::Theme;
 use crate::ui;
@@ -111,10 +112,7 @@ impl Workspace {
                 .flex()
                 .items_center()
                 .gap(px(8.))
-                .rounded(px(11.))
-                .bg(theme.popover)
-                .border_1()
-                .border_color(theme.hairline)
+                .glass(Glass::Card, 11., &theme)
                 .text_size(px(12.5))
                 .text_color(theme.soft)
         };
@@ -225,7 +223,7 @@ impl Workspace {
                 .justify_center()
                 .rounded(px(8.))
                 .cursor_pointer()
-                .when(is_open, |d| d.bg(theme.active))
+                .when(is_open, |d| d.glass(Glass::Chosen, 9., &theme))
                 .hover(move |s| s.bg(theme.hover))
                 .tooltip(ui::tip_of(format!("Context {}% full", (share * 100.).round())))
                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
@@ -267,11 +265,7 @@ impl Workspace {
                 .flex_col()
                 .gap(px(9.))
                 .occlude()
-                .rounded(px(14.))
-                .bg(theme.popover)
-                .border_1()
-                .border_color(theme.hairline)
-                .shadow_lg()
+                .glass(Glass::Menu, 14., &theme)
                 .text_size(px(12.5))
                 .text_color(theme.text)
                 .on_mouse_down_out(cx.listener(|this, _, _, cx| {

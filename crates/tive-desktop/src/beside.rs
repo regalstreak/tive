@@ -11,6 +11,7 @@ use tive_core::client::{Client, Event};
 use tive_core::replica::Change;
 use tokio::sync::mpsc::UnboundedSender;
 
+use crate::glass::{Glass, Material as _};
 use crate::motion::Glide;
 use crate::palette::{folder_name, tidy_title};
 use crate::sidebar::drag_window;
@@ -85,11 +86,7 @@ impl Render for Dragged {
             .max_w(px(240.))
             .px_3()
             .py(px(6.))
-            .rounded(px(9.))
-            .bg(theme.popover)
-            .border_1()
-            .border_color(theme.hairline)
-            .shadow_lg()
+            .glass(Glass::Menu, 9., &theme)
             .text_size(px(13.))
             .text_color(theme.text)
             .truncate()
@@ -391,7 +388,7 @@ impl Workspace {
             .text_size(px(13.))
             .text_color(theme.faint)
             .on_mouse_down(MouseButton::Left, drag_window)
-            .child(self.project_icon(&folder, 16., cx))
+            .child(self.project_icon(&folder, 16., &theme, cx))
             .child(div().flex_none().max_w(px(120.)).truncate().child(folder_name(&folder).to_owned()))
             .child(div().min_w_0().truncate().font_weight(FontWeight::MEDIUM).text_color(theme.muted).child(title))
             .child(div().flex_1())
@@ -406,10 +403,7 @@ impl Workspace {
                 .px(px(17.))
                 .flex()
                 .items_center()
-                .rounded(px(STAND_IN / 2.))
-                .bg(theme.raised)
-                .border_1()
-                .border_color(theme.hairline)
+                .glass(Glass::Card, STAND_IN / 2., &theme)
                 .text_size(px(13.5))
                 .text_color(if typed.is_empty() { theme.faint } else { theme.muted })
                 .cursor_text()

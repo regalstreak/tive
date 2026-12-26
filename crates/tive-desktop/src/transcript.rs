@@ -21,6 +21,7 @@ use tive_core::replica::{Change, Replica};
 use tive_core::stream::{Live, Stream, seconds};
 use tive_proto::Role;
 
+use crate::glass::{Glass, Material as _};
 use crate::input::{InputEvent, TextInput};
 use crate::keys::{Copy, SelectAll};
 use crate::motion::{self, Glide};
@@ -667,7 +668,7 @@ impl Transcript {
                 style.strikethrough = Some(StrikethroughStyle { thickness: px(1.), color: None });
             }
             if span.style.code {
-                style.background_color = Some(theme.raised);
+                style.background_color = Some(theme.active.opacity(0.75));
                 mono.push((span.range.clone(), SharedString::from(MONO)));
             }
             if let Some(url) = &span.link {
@@ -775,10 +776,7 @@ impl Transcript {
                 div()
                     .relative()
                     .group("code")
-                    .rounded(px(12.))
-                    .bg(theme.code)
-                    .border_1()
-                    .border_color(theme.hairline)
+                    .glass(Glass::Card, 12., theme)
                     .when(labelled, |d| {
                         d.child(div().px_3().pt_2().text_size(px(11.)).text_color(theme.faint).child(language.clone()))
                     })
@@ -879,10 +877,7 @@ impl Transcript {
                     div()
                         .mt_1()
                         .p_3()
-                        .rounded(px(12.))
-                        .bg(theme.code)
-                        .border_1()
-                        .border_color(theme.hairline)
+                        .glass(Glass::Card, 12., theme)
                         .font_family(MONO)
                         .text_size(px(11.5))
                         .line_height(px(17.))
@@ -1026,9 +1021,9 @@ impl Transcript {
                     .cursor_pointer()
                     .map(|d| {
                         if ix == 0 {
-                            d.bg(theme.accent).text_color(gpui::white())
+                            d.glass_of(theme.accent, 9.).text_color(gpui::white())
                         } else {
-                            d.bg(theme.active).hover(|s| s.bg(theme.hover))
+                            d.glass(Glass::Button, 9., theme).hover(|s| s.bg(theme.active))
                         }
                     })
                     .on_click(cx.listener(move |this, _, _, cx| {
@@ -1040,10 +1035,7 @@ impl Transcript {
             Some(
                 div()
                     .p_4()
-                    .rounded(px(16.))
-                    .bg(theme.popover)
-                    .border_1()
-                    .border_color(theme.hairline)
+                    .glass(Glass::Card, 16., theme)
                     .child(div().font_weight(FontWeight::SEMIBOLD).child(dialog.title.clone()))
                     .when(!dialog.message.is_empty(), |d| {
                         d.child(div().text_color(theme.muted).child(dialog.message.clone()))
@@ -1081,10 +1073,7 @@ impl Transcript {
             Some(
                 div()
                     .p_4()
-                    .rounded(px(16.))
-                    .bg(theme.code)
-                    .border_1()
-                    .border_color(theme.hairline)
+                    .glass(Glass::Card, 16., theme)
                     .flex()
                     .items_center()
                     .gap_4()
@@ -1183,8 +1172,7 @@ impl Transcript {
                                 .max_w(px(COLUMN * 0.8))
                                 .px_4()
                                 .py(px(9.))
-                                .rounded(px(18.))
-                                .bg(theme.raised)
+                                .glass(Glass::Button, 18., theme)
                                 .child(self.text((ix, 0), &text, theme)),
                         )
                     })

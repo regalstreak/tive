@@ -217,7 +217,7 @@ fun Shell(store: Store, shared: Intent?, onShared: () -> Unit, askToNotify: () -
                     .then(if (open.value > 0f) Modifier.shadow(24.dp, corner, clip = false) else Modifier)
                     .clip(corner)
                     .background(colors.canvas)
-                    .then(if (open.value > 0f) Modifier.border(1.dp, colors.hairline, corner) else Modifier),
+                    .then(if (open.value > 0f) Modifier.border(1.dp, rim(), corner) else Modifier),
             ) {
                 val openFile = { path: String ->
                     store.readFile(path)
@@ -377,8 +377,7 @@ private fun Raised(at: Float, onTap: () -> Unit, content: @Composable () -> Unit
                 .widthIn(max = 480.dp)
                 .shadow(16.dp, shape)
                 .tap(onTap = onTap)
-                .background(colors.popover, shape)
-                .border(1.dp, colors.hairline, shape),
+                .lit(Lit.Menu, shape),
         ) { content() }
     }
 

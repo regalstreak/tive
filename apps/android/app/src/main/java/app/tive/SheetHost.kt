@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
@@ -28,6 +29,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
@@ -94,21 +96,25 @@ fun <T : Any> SheetHost(sheet: T?, onClose: () -> Unit, content: @Composable (T)
             Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.55f * (1f - at.value)))
                 .tap(shrink = 1f, label = "Close", onTap = onClose),
         )
-        val shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
+        // Floats just off the edges of the screen.
+        val shape = RoundedCornerShape(30.dp)
         Column(
             Modifier
                 .align(Alignment.BottomCenter)
                 .imePadding()
                 .graphicsLayer { translationY = size.height * at.value }
                 .onSizeChanged { height = it.height.coerceAtLeast(1) }
+                .navigationBarsPadding()
+                .padding(start = 8.dp, end = 8.dp, bottom = 6.dp)
+                .widthIn(max = 640.dp)
                 .fillMaxWidth()
                 .heightIn(max = most)
-                .clip(shape)
-                .background(colors.popover)
+                .shadow(28.dp, shape, clip = false)
+                .lit(Lit.Menu, shape)
                 .solid()
                 .nestedScroll(nested)
                 .draggable(rememberDraggableState { move(it) }, Orientation.Vertical, onDragStopped = { drop(it) })
-                .navigationBarsPadding(),
+                .padding(bottom = 8.dp),
         ) {
             Box(Modifier.fillMaxWidth().padding(top = 10.dp, bottom = 6.dp), Alignment.Center) {
                 Box(Modifier.size(36.dp, 5.dp).clip(CircleShape).background(colors.active))

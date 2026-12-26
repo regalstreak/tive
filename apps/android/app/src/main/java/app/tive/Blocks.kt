@@ -67,7 +67,7 @@ private fun rich(block: Block): AnnotatedString {
                         fontStyle = if ('i' in style) FontStyle.Italic else null,
                         fontFamily = if ('c' in style) Mono else null,
                         fontSize = if ('c' in style) 0.9.em else TextUnit.Unspecified,
-                        background = if ('c' in style) colors.raised else Color.Unspecified,
+                        background = if ('c' in style) colors.active.copy(alpha = colors.active.alpha * 0.8f) else Color.Unspecified,
                         textDecoration = if ('s' in style) TextDecoration.LineThrough else null,
                     ),
                     from, to,
@@ -198,7 +198,7 @@ fun Picture(store: Store, file: Attached, about: String = "") {
     var isMissing by remember(file.blob) { mutableStateOf(false) }
     if (isMissing || data == "" || file.isText || !file.mime.startsWith("image")) {
         Row(
-            Modifier.clip(RoundedCornerShape(14.dp)).background(colors.raised).padding(horizontal = 12.dp, vertical = 9.dp),
+            Modifier.lit(Lit.Card, RoundedCornerShape(14.dp)).padding(horizontal = 12.dp, vertical = 9.dp),
             Arrangement.spacedBy(8.dp), Alignment.CenterVertically,
         ) {
             FileIcon(file.name, size = 16.dp)

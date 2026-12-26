@@ -14,7 +14,7 @@ struct ToolsPage: View {
                         Icon(one.icon, 18, chosen ? .ink : .muted)
                         if chosen { Text(one.title).type(15, .ink, .medium).lineLimit(1).fixedSize() }
                     }.padding(.horizontal, 13).frame(height: 38)
-                        .background { if chosen { RoundedRectangle(cornerRadius: 12).fill(Color.active).matchedGeometryEffect(id: "chosen", in: room) } }
+                        .background { if chosen { Pane(lit: .chosen, corner: 13).matchedGeometryEffect(id: "chosen", in: room) } }
                         .tap(one.title) { withAnimation(nav.still ? nil : .glide) { nav.tool = one } }.accessibilityAddTraits(chosen ? .isSelected : [])
                 }
                 Spacer()
@@ -47,7 +47,7 @@ struct TabStrip<Tab: Identifiable>: View {
                                 Text(name(one)).type(14, isChosen ? .ink : .muted, .medium).lineLimit(1).frame(maxWidth: 130).fixedSize()
                                 if isChosen { RoundButton("close", closing, size: 32, glyph: 12, color: .faint) { onClose(one) } }
                             }.padding(.leading, 12).padding(.trailing, isChosen ? 2 : 12).frame(height: 34)
-                                .background(isChosen ? Color.active : .clear, in: RoundedRectangle(cornerRadius: 11)).frame(height: 44).tap { onChoose(one) }.id(one.id)
+                                .background { if isChosen { Pane(lit: .chosen, corner: 12) } }.frame(height: 44).tap { onChoose(one) }.id(one.id)
                         }
                     }
                 }.onChange(of: chosen, initial: true) { if let chosen { withAnimation(.glide) { reader.scrollTo(chosen) } } }

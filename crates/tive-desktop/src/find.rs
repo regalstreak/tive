@@ -5,6 +5,7 @@ use std::ops::Range;
 use gpui::{AnyElement, Context, Entity, ListOffset, Subscription, Window, div, prelude::*, px};
 use serde_json::json;
 
+use crate::glass::{Glass, Material as _};
 use crate::input::{InputEvent, TextInput};
 use crate::motion::{self, SHIFT};
 use crate::theme::Theme;
@@ -189,11 +190,7 @@ impl Workspace {
             .items_center()
             .gap(px(4.))
             .occlude()
-            .rounded(px(11.))
-            .bg(theme.popover)
-            .border_1()
-            .border_color(theme.hairline)
-            .shadow_lg()
+            .glass(Glass::Menu, 11., &theme)
             .text_size(px(13.))
             .line_height(px(20.))
             .text_color(theme.text)

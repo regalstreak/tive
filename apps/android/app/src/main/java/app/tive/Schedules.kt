@@ -68,7 +68,7 @@ fun SchedulesPage(store: Store, onBack: () -> Unit, onOpened: () -> Unit) {
         }
         if (store.schedules.isEmpty()) {
             Column(Modifier.fillMaxSize().padding(36.dp), Arrangement.Center, Alignment.CenterHorizontally) {
-                Box(Modifier.size(60.dp).clip(RoundedCornerShape(19.dp)).background(colors.raised), Alignment.Center) {
+                Box(Modifier.size(60.dp).lit(Lit.Button, RoundedCornerShape(19.dp)), Alignment.Center) {
                     Icon("clock", size = 27.dp, color = colors.soft)
                 }
                 Txt("Let an agent work on its own", Modifier.padding(top = 18.dp), size = 17.sp, weight = FontWeight.Medium)
@@ -178,7 +178,7 @@ private fun Chips(names: List<String>, chosen: Int, onChoose: (Int) -> Unit) =
         names.forEachIndexed { ix, name ->
             val on = ix == chosen
             Box(
-                Modifier.tap { onChoose(ix) }.heightIn(min = 36.dp).clip(CircleShape).background(if (on) colors.accent else colors.raised)
+                Modifier.tap { onChoose(ix) }.heightIn(min = 36.dp).then(if (on) Modifier.lit(colors.accent, CircleShape) else Modifier.lit(Lit.Button, CircleShape))
                     .padding(horizontal = 14.dp),
                 Alignment.Center,
             ) { Txt(name, size = 14.sp, color = if (on) Color.White else colors.soft) }

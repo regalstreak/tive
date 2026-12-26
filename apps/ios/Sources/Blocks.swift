@@ -19,7 +19,7 @@ private func rich(_ block: Block, _ size: CGFloat, project: String) -> Attribute
             var font = Font.system(size: size, weight: span.style.contains("b") ? .semibold : .regular)
             if span.style.contains("c") {
                 font = .system(size: size * 0.9, design: .monospaced)
-                part.backgroundColor = .raised
+                part.backgroundColor = .active
             }
             if span.style.contains("i") { font = font.italic() }
             if !span.style.isEmpty { part.font = font }
@@ -160,7 +160,7 @@ struct Picture: View {
             HStack(spacing: 8) {
                 FileIcon(file.name, 16)
                 Text(file.name).type(14, .soft).lineLimit(1)
-            }.padding(.horizontal, 12).padding(.vertical, 9).background(Color.raised, in: RoundedRectangle(cornerRadius: 14))
+            }.padding(.horizontal, 12).padding(.vertical, 9).lit(.card, 14)
         } else {
             let data = file.data.isEmpty ? store.pictures[file.blob] : file.data
             Group {

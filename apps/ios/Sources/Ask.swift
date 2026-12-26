@@ -58,8 +58,8 @@ private struct QuestionView: View {
             }.padding(.top, 4)
         }
         .fixedSize(horizontal: false, vertical: true)
-        .padding(22).frame(maxWidth: 520).background(Color.popover, in: RoundedRectangle(cornerRadius: 34, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 34, style: .continuous).strokeBorder(Color.hairline)).padding(8)
+        .padding(22).frame(maxWidth: 520).lit(.menu, 34)
+       .padding(8)
         // There long enough to be meant by a tap.
         .task { try? await Task.sleep(for: .seconds(0.7)); ready = true }
         .onAppear { putKeyboardAway() }

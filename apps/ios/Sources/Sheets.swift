@@ -43,7 +43,7 @@ struct Fitted: ViewModifier {
 /// Glass where the system has it, and else as in the other apps.
 struct SheetBack: ViewModifier {
     func body(content: Content) -> some View {
-        if #available(iOS 26, *) { content } else { content.presentationBackground(Color.popover).presentationCornerRadius(28) }
+        if #available(iOS 26, *) { content.background { Color(Color(0x000000, 0.55), Color(0xFFFFFF, 0.72)).ignoresSafeArea() } } else { content.presentationBackground(Color.popover).presentationCornerRadius(28) }
     }
 }
 
@@ -74,9 +74,9 @@ private struct Option: View {
                 Text(name).type(16).lineLimit(1)
                 if !detail.isEmpty { Text(detail).type(13.5, .muted).lineLimit(1) }
             }.frame(maxWidth: .infinity, alignment: .leading)
-            if chosen { Icon("check", 19, .accent) }
+            if chosen { Icon("check", 19, .ink) }
         }
-        .padding(.horizontal, 14).padding(.vertical, 9).frame(minHeight: 50).press(14, onTap: onTap)
+        .padding(.horizontal, 14).padding(.vertical, 9).frame(minHeight: 50).background { if chosen { Pane(lit: .row, corner: 16) } }.press(14, onTap: onTap)
         .accessibilityAddTraits(chosen ? .isSelected : [])
     }
 }
@@ -108,7 +108,7 @@ private struct AccessSheet: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            SheetTitle("What it may do")
+            SheetTitle("What the agent may do")
             ForEach(access, id: \.id) { one in
                 Option(one.name, one.detail, chosen: one.id == store.meta.access) {
                     store.prefs.remember(store.meta.agent, "access", one.id)
@@ -137,7 +137,7 @@ private struct Models: View {
                         HStack(spacing: 8) {
                             Icon("agent-" + one.id, 18, color)
                             Text(one.name).type(15, color, chosen ? .medium : .regular)
-                        }.padding(.horizontal, 13).frame(height: 40).background(chosen ? Color.active : .clear, in: RoundedRectangle(cornerRadius: 13))
+                        }.padding(.horizontal, 13).frame(height: 40).background { if chosen { Pane(lit: .row, corner: 13) } }
                             .tap { picked = one.id; query = "" }
                     }
                 }
@@ -222,7 +222,7 @@ private struct Add: View {
         VStack(spacing: 8) {
             Icon(icon, 23, .ink)
             Text(name).type(13.5, .soft)
-        }.frame(maxWidth: .infinity).padding(.vertical, 17).background(Color.active, in: RoundedRectangle(cornerRadius: 18)).tap {
+        }.frame(maxWidth: .infinity).padding(.vertical, 17).lit(.button, 18).tap {
             dismiss()
             // Two sheets cannot come and go at once.
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) { nav.picking = picking }
@@ -380,7 +380,7 @@ private struct ProjectMenu: View {
             }.padding(14)
             LazyVGrid(columns: Array(repeating: GridItem(), count: 6), spacing: 10) {
                 ForEach(tiles.indices, id: \.self) { ix in
-                    Circle().fill(tileFill(ix)).padding(5).overlay(Circle().strokeBorder(store.prefs.colors[folder] == ix ? Color.ink : .clear, lineWidth: 2))
+                    Circle().fill(tileInk(ix)).padding(5).overlay(Circle().strokeBorder(store.prefs.colors[folder] == ix ? Color.ink : .clear, lineWidth: 2))
                         .frame(width: 46, height: 46).tap("Colour \(ix + 1)") { store.prefs.setColor(folder, ix) }
                 }
             }.padding(.horizontal, 10).padding(.vertical, 6)

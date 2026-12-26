@@ -221,8 +221,8 @@ private struct Raised: View {
 
 private struct Floating: ViewModifier {
     func body(content: Content) -> some View {
-        content.background(Color.popover, in: RoundedRectangle(cornerRadius: 16))
-            .overlay(RoundedRectangle(cornerRadius: 16).strokeBorder(Color.hairline)).shadow(color: .black.opacity(0.3), radius: 16, y: 6)
+        content.lit(.menu, 17)
+           .shadow(color: .black.opacity(0.3), radius: 16, y: 6)
             .frame(maxWidth: 480).transition(.opacity.combined(with: .offset(y: -12)))
     }
 }

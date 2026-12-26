@@ -33,6 +33,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.semantics.contentDescription
@@ -246,8 +247,11 @@ private fun rows(
 @Composable
 fun Search(
     query: String, modifier: Modifier = Modifier, hint: String = "Search chats", focus: FocusRequester? = null, onChange: (String) -> Unit,
-) = Row(
-    modifier.fillMaxWidth().height(42.dp).clip(RoundedCornerShape(13.dp)).background(colors.active).padding(start = 12.dp, end = 4.dp),
+) {
+    var typing by remember { mutableStateOf(false) }
+    Row(
+    modifier.fillMaxWidth().height(44.dp).onFocusChanged { typing = it.hasFocus }.lit(if (typing) Lit.Typing else Lit.Well, RoundedCornerShape(15.dp))
+        .padding(start = 13.dp, end = 4.dp),
     Arrangement.spacedBy(9.dp), Alignment.CenterVertically,
 ) {
     Icon("search", size = 17.dp)
@@ -266,11 +270,12 @@ fun Search(
         )
     }
     if (query.isNotEmpty()) RoundButton("close", "Clear", size = 36.dp, glyph = 16.dp) { onChange("") }
+    }
 }
 
 @Composable
 private fun Count(text: String, color: androidx.compose.ui.graphics.Color, on: Boolean, onTap: () -> Unit) = Row(
-    Modifier.tap(onTap = onTap).heightIn(min = 30.dp).clip(CircleShape).background(if (on) colors.active else colors.hover)
+    Modifier.tap(onTap = onTap).heightIn(min = 30.dp).lit(if (on) Lit.Chosen else Lit.Card, CircleShape)
         .padding(horizontal = 12.dp),
     Arrangement.spacedBy(7.dp), Alignment.CenterVertically,
 ) {
@@ -309,10 +314,10 @@ private fun ChatRow(store: Store, nav: Navigator, row: Row.Chat, onTap: () -> Un
     val session = row.session
     val mark = store.markOf(session)
     val isOpen = store.open == session.sid
-    val shape = CircleShape
+    val shape = RoundedCornerShape(15.dp)
     Row(
         Modifier.fillMaxWidth()
-            .then(if (isOpen) Modifier.background(colors.active, shape).border(1.dp, rim(), shape) else Modifier)
+            .then(if (isOpen) Modifier.lit(Lit.Chosen, shape) else Modifier)
             .press(shape, onHold = { nav.sheet = Sheet.Chat(session) }, onTap = onTap)
             .heightIn(min = 42.dp)
             .padding(horizontal = 14.dp, vertical = 8.dp),

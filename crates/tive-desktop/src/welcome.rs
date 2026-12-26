@@ -4,6 +4,7 @@ use std::time::{Duration, Instant};
 
 use gpui::{AnimationExt as _, AnyElement, Context, FontWeight, Window, div, prelude::*, px};
 
+use crate::glass::{Glass, Material as _};
 use crate::motion;
 use crate::service::{self, Service};
 use crate::theme::Theme;
@@ -173,11 +174,7 @@ impl Workspace {
                 .flex()
                 .items_center()
                 .gap(px(12.))
-                .rounded(px(13.))
-                .bg(theme.popover)
-                .border_1()
-                .border_color(theme.hairline)
-                .shadow_lg()
+                .glass(Glass::Menu, 13., &theme)
                 .text_size(px(12.5))
                 .text_color(theme.text)
                 .child(div().flex_none().size(px(7.)).rounded_full().bg(theme.working))

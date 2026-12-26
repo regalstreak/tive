@@ -17,6 +17,7 @@ use serde_json::{Value, json};
 use tive_core::highlight::{self, Token};
 use tive_core::kind;
 
+use crate::glass::{Glass, Material as _};
 use crate::input::{InputEvent, TextInput};
 use crate::motion::{self, FADE, SHIFT};
 use crate::panel::Tool;
@@ -553,7 +554,7 @@ impl Workspace {
                     .rounded(px(7.))
                     .cursor_pointer()
                     .text_color(if is_chosen { theme.text } else { color })
-                    .when(is_chosen, |d| d.bg(theme.active))
+                    .when(is_chosen, |d| d.glass(Glass::Row, 8., &theme))
                     .hover(move |s| s.bg(theme.hover))
                     .child(arrow)
                     .child(icon.size(px(14.)).when(row.ignored, |d| d.opacity(0.5)))

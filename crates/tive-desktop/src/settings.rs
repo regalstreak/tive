@@ -2,6 +2,7 @@
 
 use gpui::{Context, FontWeight, MouseButton, div, prelude::*, px};
 
+use crate::glass::{Glass, Material as _};
 use crate::keys;
 use crate::mac;
 use crate::prefs::{Appearance, Prefs};
@@ -47,7 +48,7 @@ pub fn choices<T: Copy + PartialEq + 'static>(
             .rounded(px(7.))
             .text_size(px(12.5))
             .cursor_pointer()
-            .when(value == current, |d| d.bg(theme.active).font_weight(FontWeight::MEDIUM))
+            .when(value == current, |d| d.glass(Glass::Chosen, 8., &theme).font_weight(FontWeight::MEDIUM))
             .when(value != current, |d| d.text_color(theme.muted).hover(move |s| s.bg(theme.hover)))
             .active(move |s| s.bg(theme.pressed))
             .on_click(move |_, _, cx| {
@@ -56,7 +57,7 @@ pub fn choices<T: Copy + PartialEq + 'static>(
             })
             .child(*label)
     });
-    div().flex_none().p(px(2.)).flex().rounded(px(9.)).border_1().border_color(theme.hairline).children(options)
+    div().flex_none().p(px(2.)).flex().glass(Glass::Card, 10., &theme).children(options)
 }
 
 /// Black on white whatever the theme, as cameras want it.
@@ -109,8 +110,7 @@ fn row(
         .flex()
         .items_center()
         .justify_center()
-        .rounded(px(9.))
-        .bg(theme.active)
+        .glass(Glass::Button, 9., &theme)
         .child(icon.size(px(17.)).text_color(if ready { theme.text } else { theme.muted }));
     div()
         .px(px(14.))
@@ -207,7 +207,7 @@ impl Workspace {
                 .rounded(px(9.))
                 .cursor_pointer()
                 .text_color(color)
-                .when(chosen, |d| d.bg(theme.active).font_weight(FontWeight::MEDIUM))
+                .when(chosen, |d| d.glass(Glass::Chosen, 10., &theme).font_weight(FontWeight::MEDIUM))
                 .when(!chosen, |d| d.hover(move |s| s.bg(theme.hover)))
                 .on_click(cx.listener(move |this, _, _, cx| {
                     this.settings_tab = tab;

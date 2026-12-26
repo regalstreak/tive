@@ -17,6 +17,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.ClipEntry
 import androidx.compose.ui.platform.LocalClipboard
 import androidx.compose.ui.semantics.heading
@@ -72,7 +73,8 @@ private fun SheetTitle(text: String) {
 private fun Option(
     name: String, detail: String = "", icon: String? = null, chosen: Boolean = false, onTap: () -> Unit,
 ) = Row(
-    Modifier.fillMaxWidth().press(RoundedCornerShape(14.dp), onTap = onTap).heightIn(min = 50.dp)
+    Modifier.fillMaxWidth().then(if (chosen) Modifier.lit(Lit.Row, RoundedCornerShape(16.dp)) else Modifier)
+        .press(RoundedCornerShape(16.dp), onTap = onTap).heightIn(min = 50.dp)
         .padding(horizontal = 14.dp, vertical = 9.dp),
     Arrangement.spacedBy(14.dp), Alignment.CenterVertically,
 ) {
@@ -81,7 +83,7 @@ private fun Option(
         Txt(name, size = 16.sp, lines = 1)
         if (detail.isNotEmpty()) Txt(detail, size = 13.5.sp, color = colors.muted, lines = 1)
     }
-    if (chosen) Icon("check", size = 19.dp, color = colors.accent)
+    if (chosen) Icon("check", size = 19.dp, color = colors.text)
 }
 
 @Composable
@@ -114,8 +116,8 @@ private fun Models(store: Store, close: () -> Unit) {
                 val chosen = one.id == agent
                 val color = if (chosen) colors.text else if (one.problem != null) colors.faint else colors.muted
                 Row(
-                    Modifier.tap { agent = one.id; query = "" }.heightIn(min = 40.dp).clip(RoundedCornerShape(13.dp))
-                        .background(if (chosen) colors.active else Color.Transparent).padding(horizontal = 13.dp),
+                    Modifier.tap { agent = one.id; query = "" }.heightIn(min = 40.dp)
+                        .then(if (chosen) Modifier.lit(Lit.Row, RoundedCornerShape(13.dp)) else Modifier).padding(horizontal = 13.dp),
                     Arrangement.spacedBy(8.dp), Alignment.CenterVertically,
                 ) {
                     Icon("agent-${one.id}", size = 18.dp, color = color)
@@ -168,7 +170,7 @@ private fun Add(store: Store, nav: Navigator, pickers: Pickers, close: () -> Uni
             )
             ways.forEach { (name, icon, pick) ->
                 Column(
-                    Modifier.weight(1f).tap { close(); pick() }.clip(RoundedCornerShape(18.dp)).background(colors.active)
+                    Modifier.weight(1f).tap { close(); pick() }.lit(Lit.Button, RoundedCornerShape(18.dp))
                         .padding(vertical = 17.dp),
                     Arrangement.spacedBy(8.dp), Alignment.CenterHorizontally,
                 ) {
@@ -335,7 +337,7 @@ private fun ProjectMenu(store: Store, folder: String, close: () -> Unit) = Colum
             Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween) {
                 row.forEach { ix ->
                     val rim = if (store.prefs.colors[folder] == ix) colors.text else Color.Transparent
-                    val fill = Brush.verticalGradient(TILES[ix].toList())
+                    val fill = SolidColor(tileInk(ix))
                     Box(
                         Modifier.size(46.dp).tap(label = "Colour ${ix + 1}") { store.prefs.setColor(folder, ix) }
                             .border(2.dp, rim, CircleShape).padding(5.dp).clip(CircleShape).background(fill),

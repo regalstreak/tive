@@ -7,12 +7,13 @@ use std::sync::Arc;
 
 use gpui::{
     AnyElement, Context, Entity, FontWeight, ObjectFit, PathPromptOptions, Pixels, Point, RenderImage, Rgba,
-    Subscription, SvgRenderer, Window, div, img, linear_color_stop, linear_gradient, prelude::*, px, rgb,
+    Subscription, SvgRenderer, Window, div, img, prelude::*, px, rgb,
 };
 use image::imageops::FilterType;
 use serde::{Deserialize, Serialize};
 use unicode_segmentation::UnicodeSegmentation as _;
 
+use crate::glass::{Glass, Material as _};
 use crate::input::{InputEvent, TextInput};
 use crate::prefs::Prefs;
 use crate::sidebar::project;
@@ -36,6 +37,16 @@ const COLORS: [(u32, u32); 12] = [
     (0xc49b76, 0x87603d),
     (0x94949e, 0x565660),
 ];
+/// The color of what is written on a tile: soft on black, deep on white.
+fn ink(color: usize, dark: bool) -> gpui::Hsla {
+    let (light, deep) = COLORS[color.min(GREY)];
+    let color: gpui::Hsla = rgb(if dark { light } else { deep }).into();
+    match dark {
+        true => gpui::Hsla { s: color.s * 0.72, l: color.l + (0.86 - color.l) * 0.42, ..color },
+        false => color,
+    }
+}
+
 /// For what is no project of its own.
 const GREY: usize = COLORS.len() - 1;
 const SYMBOLS: [&str; 14] = [
@@ -274,7 +285,7 @@ impl Workspace {
     }
 
     /// The icon of the project in this folder, `size` points on a side.
-    pub fn project_icon(&self, path: &str, size: f32, cx: &gpui::App) -> AnyElement {
+    pub fn project_icon(&self, path: &str, size: f32, theme: &Theme, cx: &gpui::App) -> AnyElement {
         let key = key(path);
         let look = cx.global::<Prefs>().projects.get(key).cloned();
         let look = look.unwrap_or(Look { color: GREY, face: Face::Auto });
@@ -297,14 +308,12 @@ impl Workspace {
             let picture = picture.when(logo.plate.is_none(), |d| d.rounded(px(size * 0.27)));
             return tile.when_some(logo.plate, |d, plate| d.bg(plate)).child(picture).into_any_element();
         }
-        let (top, bottom) = COLORS[look.color.min(GREY)];
-        let tile = tile
-            .bg(linear_gradient(180., linear_color_stop(rgb(top), 0.), linear_color_stop(rgb(bottom), 1.)))
-            .text_color(gpui::white());
+        let ink = ink(look.color, theme.dark);
+        let tile = tile.glass(Glass::Button, size * 0.29, theme).text_color(ink);
         if let Face::Symbol(name) = &look.face
             && let Some(name) = SYMBOLS.iter().find(|symbol| *symbol == name)
         {
-            let symbol = gpui::svg().path(*name).size(px(size * 0.66)).text_color(gpui::white());
+            let symbol = gpui::svg().path(*name).size(px(size * 0.62)).text_color(ink);
             return tile.child(symbol).into_any_element();
         }
         let text = match look.face {
@@ -312,13 +321,13 @@ impl Workspace {
             _ => initials(project(path)),
         };
         let share = match text.chars().filter(|c| c.is_alphanumeric()).count() {
-            0 => 0.74,
-            1 => 0.62,
-            _ => 0.48,
+            0 => 0.7,
+            1 => 0.58,
+            _ => 0.45,
         };
         tile.text_size(px(size * share))
             .line_height(px(size))
-            .font_weight(FontWeight::BOLD)
+            .font_weight(FontWeight::SEMIBOLD)
             .child(text)
             .into_any_element()
     }
@@ -410,9 +419,9 @@ impl Workspace {
         let top = f32::from(panel.at.y).min(floor - PANEL.1).max(8.);
         let left = f32::from(panel.at.x).min(f32::from(window.viewport_size().width) - PANEL.0 - 8.).max(8.);
 
-        let colors = COLORS.iter().enumerate().map(|(ix, (above, below))| {
+        let colors = (0..COLORS.len()).map(|ix| {
             let path = panel.path.clone();
-            let fill = linear_gradient(180., linear_color_stop(rgb(*above), 0.), linear_color_stop(rgb(*below), 1.));
+            let fill = ink(ix, theme.dark);
             div()
                 .id(("color", ix))
                 .size(px(32.))
@@ -443,13 +452,14 @@ impl Workspace {
             )
         });
         let [picture, reset] = [(); 2].map(|()| panel.path.clone());
-        let head = div().flex().items_center().gap(px(12.)).child(self.project_icon(&panel.path, 44., cx)).child(
-            div()
-                .min_w_0()
-                .flex_1()
-                .child(div().truncate().font_weight(FontWeight::MEDIUM).child(project(&panel.path).to_owned()))
-                .child(div().text_size(px(12.)).text_color(theme.faint).child("Project icon")),
-        );
+        let head =
+            div().flex().items_center().gap(px(12.)).child(self.project_icon(&panel.path, 44., &theme, cx)).child(
+                div()
+                    .min_w_0()
+                    .flex_1()
+                    .child(div().truncate().font_weight(FontWeight::MEDIUM).child(project(&panel.path).to_owned()))
+                    .child(div().text_size(px(12.)).text_color(theme.faint).child("Project icon")),
+            );
         Some(
             div()
                 .id("icon-panel")
@@ -463,11 +473,7 @@ impl Workspace {
                 .flex_col()
                 .gap(px(12.))
                 .occlude()
-                .rounded(px(14.))
-                .bg(theme.popover)
-                .border_1()
-                .border_color(theme.hairline)
-                .shadow_lg()
+                .glass(Glass::Menu, 14., &theme)
                 .text_size(px(13.))
                 .text_color(theme.text)
                 .on_mouse_down_out(cx.listener(|this, _, window, cx| {

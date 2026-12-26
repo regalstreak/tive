@@ -10,6 +10,7 @@ use gpui::{AnyElement, Context, Entity, FontWeight, ImageFormat, Subscription, W
 use serde::Deserialize;
 use serde_json::{Value, json};
 
+use crate::glass::{Glass, Material as _};
 use crate::input::{InputEvent, TextInput};
 use crate::panel::Tool;
 use crate::panes::{Visit, Web, Wish};
@@ -575,7 +576,7 @@ impl Workspace {
             .when(has_page, |d| {
                 let phone =
                     tool("page-phone", "phone", if tab.phone { "As on a computer" } else { "As on a phone" }, true)
-                        .when(tab.phone, |d| d.bg(theme.active))
+                        .when(tab.phone, |d| d.glass(Glass::Chosen, 9., &theme))
                         .on_click(cx.listener(|this, _, _, cx| this.toggle_phone(cx)));
                 d.child(phone)
                     .child(

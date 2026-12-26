@@ -9,6 +9,7 @@ use gpui::{
 use serde_json::json;
 use tive_core::replica::Model;
 
+use crate::glass::{Glass, Material as _, more_below};
 use crate::input::{InputEvent, TextInput};
 use crate::keys::{self, SHORTCUTS};
 use crate::mac::Control;
@@ -486,7 +487,7 @@ impl Workspace {
                 .child(ui::agent_icon(&id, &theme).size(px(15.)).text_color(color))
                 .on_click(cx.listener(move |this, _, _, cx| this.show_agent(&id, cx)));
             match is_chosen {
-                true => tab.bg(theme.active).child(name),
+                true => tab.glass(Glass::Row, 8., &theme).child(name),
                 false => tab.hover(move |s| s.bg(theme.hover)).tooltip(ui::tip_of(name)),
             }
         });
@@ -518,7 +519,7 @@ impl Workspace {
                 rows.into_iter()
                     .map(|(ix, item, selected, detailed)| {
                         let project = match &item.choice {
-                            Choice::Folder(path) => Some(this.project_icon(path, 18., cx)),
+                            Choice::Folder(path) => Some(this.project_icon(path, 18., &theme, cx)),
                             _ => None,
                         };
                         let icon = item.icon.filter(|_| project.is_none()).map(|name| {
@@ -541,7 +542,7 @@ impl Workspace {
                                     .gap(px(9.))
                                     .rounded(px(8.))
                                     .cursor_pointer()
-                                    .when(selected, |d| d.bg(theme.active))
+                                    .when(selected, |d| d.glass(Glass::Row, 9., &theme))
                                     .when(!selected, |d| d.hover(|s| s.bg(theme.hover)))
                                     .active(|s| s.bg(theme.pressed))
                                     .on_click(cx.listener(move |this, _, window, cx| {
@@ -605,11 +606,7 @@ impl Workspace {
             .absolute()
             .left(px(left.max(8.)))
             .w(px(wide))
-            .rounded(px(13.))
-            .bg(theme.popover)
-            .border_1()
-            .border_color(theme.hairline)
-            .shadow_lg()
+            .glass(Glass::Menu, 13., &theme)
             .overflow_hidden()
             .text_size(px(13.))
             .line_height(px(20.))
@@ -621,7 +618,8 @@ impl Workspace {
                 div().px(px(14.)).pt(px(10.)).text_size(px(12.5)).text_color(theme.muted).child(problem)
             }))
             .children(hint.map(|hint| div().px(px(14.)).py(px(10.)).text_color(theme.muted).child(hint)))
-            .when(count > 0, |d| d.child(rows.h(px(list)).my(px(5.))));
+            .when(count > 0, |d| d.child(rows.h(px(list)).my(px(5.))))
+            .when(count as f32 * ROW > list + 1., |d| d.child(more_below(&palette.scroll, &theme)));
         // Rises out of the composer, or drops into place.
         let menu = menu.with_animation("palette-in", motion::fade(), move |d, t| {
             let off = SHIFT * (1. - t);
@@ -761,7 +759,7 @@ impl Workspace {
                                     .gap(px(9.))
                                     .rounded(px(8.))
                                     .cursor_pointer()
-                                    .when(ix == selected, |d| d.bg(theme.active))
+                                    .when(ix == selected, |d| d.glass(Glass::Row, 9., &theme))
                                     .when(ix != selected, |d| d.hover(|s| s.bg(theme.hover)))
                                     .active(|s| s.bg(theme.pressed))
                                     .on_click(cx.listener(move |this, _, window, cx| {
@@ -794,15 +792,12 @@ impl Workspace {
         Some(
             div()
                 .occlude()
-                .rounded(px(13.))
-                .bg(theme.popover)
-                .border_1()
-                .border_color(theme.hairline)
-                .shadow_lg()
+                .glass(Glass::Menu, 13., &theme)
                 .overflow_hidden()
                 .text_size(px(13.))
                 .text_color(theme.text)
-                .child(rows.h(px((count as f32 * ROW).min(ROW * 8.5))).my(px(5.))),
+                .child(rows.h(px((count as f32 * ROW).min(ROW * 8.5))).my(px(5.)))
+                .when(count > 8, |d| d.child(more_below(&menu.scroll, &theme))),
         )
     }
 }

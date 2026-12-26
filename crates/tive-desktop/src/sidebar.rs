@@ -13,6 +13,7 @@ use serde_json::json;
 use tive_core::replica::SessionRow;
 
 use crate::beside::Dragged;
+use crate::glass::{Glass, Material as _};
 use crate::input::InputEvent;
 use crate::keys::{NewChat, OpenSchedules, OpenSettings, ToggleSidebar};
 use crate::motion::{self, FADE, SHIFT};
@@ -424,7 +425,7 @@ impl Workspace {
             row => self.page == Page::Chat && row.session().is_some_and(|s| Some(&s.sid) == open.as_ref()),
         });
         let highlight = chosen.map(|(_, (_, row, y))| {
-            ui::glass(&theme).absolute().left_2().right_2().h(px(row.height() - 2.)).rounded(px(14.)).with_spring(
+            div().glass(Glass::Chosen, 12., &theme).absolute().left_2().right_2().h(px(row.height() - 2.)).with_spring(
                 "highlight",
                 motion::spring().to(px(*y)),
                 |d, y| d.top(y),
@@ -596,8 +597,7 @@ impl Workspace {
                 .flex()
                 .items_center()
                 .gap_2()
-                .rounded(px(9.))
-                .bg(theme.hover)
+                .well(&self.search, 11., &theme)
                 .line_height(px(20.))
                 .child(ui::icon("search", &theme).size(px(14.)))
                 .child(div().flex_1().min_w_0().child(self.search.clone()))
@@ -647,9 +647,12 @@ impl Workspace {
                         )
                     })
                     .child(
-                        div().id("project-icon").flex_none().mr(px(3.)).child(self.project_icon(&path, 18., cx)).when(
-                            live,
-                            |d| {
+                        div()
+                            .id("project-icon")
+                            .flex_none()
+                            .mr(px(3.))
+                            .child(self.project_icon(&path, 18., &theme, cx))
+                            .when(live, |d| {
                                 let path = path.clone();
                                 d.tooltip(ui::tip_of("Change icon")).on_click(cx.listener(
                                     move |this, event: &gpui::ClickEvent, window, cx| {
@@ -659,8 +662,7 @@ impl Workspace {
                                         this.show_icon_panel(path.clone(), at, window, cx);
                                     },
                                 ))
-                            },
-                        ),
+                            }),
                     )
                     .child(div().min_w_0().truncate().child(name))
                     .child(
@@ -770,7 +772,7 @@ impl Workspace {
                     .into_any_element()
             }
             Row::Found(session, mark, snippet) => {
-                let icon = self.project_icon(folder_of(&session), 18., cx);
+                let icon = self.project_icon(folder_of(&session), 18., &theme, cx);
                 let color = if mark == Some(Mark::Blocked) { theme.working } else { theme.faint };
                 let detail = snippet.or_else(|| has_detail.then(|| doing(&session.activity).to_owned()));
                 let detail = detail.map(|text| div().truncate().text_size(px(12.)).text_color(color).child(text));
@@ -817,12 +819,11 @@ impl Workspace {
                 .flex_none()
                 .items_center()
                 .gap(px(6.))
-                .rounded_full()
+                .glass(if is_on { Glass::Chosen } else { Glass::Card }, 12., &theme)
                 .cursor_pointer()
                 .text_size(px(12.))
                 .text_color(if is_on { theme.text } else { theme.muted })
-                .bg(if is_on { theme.active } else { theme.hover })
-                .hover(move |s| s.text_color(theme.text).bg(theme.active))
+                .hover(move |s| s.text_color(theme.text))
                 .child(div().size(px(6.)).rounded_full().bg(color))
                 .child(format!("{count} {}", if count == 1 { one } else { many }))
                 .on_click(cx.listener(move |this, _, _, cx| {
@@ -910,11 +911,7 @@ impl Workspace {
                 .w(px(width))
                 .p_1()
                 .occlude()
-                .rounded(px(12.))
-                .bg(theme.popover)
-                .border_1()
-                .border_color(theme.hairline)
-                .shadow_lg()
+                .glass(Glass::Menu, 12., &theme)
                 .text_size(px(13.))
                 .text_color(theme.text)
                 .on_mouse_down_out(cx.listener(|this, _, _, cx| {

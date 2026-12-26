@@ -23,6 +23,7 @@ extension Color {
     static let code = Color(Color(0x0C0C0E), Color(0xF6F6F8))
     static let hover = Color(Color(0xFFFFFF, 0.05), Color(0x000000, 0.04))
     static let active = Color(Color(0xFFFFFF, 0.10), Color(0x000000, 0.08))
+    static let tint = Color(Color(0x000000, 0.55), Color(0xFFFFFF, 0.35))
     static let accent = Color(Color(0x3B93FF), Color(0x0A6CFF))
     static let working = Color(Color(0xF0713F), Color(0xE5602C))
     static let added = Color(Color(0x5FD38D), Color(0x1A8F4C))
@@ -45,7 +46,8 @@ extension View {
     @ViewBuilder
     func glass(_ shape: some Shape) -> some View {
         if #available(iOS 26, *) {
-            glassEffect(.regular.interactive(), in: shape)
+            // Black rather than grey, as on the Mac.
+            glassEffect(.regular.tint(Color.tint).interactive(), in: shape)
         } else {
             background(.ultraThinMaterial, in: shape).overlay(shape.stroke(Color.hairline))
         }
@@ -288,9 +290,15 @@ struct Pill: View {
     var body: some View {
         Text(text).type(15, primary ? .white : .ink, .medium).lineLimit(1)
             .padding(.horizontal, 18).frame(maxWidth: wide ? .infinity : nil).frame(height: height)
-            .background(primary ? Color.accent : .raised, in: RoundedRectangle(cornerRadius: 14))
+            .modifier(Pressable(primary: primary))
             .tap(onTap: onTap).disabled(!enabled).opacity(enabled ? 1 : 0.5)
     }
+}
+
+private struct Pressable: ViewModifier {
+    let primary: Bool
+
+    @ViewBuilder func body(content: Content) -> some View { if primary { content.lit(Color.accent, 14) } else { content.lit(.button, 14) } }
 }
 
 /// Three dots that light up in turn, in few steps so that they cost little.
@@ -318,15 +326,16 @@ struct Dot: View {
     var body: some View { Circle().fill(color).frame(width: size, height: size) }
 }
 
-/// Tiles of projects, top and bottom, as on the Mac. The last is for what is none.
+/// Colours of projects, for dark and light, as on the Mac. The last is for what is none.
 let tiles: [(Color, Color)] = [
     (0x5AA9FF, 0x1F6FEB), (0xFFA94D, 0xEC6A13), (0x56CF78, 0x1F9D45), (0xBF86FF, 0x8240E0), (0xFF82AC, 0xE0356D), (0x4FCFC9, 0x12908F),
     (0xFFCC4D, 0xD99400), (0xFF7D72, 0xD4342C), (0x8B90FF, 0x4D4ED6), (0xABD152, 0x65941A), (0xC49B76, 0x87603D), (0x94949E, 0x565660),
 ].map { (Color($0.0), Color($0.1)) }
 
-func tileFill(_ ix: Int) -> LinearGradient {
+/// What is written on a tile: soft on black, deep on white.
+func tileInk(_ ix: Int) -> Color {
     let tile = tiles[min(max(ix, 0), tiles.count - 1)]
-    return LinearGradient(colors: [tile.0, tile.1], startPoint: .top, endPoint: .bottom)
+    return Color(tile.0.mix(with: Color(0xE4E4E8), by: 0.36), tile.1)
 }
 
 struct ProjectTile: View {
@@ -337,8 +346,8 @@ struct ProjectTile: View {
     var body: some View {
         let words = projectName(folder).split { !$0.isLetter && !$0.isNumber }
         let text = words.isEmpty ? "#" : words.prefix(2).map { $0.prefix(1).uppercased() }.joined()
-        Text(text).font(.system(size: size * (text.count > 1 ? 0.44 : 0.58), weight: .bold)).foregroundStyle(.white).lineLimit(1)
-            .frame(width: size, height: size).background(tileFill(store.prefs.colors[folder] ?? tiles.count - 1), in: RoundedRectangle(cornerRadius: size * 0.27))
+        Text(text).font(.system(size: size * (text.count > 1 ? 0.44 : 0.58), weight: .semibold)).foregroundStyle(tileInk(store.prefs.colors[folder] ?? tiles.count - 1)).lineLimit(1)
+            .frame(width: size, height: size).lit(.button, size * 0.29)
             .accessibilityHidden(true)
     }
 }
@@ -361,8 +370,7 @@ struct Card<Content: View>: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) { content }.frame(maxWidth: .infinity, alignment: .leading)
-            .background(Color.code).clipShape(RoundedRectangle(cornerRadius: 18))
-            .overlay(RoundedRectangle(cornerRadius: 18).strokeBorder(Color.hairline))
+            .lit(.card, 20)
     }
 }
 
@@ -392,10 +400,10 @@ struct Choices: View {
         HStack(spacing: 0) {
             ForEach(names.indices, id: \.self) { ix in
                 Text(names[ix]).type(13.5, ix == chosen ? .ink : .muted, .medium).lineLimit(1).padding(.horizontal, 12).frame(height: 30)
-                    .background { if ix == chosen { RoundedRectangle(cornerRadius: 9).fill(Color.active).matchedGeometryEffect(id: "chosen", in: room) } }
+                    .background { if ix == chosen { Pane(lit: .chosen, corner: 10).matchedGeometryEffect(id: "chosen", in: room) } }
                     .tap { onChoose(ix) }
             }
-        }.padding(3).background(Color.raised, in: RoundedRectangle(cornerRadius: 11)).fixedSize().animation(.glide, value: chosen)
+        }.padding(3).lit(.card, 13).fixedSize().animation(.glide, value: chosen)
     }
 }
 
@@ -403,18 +411,21 @@ struct Search: View {
     @Binding var query: String
     var hint = "Search chats"
     var focus: FocusState<Bool>.Binding?
+    @FocusState private var own: Bool
+
+    private var typing: Bool { focus?.wrappedValue ?? own }
 
     var body: some View {
         HStack(spacing: 9) {
             Icon("search", 17)
             field.type(15).tint(.accent).autocorrectionDisabled().textInputAutocapitalization(.never).submitLabel(.search).accessibilityLabel(hint)
             if !query.isEmpty { RoundButton("close", "Clear", size: 36, glyph: 16) { query = "" } }
-        }.padding(.leading, 12).padding(.trailing, 4).frame(height: 44).background(Color.active, in: RoundedRectangle(cornerRadius: 13))
+        }.padding(.leading, 12).padding(.trailing, 4).frame(height: 44).lit(typing ? .typing : .well, 15)
     }
 
     @ViewBuilder private var field: some View {
         let field = TextField("", text: $query, prompt: Text(hint).foregroundStyle(Color.faint))
-        if let focus { field.focused(focus) } else { field }
+        if let focus { field.focused(focus) } else { field.focused($own) }
     }
 }
 
@@ -422,11 +433,12 @@ struct Field: View {
     @Binding var value: String
     let hint: String
     var single = true
+    @FocusState private var typing: Bool
 
     var body: some View {
         TextField("", text: $value, prompt: Text(hint).foregroundStyle(Color.faint), axis: single ? .horizontal : .vertical)
-            .type(16).tint(.accent).lineLimit(single ? 1...1 : 3...12).accessibilityLabel(hint).padding(.horizontal, 14).padding(.vertical, 12)
-            .background(Color.active, in: RoundedRectangle(cornerRadius: 14))
+            .type(16).tint(.accent).lineLimit(single ? 1...1 : 3...12).accessibilityLabel(hint).focused($typing).padding(.horizontal, 14).padding(.vertical, 12)
+            .lit(typing ? .typing : .well, 15)
     }
 }
 

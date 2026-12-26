@@ -12,6 +12,7 @@ mod drive;
 mod files;
 mod find;
 mod frame;
+mod glass;
 mod input;
 mod keys;
 #[cfg_attr(not(target_os = "macos"), path = "portable.rs")]

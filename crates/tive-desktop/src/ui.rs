@@ -6,10 +6,10 @@ use std::time::Duration;
 
 use gpui::{
     Animation, AnimationExt as _, App, AssetSource, ClickEvent, Context, Div, ElementId, Entity, FontWeight, Render,
-    Result, ScrollHandle, SharedString, Stateful, Svg, Window, div, linear_color_stop, linear_gradient, prelude::*, px,
-    svg,
+    Result, ScrollHandle, SharedString, Stateful, Svg, Window, div, prelude::*, px, svg,
 };
 
+use crate::glass::{Glass, Material as _};
 use crate::input::TextInput;
 use crate::theme::Theme;
 
@@ -243,21 +243,20 @@ pub fn turning_arrow(id: impl Into<ElementId>, open: bool, theme: &Theme) -> gpu
 
 pub fn button(id: impl Into<ElementId>, label: impl Into<SharedString>, theme: &Theme) -> Stateful<Div> {
     let (hover, pressed) = (theme.active, theme.pressed);
-    plain_button(id, label, theme).hover(move |s| s.bg(hover)).active(move |s| s.bg(pressed))
+    plain_button(id, label).glass(Glass::Button, 9., theme).hover(move |s| s.bg(hover)).active(move |s| s.bg(pressed))
 }
 
 pub fn primary(id: impl Into<ElementId>, label: impl Into<SharedString>, theme: &Theme) -> Stateful<Div> {
     let accent = theme.accent;
-    plain_button(id, label, theme)
-        .bg(accent)
-        .border_color(accent)
+    plain_button(id, label)
+        .glass_of(accent, 9.)
         .text_color(gpui::white())
         .font_weight(FontWeight::MEDIUM)
         .hover(move |s| s.bg(accent.opacity(0.85)))
         .active(move |s| s.bg(accent.opacity(0.72)))
 }
 
-fn plain_button(id: impl Into<ElementId>, label: impl Into<SharedString>, theme: &Theme) -> Stateful<Div> {
+fn plain_button(id: impl Into<ElementId>, label: impl Into<SharedString>) -> Stateful<Div> {
     div()
         .id(id)
         .flex_none()
@@ -265,10 +264,6 @@ fn plain_button(id: impl Into<ElementId>, label: impl Into<SharedString>, theme:
         .h(px(28.))
         .flex()
         .items_center()
-        .rounded(px(8.))
-        .bg(theme.raised)
-        .border_1()
-        .border_color(theme.hairline)
         .text_size(px(12.5))
         .cursor_pointer()
         .child(label.into())
@@ -295,7 +290,7 @@ pub fn icon_button(id: impl Into<ElementId>, name: &'static str, theme: &Theme) 
 pub fn tool(id: &'static str, name: &'static str, tip: String, active: bool, theme: &Theme) -> Stateful<Div> {
     icon_button(id, name, theme)
         .size(px(30.))
-        .when(active, |d| d.bg(theme.active))
+        .when(active, |d| d.glass(Glass::Chosen, 9., theme))
         .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
         .tooltip(move |_, cx| cx.new(|_| Tip(tip.clone().into())).into())
 }
@@ -314,30 +309,12 @@ impl Render for Tip {
         div()
             .px_2()
             .py(px(3.))
-            .rounded(px(7.))
-            .bg(theme.popover)
-            .border_1()
-            .border_color(theme.hairline)
+            .glass(Glass::Card, 7., &theme)
             .font_family(crate::theme::SANS)
             .text_size(px(12.))
             .text_color(theme.soft)
             .child(self.0.clone())
     }
-}
-
-/// What is chosen: a piece of glass with light on its rim.
-pub fn glass(theme: &Theme) -> Div {
-    let (top, bottom, rim) = if theme.dark { (0.15, 0.08, 0.13) } else { (0.75, 0.5, 0.) };
-    let white = gpui::white();
-    div()
-        .bg(linear_gradient(
-            180.,
-            linear_color_stop(white.opacity(top), 0.),
-            linear_color_stop(white.opacity(bottom), 1.),
-        ))
-        .border_1()
-        .border_color(if theme.dark { white.opacity(rim) } else { theme.hairline })
-        .when(!theme.dark, |d| d.shadow_sm())
 }
 
 /// Something is happening: three dots that light up in turn.
@@ -383,10 +360,7 @@ pub fn field(input: &Entity<TextInput>, theme: &Theme) -> Div {
         .w_full()
         .px_3()
         .py(px(7.))
-        .rounded(px(10.))
-        .bg(theme.code)
-        .border_1()
-        .border_color(theme.hairline)
+        .well(input, 10., theme)
         .text_size(px(13.))
         .line_height(px(20.))
         .child(input.clone())
@@ -411,7 +385,7 @@ pub fn section(title: &'static str, theme: &Theme) -> Div {
 /// A rounded box holding rows separated by lines.
 pub fn card(rows: impl IntoIterator<Item = gpui::AnyElement>, theme: &Theme) -> Div {
     let theme = *theme;
-    div().rounded(px(12.)).bg(theme.code).border_1().border_color(theme.hairline).children(
+    div().glass(Glass::Card, 14., &theme).children(
         rows.into_iter()
             .enumerate()
             .map(move |(ix, row)| div().when(ix > 0, |d| d.border_t_1().border_color(theme.hairline)).child(row)),
@@ -471,7 +445,7 @@ pub fn tab(
     on_close: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
     theme: &Theme,
 ) -> Stateful<Div> {
-    let (text, active, hover, pressed) = (theme.text, theme.active, theme.hover, theme.pressed);
+    let (text, hover, pressed) = (theme.text, theme.hover, theme.pressed);
     let close =
         icon_button("close-tab", "close", theme).size(px(18.)).rounded(px(5.)).tooltip(tip_of(tip)).on_click(on_close);
     div()
@@ -488,7 +462,7 @@ pub fn tab(
         .rounded(px(7.))
         .cursor_pointer()
         .text_color(if chosen { text } else { theme.muted })
-        .when(chosen, |d| d.bg(active))
+        .when(chosen, |d| d.glass(Glass::Chosen, 8., theme))
         .when(!chosen, |d| d.hover(move |s| s.bg(hover)))
         .active(move |s| s.bg(pressed))
         .child(div().min_w_0().truncate().child(name.into()))

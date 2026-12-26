@@ -335,7 +335,7 @@ fun TerminalPage(store: Store, nav: Navigator) = Column(Modifier.fillMaxSize().n
         Key("^C") { key("c", hold = true) }
         listOf("left" to "←", "up" to "↑", "down" to "↓", "right" to "→").forEach { (name, sign) -> Key(sign) { key(name) } }
         listOf("/", "-", "|", "~").forEach { sign -> Key(sign) { key(sign, sign) } }
-        Key("paste") {
+        Key("Paste") {
             val clip = clipboard.primaryClip ?: return@Key
             val item = clip.getItemAt(0)
             val picture = item.uri?.takeIf { clip.description.hasMimeType("image/*") }
@@ -354,7 +354,7 @@ fun TerminalPage(store: Store, nav: Navigator) = Column(Modifier.fillMaxSize().n
 
 @Composable
 private fun Key(name: String, on: Boolean = false, onTap: () -> Unit) = Box(
-    Modifier.tap(label = name, shrink = 0.92f, onTap = onTap).heightIn(min = 38.dp).widthIn(min = 42.dp).clip(RoundedCornerShape(11.dp))
-        .background(if (on) colors.accent else colors.raised).padding(horizontal = 11.dp),
+    Modifier.tap(label = name, shrink = 0.92f, onTap = onTap).heightIn(min = 38.dp).widthIn(min = 42.dp)
+        .then(RoundedCornerShape(12.dp).let { if (on) Modifier.lit(colors.accent, it) else Modifier.lit(Lit.Button, it) }).padding(horizontal = 11.dp),
     Alignment.Center,
 ) { Txt(name, size = 14.sp, color = if (on) Color.White else colors.soft, weight = FontWeight.Medium) }

@@ -275,7 +275,7 @@ private struct Header: View {
                 }
                 if let changes = meta.changes, changes.files > 0 {
                     Counts(added: changes.additions, removed: changes.deletions).padding(.horizontal, 12).frame(height: 34)
-                        .background(Color.raised, in: Capsule()).frame(height: 44).tap("Changes") { nav.show(.changes) }
+                        .lit(.button, 17).frame(height: 44).tap("Changes") { nav.show(.changes) }
                 }
                 RoundButton("panel", "Files, browser and terminal", size: 44, color: .ink) { nav.show(nav.tool) }
             }
@@ -353,8 +353,8 @@ private struct Lost: View {
                     }.frame(maxWidth: .infinity, alignment: .leading)
                     if store.refused != nil { Pill("Pair", height: 36) { withAnimation(nav.still ? nil : .glide) { nav.place = .pair } } }
                     else { Pill("Try again", height: 36) { store.wake() } }
-                }.padding(14).background(Color.popover, in: RoundedRectangle(cornerRadius: 16))
-                    .overlay(RoundedRectangle(cornerRadius: 16).strokeBorder(Color.hairline)).padding(.horizontal, 16).appears()
+                }.padding(14).lit(.card, 18)
+                   .padding(.horizontal, 16).appears()
             }
         }
         .animation(.glide, value: late).animation(.glide, value: store.connected)
@@ -391,7 +391,7 @@ private struct Welcome: View {
                     HStack(spacing: 7) {
                         Icon("branch", 15, meta.isCopy ? .ink : .muted)
                         Text(meta.isCopy ? "Works in its own copy" : "Works in the project").type(14, meta.isCopy ? .ink : .muted)
-                    }.padding(.horizontal, 14).frame(height: 34).background(meta.isCopy ? Color.active : .clear, in: Capsule())
+                    }.padding(.horizontal, 14).frame(height: 34).background { if meta.isCopy { Pane(lit: .chosen, corner: 17) } }
                         .tap { store.command("set_worktree", ["on": !meta.isCopy]) }
                 }
             }
@@ -412,7 +412,7 @@ private struct Said: View, Equatable {
                 ForEach(message.files.indices, id: \.self) { Picture(file: message.files[$0]) }
                 if !message.text.isEmpty {
                     Text(message.text).type(16).lineSpacing(3).padding(.horizontal, 16).padding(.vertical, 11)
-                        .background(Color.raised, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+                        .lit(.button, 22)
                         .tap(shrink: 0.985, onHold: { nav.sheet = .said(message) }) { putKeyboardAway() }
                         .accessibilityAction(named: "Copy or edit") { nav.sheet = .said(message) }
                 }

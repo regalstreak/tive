@@ -11,6 +11,7 @@ use gpui::{
     prelude::*, px,
 };
 
+use crate::glass::{Glass, Material as _};
 use crate::input::{self, InputEvent, TextInput};
 use crate::theme::Theme;
 use crate::{keys, ui};
@@ -383,11 +384,7 @@ impl Composer {
             .flex_col()
             .p(px(10.))
             .gap(px(6.))
-            .rounded(px(22.))
-            .bg(theme.popover)
-            .border_1()
-            .border_color(theme.hairline)
-            .shadow_lg()
+            .glass(Glass::Menu, 22., &theme)
             .text_color(theme.text)
             .text_size(px(14.))
             .line_height(px(20.));

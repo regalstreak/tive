@@ -5,6 +5,7 @@ use gpui::{Context, Entity, FontWeight, PathPromptOptions, Window, div, prelude:
 use serde_json::json;
 use tive_core::replica::{Model, Schedule};
 
+use crate::glass::{Glass, Material as _};
 use crate::input::TextInput;
 use crate::palette::{Kind, short_path};
 use crate::sidebar::ago;
@@ -161,8 +162,7 @@ impl Workspace {
                         .flex()
                         .items_center()
                         .justify_center()
-                        .rounded(px(15.))
-                        .bg(theme.raised)
+                        .glass(Glass::Button, 15., &theme)
                         .child(ui::icon("clock", &theme).size(px(24.)).text_color(theme.soft)),
                 )
                 .child(div().text_size(px(15.)).font_weight(FontWeight::MEDIUM).child("Let an agent work on its own"))
@@ -248,7 +248,7 @@ impl Workspace {
             .hover(move |s| s.bg(theme.hover))
             .active(move |s| s.bg(theme.pressed))
             .on_click(cx.listener(move |this, _, window, cx| this.edit_schedule(Some(&edited), window, cx)))
-            .child(self.project_icon(&folder, 30., cx))
+            .child(self.project_icon(&folder, 30., &theme, cx))
             .child(
                 div()
                     .min_w_0()

@@ -359,6 +359,15 @@ one that has the keyboard, and GPUI's view takes them although it does not have 
 go on to the chat. `TIVE_KEYS="!alt-left"` presses keys the way the system does and
 prints the text and what is selected.
 
+## 5k. What it looks like (`glass.rs`, `Glass.kt`, `Glass.swift`)
+
+One material, with the same numbers in every app: near-black glass (white in the light), and
+light from above on its rim, bright at the top and all but gone 56 points down. Whatever
+floats, is chosen, is pressed or typed into has it, by one call (`.glass(Glass::Menu, ..)`,
+`.lit(..)`) and never by a fill and a border of its own. Color is for what means something:
+the state of a chat, added and removed, the accent, and the letter on a project's tile.
+What opens is uncovered like a curtain: it stands still and at most a screen of it is drawn.
+
 ## 5e. An answer as it is written (`stream.rs` in `tive-core`)
 
 Text arrives in bursts. `Live` follows the answer being written, and `Stream` shows it at

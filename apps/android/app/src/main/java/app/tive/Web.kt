@@ -544,7 +544,7 @@ fun WebPage(store: Store, nav: Navigator) {
         Row(Modifier.padding(horizontal = 8.dp), Arrangement.spacedBy(2.dp), Alignment.CenterVertically) {
             RoundButton("back", "Back", color = if (tab.back) colors.soft else colors.faint) { if (tab.back) back() }
             Box(
-                Modifier.weight(1f).height(42.dp).clip(RoundedCornerShape(14.dp)).background(colors.raised).padding(horizontal = 14.dp),
+                Modifier.weight(1f).height(42.dp).lit(Lit.Well, RoundedCornerShape(15.dp)).padding(horizontal = 14.dp),
                 Alignment.CenterStart,
             ) {
                 val hint = "Port, address or search"

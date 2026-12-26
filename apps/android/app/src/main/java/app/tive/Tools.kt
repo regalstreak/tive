@@ -30,7 +30,7 @@ fun ToolsPage(store: Store, nav: Navigator, tool: Tool, onBack: () -> Unit) = Co
     slide.Follow(tool)
     Row(
         Modifier.fillMaxWidth().statusBarsPadding().padding(start = 6.dp, end = 10.dp, top = 6.dp, bottom = 8.dp)
-            .then(slide.behind(colors.active, 12.dp)),
+            .then(slide.behind(Lit.Chosen.look, 13.dp)),
         Arrangement.spacedBy(3.dp), Alignment.CenterVertically,
     ) {
         RoundButton("back", "Back to the chat", size = 44.dp, onTap = onBack)
@@ -67,7 +67,7 @@ fun <T> TabStrip(
     LaunchedEffect(at, all.size) { if (at >= 0) state.animateScrollToItem(at) }
     val slide = remember { Slide() }
     slide.Follow(chosen?.let(id))
-    LazyRow(Modifier.weight(1f, fill = false).then(slide.behind(colors.active, 11.dp)), state, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+    LazyRow(Modifier.weight(1f, fill = false).then(slide.behind(Lit.Chosen.look, 12.dp)), state, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
         items(all, id) { one ->
             val isChosen = one == chosen
             Row(

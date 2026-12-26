@@ -22,6 +22,7 @@ use crate::browser::Browser;
 use crate::changes::Changes;
 use crate::files::Files;
 use crate::find::Find;
+use crate::glass::{Glass, Material as _};
 use crate::input::{InputEvent, TextInput};
 use crate::keys::{self, *};
 use crate::mac::{self, ComposerEvent, Control, MenuKey};
@@ -941,7 +942,7 @@ impl Workspace {
         let attached = meta.attached;
         let agent = self.transcript.read(cx).replica.current_agent().filter(|agent| agent.id != "pi");
         let agent = agent.map(|agent| (agent.id.clone(), agent.name.clone()));
-        let icon = place.as_deref().map(|cwd| self.project_icon(cwd, 16., cx));
+        let icon = place.as_deref().map(|cwd| self.project_icon(cwd, 16., &theme, cx));
         let bar = div()
             .flex_none()
             .h(px(TITLE))
@@ -1086,7 +1087,7 @@ impl Workspace {
                     .text_color(theme.muted)
                     .hover(move |s| s.text_color(theme.text))
                     .on_click(cx.listener(|this, _, window, cx| this.show_palette(Kind::Folders, window, cx)))
-                    .child(self.project_icon(&cwd, 26., cx))
+                    .child(self.project_icon(&cwd, 26., &theme, cx))
                     .child(name)
                     .child(ui::icon("down", &theme).size(px(15.)).mt(px(3.))),
             );
@@ -1126,7 +1127,7 @@ impl Workspace {
                             .flex()
                             .items_center()
                             .gap(px(8.))
-                            .child(self.project_icon(&cwd, 18., cx))
+                            .child(self.project_icon(&cwd, 18., &theme, cx))
                             .child(div().min_w_0().truncate().text_color(theme.faint).child(place)),
                     )
                     .child(div().min_w_0().max_w(px(320.)).truncate().child(tidy_title(chat.title())))
@@ -1169,10 +1170,7 @@ impl Workspace {
                     .gap_2()
                     .p(px(5.))
                     .pl_2()
-                    .rounded(px(12.))
-                    .bg(theme.popover)
-                    .border_1()
-                    .border_color(theme.hairline)
+                    .glass(Glass::Card, 12., &theme)
                     .text_size(px(12.))
                     .text_color(theme.text)
                     .child(picture.unwrap_or_else(|| ui::file_icon(&attachment.name, &theme).into_any_element()))
@@ -1453,10 +1451,7 @@ impl Render for Workspace {
                         let jump = ui::icon_button("jump", "arrow-down", &theme)
                             .occlude()
                             .size(px(32.))
-                            .rounded_full()
-                            .bg(theme.popover)
-                            .border_1()
-                            .border_color(theme.hairline)
+                            .glass(Glass::Menu, 16., &theme)
                             .on_click(cx.listener(|this, _, _, cx| {
                                 this.transcript.update(cx, |t, cx| {
                                     t.list.set_follow_mode(gpui::FollowMode::Tail);
@@ -1495,11 +1490,7 @@ impl Render for Workspace {
                 .occlude()
                 .px_4()
                 .py_3()
-                .rounded(px(14.))
-                .bg(theme.popover)
-                .border_1()
-                .border_color(theme.hairline)
-                .shadow_lg()
+                .glass(Glass::Menu, 14., &theme)
                 .text_size(px(13.))
                 .line_height(px(19.))
                 .text_color(theme.text)

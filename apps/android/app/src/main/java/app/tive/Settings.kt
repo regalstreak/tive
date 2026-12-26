@@ -32,7 +32,7 @@ private fun Line(
     Arrangement.spacedBy(13.dp), Alignment.CenterVertically,
 ) {
     if (icon != null) {
-        Box(Modifier.size(36.dp).clip(RoundedCornerShape(11.dp)).background(colors.active), Alignment.Center) {
+        Box(Modifier.size(36.dp).lit(Lit.Button, RoundedCornerShape(11.dp)), Alignment.Center) {
             Icon(icon, size = 19.dp, color = if (dim) colors.muted else colors.text)
         }
     }
