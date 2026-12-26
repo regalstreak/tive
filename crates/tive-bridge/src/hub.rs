@@ -1,5 +1,7 @@
 //! The one task that owns all chat state. See the crate docs.
 
+mod blocks;
+
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -554,6 +556,8 @@ struct Marks {
     archived: HashSet<String>,
     /// Their agents ended with the computer, in the middle of something.
     cut_off: HashSet<String>,
+    /// Chats that were started from another, by their id.
+    children: HashMap<String, blocks::Child>,
 }
 
 fn cut_off() -> Value {
@@ -1061,6 +1065,13 @@ impl State {
             let sid = text_of(row, "sid").to_owned();
             row["pinned"] = self.marks.pinned.contains(&sid).into();
             row["archived"] = self.marks.archived.contains(&sid).into();
+            if let Some(parent) = self.marks.parent(&sid) {
+                row["by"] = parent.into();
+                if let Some(session) = self.sessions.get(&sid).filter(|session| !session.busy) {
+                    row["failed"] = session.problem.is_object().into();
+                    row["outcome"] = brief(&session.outcome()).into();
+                }
+            }
             if let Some(tree) = string(row, "cwd").and_then(|cwd| self.worktrees.get(Path::new(cwd))) {
                 row["project"] = json!(tree.project);
                 row["worktree"] = tree.branch.clone().into();
@@ -1428,6 +1439,7 @@ impl State {
     fn holds_tool(&mut self, conn: u64, sid: &str, command: &Value) -> bool {
         let acts = match text_of(command, "type") {
             "terminal_type" => true,
+            "block_tell" => !self.sessions.contains_key(text_of(command, "block")),
             "terminal_new" => command["run"].is_string(),
             "browser" => matches!(text_of(command, "action"), "eval" | "click" | "type" | "key"),
             _ => false,
@@ -2772,6 +2784,9 @@ impl State {
         let kind = text_of(&command, "type");
         let id = command["id"].clone();
         let sid = text_of(&command, "sid").to_owned();
+        // What is about a chat that another asks for needs that one.
+        let about = text_of(&command, "block").to_owned();
+        let about = if !about.is_empty() && self.shells.text(&about, 0).is_none() { about } else { sid.clone() };
         let error = |message: &str| {
             json!({"type": "error", "cmd": kind, "id": id, "sid": command["sid"],
                 "localId": command["localId"], "message": message})
@@ -2791,6 +2806,7 @@ impl State {
                 | "history"
                 | "blob"
                 | "hand_over"
+                | "start_beside"
                 | "changes"
                 | "unqueue"
                 | "send_queued"
@@ -2812,11 +2828,14 @@ impl State {
                 | "push"
                 | "pull_request"
         );
-        if needs_session && !self.ensure_session(&sid) {
+        let is_block = !text_of(&command, "block").is_empty();
+        if (needs_session || is_block && about != sid) && !self.ensure_session(&about) {
             return self.send(conn, &error("no such session"));
         }
-        let needs_transcript = matches!(kind, "prompt" | "history" | "hand_over" | "branch" | "send_queued" | "find")
-            || (kind == "open" && !sid.is_empty());
+        let needs_transcript =
+            matches!(kind, "prompt" | "history" | "hand_over" | "branch" | "send_queued" | "find" | "start_beside")
+                || (matches!(kind, "block_text" | "block_tell") && about != sid)
+                || (kind == "open" && !sid.is_empty());
         if needs_transcript {
             if kind == "open" {
                 let limit = command["limit"].as_u64();
@@ -2833,12 +2852,15 @@ impl State {
                     return self.send(conn, &error("no such session"));
                 }
             }
-            if self.needs_load(&sid) {
-                if let Some(session) = self.sessions.get_mut(&sid) {
+            if self.needs_load(&about) {
+                if let Some(session) = self.sessions.get_mut(&about) {
                     session.waiting.push(Waiting::Command { conn, command });
                 }
                 return;
             }
+        }
+        if self.block_command(conn, &sid, &command) {
+            return;
         }
         match kind {
             "ping" => self.send(conn, &json!({"type": "pong", "id": id})),

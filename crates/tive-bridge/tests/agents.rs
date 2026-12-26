@@ -327,3 +327,91 @@ fn tools_of_a_shared_agent_are_asked_about_in_their_own_chat() {
     tool.send(act("nobody"));
     assert!(text(&tool.wait_type(0, "error"), "message").contains("which chat"));
 }
+
+#[test]
+fn an_agent_works_beside_another_as_a_chat_of_its_own() {
+    let mut bridge = Bridge::start_with_acp(&[]);
+    let config = json!({"port": bridge.port(), "token": support::TOKEN}).to_string();
+    std::fs::write(bridge.dir.join("state/config.json"), config).unwrap();
+    let mut app = bridge.connect();
+    let sid = new_chat(&mut app, json!({"access": "full"}));
+    ask(&mut app, &sid, "the secret is plum");
+    let row = |f: &Value, sid: &str| {
+        f["sessions"].as_array().into_iter().flatten().find(|row| row["sid"] == *sid).cloned().unwrap_or_default()
+    };
+
+    // It knows what was said, and the chat it came from goes on.
+    let from = app.mark();
+    app.send(json!({"type": "start_beside", "sid": sid, "text": "HANG", "name": "side", "id": "1"}));
+    let child = text(&app.wait_type(from, "started_beside"), "block").to_owned();
+    app.wait(from, "it under its parent", |f| row(f, &child)["by"] == *sid);
+    assert_eq!(app.open(&child)["meta"]["access"], "full", "no more and no less than the one that started it");
+    app.open(&sid);
+    assert!(ask(&mut app, &sid, "meanwhile").contains("meanwhile"));
+    let from = app.mark();
+    app.send(json!({"type": "block_close", "sid": sid, "block": child}));
+    app.wait(from, "it stopped", |f| f["type"] == "status" && f["sid"] == *child && f["busy"] == false);
+
+    let program = env!("CARGO_BIN_EXE_tive-bridge");
+    let (state, folder) = (bridge.dir.join("state"), bridge.project("a"));
+    let tive = |chat: &str, words: &[&str]| {
+        let mut run = std::process::Command::new(program);
+        run.args(words).current_dir(&folder).env("TIVE_HOME", &state).env("TIVE_CHAT", chat);
+        let ran = run.output().unwrap();
+        let said = [ran.stdout, ran.stderr].map(|said| String::from_utf8_lossy(&said).into_owned());
+        (ran.status.code(), said.join(""))
+    };
+    let (code, said) = tive(&sid, &["agent", "--name", "quick", "--wait", "--", "hello", "there"]);
+    assert!(code == Some(0) && said.contains("hello there"), "{code:?} {said}");
+    assert!(said.contains("the secret is plum"), "it was told what happened before: {said}");
+    let (_, said) = tive(&sid, &["agent", "--fresh", "--wait", "--", "alone"]);
+    assert!(said.contains("alone") && !said.contains("plum"), "{said}");
+    let (_, listed) = tive(&sid, &["list"]);
+    let quick = listed.lines().find(|line| line.contains("quick")).unwrap_or_else(|| panic!("{listed}"));
+    assert!(quick.contains("done") && quick.contains("opencode"), "{quick}");
+    let id = quick.split_whitespace().next().unwrap();
+    tive(&sid, &["tell", id, "more"]);
+    let (_, said) = tive(&sid, &["wait", id]);
+    assert!(said.contains("more"), "{said}");
+
+    // Put away, only the card goes.
+    tive(&sid, &["close", id]);
+    assert!(!tive(&sid, &["list"]).1.contains("quick"));
+
+    // Agents that start agents come to an end.
+    let mut above = sid.clone();
+    let refused = (0..6).find_map(|_| {
+        let from = app.mark();
+        app.send(json!({"type": "start_beside", "sid": above, "text": "deeper", "id": "2"}));
+        let answer = app.wait(from, "an answer", |f| f["id"] == "2");
+        above = text(&answer, "block").to_owned();
+        (answer["type"] == "error").then_some(())
+    });
+    assert!(refused.is_some());
+
+    bridge.restart();
+    let mut app = bridge.connect();
+    let list = app.wait_type(0, "sessions");
+    assert_eq!(row(&list, &child)["by"], *sid, "it is remembered");
+}
+
+#[test]
+fn an_agent_beside_another_can_have_a_copy() {
+    let bridge = Bridge::start_with_acp(&[]);
+    let project = bridge.project("a").canonicalize().unwrap();
+    for args in [
+        &["init", "-q", "-b", "main"][..],
+        &["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "first", "--allow-empty"],
+    ] {
+        assert!(std::process::Command::new("git").current_dir(&project).args(args).status().unwrap().success());
+    }
+    let mut app = bridge.connect();
+    let sid = new_chat(&mut app, json!({"access": "full", "cwd": project}));
+    ask(&mut app, &sid, "hello");
+    let from = app.mark();
+    app.send(json!({"type": "start_beside", "sid": sid, "text": "WRITE", "copy": true, "id": "1"}));
+    let child = text(&app.wait_type(from, "started_beside"), "block").to_owned();
+    app.wait(from, "it is done", |f| f["type"] == "status" && f["sid"] == *child && f["done"] == true);
+    let copy = std::path::PathBuf::from(text(&app.open(&child)["meta"], "cwd"));
+    assert!(copy.join("wrote.txt").exists() && !project.join("wrote.txt").exists());
+}

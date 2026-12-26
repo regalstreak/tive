@@ -98,6 +98,11 @@ pub struct SessionRow {
     /// The project it belongs to, and its branch, if it works in a copy.
     pub project: Option<String>,
     pub worktree: Option<String>,
+    /// The chat that started it.
+    pub by: Option<String>,
+    /// How it ended, if that was not well, and in a few words.
+    pub failed: bool,
+    pub outcome: String,
 }
 
 /// A chat in which something was said.
@@ -269,6 +274,81 @@ pub struct Start {
     pub model: Option<Model>,
     pub thinking: Option<String>,
     pub access: Option<String>,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq)]
+#[serde(rename_all = "lowercase")]
+pub enum BlockKind {
+    Chat,
+    Terminal,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq)]
+#[serde(rename_all = "lowercase")]
+pub enum BlockState {
+    Working,
+    /// For an answer of the user.
+    Waiting,
+    Done,
+    Failed,
+}
+
+/// Whatever runs, as one kind of thing: what it is, how it stands and who
+/// started it. Apps show all of them the same way.
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
+pub struct Block {
+    pub id: String,
+    pub kind: BlockKind,
+    pub title: String,
+    /// What it does, asks or came to.
+    pub detail: String,
+    pub state: BlockState,
+    /// The agent of a chat.
+    pub agent: String,
+    /// It works in a copy of the project, on this branch.
+    pub branch: Option<String>,
+}
+
+impl Block {
+    fn of_chat(row: &SessionRow) -> Self {
+        let state = match () {
+            () if row.blocked => BlockState::Waiting,
+            () if row.busy => BlockState::Working,
+            () if row.failed => BlockState::Failed,
+            () => BlockState::Done,
+        };
+        let detail = if row.busy || row.blocked { &row.activity } else { &row.outcome };
+        Self {
+            id: row.sid.clone(),
+            kind: BlockKind::Chat,
+            title: row.title().to_owned(),
+            detail: detail.clone(),
+            state,
+            agent: row.agent.clone(),
+            branch: row.worktree.clone(),
+        }
+    }
+
+    fn of_shell(shell: &Shell) -> Self {
+        let state = match &shell.job {
+            Some(job) if !job.has_ended => BlockState::Working,
+            Some(job) if job.code == Some(0) => BlockState::Done,
+            _ => BlockState::Failed,
+        };
+        Self {
+            id: shell.id.clone(),
+            kind: BlockKind::Terminal,
+            title: shell.said(),
+            detail: String::new(),
+            state,
+            agent: String::new(),
+            branch: None,
+        }
+    }
+
+    pub fn runs(&self) -> bool {
+        matches!(self.state, BlockState::Working | BlockState::Waiting)
+    }
 }
 
 /// A terminal of a project, by the folder it was started in.
@@ -546,10 +626,17 @@ impl Replica {
         self.terminals.iter().filter(|shell| Some(&shell.folder) == self.meta.cwd.as_ref())
     }
 
-    /// What the agent of the open chat started, as far as it still matters.
-    pub fn jobs(&self) -> impl Iterator<Item = &Shell> {
+    /// What was started from the open chat, as far as it still matters: agents
+    /// first, then commands.
+    pub fn blocks(&self) -> Vec<Block> {
+        let chats = self.sessions.iter().filter(|row| row.by.is_some() && row.by == self.open && !row.archived);
         let of_chat = |job: &Job| job.by.is_some() && job.by == self.open && job.matters();
-        self.terminals.iter().filter(move |shell| shell.job.as_ref().is_some_and(of_chat))
+        let shells = self.terminals.iter().filter(|shell| shell.job.as_ref().is_some_and(of_chat));
+        // The one that was started last is at the end, as in the terminals.
+        let mut all: Vec<_> = chats.map(Block::of_chat).collect();
+        all.reverse();
+        all.extend(shells.map(Block::of_shell));
+        all
     }
 
     /// Sends a command that is not about the open chat.
@@ -718,6 +805,9 @@ impl Replica {
             row.busy = busy;
             row.blocked = frame["blocked"] == true;
             row.activity = parse(&frame["activity"]);
+            if frame["done"] == true {
+                row.outcome = parse(&frame["snippet"]);
+            }
             changes.push(Change::Sessions);
         }
         if frame["done"] == true {
