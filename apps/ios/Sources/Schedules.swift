@@ -65,6 +65,8 @@ struct SchedulesPage: View {
                         nav.showSidebar(false)
                     }
                 }
+                // The rest of the card opens the editor too, as on the other apps.
+                Spacer(minLength: 8).frame(height: 36).contentShape(Rectangle()).tap { form = schedule }
             }.padding(EdgeInsets(top: 0, leading: 8, bottom: 6, trailing: 12))
         }
     }

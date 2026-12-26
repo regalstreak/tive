@@ -52,7 +52,15 @@ struct Sidebar: View {
                 LazyVStack(alignment: .leading, spacing: 0) {
                     ForEach(rows) { row in view(row) }
                     if rows.isEmpty {
-                        Text(!query.isEmpty ? "No chats found" : store.connected ? "No chats yet" : "Connecting to your computer…").type(15, .muted).padding(12)
+                        if query.isEmpty && !store.connected {
+                            VStack(spacing: 10) {
+                                Working()
+                                Text("Connecting to your computer…").type(15, .muted)
+                                Pill("Try again", height: 36) { store.wake() }
+                            }.frame(maxWidth: .infinity).padding(20)
+                        } else {
+                            Text(query.isEmpty ? "No chats yet" : "No chats found").type(15, .muted).padding(12)
+                        }
                     }
                 }.padding(.horizontal, 8).animation(.glide, value: rows.map(\.id))
             }.scrollDismissesKeyboard(.immediately)

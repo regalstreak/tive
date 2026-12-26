@@ -60,6 +60,7 @@ struct SettingsPage: View {
                             if agent.id != store.agents.first?.id { Rule(inset: 65) }
                             Line(title: agent.name, detail: ready ? "\(agent.models.count) models" : "Not ready on your computer", icon: "agent-" + agent.id, dim: !ready, onTap: ready ? { prefs.agent = agent.id } : nil) {
                                 if prefs.agent == agent.id { Icon("check", 19, .accent) }
+                                else if !ready { Pill("Check again", height: 34) { store.request("models", ["refresh": true]); store.toast = "Asking your agents again…" } }
                             }
                         }
                         if store.agents.isEmpty { Line(title: "Not connected", detail: "Your agents show up here once it is") {} }

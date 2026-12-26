@@ -97,6 +97,9 @@ private func isOfComputer(_ url: URL?) -> Bool { url?.scheme == "http" && ["loca
 
     func again() { if problem == nil, let web { web.reload() } else { visit(address) } }
 
+    /// While a page hangs, the reload glyph becomes a stop.
+    func stop() { problem = nil; progress = 1; web?.stopLoading() }
+
     func back() {
         problem = nil
         web?.goBack()
@@ -265,13 +268,20 @@ private func isOfComputer(_ url: URL?) -> Bool { url?.scheme == "http" && ["loca
 
 /// The tabs of a project. There is always one.
 @Observable final class WebTabs {
-    /// By folder, so that coming back is no start over.
+    /// By folder, so that coming back is no start over; only the folders looked at last are kept.
     nonisolated(unsafe) private static var projects: [String: WebTabs] = [:]
+    nonisolated(unsafe) private static var order: [String] = []
 
     static func of(_ folder: String, _ store: Store) -> WebTabs {
         if let known = projects[folder] { return known }
         let made = WebTabs(store)
         projects[folder] = made
+        order.removeAll { $0 == folder }
+        order.append(folder)
+        while order.count > 4 {
+            let old = order.removeFirst()
+            projects.removeValue(forKey: old)?.all.forEach { $0.end() }
+        }
         return made
     }
 
@@ -337,15 +347,16 @@ struct WebPage: View {
                     .keyboardType(.webSearch).textInputAutocapitalization(.never).autocorrectionDisabled().submitLabel(.go).onSubmit { if let to = Tive.address(typed) { tab.visit(to) } }
                     .padding(.horizontal, 14).frame(height: 42).background(Color.raised, in: RoundedRectangle(cornerRadius: 14))
                 if tab.web != nil {
-                    RoundButton("reload", "Reload", onTap: tab.again)
+                    if tab.progress < 1 && tab.problem == nil { RoundButton("close", "Stop", onTap: tab.stop) }
+                    else { RoundButton("reload", "Reload", onTap: tab.again) }
                     RoundButton("camera", "Add a picture of it to the message") { picture(tab) }
                 }
             }.padding(.horizontal, 8)
             GeometryReader { room in if tab.progress < 1 && tab.web != nil && tab.problem == nil { Color.accent.frame(width: room.size.width * tab.progress) } }.frame(height: 2).padding(.top, 6)
             ZStack {
-                if let web = tab.web { WebScreen(web: web).id(tab.id) }
-                if let problem = tab.problem { failed(problem, tab) } else if tab.address.isEmpty { servers(tab) } else if !tab.painted { Color.canvas }
-            }.frame(maxHeight: .infinity)
+                if let web = tab.web { WebScreen(web: web).id(tab.id).transition(.opacity) }
+                if let problem = tab.problem { failed(problem, tab).transition(.opacity) } else if tab.address.isEmpty { servers(tab) } else if !tab.painted { Color.canvas }
+            }.frame(maxHeight: .infinity).animation(.glide, value: tab.id)
         }
         .onChange(of: [tab.id.uuidString, tab.address], initial: true) { if !focused { typed = tab.address } }
         .onChange(of: focused) {
