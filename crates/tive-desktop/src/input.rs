@@ -61,7 +61,7 @@ pub enum InputEvent {
 
 pub fn bind_keys(cx: &mut App) {
     let on = Some("TextInput");
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(not(mac))]
     cx.bind_keys([
         KeyBinding::new("ctrl-backspace", DeleteWord, on),
         KeyBinding::new("ctrl-left", WordLeft, on),
@@ -74,7 +74,7 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("ctrl-shift-home", SelectFirst, on),
         KeyBinding::new("ctrl-shift-end", SelectLast, on),
     ]);
-    #[cfg(target_os = "macos")]
+    #[cfg(mac)]
     cx.bind_keys([
         KeyBinding::new("ctrl-a", Home, on),
         KeyBinding::new("ctrl-e", End, on),
@@ -240,20 +240,20 @@ impl TextInput {
     }
 
     /// Where the cursor is.
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(not(mac))]
     pub fn caret(&self) -> usize {
         self.cursor()
     }
 
     /// Other text, with the cursor somewhere in it.
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(not(mac))]
     pub fn put(&mut self, text: &str, caret: usize, cx: &mut Context<Self>) {
         self.set_text(text, cx);
         self.move_to(within(text, caret), cx);
     }
 
     /// Of all its lines, as they were drawn last.
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(not(mac))]
     pub fn height(&self) -> f32 {
         let layout = self.layout.iter().flat_map(|layout| layout.lines.iter().map(|(_, l)| l.size(layout.line_height)));
         layout.map(|size| f32::from(size.height)).sum()

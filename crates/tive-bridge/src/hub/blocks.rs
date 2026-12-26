@@ -74,6 +74,13 @@ impl State {
                 "code": job["code"], "folder": shell["folder"]})
         });
         let mut all: Vec<_> = shells.collect();
+        let pages = self.pages.wire()["pages"].take();
+        let here = folder.as_ref().and_then(|folder| folder.to_str());
+        let pages = pages.as_array().into_iter().flatten().filter(|page| Some(text_of(page, "folder")) == here);
+        all.extend(pages.map(|page| {
+            json!({"id": page["id"], "kind": "page", "title": page["title"], "state": "open", "by": page["by"],
+                "folder": page["folder"], "activity": page["address"]})
+        }));
         let chats = self.marks.children.iter().filter(|(_, child)| !child.closed);
         let chats = chats.filter_map(|(id, child)| Some((id, child, self.sessions.get(id)?)));
         all.extend(chats.filter(|(_, child, session)| child.by == sid || Some(&session.cwd) == folder.as_ref()).map(
@@ -148,6 +155,9 @@ impl State {
 
     /// Stops what works; puts away what does not.
     fn close_block(&mut self, conn: u64, block: &str) {
+        if self.pages.has(block) {
+            return self.command(conn, json!({"type": "page_close", "page": block}), false);
+        }
         let Some(session) = self.sessions.get(block) else {
             return self.command(conn, json!({"type": "terminal_close", "terminal": block}), false);
         };

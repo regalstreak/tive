@@ -222,6 +222,17 @@ data class Started(
     val isChat get() = kind == "chat"
 }
 
+/** A page in the computer's own browser, which agents use. */
+@Immutable
+@Serializable
+data class LivePage(
+    val id: String = "", val address: String = "", val title: String = "", val loading: Boolean = false,
+    val problem: String? = null, val back: Boolean = false,
+)
+
+/** What such a page looks like now, and the size it has for itself. */
+class Sight(val page: String, val image: androidx.compose.ui.graphics.ImageBitmap, val width: Float, val height: Float)
+
 /** The chat that started the open one. */
 @Immutable
 @Serializable

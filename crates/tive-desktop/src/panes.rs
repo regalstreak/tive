@@ -178,6 +178,14 @@ pub struct Visit {
     pub can_go_forward: bool,
 }
 
+/// Pages here are views of the system, not pictures from the bridge.
+pub const ARE_OURS: bool = true;
+
+/// Nothing: the view lies above it.
+pub fn page_field(_: &std::rc::Rc<Web>) -> Option<gpui::Empty> {
+    None
+}
+
 /// What a page wants of the tabs.
 pub enum Wish {
     /// It opened another one, which already loads.
@@ -190,6 +198,9 @@ pub enum Wish {
     Failed(Retained<WKWebView>, String),
     /// Something to tell, as that a file was saved.
     Say(String),
+    /// For the bridge.
+    #[allow(dead_code)]
+    Tell(serde_json::Value),
 }
 
 /// What Safari calls itself. Many sites send whoever is unknown to them a page
@@ -532,6 +543,9 @@ pub struct Web {
 }
 
 impl Web {
+    /// It ends when it is dropped.
+    pub fn close(&self) {}
+
     pub fn new(wishes: UnboundedSender<Wish>, window: &Window) -> Option<Self> {
         // SAFETY: On the main thread, with a configuration of its own.
         let configuration = unsafe {

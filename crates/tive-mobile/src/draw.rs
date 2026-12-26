@@ -56,6 +56,9 @@ pub fn changes(replica: &Replica, live: Option<&Live>, changes: Vec<Change>, out
             }
             Change::Matches { query, at } => json!({"t": "matches", "query": query, "at": at}),
             Change::Terminals => terminals(replica),
+            Change::Pages => pages(replica),
+            Change::Page(frame) => json!({"t": "page", "page": frame["page"], "data": frame["data"],
+                "width": frame["width"], "height": frame["height"]}),
             // Handled before, as it has more to it than the replica knows.
             Change::Terminal(_) | Change::BrowserAsk(_) => continue,
             Change::File(frame) => crate::tools::file(frame),
@@ -75,6 +78,11 @@ fn status(replica: &Replica) -> Value {
 fn sessions(replica: &Replica) -> Value {
     let sessions = tive_core::replica::nested(replica.sessions.clone());
     json!({"t": "sessions", "sessions": sessions, "blocks": replica.blocks()})
+}
+
+/// Pages of the computer's own browser.
+pub fn pages(replica: &Replica) -> Value {
+    json!({"t": "pages", "pages": replica.pages, "blocks": replica.blocks()})
 }
 
 fn schedules(replica: &Replica) -> Value {

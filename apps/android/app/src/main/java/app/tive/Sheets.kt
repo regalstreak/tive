@@ -61,6 +61,7 @@ fun Sheets(store: Store, nav: Navigator, pickers: Pickers, sheet: Sheet) {
         is Sheet.Said -> SaidMenu(sheet.message, nav, close)
         is Sheet.Project -> ProjectMenu(store, sheet.folder, close)
         is Sheet.Queued -> QueuedMenu(store, sheet.message, close)
+        is Sheet.Live -> LiveSheet(store, sheet.page, close)
     }
 }
 

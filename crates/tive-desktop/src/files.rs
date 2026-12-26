@@ -658,17 +658,17 @@ impl Workspace {
         };
         let body = match &shown.content {
             _ if editing => {
-                #[cfg(target_os = "macos")]
+                #[cfg(mac)]
                 let editor = files.editor.clone();
-                #[cfg(target_os = "macos")]
+                #[cfg(mac)]
                 let place = canvas(
                     move |bounds, window, _| editor.iter().for_each(|editor| editor.place(bounds, window)),
                     |_, (), _, _| {},
                 );
                 let room = div().flex_1().min_h_0();
-                #[cfg(not(target_os = "macos"))]
+                #[cfg(not(mac))]
                 let room = room.children(files.editor.clone().map(crate::panes::EditorField));
-                #[cfg(target_os = "macos")]
+                #[cfg(mac)]
                 let room = room.child(place.size_full());
                 room.into_any_element()
             }
@@ -691,11 +691,8 @@ impl Workspace {
                 .into_any_element(),
             Content::Other(size) => {
                 let path = shown.path.clone();
-                let reveal = ui::button(
-                    "reveal-file",
-                    if cfg!(target_os = "macos") { "Show in Finder" } else { "Show in its folder" },
-                    &theme,
-                );
+                let reveal =
+                    ui::button("reveal-file", if cfg!(mac) { "Show in Finder" } else { "Show in its folder" }, &theme);
                 div()
                     .flex_1()
                     .flex()

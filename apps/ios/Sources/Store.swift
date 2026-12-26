@@ -53,6 +53,8 @@ enum Mark: Int { case blocked, working, unseen }
     /// What the agent of the open chat started.
     private(set) var blocks: [Started] = []
     private(set) var parent: Parent?
+    private(set) var pages: [LivePage] = []
+    var sight: Sight?
     private(set) var screen: Screen?
     var chosenShell: [String: String] = [:]
 
@@ -169,6 +171,13 @@ enum Mark: Int { case blocked, working, unseen }
             let list = u["terminals"].list.map(Shell.init)
             return { [self] in (shells, blocks) = (list, started) }
         case "terminal_started": return { [self] in if let cwd = meta.cwd { chosenShell[cwd] = u["terminal"].str } }
+        case "pages":
+            let started = u["blocks"].list.map(Started.init), list = u["pages"].list.map(LivePage.init)
+            return { [self] in (blocks, pages) = (started, list) }
+        case "page":
+            guard let bytes = Data(base64Encoded: u["data"].str), let image = UIImage(data: bytes)?.preparingForDisplay() else { return {} }
+            let size = CGSize(width: max(u["width"].number ?? 1, 1), height: max(u["height"].number ?? 1, 1)), page = u["page"].str
+            return { [self] in sight = Sight(page: page, image: image, size: size) }
         case "screen":
             let next = Screen(u)
             return { [self] in screen = next }

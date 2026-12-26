@@ -158,6 +158,8 @@ impl Workspace {
         for change in changes {
             match change {
                 Change::Terminal(frame) if id == self.home => self.terminal_said(&frame, cx),
+                Change::Pages if id == self.home => self.pages_listed(cx),
+                Change::Page(frame) if id == self.home => self.page_said(&frame, window, cx),
                 Change::BrowserAsk(frame) if id == self.home => self.browser_asked(frame, window, cx),
                 Change::Toast(text) => self.show_toast(text, cx),
                 _ => {}
@@ -251,10 +253,7 @@ impl Workspace {
         }
         if self.columns.iter().filter(|column| !column.leaving).count() >= MOST {
             return self.show_toast(
-                format!(
-                    "There is room for {MOST} chats. Close one with {}.",
-                    if cfg!(target_os = "macos") { "⌘W" } else { "Ctrl+W" }
-                ),
+                format!("There is room for {MOST} chats. Close one with {}.", if cfg!(mac) { "⌘W" } else { "Ctrl+W" }),
                 cx,
             );
         }
@@ -450,7 +449,7 @@ impl Workspace {
     pub fn offer_browser(&mut self, cx: &mut Context<Self>) {
         // Elsewhere, pages open in a browser that is not ours.
         let allowed = cx.global::<crate::prefs::Prefs>().agents_browse;
-        let on = cfg!(target_os = "macos") && allowed;
+        let on = crate::panes::ARE_OURS && allowed;
         self.request_home(json!({"type": "browser_host", "on": on, "allowed": allowed}));
     }
 }

@@ -23,6 +23,7 @@ struct Sheets: ViewModifier {
                 case .said(let message): SaidMenu(message: message).modifier(Fitted())
                 case .project(let folder): ProjectMenu(folder: folder).modifier(Fitted())
                 case .queued(let message): QueuedMenu(queued: message).modifier(Fitted())
+                case .live(let page): LiveSheet(id: page).presentationDetents([.fraction(0.9)])
                 }
             }
             .environment(store).environment(nav).preferredColorScheme(store.prefs.scheme)

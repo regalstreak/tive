@@ -79,6 +79,8 @@ fn bead() -> std::sync::Arc<gpui::Image> {
 /// drawn, as only then it can be changed.
 #[derive(Default)]
 struct State {
+    /// Of the text, once the settings said so.
+    text_size: Cell<f32>,
     text: RefCell<String>,
     caret: Cell<usize>,
     /// Changed here, and not yet in the field.
@@ -130,11 +132,20 @@ pub struct Composer {
 
 impl Composer {
     pub fn new(_: &Window, events: UnboundedSender<ComposerEvent>) -> Option<Self> {
-        let state = State { return_sends: Cell::new(true), is_visible: Cell::new(true), ..State::default() };
+        let state = State {
+            return_sends: Cell::new(true),
+            is_visible: Cell::new(true),
+            text_size: Cell::new(14.),
+            ..State::default()
+        };
         Some(Self { state: Rc::new(state), events, field: RefCell::new(None) })
     }
 
     pub fn set_dark(&self, _: bool) {}
+
+    pub fn set_text_size(&self, size: f64) {
+        self.state.text_size.set(size as f32);
+    }
 
     pub fn set_visible(&self, visible: bool) {
         self.state.is_visible.set(visible);
@@ -384,10 +395,10 @@ impl Composer {
             .flex_col()
             .p(px(10.))
             .gap(px(6.))
-            .glass(Glass::Menu, 22., &theme)
+            .glass(Glass::Card, 22., theme)
             .text_color(theme.text)
-            .text_size(px(14.))
-            .line_height(px(20.));
+            .text_size(px(self.state.text_size.get()))
+            .line_height(px((self.state.text_size.get() * 1.43).round()));
         self.with_keys(frame)
             .child(div().id("composer-text").flex_1().min_h_0().px(px(6.)).pt(px(2.)).overflow_y_scroll().child(input))
             .child(

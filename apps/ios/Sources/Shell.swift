@@ -13,7 +13,7 @@ enum Place: Equatable { case tools, settings, schedules, pair }
 
 /// What rises from the bottom.
 enum Sheet: Identifiable {
-    case models, thinking, access, add, folders, usage, chat(Session), said(Message), project(String), queued(Queued)
+    case models, thinking, access, add, folders, usage, chat(Session), said(Message), project(String), queued(Queued), live(String)
 
     var id: String {
         switch self {
@@ -21,6 +21,7 @@ enum Sheet: Identifiable {
         case .said(let message): "said " + message.id
         case .project(let folder): "project " + folder
         case .queued(let message): "queued " + message.id
+        case .live(let page): "live " + page
         default: "\(self)"
         }
     }

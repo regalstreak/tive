@@ -1,4 +1,4 @@
-import Foundation
+import UIKit
 
 struct Computer: Identifiable, Equatable {
     let id: String, name: String
@@ -216,14 +216,27 @@ struct Shell: Identifiable, Equatable {
 /// Something that was started from the open chat, an agent or a command.
 struct Started: Identifiable, Equatable {
     /// `state`: working, waiting for an answer, done or failed.
-    let id: String, title: String, detail: String, state: String, agent: String, branch: String?, isChat: Bool
+    let id: String, title: String, detail: String, state: String, agent: String, branch: String?, isChat: Bool, isPage: Bool
     var runs: Bool { state == "working" || state == "waiting" }
 
     init(_ j: J) {
         id = j["id"].str; title = j["title"].str; detail = j["detail"].str; state = j["state"].str
-        agent = j["agent"].str; branch = j["branch"].text; isChat = j["kind"].str == "chat"
+        agent = j["agent"].str; branch = j["branch"].text; isChat = j["kind"].str == "chat"; isPage = j["kind"].str == "page"
     }
 }
+
+/// A page in the computer's own browser, which agents use.
+struct LivePage: Identifiable, Equatable {
+    let id: String, address: String, title: String, loading: Bool, problem: String?, back: Bool
+
+    init(_ j: J) {
+        id = j["id"].str; address = j["address"].str; title = j["title"].str
+        loading = j["loading"].flag; problem = j["problem"].text; back = j["back"].flag
+    }
+}
+
+/// What such a page looks like now, and the size it has for itself.
+struct Sight { let page: String, image: UIImage, size: CGSize }
 
 /// The chat that started the open one.
 struct Parent: Equatable {

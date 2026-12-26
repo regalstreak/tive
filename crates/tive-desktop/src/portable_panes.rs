@@ -1,10 +1,16 @@
 //! What `panes.rs` does with views of the system, for Windows and Linux: an
-//! editor drawn by GPUI, and pages that open in the browser of the system.
+//! editor drawn by GPUI, and pages of the bridge's own browser.
 
 use std::cell::{Cell, RefCell};
+use std::rc::Rc;
+use std::sync::Arc;
 
 use futures::channel::mpsc::UnboundedSender;
-use gpui::{App, Bounds, Entity, Focusable as _, IntoElement, Pixels, Window, div, prelude::*, px};
+use gpui::{
+    App, Bounds, Entity, FocusHandle, Focusable as _, IntoElement, KeyDownEvent, Modifiers, MouseButton, ObjectFit,
+    Pixels, Point, RenderImage, Window, div, img, prelude::*, px,
+};
+use serde_json::{Value, json};
 
 use crate::input::TextInput;
 
@@ -18,9 +24,14 @@ pub struct Editor {
     is_visible: Cell<bool>,
     wants_keyboard: Cell<bool>,
     has_keyboard: Cell<bool>,
+    text_size: Cell<f32>,
 }
 
 impl Editor {
+    pub fn set_text_size(&self, size: f64) {
+        self.text_size.set(size as f32);
+    }
+
     pub fn new(_: &Window) -> Option<Self> {
         Some(Self {
             start: RefCell::new(None),
@@ -30,6 +41,7 @@ impl Editor {
             is_visible: Cell::new(false),
             wants_keyboard: Cell::new(false),
             has_keyboard: Cell::new(false),
+            text_size: Cell::new(12.),
         })
     }
 
@@ -77,7 +89,8 @@ impl Editor {
         self.has_keyboard.set(focus.is_focused(window));
         let page = div().id("editor").size_full().overflow_y_scroll().px(px(14.)).py(px(8.));
         let page = page.text_color(crate::theme::Theme::new(window.appearance()).text);
-        page.text_size(px(12.)).line_height(px(18.)).font_family(crate::theme::MONO).child(input)
+        let size = self.text_size.get();
+        page.text_size(px(size)).line_height(px((size * 1.5).round())).font_family(crate::theme::MONO).child(input)
     }
 }
 
@@ -101,7 +114,10 @@ pub struct Visit {
     pub can_go_forward: bool,
 }
 
-/// A page that another one opened, which there is none of here.
+/// Pages here are pictures from the bridge, whose own browser has them.
+pub const ARE_OURS: bool = false;
+
+/// A page that another one opened: the bridge lists it by itself.
 pub struct Page;
 
 /// What a page wants of the tabs.
@@ -112,80 +128,343 @@ pub enum Wish {
     Visit(String),
     Failed(Page, String),
     Say(String),
+    /// For the bridge.
+    Tell(Value),
 }
 
-const ELSEWHERE: &str = "on this system Tive opens pages in your own browser, which agents cannot use";
+/// How it is looked at: width, height and scale in hundredths, and as a phone.
+type View = (u32, u32, u32, bool);
 
-/// Hands pages to the browser of the system.
+/// A page in the browser of the bridge. It is drawn from the pictures that come,
+/// and what is done to it goes back.
 pub struct Web {
+    /// What it is called until the bridge has a name for it.
+    asked: String,
+    id: RefCell<Option<String>>,
+    /// What to tell once it has.
+    waiting: RefCell<Vec<Value>>,
     wishes: UnboundedSender<Wish>,
+    visit: RefCell<Visit>,
+    picture: RefCell<Option<Arc<RenderImage>>>,
+    /// Where it is drawn, and the size it was made for.
+    at: Cell<Bounds<Pixels>>,
+    size: Cell<(f32, f32)>,
+    view: Cell<Option<View>>,
+    is_visible: Cell<bool>,
+    is_phone: Cell<bool>,
+    zoom: Cell<f32>,
+    is_held: Cell<bool>,
+    focus: RefCell<Option<FocusHandle>>,
+    wants_keyboard: Cell<bool>,
+    has_keyboard: Cell<bool>,
+    /// Those who want a picture of it as a file.
+    takers: RefCell<Vec<Box<dyn Fn(Vec<u8>)>>>,
+}
+
+fn visit_of(page: &tive_core::replica::Page) -> Visit {
+    // An empty page has nothing to say.
+    let address = if page.address == "about:blank" { String::new() } else { page.address.clone() };
+    Visit {
+        address,
+        title: page.title.clone(),
+        loading: page.loading,
+        can_go_back: page.back,
+        can_go_forward: page.forward,
+    }
 }
 
 impl Web {
     pub fn new(wishes: UnboundedSender<Wish>, _: &Window) -> Option<Self> {
-        Some(Self { wishes })
+        let web = Self::empty(wishes);
+        web.wishes.unbounded_send(Wish::Tell(json!({"type": "page_open", "id": web.asked}))).ok();
+        Some(web)
     }
 
     pub fn of(_: Page, _: UnboundedSender<Wish>, _: &Window) -> Option<Self> {
         None
     }
 
+    /// One that is there already.
+    pub fn known(page: &tive_core::replica::Page, wishes: UnboundedSender<Wish>) -> Self {
+        let web = Self::empty(wishes);
+        *web.id.borrow_mut() = Some(page.id.clone());
+        *web.visit.borrow_mut() = visit_of(page);
+        web
+    }
+
+    fn empty(wishes: UnboundedSender<Wish>) -> Self {
+        Self {
+            asked: uuid::Uuid::new_v4().to_string(),
+            id: RefCell::default(),
+            waiting: RefCell::default(),
+            wishes,
+            visit: RefCell::default(),
+            picture: RefCell::default(),
+            at: Cell::default(),
+            size: Cell::new((1., 1.)),
+            view: Cell::new(None),
+            is_visible: Cell::new(false),
+            is_phone: Cell::new(false),
+            zoom: Cell::new(1.),
+            is_held: Cell::new(false),
+            focus: RefCell::default(),
+            wants_keyboard: Cell::new(false),
+            has_keyboard: Cell::new(false),
+            takers: RefCell::default(),
+        }
+    }
+
     pub fn is(&self, _: &Page) -> bool {
         false
     }
 
-    pub fn load(&self, address: &str) {
-        // Nothing but pages: the system would start programs just as well.
-        if !address.starts_with("http://") && !address.starts_with("https://") {
-            return;
+    pub fn is_called(&self, id: &str) -> bool {
+        self.id.borrow().as_deref() == Some(id)
+    }
+
+    /// Whether this is about it.
+    pub fn is_for(&self, frame: &Value) -> bool {
+        frame["id"].as_str() == Some(&self.asked) || frame["page"].as_str().is_some_and(|id| self.is_called(id))
+    }
+
+    /// Whether the bridge had it and has it no more.
+    pub fn is_gone(&self, pages: &[tive_core::replica::Page]) -> bool {
+        self.id.borrow().as_ref().is_some_and(|id| pages.iter().all(|page| page.id != *id))
+    }
+
+    /// Takes what is new about it. False if that is another page.
+    pub fn heard(&self, page: &tive_core::replica::Page) -> bool {
+        // One that was just asked for has no name yet, and may be this.
+        let is_it = self.is_called(&page.id) || (self.id.borrow().is_none() && page.by.is_none());
+        if self.is_called(&page.id) {
+            *self.visit.borrow_mut() = visit_of(page);
         }
-        #[cfg(windows)]
-        let opened = std::process::Command::new("rundll32").args(["url.dll,FileProtocolHandler", address]).spawn();
-        #[cfg(not(windows))]
-        let opened = std::process::Command::new("xdg-open").arg(address).spawn();
-        let said = match opened {
-            Ok(_) => format!("Opened {address} in your browser"),
-            Err(error) => format!("Could not open your browser: {error}"),
-        };
-        self.wishes.unbounded_send(Wish::Say(said)).ok();
+        is_it
+    }
+
+    pub fn opened(&self, id: &str) {
+        *self.id.borrow_mut() = Some(id.to_owned());
+        for command in self.waiting.take() {
+            self.tell(command);
+        }
+    }
+
+    fn tell(&self, mut command: Value) {
+        match &*self.id.borrow() {
+            Some(id) => {
+                command["page"] = id.clone().into();
+                self.wishes.unbounded_send(Wish::Tell(command)).ok();
+            }
+            None => self.waiting.borrow_mut().push(command),
+        }
+    }
+
+    pub fn close(&self) {
+        self.tell(json!({"type": "page_close"}));
+    }
+
+    pub fn load(&self, address: &str) {
+        self.visit.borrow_mut().loading = true;
+        self.tell(json!({"type": "page_go", "address": address}));
     }
 
     pub fn visit(&self) -> Visit {
-        Visit::default()
+        self.visit.borrow().clone()
     }
 
     pub fn run(&self, _: &str) {}
 
+    /// Agents ask the bridge, which has the page.
     pub fn ask(&self, _: &str, _: bool, done: impl Fn(Result<String, String>) + 'static) {
-        done(Err(ELSEWHERE.into()));
+        done(Err("the bridge has this page".into()));
     }
 
     pub fn describe(&self) -> String {
-        "in the browser of the system".into()
+        format!("{:?} seen {:?}", self.visit.borrow(), self.size.get())
     }
 
-    pub fn back(&self) {}
+    pub fn back(&self) {
+        self.tell(json!({"type": "page_go", "to": "back"}));
+    }
 
-    pub fn forward(&self) {}
+    pub fn forward(&self) {
+        self.tell(json!({"type": "page_go", "to": "forward"}));
+    }
 
-    pub fn reload(&self) {}
+    pub fn reload(&self) {
+        self.tell(json!({"type": "page_go", "to": "reload"}));
+    }
 
-    pub fn set_phone(&self, _: bool) {}
+    pub fn set_phone(&self, phone: bool) {
+        self.is_phone.set(phone);
+        self.view.set(None);
+    }
 
-    pub fn zoom(&self, _: f64) {}
+    pub fn zoom(&self, by: f64) {
+        let zoom = if by == 0. { 1. } else { (self.zoom.get() * by as f32).clamp(0.5, 3.) };
+        self.zoom.set(zoom);
+        self.view.set(None);
+    }
 
-    pub fn focus(&self) {}
+    pub fn focus(&self) {
+        self.wants_keyboard.set(true);
+    }
 
-    /// Dropped without an answer, which whoever asked takes as a no.
-    pub fn picture(&self, _: impl Fn(Vec<u8>) + 'static) {}
+    /// The next picture that comes, as a file.
+    pub fn picture(&self, taker: impl Fn(Vec<u8>) + 'static) {
+        self.takers.borrow_mut().push(Box::new(taker));
+        // One that does not change would never send another.
+        self.view.set(None);
+    }
 
-    pub fn place(&self, _: Bounds<Pixels>, _: &Window) {}
+    pub fn place(&self, bounds: Bounds<Pixels>, window: &Window) {
+        self.at.set(bounds);
+        if !self.is_visible.get() {
+            return;
+        }
+        let (width, height) = (f32::from(bounds.size.width), f32::from(bounds.size.height));
+        let zoom = self.zoom.get();
+        let is_phone = self.is_phone.get();
+        let width = if is_phone { width.min(390.) } else { width };
+        let view =
+            ((width / zoom) as u32, (height / zoom) as u32, (window.scale_factor() * zoom * 100.) as u32, is_phone);
+        if view.0 > 0 && view.1 > 0 && self.view.replace(Some(view)) != Some(view) {
+            self.tell(json!({"type": "page_view", "width": view.0, "height": view.1,
+                "scale": f64::from(view.2) / 100., "phone": is_phone}));
+        }
+    }
 
     pub fn set_opacity(&self, _: f32) {}
 
-    pub fn set_visible(&self, _: bool) {}
+    pub fn set_visible(&self, visible: bool) {
+        if self.is_visible.replace(visible) && !visible {
+            self.view.set(None);
+            self.tell(json!({"type": "page_leave"}));
+        }
+    }
 
     pub fn has_keyboard(&self) -> bool {
-        false
+        self.is_visible.get() && self.has_keyboard.get()
+    }
+
+    /// A new picture is here, and the next may come.
+    pub fn shows(&self, picture: Option<Arc<RenderImage>>, frame: &Value, window: &mut Window, cx: &mut App) {
+        self.tell(json!({"type": "page_got"}));
+        let Some(picture) = picture else { return };
+        let side = |key: &str| frame[key].as_f64().unwrap_or(1.).max(1.) as f32;
+        self.size.set((side("width"), side("height")));
+        for taker in self.takers.take() {
+            let data = frame["data"].as_str().unwrap_or_default();
+            taker(base64::Engine::decode(&base64::prelude::BASE64_STANDARD, data).unwrap_or_default());
+        }
+        if let Some(old) = self.picture.replace(Some(picture)) {
+            cx.drop_image(old, Some(window));
+        }
+    }
+
+    /// Where on the page that is, if it is on it.
+    fn spot(&self, at: Point<Pixels>) -> (f32, f32) {
+        let (room, size) = (self.drawn_at(), self.size.get());
+        let share = |at: Pixels, from: Pixels, side: Pixels| f32::from(at - from) / f32::from(side).max(1.);
+        (share(at.x, room.origin.x, room.size.width) * size.0, share(at.y, room.origin.y, room.size.height) * size.1)
+    }
+
+    /// As a phone it is in the middle of its room.
+    fn drawn_at(&self) -> Bounds<Pixels> {
+        let mut room = self.at.get();
+        if self.is_phone.get() {
+            let width = room.size.width.min(px(390.));
+            room.origin.x += (room.size.width - width) / 2.;
+            room.size.width = width;
+        }
+        room
+    }
+
+    fn hand(&self, way: &str, at: Point<Pixels>, held: &Modifiers, more: Value) {
+        let (x, y) = self.spot(at);
+        let mut input = json!({"type": "page_input", "do": way, "x": x, "y": y, "held": bits(held)});
+        for (key, value) in more.as_object().into_iter().flatten() {
+            input[key] = value.clone();
+        }
+        self.tell(input);
+    }
+
+    fn pressed(&self, event: &KeyDownEvent, cx: &mut App) {
+        let stroke = &event.keystroke;
+        let held = &stroke.modifiers;
+        // ⌘ on a Mac, where this only runs to be looked at.
+        let commands = held.control || held.platform;
+        if commands && stroke.key == "v" {
+            let text = cx.read_from_clipboard().and_then(|item| item.text());
+            return self.tell(json!({"type": "page_input", "do": "text", "text": text}));
+        }
+        let text = stroke.key_char.as_ref().filter(|text| !commands && !text.chars().any(char::is_control));
+        self.tell(match text {
+            Some(text) => json!({"type": "page_input", "do": "text", "text": text}),
+            None => json!({"type": "page_input", "do": "key", "key": stroke.key, "held": bits(held)}),
+        });
+    }
+}
+
+/// As the browser counts them.
+fn bits(held: &Modifiers) -> u8 {
+    u8::from(held.alt) | u8::from(held.control || held.platform) << 1 | u8::from(held.shift) << 3
+}
+
+/// The page itself, to fill the room it is put in.
+pub fn page_field(web: &Rc<Web>) -> Option<PageField> {
+    Some(PageField(web.clone()))
+}
+
+#[derive(IntoElement)]
+pub struct PageField(Rc<Web>);
+
+impl RenderOnce for PageField {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let web = self.0;
+        let focus = web.focus.borrow_mut().get_or_insert_with(|| cx.focus_handle()).clone();
+        if web.wants_keyboard.take() {
+            window.focus(&focus, cx);
+        }
+        web.has_keyboard.set(focus.is_focused(window));
+        let picture = web.picture.borrow().clone();
+        let picture = picture.map(|picture| {
+            let picture = img(picture).h_full().max_w_full().object_fit(ObjectFit::Fill);
+            if web.is_phone.get() { picture.w(px(390.)) } else { picture.w_full() }
+        });
+        let [presses, lifts, moves, scrolls, types] = [(); 5].map(|()| web.clone());
+        div()
+            .id("page")
+            .absolute()
+            .inset_0()
+            .flex()
+            .justify_center()
+            .track_focus(&focus)
+            .key_context("Page")
+            .children(picture)
+            .on_mouse_down(MouseButton::Left, move |event, window, cx| {
+                window.focus(&focus, cx);
+                presses.is_held.set(true);
+                presses.hand("down", event.position, &event.modifiers, json!({"count": event.click_count}));
+            })
+            .capture_any_mouse_up(move |event, _, _| {
+                if event.button == MouseButton::Left && lifts.is_held.replace(false) {
+                    lifts.hand("up", event.position, &event.modifiers, json!({"count": event.click_count}));
+                }
+            })
+            .on_mouse_move(move |event, _, _| {
+                let pressed = event.pressed_button == Some(MouseButton::Left);
+                moves.hand("move", event.position, &event.modifiers, json!({"pressed": pressed}));
+            })
+            .on_scroll(move |event, _, cx| {
+                cx.stop_propagation();
+                let by = event.delta.pixel_delta(px(24.));
+                let by = json!({"dx": -f32::from(by.x), "dy": -f32::from(by.y)});
+                scrolls.hand("scroll", event.position, &event.modifiers, by);
+            })
+            .on_key_down(move |event, _, cx| {
+                types.pressed(event, cx);
+                cx.stop_propagation();
+            })
     }
 }

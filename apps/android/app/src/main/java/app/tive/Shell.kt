@@ -74,6 +74,8 @@ sealed interface Sheet {
     data class Said(val message: Message) : Sheet
     data class Project(val folder: String) : Sheet
     data class Queued(val message: app.tive.Queued) : Sheet
+    /** A page that an agent has open. */
+    data class Live(val page: String) : Sheet
 }
 
 class Navigator {

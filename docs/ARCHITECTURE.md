@@ -90,8 +90,13 @@ Env: `PORT`, `PI_TOKEN` (comma-separated allowlist), `PI_CWD`, `PI_BIN`,
   `frame.rs` does. Linux gets our font, as none is always there.
 - **Agents** that npm installs on Windows are scripts that cannot be given text of several
   lines, so `agent.rs` starts what they would start.
-- **Missing there:** the browser in the panel (pages open in that of the system, so agents
-  have none), dictation, and on Windows chats in a terminal and the list of local servers.
+- **The browser** in the panel is that of the bridge (§5m): `portable_panes.rs` draws its
+  pictures and sends back what mouse and keyboard do.
+- **To look at it on a Mac**, build with `--features elsewhere`: `cfg(mac)`, which `build.rs`
+  sets, is then off, and with it all that is a view of the system. Check that it compiles
+  after every change to `mac.rs` or `panes.rs`, whose names both sides share.
+- **Missing there:** dictation, and on Windows chats in a terminal and the list of local
+  servers.
 
 ## 4. Terminal sessions (`attach.rs`, `apps/pi-extension/tivecode-live/`)
 
@@ -281,10 +286,10 @@ shell command, it falls under whatever the agent has to ask for before it runs o
 - **Pictures pasted into a terminal** go as `terminal_picture`; the bridge keeps them for a week
   in `pasted/` of its state folder and pastes the path, which agents take for the picture.
 - **Terminals** are the bridge's: `terminal_text`, `terminal_type`, `project`.
-- **The browser** is the Mac app's. It says `browser_host {on}` as its settings have it;
-  the bridge passes `browser` from a connection on this machine on as `browser_ask`, and
-  `browser_answer` back. Phones cannot ask. Every project has its own tabs, but logins are
-  those of the user. Passwords that were typed are never read back.
+- **The browser** is that of the Mac app if one is open and its settings allow it
+  (`browser_host {on, allowed}`): the bridge passes `browser` on as `browser_ask`, and
+  `browser_answer` back. Otherwise it is the bridge's own (§5m). A no in the settings holds
+  for both. Every project has its own tabs. Passwords that were typed are never read back.
 
 - **What it may do.** It reaches past the limits of an agent, so the bridge asks once per
   chat before the agent types into a terminal, or clicks, types or runs scripts in the
@@ -381,6 +386,24 @@ the last stops what works and puts away the card of what does not.
   the same folder or in a copy (5h). `message` takes one that waits in the queue.
 - There is no limit on how many work at once, but agents that start agents end three deep.
 - In lists it stands below its parent (`nested`), and what it does moves the parent up.
+
+## 5m. The bridge's own browser (`pages.rs`)
+
+A Chromium that is installed anyway (Edge, Chrome, Brave), started without a window when the
+first page is opened and ended with the last. It has a profile of its own in
+`~/.tivecode/browser`, so none of the user's logins, and is spoken to by two pipes that
+nobody else can reach (on Windows by a port, as it has no pipes for that). `TIVE_BROWSER`
+names another program.
+
+- `page_open {sid, address}`, `page_go {page, address | to}`, `page_close`; every change is
+  told to all as `pages`. Pages belong to a folder and to the chat whose agent opened them,
+  and are blocks (§5l). Only http and https are opened.
+- **Looking at one:** `page_view {page, width, height, scale, phone, quality}` starts
+  pictures (`page_picture`, JPEG), and the next is made once every viewer has said
+  `page_got`, so nobody gets more than they can take. `page_leave` ends them.
+- **Using one:** `page_input {do: move | down | up | scroll | text | key, x, y, ..}`, in points
+  of the page and handled in order.
+- Agents have the same commands as with the Mac app, by the same scripts (`agents.js`).
 
 ## 5e. An answer as it is written (`stream.rs` in `tive-core`)
 

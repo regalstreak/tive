@@ -54,6 +54,10 @@ pub enum Change {
     },
     /// The list of terminals.
     Terminals,
+    /// Pages of the bridge's own browser came, went or moved on.
+    Pages,
+    /// `page_picture` or `page_opened`.
+    Page(Value),
     /// An agent wants something of the browser.
     BrowserAsk(Value),
     /// `terminal_started`, `terminal_output` or `terminal_size`.
@@ -317,6 +321,24 @@ pub struct Start {
 pub enum BlockKind {
     Chat,
     Terminal,
+    Page,
+}
+
+/// A page in the browser that belongs to the bridge.
+#[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq)]
+#[serde(default)]
+pub struct Page {
+    pub id: String,
+    pub folder: String,
+    /// The chat whose agent opened it.
+    pub by: Option<String>,
+    pub address: String,
+    pub title: String,
+    pub loading: bool,
+    /// Why it did not load.
+    pub problem: Option<String>,
+    pub back: bool,
+    pub forward: bool,
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq)]
@@ -327,6 +349,8 @@ pub enum BlockState {
     Waiting,
     Done,
     Failed,
+    /// There to be used, with nothing to wait for.
+    Open,
 }
 
 /// Whatever runs, as one kind of thing: what it is, how it stands and who
@@ -362,6 +386,25 @@ impl Block {
             state,
             agent: row.agent.clone(),
             branch: row.worktree.clone(),
+        }
+    }
+
+    fn of_page(page: &Page) -> Self {
+        let state = match () {
+            () if page.loading => BlockState::Working,
+            () if page.problem.is_some() => BlockState::Failed,
+            () => BlockState::Open,
+        };
+        let address = page.address.split_once("://").map_or(&*page.address, |(_, rest)| rest).trim_end_matches('/');
+        let title = if page.title.is_empty() { address } else { &page.title };
+        Self {
+            id: page.id.clone(),
+            kind: BlockKind::Page,
+            title: title.to_owned(),
+            detail: page.problem.clone().unwrap_or_else(|| address.to_owned()),
+            state,
+            agent: String::new(),
+            branch: None,
         }
     }
 
@@ -486,6 +529,7 @@ pub struct Replica {
     pub pairing: Option<String>,
     pub schedules: Vec<Schedule>,
     pub terminals: Vec<Shell>,
+    pub pages: Vec<Page>,
     pub terminal_tabs: Vec<Pane>,
     pub default_cwd: String,
     pub open: Option<String>,
@@ -694,6 +738,8 @@ impl Replica {
         let mut all: Vec<_> = chats.map(Block::of_chat).collect();
         all.reverse();
         all.extend(shells.map(Block::of_shell));
+        let pages = self.pages.iter().filter(|page| page.by.is_some() && page.by == self.open);
+        all.extend(pages.map(Block::of_page));
         all
     }
 
@@ -801,6 +847,11 @@ impl Replica {
             }
             "terminal_started" | "terminal_output" | "terminal_size" => vec![Change::Terminal(frame)],
             "browser_ask" => vec![Change::BrowserAsk(frame)],
+            "pages" => {
+                self.pages = parse(&frame["pages"]);
+                vec![Change::Pages]
+            }
+            "page_picture" | "page_opened" => vec![Change::Page(frame)],
             "servers" if ours => vec![Change::Servers(frame)],
             // Goes on while another chat is open.
             "file_part" => vec![Change::File(frame)],

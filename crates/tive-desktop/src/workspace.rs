@@ -45,7 +45,7 @@ use crate::welcome::Progress;
 
 pub const HEADER: f32 = 52.;
 /// What the buttons of the window take at the left, on a Mac.
-pub const LIGHTS: f32 = if cfg!(target_os = "macos") { 80. } else { 12. };
+pub const LIGHTS: f32 = if cfg!(mac) { 80. } else { 12. };
 /// Largest file attached to a message.
 const MAX_ATTACHMENT: u64 = 12 * 1024 * 1024;
 const MAX_TEXT_ATTACHMENT: u64 = 512 * 1024;
@@ -378,6 +378,8 @@ impl Workspace {
                 }
                 Change::File(frame) => self.file_answered(&frame, cx),
                 Change::Servers(frame) => self.servers_found(&frame, cx),
+                Change::Pages if self.active == self.home => self.pages_listed(cx),
+                Change::Page(frame) if self.active == self.home => self.page_said(&frame, window, cx),
                 Change::BrowserAsk(frame) if self.active == self.home => self.browser_asked(frame, window, cx),
                 Change::Terminals => self.terminals_listed(window, cx),
                 // One just started answers whoever asked for it.
@@ -1646,9 +1648,9 @@ impl Render for Workspace {
             .on_key_down(cx.listener(Self::key_down))
             .on_drop(cx.listener(|this, paths: &ExternalPaths, _, cx| this.attach(paths.paths(), cx)));
         // On a Mac it is a view of the system, above the window.
-        #[cfg(target_os = "macos")]
+        #[cfg(mac)]
         let composer = None::<gpui::AnyElement>;
-        #[cfg(not(target_os = "macos"))]
+        #[cfg(not(mac))]
         let composer = self.composer.as_ref().and_then(|composer| composer.element(&theme, window, cx));
         self.with_actions(root, cx)
             .children(glass)

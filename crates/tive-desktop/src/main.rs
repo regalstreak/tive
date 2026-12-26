@@ -15,12 +15,12 @@ mod frame;
 mod glass;
 mod input;
 mod keys;
-#[cfg_attr(not(target_os = "macos"), path = "portable.rs")]
+#[cfg_attr(not(mac), path = "portable.rs")]
 mod mac;
 mod motion;
 mod palette;
 mod panel;
-#[cfg_attr(not(target_os = "macos"), path = "portable_panes.rs")]
+#[cfg_attr(not(mac), path = "portable_panes.rs")]
 mod panes;
 mod prefs;
 mod projects;
@@ -121,7 +121,7 @@ pub fn open_window(wanted: Option<String>, cx: &mut App) {
         window_bounds: Some(WindowBounds::Windowed(bounds)),
         window_min_size: Some(size(px(720.), px(480.))),
         // Seen through on a Mac, where the sidebar is glass.
-        window_background: match cfg!(target_os = "macos") {
+        window_background: match cfg!(mac) {
             true => WindowBackgroundAppearance::Transparent,
             false => WindowBackgroundAppearance::Opaque,
         },
@@ -152,7 +152,7 @@ pub fn open_window(wanted: Option<String>, cx: &mut App) {
             })
             .detach();
         }
-        #[cfg(target_os = "macos")]
+        #[cfg(mac)]
         if background {
             mac::stay_out_of_the_way(window);
         }
@@ -186,7 +186,7 @@ fn main() {
         theme::set_accent(prefs.accent);
         cx.set_global(prefs);
         keys::apply(cx);
-        #[cfg(target_os = "macos")]
+        #[cfg(mac)]
         mac::text_views_go_first();
         cx.on_action(|_: &keys::Quit, cx| cx.quit());
         cx.on_action(|_: &keys::Hide, cx| cx.hide());

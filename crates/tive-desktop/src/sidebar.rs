@@ -1001,9 +1001,9 @@ fn render_mark(mark: Mark, theme: &Theme) -> AnyElement {
 /// Lets an empty part of the window move it, as a title bar would.
 pub fn drag_window(event: &MouseDownEvent, window: &mut Window, _: &mut gpui::App) {
     if event.click_count == 2 {
-        #[cfg(target_os = "macos")]
+        #[cfg(mac)]
         window.titlebar_double_click();
-        #[cfg(not(target_os = "macos"))]
+        #[cfg(not(mac))]
         window.zoom_window();
     } else {
         window.start_window_move();

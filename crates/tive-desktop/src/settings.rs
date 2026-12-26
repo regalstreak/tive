@@ -295,7 +295,7 @@ impl Workspace {
                 Some("The other one starts a new line".into()),
                 choices(
                     "send",
-                    &[("Return", false), (if cfg!(target_os = "macos") { "⌘ Return" } else { "Ctrl Return" }, true)],
+                    &[("Return", false), (if cfg!(mac) { "⌘ Return" } else { "Ctrl Return" }, true)],
                     prefs.send_with_command,
                     theme,
                     |v, p| {

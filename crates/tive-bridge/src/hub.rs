@@ -757,6 +757,7 @@ impl State {
                     .insert(id, Connection { sender, viewing: None, local, paged: false, has_browser: false });
                 self.send(id, &self.hello());
                 self.send(id, &json!({"type": "schedules", "schedules": self.schedules.wire()}));
+                self.send(id, &self.pages.wire());
                 self.send(id, &self.session_list());
             }
             Msg::Command { conn, command } => self.command(conn, command, false),

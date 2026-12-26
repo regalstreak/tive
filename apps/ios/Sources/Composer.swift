@@ -206,19 +206,20 @@ private struct Running: View {
                 .tap("Back to \(above.title)") { store.open(above.sid) }
         }
         // What needs the user first, and then what still works.
-        let order = ["waiting", "working", "failed", "done"]
+        let order = ["waiting", "working", "failed", "open", "done"]
         let blocks = store.blocks.sorted { order.firstIndex(of: $0.state) ?? 9 < order.firstIndex(of: $1.state) ?? 9 }
         ForEach(blocks.prefix(all ? blocks.count : 3)) { block in
-            Strip(icon: block.isChat ? "agent-\(block.agent)" : "terminal", text: block.isChat ? tidyTitle(block.title) : block.title, detail: block.detail.replacing("\n", with: " ")) {
+            Strip(icon: block.isChat ? "agent-\(block.agent)" : block.isPage ? "globe" : "terminal", text: block.isChat ? tidyTitle(block.title) : block.title, detail: block.detail.replacing("\n", with: " ")) {
                 HStack(spacing: 0) {
                     if block.branch != nil { Icon("branch", 14, .faint).padding(.trailing, 8) }
-                    if block.state == "working" { Working() } else {
+                    if block.state == "working" { Working() } else if block.state != "open" {
                         Dot(block.state == "waiting" ? .working : block.state == "failed" ? .removed : .added).accessibilityLabel(block.state)
                     }
                     RoundButton(block.runs ? "stop" : "close", block.runs ? "Stop it" : "Put it away", size: 36, glyph: 14) { store.command("block_close", ["block": block.id]) }
                 }
             }.tap("Open it: \(block.title)") {
                 if block.isChat { store.open(block.id); return }
+                if block.isPage { nav.sheet = .live(block.id); return }
                 if let folder = store.meta.cwd { store.chosenShell[folder] = block.id }
                 nav.show(.terminal)
             }

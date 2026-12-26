@@ -11,7 +11,7 @@ use crate::ui;
 pub const ROOM: f32 = 36.;
 
 pub fn is_ours(window: &Window) -> bool {
-    match cfg!(target_os = "macos") {
+    match cfg!(mac) {
         true => false,
         false => cfg!(windows) || matches!(window.window_decorations(), gpui::Decorations::Client { .. }),
     }
@@ -63,7 +63,7 @@ pub fn strip(left: f32, theme: &Theme) -> Div {
 }
 
 /// Edges and corners that resize the window. Windows has its own.
-#[cfg(not(target_os = "macos"))]
+#[cfg(not(mac))]
 pub fn edges(window: &Window) -> Vec<Div> {
     use gpui::{CursorStyle, ResizeEdge};
     if cfg!(windows) || !is_ours(window) || window.is_maximized() {
@@ -91,7 +91,7 @@ pub fn edges(window: &Window) -> Vec<Div> {
     ]
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(mac)]
 pub fn edges(_: &Window) -> Vec<Div> {
     Vec::new()
 }

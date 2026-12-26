@@ -10,6 +10,8 @@ path = "src/main.rs"
 
 [features]
 # Lets `TIVE_KEYS` take pictures of the window, even while the screen is locked.
+# On a Mac: what the app is on Windows and Linux, to look at it.
+elsewhere = []
 pictures = ["gpui/test-support", "gpui_platform/test-support"]
 
 [dependencies]

@@ -328,6 +328,10 @@ impl Pages {
         json!({"type": "pages", "pages": pages.collect::<Vec<_>>()})
     }
 
+    pub fn has(&self, id: &str) -> bool {
+        locked(&self.state).pages.contains_key(id)
+    }
+
     fn changed(&self) {
         self.hub.send(Msg::Tell(self.wire()));
     }
@@ -593,7 +597,7 @@ impl Pages {
             Ok(went) => went["errorText"].as_str().filter(|why| *why != "net::ERR_ABORTED").map(str::to_owned),
             Err(why) => Some(why.clone()),
         };
-        let Some(why) = why else { return Ok(()) };
+        let Some(why) = why.map(|why| in_words(&why)) else { return Ok(()) };
         self.change(is_it, |page| {
             page.loading = false;
             page.problem = Some(why.clone());
@@ -660,7 +664,8 @@ impl Pages {
                 tools.call(Some(&session), "Page.startScreencast", cast).await?;
             }
             "page_go" => match text_of(command, "to") {
-                "" => return self.go(id, text_of(command, "address")).await.map(|()| Value::Null),
+                // Why it did not load is on the page itself.
+                "" => drop(self.go(id, text_of(command, "address")).await),
                 way => self.move_on(id, way).await?,
             },
             "page_close" => self.close(id)?,
@@ -803,6 +808,22 @@ impl Pages {
             _ => Err(format!("the browser cannot {action}")),
         }
     }
+}
+
+/// What went wrong, for people.
+fn in_words(why: &str) -> String {
+    let known = [
+        ("CONNECTION_REFUSED", "Nothing answers there. Is the server running?"),
+        ("NAME_NOT_RESOLVED", "There is no such address"),
+        ("INTERNET_DISCONNECTED", "This computer is not online"),
+        ("TIMED_OUT", "It took too long to answer"),
+        ("CERT_", "Its certificate is not valid, so it may not be what it says"),
+        ("UNSAFE_PORT", "Browsers do not open that port"),
+        ("CONNECTION_RESET", "It hung up without an answer"),
+        ("EMPTY_RESPONSE", "It answered with nothing"),
+    ];
+    let known = known.iter().find(|(code, _)| why.contains(code));
+    known.map_or_else(|| why.to_owned(), |(_, words)| (*words).to_owned())
 }
 
 fn metrics(width: f64, height: f64, scale: f64, phone: bool) -> Value {

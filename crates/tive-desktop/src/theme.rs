@@ -4,18 +4,18 @@ use gpui::{Hsla, WindowAppearance, hsla, rgb, rgba};
 use tive_core::highlight::Token;
 
 /// What everything but code is written in.
-pub const SANS: &str = if cfg!(target_os = "macos") {
+pub const SANS: &str = if cfg!(mac) {
     ".SystemUIFont"
 } else if cfg!(windows) {
     "Segoe UI"
 } else {
     "Inter Variable"
 };
-#[cfg(target_os = "macos")]
+#[cfg(mac)]
 pub const MONO: &str = "Menlo";
 #[cfg(windows)]
 pub const MONO: &str = "Consolas";
-#[cfg(not(any(target_os = "macos", windows)))]
+#[cfg(not(any(mac, windows)))]
 pub const MONO: &str = "DejaVu Sans Mono";
 /// Reading measure of the transcript and the composer.
 pub const COLUMN: f32 = 720.;
@@ -40,15 +40,15 @@ pub fn set_accent(accent: usize) {
 
 /// What the user chose instead of following the system: 1 for light, 2 for dark.
 /// On a Mac the whole app is told, so that windows say the same.
-#[cfg(not(target_os = "macos"))]
+#[cfg(not(mac))]
 static CHOSEN: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(not(mac))]
 pub fn choose(dark: Option<bool>) {
     CHOSEN.store(dark.map_or(0, |dark| 1 + u8::from(dark)), Ordering::Relaxed);
 }
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(not(mac))]
 fn chosen(appearance: WindowAppearance) -> WindowAppearance {
     match CHOSEN.load(Ordering::Relaxed) {
         1 => WindowAppearance::Light,
@@ -86,14 +86,14 @@ pub struct Theme {
 }
 
 impl Theme {
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(not(mac))]
     pub fn new(appearance: WindowAppearance) -> Self {
         let theme = Self::of(chosen(appearance));
         // There is no glass behind it to let through.
         Self { frame: Hsla { a: 1., ..theme.frame }, ..theme }
     }
 
-    #[cfg(target_os = "macos")]
+    #[cfg(mac)]
     pub fn new(appearance: WindowAppearance) -> Self {
         Self::of(appearance)
     }

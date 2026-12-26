@@ -10,6 +10,7 @@ import android.os.Looper
 import android.os.SystemClock
 import android.provider.Settings
 import android.util.Log
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateMapOf
@@ -30,6 +31,7 @@ import kotlinx.serialization.json.decodeFromJsonElement
 import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.floatOrNull
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.longOrNull
 
@@ -86,6 +88,8 @@ class Store(private val context: Context) {
     /** What the agent of the open chat started. */
     var blocks by mutableStateOf(emptyList<Started>())
     var parent by mutableStateOf<Parent?>(null)
+    var pages by mutableStateOf(emptyList<LivePage>())
+    var sight by mutableStateOf<Sight?>(null)
     var screen by mutableStateOf<Screen?>(null)
     val chosenShell = mutableStateMapOf<String, String>()
 
@@ -243,6 +247,21 @@ class Store(private val context: Context) {
             }
         }
         "terminal_started" -> ({ meta.cwd?.let { chosenShell[it] = update.text("terminal").orEmpty() } })
+        "pages" -> {
+            val started = update.read<List<Started>>("blocks").orEmpty()
+            val list = update.read<List<LivePage>>("pages").orEmpty();
+            {
+                blocks = started
+                pages = list
+            }
+        }
+        "page" -> {
+            val bytes = android.util.Base64.decode(update.text("data").orEmpty(), 0)
+            val image = android.graphics.BitmapFactory.decodeByteArray(bytes, 0, bytes.size)?.asImageBitmap()
+            fun side(key: String) = update[key]?.jsonPrimitive?.floatOrNull ?: 1f
+            val seen = image?.let { Sight(update.text("page").orEmpty(), it, side("width"), side("height")) };
+            { if (seen != null) sight = seen }
+        }
         "screen" -> {
             val next = json.decodeFromJsonElement<Screen>(update);
             { screen = next }

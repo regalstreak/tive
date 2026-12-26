@@ -328,22 +328,26 @@ private fun Running(store: Store, nav: Navigator) {
         }
     }
     // What needs the user first, and then what still works.
-    val order = listOf("waiting", "working", "failed", "done")
+    val order = listOf("waiting", "working", "failed", "open", "done")
     val blocks = store.blocks.sortedBy { order.indexOf(it.state) }
     var all by remember(store.open) { mutableStateOf(false) }
     (if (all) blocks else blocks.take(3)).forEach { block ->
         key(block.id) {
             val open = {
-                if (block.isChat) store.open(block.id) else {
-                    store.meta.cwd?.let { store.chosenShell[it] = block.id }
-                    nav.show(Tool.Terminal)
+                when (block.kind) {
+                    "chat" -> store.open(block.id)
+                    "page" -> nav.sheet = Sheet.Live(block.id)
+                    else -> {
+                        store.meta.cwd?.let { store.chosenShell[it] = block.id }
+                        nav.show(Tool.Terminal)
+                    }
                 }
             }
-            val icon = if (block.isChat) "agent-${block.agent}" else "terminal"
+            val icon = if (block.isChat) "agent-${block.agent}" else if (block.kind == "page") "globe" else "terminal"
             val text = if (block.isChat) tidyTitle(block.title) else block.title
             Strip(icon, text, Modifier.tap(label = "Open it", onTap = open), block.detail.replace('\n', ' ')) {
                 if (block.branch != null) Icon("branch", Modifier.padding(end = 8.dp), 14.dp, colors.faint)
-                if (block.state == "working") Working() else Dot(
+                if (block.state == "working") Working() else if (block.state != "open") Dot(
                     when (block.state) { "waiting" -> colors.working; "failed" -> colors.removed; else -> colors.added }, label = block.state,
                 )
                 RoundButton(if (block.runs) "stop" else "close", if (block.runs) "Stop it" else "Put it away", size = 36.dp, glyph = 14.dp) {

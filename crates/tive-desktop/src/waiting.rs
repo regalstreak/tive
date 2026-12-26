@@ -107,7 +107,8 @@ impl Workspace {
             BlockState::Waiting => 0,
             BlockState::Working => 1,
             BlockState::Failed => 2,
-            BlockState::Done => 3,
+            BlockState::Open => 3,
+            BlockState::Done => 4,
         });
         if queue.is_empty() && blocks.is_empty() && self.editing.is_none() {
             return None;
@@ -140,10 +141,12 @@ impl Workspace {
         let shown = if self.all_blocks { blocks.len() } else { MOST };
         let blocks = blocks.into_iter().take(shown).map(|block| {
             let runs = block.runs();
-            let is_chat = block.kind == BlockKind::Chat;
+            let kind = block.kind;
+            let is_chat = kind == BlockKind::Chat;
             let (icon, tip) = if runs { ("stop", "Stop it") } else { ("close", "Put it away") };
             let mark = match block.state {
                 BlockState::Working => ui::working("block", &theme).into_any_element(),
+                BlockState::Open => div().into_any_element(),
                 state => {
                     let color = match state {
                         BlockState::Waiting => theme.working,
@@ -153,7 +156,11 @@ impl Workspace {
                     div().flex_none().size(px(6.)).rounded_full().bg(color).into_any_element()
                 }
             };
-            let sign = if is_chat { ui::agent_icon(&block.agent, &theme) } else { ui::icon("terminal", &theme) };
+            let sign = match block.kind {
+                BlockKind::Chat => ui::agent_icon(&block.agent, &theme),
+                BlockKind::Terminal => ui::icon("terminal", &theme),
+                BlockKind::Page => ui::icon("globe", &theme),
+            };
             let detail = block.detail.split_whitespace().collect::<Vec<_>>().join(" ");
             let (opens, ends) = (block.id.clone(), block.id.clone());
             strip(format!("block {}", block.id).into())
@@ -183,9 +190,10 @@ impl Workspace {
                             this.command("block_close", json!({"block": ends}), cx);
                         })),
                 )
-                .on_click(cx.listener(move |this, _, window, cx| match is_chat {
-                    true => this.open_beside(Some(&opens), window, cx),
-                    false => this.open_terminal(&opens, cx),
+                .on_click(cx.listener(move |this, _, window, cx| match kind {
+                    BlockKind::Chat => this.open_beside(Some(&opens), window, cx),
+                    BlockKind::Terminal => this.open_terminal(&opens, cx),
+                    BlockKind::Page => this.show_page_of_bridge(&opens, window, cx),
                 }))
         });
         let blocks: Vec<_> = blocks.collect();

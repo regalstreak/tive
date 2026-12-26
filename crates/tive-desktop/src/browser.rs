@@ -47,6 +47,11 @@ impl Tab {
         self.web.is_some() && self.problem.is_none() && (self.visit.loading || !self.visit.address.is_empty())
     }
 
+    #[cfg(not(mac))]
+    fn is_gone(&self, pages: &[tive_core::replica::Page]) -> bool {
+        self.web.as_ref().is_some_and(|web| web.is_gone(pages))
+    }
+
     fn name(&self) -> String {
         let address = self.visit.address.split_once("://").map_or("", |(_, rest)| rest);
         let host = address.split('/').next().unwrap_or_default();
@@ -217,7 +222,7 @@ impl Workspace {
             browser.write_address(cx);
         }
         self.command("servers", json!({}), cx);
-        cx.notify();
+        self.pages_listed(cx);
     }
 
     pub fn servers_found(&mut self, frame: &Value, cx: &mut Context<Self>) {
@@ -304,6 +309,99 @@ impl Workspace {
                 return cx.notify();
             }
             Wish::Say(text) => return self.show_toast(text, cx),
+            Wish::Tell(command) => {
+                let kind = command["type"].as_str().unwrap_or_default().to_owned();
+                return self.command(&kind, command, cx);
+            }
+        }
+        browser.write_address(cx);
+        cx.notify();
+    }
+
+    /// Pages of the bridge's own browser. Here they are only cards: the app has
+    /// a browser that is better.
+    #[cfg(mac)]
+    pub fn pages_listed(&mut self, cx: &mut Context<Self>) {
+        cx.notify();
+    }
+
+    #[cfg(mac)]
+    pub fn page_said(&mut self, _: &Value, _: &mut Window, _: &mut Context<Self>) {}
+
+    /// Shows a page that an agent opened, in ours.
+    #[cfg(mac)]
+    pub fn show_page_of_bridge(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let page = self.transcript.read(cx).replica.pages.iter().find(|page| page.id == id).cloned();
+        let Some(page) = page else { return };
+        self.show_tool(Tool::Browser, window, cx);
+        self.new_page(window, cx);
+        self.visit(&page.address, window, cx);
+    }
+
+    /// Pages of the bridge's own browser, which are the tabs here.
+    #[cfg(not(mac))]
+    pub fn pages_listed(&mut self, cx: &mut Context<Self>) {
+        let pages = self.transcript.read(cx).replica.pages.clone();
+        let Some(browser) = &mut self.browser else { return cx.notify() };
+        for page in &pages {
+            let mut tabs = browser.tabs.values().flat_map(|tabs| &tabs.all);
+            if tabs.any(|tab| tab.web.as_ref().is_some_and(|web| web.heard(page))) {
+                continue;
+            }
+            // One of an agent, or that another page opened.
+            let web = Some(Rc::new(Web::known(page, browser.wishes.clone())));
+            let visit = web.as_ref().map(|web| web.visit()).unwrap_or_default();
+            let tab = Tab { id: browser.next_id, web, visit, opener: None, problem: None, phone: false };
+            browser.next_id += 1;
+            // The empty one that every project has makes room for it.
+            let tabs = browser.tabs.entry(page.folder.clone()).or_insert(Tabs { all: Vec::new(), chosen: 0 });
+            tabs.all.retain(|tab| tab.web.is_some());
+            tabs.chosen = tabs.all.len();
+            tabs.all.push(tab);
+        }
+        for tab in browser.tabs.values_mut().flat_map(|tabs| &mut tabs.all) {
+            let page = tab.web.as_ref().and_then(|web| pages.iter().find(|page| web.is_called(&page.id)));
+            let Some(page) = page else { continue };
+            tab.problem = page.problem.as_ref().map(|why| (page.address.clone(), why.clone()));
+        }
+        while browser.tabs.values().flat_map(|tabs| &tabs.all).any(|tab| tab.is_gone(&pages)) {
+            browser.remove(|tab| tab.is_gone(&pages));
+        }
+        cx.notify();
+    }
+
+    /// A picture of one, or that it is there now.
+    #[cfg(not(mac))]
+    pub fn page_said(&mut self, frame: &Value, window: &mut Window, cx: &mut Context<Self>) {
+        let tabs = self.browser.iter().flat_map(|browser| browser.tabs.values().flat_map(|tabs| &tabs.all));
+        let web = tabs.filter_map(|tab| tab.web.clone()).find(|web| web.is_for(frame));
+        let Some(web) = web else { return };
+        if frame["type"] == "page_opened" {
+            return web.opened(frame["page"].as_str().unwrap_or_default());
+        }
+        // Taking a picture apart takes longer than a frame may.
+        let (data, frame) = (frame["data"].as_str().unwrap_or_default().to_owned(), frame.clone());
+        cx.spawn_in(window, async move |this, cx| {
+            let most = (4000., 4000.);
+            let picture = cx.background_spawn(async move { crate::transcript::decode_picture(&data, most) }).await;
+            this.update_in(cx, |_, window, cx| {
+                web.shows(picture, &frame, window, cx);
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// Shows a page that an agent opened.
+    #[cfg(not(mac))]
+    pub fn show_page_of_bridge(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
+        self.show_tool(Tool::Browser, window, cx);
+        self.pages_listed(cx);
+        let Some(browser) = &mut self.browser else { return };
+        if let Some(tabs) = browser.tabs.get_mut(&browser.folder) {
+            let at = tabs.all.iter().position(|tab| tab.web.as_ref().is_some_and(|web| web.is_called(id)));
+            tabs.chosen = at.unwrap_or(tabs.chosen);
         }
         browser.write_address(cx);
         cx.notify();
@@ -444,6 +542,10 @@ impl Workspace {
 
     pub fn close_page(&mut self, id: usize, cx: &mut Context<Self>) {
         if let Some(browser) = &mut self.browser {
+            let mut tabs = browser.tabs.values().flat_map(|tabs| &tabs.all);
+            if let Some(web) = tabs.find(|tab| tab.id == id).and_then(|tab| tab.web.as_ref()) {
+                web.close();
+            }
             browser.remove(|tab| tab.id == id);
             browser.write_address(cx);
         }
@@ -560,13 +662,16 @@ impl Workspace {
                     )
             });
         let body = if let Some(web) = tab.web.clone().filter(|_| has_page) {
+            let drawn = web.clone();
             let place = canvas(move |bounds, window, _| web.place(bounds, window), |_, (), _, _| {});
             div()
                 .flex_1()
                 .min_h_0()
                 .border_t_1()
                 .border_color(theme.hairline)
+                .relative()
                 .child(place.size_full())
+                .children(crate::panes::page_field(&drawn))
                 .into_any_element()
         } else if let Some((address, why)) = &tab.problem {
             let again = address.clone();

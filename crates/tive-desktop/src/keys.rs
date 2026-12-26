@@ -128,16 +128,16 @@ shortcuts! {
     "settings", "Settings", "cmd-,", Some("settings"), OpenSettings;
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(mac)]
 pub const HERE: OperatingSystem = OperatingSystem::Mac;
 #[cfg(windows)]
 pub const HERE: OperatingSystem = OperatingSystem::Windows;
-#[cfg(not(any(target_os = "macos", windows)))]
+#[cfg(not(any(mac, windows)))]
 pub const HERE: OperatingSystem = OperatingSystem::Linux;
 
 /// Keys as this system has them: what is ⌘ on a Mac is Ctrl elsewhere.
 fn here(keys: &str) -> String {
-    if cfg!(target_os = "macos") || keys.is_empty() {
+    if cfg!(mac) || keys.is_empty() {
         return keys.to_owned();
     }
     let keys = match keys {
@@ -153,7 +153,7 @@ fn here(keys: &str) -> String {
 
 /// `⇧⌘K` on a Mac, `Ctrl+Shift+K` elsewhere.
 fn printed(keystroke: &Keystroke) -> String {
-    if cfg!(target_os = "macos") {
+    if cfg!(mac) {
         return keystroke.display(HERE).to_string();
     }
     let m = keystroke.modifiers;
@@ -263,7 +263,7 @@ pub fn assign(id: &'static str, keystroke: &Keystroke, cx: &mut App) -> Result<O
     let m = keystroke.modifiers;
     let is_function_key = keystroke.key.len() > 1 && keystroke.key.starts_with('f');
     if !(m.platform || m.control || m.alt || is_function_key) {
-        let held = if cfg!(target_os = "macos") { "⌘, ⌃ or ⌥" } else { "Ctrl or Alt" };
+        let held = if cfg!(mac) { "⌘, ⌃ or ⌥" } else { "Ctrl or Alt" };
         return Err(format!("Use {held} with a key"));
     }
     let keys = keystroke.unparse(HERE);
@@ -320,7 +320,7 @@ pub fn apply(cx: &mut App) {
     let numbers: Vec<_> =
         numbers.into_iter().enumerate().map(|(ix, keys)| bind(keys, OpenChat(ix), None, cx)).collect();
     cx.bind_keys(numbers);
-    #[cfg(target_os = "macos")]
+    #[cfg(mac)]
     cx.bind_keys([KeyBinding::new("cmd-h", Hide, None), KeyBinding::new("cmd-m", Minimize, None)]);
     crate::input::bind_keys(cx);
     let prefs = cx.global::<Prefs>().clone();
@@ -339,7 +339,7 @@ pub fn apply(cx: &mut App) {
         bind("cmd-alt-up", FocusUp, Some("Terminal"), cx),
         bind("cmd-alt-down", FocusDown, Some("Terminal"), cx),
     ]);
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(not(mac))]
     {
         // Ctrl and a letter belongs to what runs there.
         let letters = ('a'..='z').map(|letter| format!("ctrl-{letter}")).chain(["ctrl-\\".into(), "ctrl-/".into()]);
