@@ -289,7 +289,11 @@ private func isOfComputer(_ url: URL?) -> Bool { url?.scheme == "http" && ["loca
     nonisolated(unsafe) private static var order: [String] = []
 
     static func of(_ folder: String, _ store: Store) -> WebTabs {
-        if let known = projects[folder] { return known }
+        if let known = projects[folder] {
+            order.removeAll { $0 == folder }
+            order.append(folder)
+            return known
+        }
         let made = WebTabs(store)
         projects[folder] = made
         order.removeAll { $0 == folder }
