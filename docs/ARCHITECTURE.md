@@ -203,6 +203,18 @@ goes to everyone, and content ops go to that session's viewers.
   in (`~/.tivecode/devices.json`) until it is removed in the settings.
   The phone shows the name and the start of the key before it connects, and the Mac
   shows the same start under the code.
+- **Another computer** gets in the same way, with the link pasted instead of scanned, and says
+  `kind: "computer"` when it does (`computers.rs` in the desktop app). `computers.json`, mode
+  600, has its key and the bridges it knows. A window looks at one computer, and leaving it
+  lets go of all that belongs to it. Each chat side by side has a connection of its own, all
+  over one endpoint (`remote::Shared`): two with the same key would push each other off the
+  relay. What needs files or programs of this computer asks `Workspace::is_here` first: the
+  editor, the Finder, logos, the folder dialog (`dir_listing` stands in for it), and the
+  bridge's own buttons.
+- **Pages of another computer** load through tunnels on a Mac, whose browser is the app's. Only
+  ports someone goes to, and those of the project itself, become ports here. If one is taken
+  here, another stands in for it and the app shows the real one (`Forwards::there`). Windows
+  and Linux need none of it: their pages are loaded by the bridge.
 - **Messages** are those of §5, each after a header of four bytes: the length, and
   in the top bit whether it is deflated. A change to this needs a new `ALPN`.
 - **Tunnels.** Every further stream of the connection starts with `{"port": n}` and

@@ -8,6 +8,7 @@ mod bead;
 mod beside;
 mod browser;
 mod changes;
+mod computers;
 mod drive;
 mod files;
 mod find;
@@ -44,13 +45,13 @@ use gpui::{
     point, prelude::*, px, size,
 };
 use serde_json::Value;
-use tive_core::client::{self, Client, Endpoint};
+use tive_core::client::Endpoint;
 
 use prefs::Prefs;
 use workspace::Workspace;
 
 /// The connections run on a thread of their own; GPUI has its own executor.
-fn connect(endpoint: Endpoint) -> Client {
+pub fn runtime() -> &'static tokio::runtime::Handle {
     static RUNTIME: LazyLock<tokio::runtime::Handle> = LazyLock::new(|| {
         let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build();
         let runtime = runtime.expect("the system can start a runtime");
@@ -58,8 +59,7 @@ fn connect(endpoint: Endpoint) -> Client {
         std::thread::spawn(move || runtime.block_on(std::future::pending::<()>()));
         handle
     });
-    let _guard = RUNTIME.enter();
-    client::connect(endpoint)
+    &RUNTIME
 }
 
 /// `TIVE_URL` and `TIVE_TOKEN`, or the bridge `tivecode setup` configured here.
@@ -105,7 +105,7 @@ fn bench(workspace: Entity<Workspace>, window: &mut Window) {
 }
 
 /// Another window, with its own connection and its own open chat.
-pub fn open_window(wanted: Option<String>, cx: &mut App) {
+pub fn open_window(wanted: Option<String>, computer: Option<String>, cx: &mut App) {
     let benching = std::env::var_os("TIVE_BENCH").is_some();
     // For tests, which must not take the keyboard from whoever is typing.
     let background = benching || std::env::var_os("TIVE_BACKGROUND").is_some();
@@ -134,12 +134,10 @@ pub fn open_window(wanted: Option<String>, cx: &mut App) {
         }),
         ..Default::default()
     };
-    let endpoint = endpoint();
-    let url = endpoint.url.clone();
-    let client = connect(endpoint);
+    let connected = computers::connect(computer.as_deref(), cx);
     let is_first = cx.windows().is_empty();
     let opening = cx.open_window(options, move |window, cx| {
-        let workspace = cx.new(|cx| Workspace::new(client, url, wanted, window, cx));
+        let workspace = cx.new(|cx| Workspace::new(connected, computer, wanted, window, cx));
         if benching {
             let workspace = workspace.clone();
             cx.spawn(async move |cx| {
@@ -185,6 +183,9 @@ fn main() {
         prefs.show_appearance();
         theme::set_accent(prefs.accent);
         cx.set_global(prefs);
+        let computers = computers::Computers::load();
+        let computer = computers.current();
+        cx.set_global(computers);
         keys::apply(cx);
         #[cfg(mac)]
         mac::text_views_go_first();
@@ -196,6 +197,6 @@ fn main() {
             }
         })
         .detach();
-        open_window(None, cx);
+        open_window(None, computer, cx);
     });
 }

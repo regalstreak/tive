@@ -88,6 +88,14 @@ impl Workspace {
         self.request(json!({"type": "save_schedule", "schedule": schedule}), cx);
     }
 
+    /// A folder chosen for the form, if it is open.
+    pub fn set_schedule_folder(&mut self, path: &str, cx: &mut Context<Self>) -> bool {
+        let form = self.form.as_mut().filter(|_| self.page == crate::workspace::Page::Schedules);
+        let is_open = form.map(|form| form.cwd = path.to_owned()).is_some();
+        cx.notify();
+        is_open
+    }
+
     /// The bridge took the schedule, so the form is done.
     pub fn schedule_saved(&mut self, cx: &mut Context<Self>) {
         self.form = None;
@@ -95,6 +103,9 @@ impl Workspace {
     }
 
     fn browse_schedule_folder(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.is_here() {
+            return self.browse_folders(window, cx);
+        }
         let options =
             PathPromptOptions { files: false, directories: true, multiple: false, prompt: Some("Choose".into()) };
         let chosen = cx.prompt_for_paths(options);

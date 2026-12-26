@@ -11,6 +11,7 @@ use tive_core::client::{Client, Event};
 use tive_core::replica::Change;
 use tokio::sync::mpsc::UnboundedSender;
 
+use crate::computers::Connected;
 use crate::glass::{Glass, Material as _};
 use crate::motion::Glide;
 use crate::palette::{folder_name, tidy_title};
@@ -32,6 +33,8 @@ pub struct Column {
     pub id: u64,
     pub transcript: Entity<Transcript>,
     commands: UnboundedSender<Value>,
+    pub wake: Option<UnboundedSender<()>>,
+    pub tunnels: Option<tive_core::remote::Tunnels>,
     /// What waits in the message box while another chat has it.
     typed: String,
     attachments: Vec<Attachment>,
@@ -112,7 +115,7 @@ impl Workspace {
     pub fn new_column(
         id: u64,
         transcript: Entity<Transcript>,
-        client: Client,
+        connected: Connected,
         window: &Window,
         cx: &mut Context<Self>,
     ) -> Column {
@@ -130,7 +133,7 @@ impl Workspace {
             this.transcript_asked(asked, window, cx);
         })
         .detach();
-        let Client { commands, mut events } = client;
+        let Connected { client: Client { commands, mut events }, wake, tunnels } = connected;
         let events = futures::stream::poll_fn(move |cx| events.poll_recv(cx));
         Self::listen(events, window, cx, move |this, event, window, cx| match this.active == id {
             true => this.bridge_event(event, window, cx),
@@ -140,6 +143,8 @@ impl Workspace {
             id,
             transcript,
             commands,
+            wake,
+            tunnels,
             typed: String::new(),
             attachments: Vec::new(),
             share: Glide::default(),
@@ -281,7 +286,8 @@ impl Workspace {
         });
         self.columns_made += 1;
         let id = self.columns_made;
-        let mut column = Self::new_column(id, transcript, crate::connect(crate::endpoint()), window, cx);
+        let connected = crate::computers::connect(self.computer.as_deref(), cx);
+        let mut column = Self::new_column(id, transcript, connected, window, cx);
         column.typed = sid.as_ref().and_then(|sid| self.drafts.get(sid)).cloned().unwrap_or_default();
         column.share = Glide::from(0.);
         let at = self.columns.iter().position(|column| column.id == self.active).map_or(0, |at| at + 1);

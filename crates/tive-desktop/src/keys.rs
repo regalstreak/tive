@@ -52,6 +52,7 @@ actions!(
         ChooseThinking,
         ChooseAccess,
         ChooseFolder,
+        ChooseComputer,
         InParallel,
         FocusNext,
         FocusPrevious,
@@ -109,6 +110,7 @@ shortcuts! {
     "parallel", "Do what is typed in parallel", "cmd-shift-enter", None, InParallel;
     "folder", "Choose folder", "cmd-o", Some("folder"), ChooseFolder;
     "attach", "Attach files", "cmd-u", None, AttachFiles;
+    "computer", "Switch computer", "", Some("computer"), ChooseComputer;
     "changes", "Show changes", "cmd-shift-g", Some("changes"), ToggleChanges;
     "panel", "Show or hide the side panel", "cmd-b", None, TogglePanel;
     "files", "Show files", "cmd-shift-e", Some("files"), ShowFiles;
@@ -223,6 +225,7 @@ impl Shortcut {
             "search" => "search",
             "model" | "thinking" => "sliders",
             "folder" => "folder",
+            "computer" => "laptop",
             "attach" => "clip",
             "access" => "shield",
             "find" => "search",

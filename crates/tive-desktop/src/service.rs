@@ -350,6 +350,16 @@ fn private_folder(path: &Path) -> std::io::Result<()> {
     set_mode(path, 0o700)
 }
 
+/// All of it or nothing, and for nobody else to read.
+pub fn write_private(path: &Path, body: &[u8]) -> std::io::Result<()> {
+    let partial = path.with_extension("tmp");
+    path.parent().map_or(Ok(()), std::fs::create_dir_all)?;
+    std::fs::write(&partial, b"")?;
+    private_file(&partial)?;
+    std::fs::write(&partial, body)?;
+    std::fs::rename(partial, path)
+}
+
 fn private_file(path: &Path) -> std::io::Result<()> {
     set_mode(path, 0o600)
 }

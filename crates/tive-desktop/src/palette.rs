@@ -8,7 +8,7 @@ use gpui::{
     AnimationExt as _, Context, Entity, Focusable as _, FontWeight, ScrollStrategy, Subscription,
     UniformListScrollHandle, Window, div, prelude::*, px, uniform_list,
 };
-use serde_json::json;
+use serde_json::{Value, json};
 use tive_core::replica::Model;
 
 use crate::glass::{Glass, Material as _, more_below};
@@ -39,6 +39,11 @@ pub enum Choice {
     Refresh,
     Folder(String),
     BrowseFolders,
+    /// Goes on from there.
+    Into(String),
+    /// None is the one this runs on.
+    Computer(Option<String>),
+    AddComputer,
     Command(&'static str),
     /// Something the agent offers as `/name`.
     Skill(String),
@@ -65,6 +70,9 @@ pub enum Kind {
     Thinking,
     Access,
     Folders,
+    /// Folders of another computer, one after the other.
+    Browse,
+    Computers,
     /// Text for a chat's new name.
     Rename(String),
     /// The same for the tab of a terminal.
@@ -122,6 +130,23 @@ pub fn search<'a>(query: &str, items: impl Iterator<Item = (&'a str, &'a str)>) 
     found.into_iter().map(|(_, ix)| ix).collect()
 }
 
+/// What to choose from in a folder: itself, the one it is in, and those in it.
+fn folders_of(listing: &Value) -> Vec<Item> {
+    let text = |key: &str| listing[key].as_str().unwrap_or_default().to_owned();
+    let (path, parent) = (text("path"), text("parent"));
+    let item =
+        |label: String, detail: String, icon, choice| Item { label, detail, icon: Some(icon), current: false, choice };
+    let own = item(format!("Use {}", folder_name(&path)), path.clone(), "check", Choice::Folder(path.clone()));
+    let up = (parent != path).then(|| item("..".into(), parent.clone(), "folder-open", Choice::Into(parent.clone())));
+    let end = if path.contains('\\') { '\\' } else { '/' };
+    let inside = listing["entries"].as_array().into_iter().flatten().filter_map(|entry| {
+        let name = entry["name"].as_str()?;
+        let into = format!("{}{end}{name}", path.trim_end_matches(end));
+        Some(item(name.to_owned(), String::new(), "folder", Choice::Into(into)))
+    });
+    [own].into_iter().chain(up).chain(inside).collect()
+}
+
 impl Palette {
     fn lists_models(&self) -> bool {
         matches!(self.kind, Kind::Models | Kind::ScheduleModel)
@@ -140,6 +165,8 @@ impl Workspace {
             Kind::Thinking => ("Thinking level", String::new()),
             Kind::Access => ("Access", String::new()),
             Kind::Folders => ("Choose a folder, or type a path", String::new()),
+            Kind::Browse => ("Search folders", String::new()),
+            Kind::Computers => ("Switch computer", String::new()),
             Kind::Rename(sid) => {
                 let sessions = &self.transcript.read(cx).replica.sessions;
                 let title = sessions.iter().find(|s| s.sid == *sid).map(|s| s.title().to_owned());
@@ -360,6 +387,27 @@ impl Workspace {
                 });
                 [browse].into_iter().chain(folders).collect()
             }
+            Kind::Browse => self.browsing.as_ref().map(folders_of).unwrap_or_default(),
+            Kind::Computers => {
+                let own = (None, crate::computers::own_name(), "This computer".to_owned());
+                let others = cx.global::<crate::computers::Computers>().all().iter();
+                let others = others.map(|computer| (Some(computer.id.clone()), computer.name.clone(), String::new()));
+                let known = std::iter::once(own).chain(others).map(|(id, label, detail)| Item {
+                    label,
+                    detail,
+                    icon: Some("laptop"),
+                    current: self.computer == id,
+                    choice: Choice::Computer(id),
+                });
+                let add = Item {
+                    label: "Connect another computer…".into(),
+                    detail: String::new(),
+                    icon: Some("plus"),
+                    current: false,
+                    choice: Choice::AddComputer,
+                };
+                known.chain([add]).collect()
+            }
             Kind::Rename(_) | Kind::RenameTerminal(_) => Vec::new(),
         }
     }
@@ -404,6 +452,10 @@ impl Workspace {
             Choice::Folder(typed.replacen('~', &home.to_string_lossy(), 1))
         });
         if let Some(choice) = path.or(chosen) {
+            // It goes on in the same list.
+            if let Choice::Into(path) = &choice {
+                return self.list_folders(path, cx);
+            }
             self.close_palette(window, cx);
             self.choose(kind, choice, window, cx);
         }
@@ -453,9 +505,22 @@ impl Workspace {
                 self.request(json!({"type": "models", "refresh": true}), cx);
                 self.show_toast("Asking your agents again…".into(), cx);
             }
+            Choice::Folder(path) if self.set_schedule_folder(&path, cx) => {}
             Choice::Folder(path) => self.set_folder(&path, window, cx),
             Choice::BrowseFolders => self.browse_folders(window, cx),
+            Choice::Into(path) => self.list_folders(&path, cx),
+            Choice::Computer(id) => self.look_at_computer(id, window, cx),
+            Choice::AddComputer => self.add_computer(window, cx),
         }
+    }
+
+    /// The folders in a folder of another computer.
+    pub fn folders_listed(&mut self, frame: &Value, window: &mut Window, cx: &mut Context<Self>) {
+        self.browsing = Some(frame.clone());
+        if self.palette.as_ref().is_some_and(|palette| palette.kind == Kind::Browse) {
+            self.palette = None;
+        }
+        self.show_palette(Kind::Browse, window, cx);
     }
 
     /// Keeps a choice for the next chat with this agent.

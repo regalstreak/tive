@@ -3,7 +3,7 @@
 //!
 //! `TIVE_KEYS` is a list of steps: a keystroke for GPUI (`cmd-k`), a keystroke
 //! through AppKit (`!cmd-k`), `=text_to_put` in the composer, `+/file/to/attach`,
-//! `scroll@x,y,by`, `click@x,y` (or `,twice`), `drag@x,y,to_x`, `visit@address`, `echo@40` and `draw@40` to measure the terminal and the window, `js@script_for_the_page()`, `tap@x,y` and `type@some_text` by way of the system, `edit@text_of_the_open_file`, `page@/file.png` for a picture of the web page, `wait`, or with the `pictures` feature `shot@/file.png`.
+//! `scroll@x,y,by`, `click@x,y` (or `,twice`), `drag@x,y,to_x`, `visit@address`, `link@of_another_computer`, `echo@40` and `draw@40` to measure the terminal and the window, `js@script_for_the_page()`, `tap@x,y` and `type@some_text` by way of the system, `edit@text_of_the_open_file`, `page@/file.png` for a picture of the web page, `wait`, or with the `pictures` feature `shot@/file.png`.
 
 use std::path::PathBuf;
 use std::time::Duration;
@@ -76,6 +76,12 @@ pub fn press_keys(workspace: Entity<Workspace>, window: &Window, cx: &mut App) {
                     _ if step.starts_with("visit@") => {
                         cx.update(|window, cx| {
                             workspace.update(cx, |w, cx| w.visit(&step["visit@".len()..], window, cx));
+                        })
+                        .ok();
+                    }
+                    _ if step.starts_with("link@") => {
+                        cx.update(|window, cx| {
+                            workspace.update(cx, |w, cx| w.paste_link(&step["link@".len()..], window, cx));
                         })
                         .ok();
                     }

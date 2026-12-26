@@ -485,7 +485,11 @@ impl Workspace {
     }
 
     /// Opens a file of the project in the editor, at a line.
-    pub fn open_in_editor(&self, path: &str, line: Option<u32>, cx: &mut Context<Self>) {
+    pub fn open_in_editor(&mut self, path: &str, line: Option<u32>, window: &mut Window, cx: &mut Context<Self>) {
+        // An editor here cannot see the files of another computer.
+        if !self.is_here() {
+            return self.show_file(path, window, cx);
+        }
         let Some(changes) = &self.changes else { return };
         open_file(&changes.standing.root.join(path), line, cx);
     }
@@ -630,6 +634,7 @@ impl Workspace {
                     _ => theme.text,
                 };
                 let [toggles, undoes, opens] = [(); 3].map(|()| file.path.clone());
+                let opens_in = if self.is_here() { "Open in editor" } else { "Open" };
                 let exists = file.status != "deleted";
                 let tool = |id: &'static str, icon: &'static str, tip: &'static str| {
                     ui::icon_button((id, at), icon, &theme).size(px(22.)).rounded(px(6.)).tooltip(ui::tip_of(tip))
@@ -639,9 +644,9 @@ impl Workspace {
                     .flex()
                     .when(!confirming, |d| d.invisible().group_hover("file", |s| s.visible()))
                     .when(exists && !confirming, |d| {
-                        d.child(tool("open", "open", "Open in editor").on_click(cx.listener(move |this, _, _, cx| {
+                        d.child(tool("open", "open", opens_in).on_click(cx.listener(move |this, _, window, cx| {
                             cx.stop_propagation();
-                            this.open_in_editor(&opens, None, cx);
+                            this.open_in_editor(&opens, None, window, cx);
                         })))
                     })
                     .child(match confirming {
@@ -711,9 +716,9 @@ impl Workspace {
                     .id(("line", ix))
                     .on_mouse_down(
                         MouseButton::Left,
-                        cx.listener(move |this, event: &gpui::MouseDownEvent, _, cx| {
+                        cx.listener(move |this, event: &gpui::MouseDownEvent, window, cx| {
                             if event.click_count == 2 {
-                                this.open_in_editor(&path, Some(number), cx);
+                                this.open_in_editor(&path, Some(number), window, cx);
                             }
                         }),
                     );

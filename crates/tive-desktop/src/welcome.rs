@@ -8,7 +8,6 @@ use crate::glass::{Glass, Material as _};
 use crate::motion;
 use crate::service::{self, Service};
 use crate::theme::Theme;
-use crate::transcript::Transcript;
 use crate::ui;
 use crate::workspace::{Page, Workspace};
 
@@ -27,7 +26,7 @@ pub enum Progress {
 impl Workspace {
     /// Nothing is set up on this Mac, and the app can do it.
     pub fn is_first_start(&self) -> bool {
-        std::env::var_os("TIVE_URL").is_none() && !Service::of_this_mac().is_set_up() && service::bundled().is_some()
+        self.is_our_bridge() && !Service::of_this_mac().is_set_up() && service::bundled().is_some()
     }
 
     /// Puts the bridge in place, and connects to it.
@@ -55,23 +54,10 @@ impl Workspace {
         cx.notify();
     }
 
-    /// The connection of this window was made before there was a bridge.
-    fn connect_anew(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.progress = Progress::Idle;
-        self.lost_since = None;
-        let transcript = cx.new(Transcript::new);
-        self.columns_made += 1;
-        let id = self.columns_made;
-        let client = crate::connect(crate::endpoint());
-        let column = Self::new_column(id, transcript.clone(), client, window, cx);
-        (self.active, self.home, self.transcript) = (id, id, transcript);
-        self.columns = vec![column];
-    }
-
     /// Brings the bridge up to the version in the app, once nobody needs it.
     pub fn update_bridge(&mut self, cx: &mut Context<Self>) {
         let working = self.transcript.read(cx).replica.sessions.iter().any(|session| session.busy);
-        let ours = std::env::var_os("TIVE_URL").is_none() && std::env::var_os("TIVE_BACKGROUND").is_none();
+        let ours = self.is_our_bridge() && std::env::var_os("TIVE_BACKGROUND").is_none();
         // Terminals end with the bridge, whatever runs in them.
         if working || self.has_terminals(cx) || !ours || self.checked_bridge {
             return;
@@ -147,7 +133,7 @@ impl Workspace {
         if self.page == Page::Settings {
             return None;
         }
-        let ours = std::env::var_os("TIVE_URL").is_none();
+        let ours = self.is_our_bridge();
         let working = self.progress == Progress::Working;
         // Setting up or starting the bridge shows at once; one that has only
         // just gone quiet is given a moment before it is called lost.
@@ -157,12 +143,17 @@ impl Workspace {
         let detail = match &self.progress {
             Progress::Failed(error) => error.clone(),
             Progress::Working => "One moment".into(),
+            _ if self.refused.is_some() => "It was removed from the devices that may connect there".into(),
+            _ if !self.is_here() => "Is it awake and online?".into(),
             _ => "Chats are safe, but nothing can be sent until it is back".into(),
         };
+        let there = self.computer_name(cx);
         let title = match () {
-            () if working => "Setting up the bridge",
-            () if self.bridge_stopped => "The bridge is stopped",
-            () => "The bridge does not answer",
+            () if working => "Setting up the bridge".to_owned(),
+            () if self.bridge_stopped => "The bridge is stopped".into(),
+            () if self.refused.is_some() => format!("{there} does not let this computer in"),
+            () if !self.is_here() => format!("{there} does not answer"),
+            () => "The bridge does not answer".into(),
         };
         let strip = div().absolute().top(px(42.)).left_0().right_0().flex().justify_center().child(
             div()
@@ -184,6 +175,15 @@ impl Workspace {
                         .child(div().font_weight(FontWeight::MEDIUM).text_color(theme.text).child(title))
                         .child(div().text_color(theme.muted).child(detail)),
                 )
+                .when(!self.is_here(), |d| {
+                    let label = if self.refused.is_some() { "Connect again" } else { "Other computers" };
+                    d.child(ui::button("lost-computer", label, &theme).on_click(cx.listener(|this, _, window, cx| {
+                        match this.refused.is_some() {
+                            true => this.add_computer(window, cx),
+                            false => this.show_palette(crate::palette::Kind::Computers, window, cx),
+                        }
+                    })))
+                })
                 .when(ours, |d| {
                     d.child(ui::button("bridge-log", "Log", &theme).on_click(|_, _, cx| {
                         cx.open_with_system(&Service::of_this_mac().log());

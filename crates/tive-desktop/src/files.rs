@@ -641,12 +641,16 @@ impl Workspace {
                             .on_click(cx.listener(|this, _, window, cx| this.edit_file(window, cx))),
                     )
                 })
-                .child(
-                    ui::icon_button("open-file", "open", &theme)
-                        .size(px(24.))
-                        .tooltip(ui::tip_of("Open in your editor"))
-                        .on_click(cx.listener(move |this, _, _, cx| this.open_in_editor(&opened, None, cx))),
-                )
+                .when(self.is_here(), |d| {
+                    d.child(
+                        ui::icon_button("open-file", "open", &theme)
+                            .size(px(24.))
+                            .tooltip(ui::tip_of("Open in your editor"))
+                            .on_click(
+                                cx.listener(move |this, _, window, cx| this.open_in_editor(&opened, None, window, cx)),
+                            ),
+                    )
+                })
             })
             .when(editing, |d| {
                 d.child(
@@ -717,11 +721,13 @@ impl Workspace {
                     .gap(px(12.))
                     .child(ui::file_icon(&shown.path, &theme).size(px(44.)))
                     .child(div().text_color(theme.muted).child(format!("Cannot be shown here · {}", weight(*size))))
-                    .child(reveal.on_click(cx.listener(move |this, _, _, cx| {
-                        if let Some(folder) = this.files.as_ref().and_then(|files| files.folder.as_ref()) {
-                            cx.reveal_path(&Path::new(folder).join(&path));
-                        }
-                    })))
+                    .children(self.is_here().then(|| {
+                        reveal.on_click(cx.listener(move |this, _, _, cx| {
+                            if let Some(folder) = this.files.as_ref().and_then(|files| files.folder.as_ref()) {
+                                cx.reveal_path(&Path::new(folder).join(&path));
+                            }
+                        }))
+                    }))
                     .into_any_element()
             }
             Content::Nothing(why) => note(why.clone()).into_any_element(),

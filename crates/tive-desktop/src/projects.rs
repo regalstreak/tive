@@ -315,6 +315,8 @@ impl Workspace {
         let pictures: Vec<_> = pictures.filter(|path| !self.logos.0.contains_key(path)).collect();
         self.logos.0.extend(keys.iter().chain(&pictures).map(|key| (key.clone(), None)));
         let svg = cx.svg_renderer();
+        // A folder of the same name here would be another project.
+        let keys = if self.is_here() { keys } else { Vec::new() };
         let looking = cx.background_executor().spawn(async move {
             let own = keys.into_iter().filter_map(|key| Some((find_logo(Path::new(&key), &svg)?, key)));
             let own: Vec<_> = own.collect();

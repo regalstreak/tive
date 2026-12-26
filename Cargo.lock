@@ -7339,6 +7339,7 @@ dependencies = [
  "block2 0.6.2",
  "chrono",
  "futures",
+ "gethostname",
  "gpui",
  "gpui_platform",
  "image",

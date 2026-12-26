@@ -90,7 +90,7 @@ impl Default for Prefs {
 
 impl Global for Prefs {}
 
-fn path() -> PathBuf {
+pub fn path() -> PathBuf {
     std::env::var_os("TIVE_PREFS")
         .map(PathBuf::from)
         .unwrap_or_else(|| std::env::home_dir().unwrap_or_default().join(".tivecode/desktop.json"))

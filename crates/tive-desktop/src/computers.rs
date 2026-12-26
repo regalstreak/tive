@@ -1,0 +1,591 @@
+//! The computers whose chats this app can show: the one it runs on, and others it
+//! was connected with. Those let it in as they do a phone, by a code that works
+//! once and then by its key, and all of it goes over one encrypted connection.
+//!
+//! A window looks at one of them. What needs files or programs of this computer
+//! asks [`Workspace::is_here`] first.
+
+use std::collections::HashMap;
+use std::path::PathBuf;
+
+use gpui::{App, Context, Entity, Global, Subscription, Window, div, prelude::*, px};
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use tive_core::client::{self, Client};
+use tive_core::remote::{self, Bridge, Shared, Tunnels};
+use tive_proto::link::Link;
+use tokio::sync::mpsc::UnboundedSender;
+use tokio::task::JoinHandle;
+
+use crate::input::{InputEvent, TextInput};
+use crate::theme::Theme;
+use crate::ui::{self, Reachable as _};
+use crate::welcome::Progress;
+use crate::workspace::{Page, Workspace};
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Computer {
+    pub id: String,
+    pub name: String,
+    #[serde(default)]
+    relay: Option<String>,
+    /// Until it has worked once.
+    #[serde(default)]
+    code: Option<String>,
+}
+
+#[derive(Default, Serialize, Deserialize)]
+#[serde(default)]
+struct Stored {
+    /// Who this app is to the others.
+    key: Option<[u8; 32]>,
+    computers: Vec<Computer>,
+    /// What new windows look at; this computer if none.
+    current: Option<String>,
+}
+
+#[derive(Default)]
+pub struct Computers {
+    stored: Stored,
+    shared: Shared,
+    /// What each looked like when it was left, to be there at once.
+    kept: HashMap<Option<String>, Value>,
+}
+
+impl Global for Computers {}
+
+fn path() -> PathBuf {
+    crate::prefs::path().with_file_name("computers.json")
+}
+
+impl Computers {
+    pub fn load() -> Self {
+        let stored = std::fs::read(path()).unwrap_or_default();
+        Self { stored: serde_json::from_slice(&stored).unwrap_or_default(), ..Self::default() }
+    }
+
+    fn save(&self) {
+        let body = serde_json::to_vec(&self.stored).unwrap_or_default();
+        if let Err(error) = crate::service::write_private(&path(), &body) {
+            eprintln!("could not save the computers: {error}");
+        }
+    }
+
+    pub fn all(&self) -> &[Computer] {
+        &self.stored.computers
+    }
+
+    pub fn find(&self, id: Option<&str>) -> Option<&Computer> {
+        self.stored.computers.iter().find(|computer| Some(&*computer.id) == id)
+    }
+
+    pub fn current(&self) -> Option<String> {
+        self.find(self.stored.current.as_deref()).map(|computer| computer.id.clone())
+    }
+}
+
+/// What this one is called, by others and here.
+pub fn own_name() -> String {
+    let name = gethostname::gethostname().to_string_lossy().into_owned();
+    let name = [".local", ".lan"].iter().find_map(|end| name.strip_suffix(end)).unwrap_or(&name).replace('-', " ");
+    if name.trim().is_empty() { "Computer".into() } else { name }
+}
+
+/// A connection to one of them.
+pub struct Connected {
+    pub client: Client,
+    /// Asks whether it still is one, as after sleep. The way to this computer
+    /// needs no asking.
+    pub wake: Option<UnboundedSender<()>>,
+    pub tunnels: Option<Tunnels>,
+}
+
+pub fn connect(computer: Option<&str>, cx: &mut App) -> Connected {
+    let _inside = crate::runtime().enter();
+    let computers = cx.global_mut::<Computers>();
+    let Some(computer) = computers.find(computer).cloned() else {
+        return Connected { client: client::connect(crate::endpoint()), wake: None, tunnels: None };
+    };
+    let key = *computers.stored.key.get_or_insert_with(remote::new_key);
+    let bridge = Bridge {
+        id: computer.id,
+        relay: computer.relay,
+        key,
+        name: own_name(),
+        code: computer.code,
+        from_computer: true,
+    };
+    let (client, wake, tunnels) = remote::connect_sharing(bridge, &computers.shared);
+    Connected { client, wake: Some(wake), tunnels: Some(tunnels) }
+}
+
+/// Another computer on its way into the list.
+pub struct Adding {
+    input: Entity<TextInput>,
+    /// What was pasted, once it is a link, and what its key looks like.
+    link: Option<(Link, String)>,
+    _typed: Subscription,
+}
+
+/// Ports of the other computer that are ports here.
+#[derive(Default)]
+pub struct Forwards(HashMap<u16, Forward>);
+
+type Later = Box<dyn FnOnce(&mut Workspace, &mut Window, &mut Context<Workspace>)>;
+
+#[derive(Default)]
+struct Forward {
+    /// None while it is being opened.
+    here: Option<u16>,
+    serving: Option<Serving>,
+    /// What goes on once it is open.
+    waiting: Vec<Later>,
+}
+
+/// Ends when it is let go of.
+struct Serving(JoinHandle<()>);
+
+impl Drop for Serving {
+    fn drop(&mut self) {
+        self.0.abort();
+    }
+}
+
+/// The port an address of the machine itself names.
+fn own_port(address: &str) -> Option<u16> {
+    let (scheme, rest) = address.split_once("://")?;
+    let place = rest.split(['/', '?', '#']).next()?;
+    let (host, port) = match place.rsplit_once(':').filter(|(_, port)| port.parse::<u16>().is_ok()) {
+        Some((host, port)) => (host, port.parse().ok()?),
+        None => (place, if scheme == "https" { 443 } else { 80 }),
+    };
+    ["localhost", "127.0.0.1", "0.0.0.0", "[::1]"].contains(&host).then_some(port)
+}
+
+fn with_port(address: &str, port: u16) -> String {
+    let Some((scheme, rest)) = address.split_once("://") else { return address.to_owned() };
+    let end = rest.find(['/', '?', '#']).unwrap_or(rest.len());
+    format!("{scheme}://localhost:{port}{}", &rest[end..])
+}
+
+impl Forwards {
+    /// As the other computer would write an address of here.
+    pub fn there(&self, address: &str) -> String {
+        let found = own_port(address).and_then(|port| self.0.iter().find(|(_, forward)| forward.here == Some(port)));
+        match found {
+            Some((there, forward)) if forward.here != Some(*there) => with_port(address, *there),
+            _ => address.to_owned(),
+        }
+    }
+}
+
+impl Workspace {
+    /// The chats looked at are of the computer this runs on.
+    pub fn is_here(&self) -> bool {
+        self.computer.is_none()
+    }
+
+    /// The bridge is the one this app put in place.
+    pub fn is_our_bridge(&self) -> bool {
+        self.is_here() && std::env::var_os("TIVE_URL").is_none()
+    }
+
+    /// Of the one looked at.
+    pub fn computer_name(&self, cx: &App) -> String {
+        cx.global::<Computers>().find(self.computer.as_deref()).map_or_else(own_name, |computer| computer.name.clone())
+    }
+
+    pub fn look_at_computer(&mut self, id: Option<String>, window: &mut Window, cx: &mut Context<Self>) {
+        if self.computer == id {
+            return;
+        }
+        self.stop_pairing(cx);
+        self.stash_draft(cx);
+        self.leave_computer(cx);
+        self.computer = id.clone();
+        cx.update_global(|computers: &mut Computers, _| {
+            computers.stored.current = id;
+            computers.save();
+        });
+        self.connect_anew(window, cx);
+    }
+
+    /// Lets go of all that belongs to the computer looked at.
+    fn leave_computer(&mut self, cx: &mut Context<Self>) {
+        let replica = &self.transcript.read(cx).replica;
+        if !replica.sessions.is_empty() {
+            let (computer, kept) = (self.computer.clone(), replica.keep());
+            cx.global_mut::<Computers>().kept.insert(computer, kept);
+        }
+        self.drop_attachments(cx);
+        self.forget_terminals();
+        self.logos = Default::default();
+        (self.browser, self.changes, self.files, self.find) = (None, None, None, None);
+        (self.palette, self.slash, self.row_menu, self.icon_panel, self.form) = (None, None, None, None, None);
+        (self.editing, self.filter, self.refused, self.removing_phone) = (None, None, None, None);
+        (self.panel, self.panel_full) = (None, false);
+        (self.bridge_stopped, self.stopping_bridge) = (false, false);
+        self.heard = Default::default();
+        self.unseen.clear();
+        self.unfolded.clear();
+        self.chat_changed();
+    }
+
+    /// Makes the one connection of this window again: to another computer, or
+    /// because there was no bridge when it was made.
+    pub fn connect_anew(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        (self.progress, self.lost_since) = (Progress::Idle, None);
+        let kept = cx.global::<Computers>().kept.get(&self.computer).cloned();
+        let transcript = cx.new(|cx| {
+            let mut transcript = crate::transcript::Transcript::new(cx);
+            if let Some(kept) = kept {
+                transcript.update(
+                    |replica| {
+                        replica.restore(kept);
+                        vec![tive_core::replica::Change::Reset]
+                    },
+                    cx,
+                );
+            }
+            transcript
+        });
+        let open = transcript.read(cx).replica.open.clone();
+        self.columns_made += 1;
+        let id = self.columns_made;
+        let connected = connect(self.computer.as_deref(), cx);
+        let column = Self::new_column(id, transcript.clone(), connected, window, cx);
+        (self.active, self.home, self.transcript) = (id, id, transcript);
+        self.columns = vec![column];
+        if let Some(composer) = &self.composer {
+            composer.set_text(open.and_then(|sid| self.drafts.get(&sid)).map_or("", String::as_str));
+        }
+        cx.notify();
+    }
+
+    /// The connection says how it is.
+    pub fn computer_answered(&mut self, refused: Option<&String>, cx: &mut Context<Self>) {
+        self.refused = refused.cloned();
+        let Some(id) = self.computer.clone().filter(|_| refused.is_none()) else { return };
+        cx.update_global(|computers: &mut Computers, _| {
+            let known = computers.stored.computers.iter_mut().find(|computer| computer.id == id);
+            // The code has done what it is for.
+            if known.is_some_and(|computer| computer.code.take().is_some()) {
+                computers.save();
+            }
+        });
+    }
+
+    /// What was asleep may have lost its connection without noticing.
+    pub fn wake_connections(&self) {
+        for wake in self.columns.iter().filter_map(|column| column.wake.as_ref()) {
+            wake.send(()).ok();
+        }
+    }
+
+    fn start_adding(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let input = cx.new(|cx| TextInput::new("Paste its link here", "", cx));
+        let typed = cx.subscribe_in(&input, window, |this, input, event, window, cx| match event {
+            InputEvent::Changed => {
+                let link = Link::parse(input.read(cx).text());
+                let link = link.and_then(|link| remote::fingerprint(&link.bridge).map(|key| (link, key)));
+                if let Some(adding) = &mut this.adding {
+                    adding.link = link;
+                }
+                cx.notify();
+            }
+            InputEvent::Submit => this.finish_adding(window, cx),
+            InputEvent::Cancel => {
+                this.adding = None;
+                this.focus_main(window, cx);
+                cx.notify();
+            }
+            _ => {}
+        });
+        window.focus(&gpui::Focusable::focus_handle(input.read(cx), cx), cx);
+        self.adding = Some(Adding { input, link: None, _typed: typed });
+        cx.notify();
+    }
+
+    /// To where another computer can be added.
+    pub fn add_computer(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.settings_tab = crate::settings::SettingsTab::Devices;
+        if self.page != Page::Settings {
+            self.show_page(Page::Settings, window, cx);
+        }
+        self.start_adding(window, cx);
+    }
+
+    /// As if it had been pasted, for tests.
+    pub fn paste_link(&mut self, link: &str, window: &mut Window, cx: &mut Context<Self>) {
+        self.add_computer(window, cx);
+        if let Some(adding) = &self.adding {
+            adding.input.update(cx, |input, cx| input.set_text(link, cx));
+        }
+    }
+
+    fn finish_adding(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some((link, _)) = self.adding.as_mut().and_then(|adding| adding.link.take()) else {
+            return self.show_toast("That is not a link of Tive".into(), cx);
+        };
+        self.adding = None;
+        let id = link.bridge.clone();
+        cx.update_global(|computers: &mut Computers, _| {
+            computers.stored.computers.retain(|computer| computer.id != link.bridge);
+            let computer = Computer { id: link.bridge, name: link.name, relay: link.relay, code: Some(link.code) };
+            computers.stored.computers.push(computer);
+            computers.save();
+        });
+        // Paired once more, as it no longer let us in.
+        if self.computer.as_ref() == Some(&id) {
+            self.leave_computer(cx);
+            self.connect_anew(window, cx);
+        }
+        self.look_at_computer(Some(id), window, cx);
+    }
+
+    fn remove_computer(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
+        if self.computer.as_deref() == Some(id) {
+            self.look_at_computer(None, window, cx);
+        }
+        cx.update_global(|computers: &mut Computers, _| {
+            computers.stored.computers.retain(|computer| computer.id != id);
+            computers.kept.remove(&Some(id.to_owned()));
+            computers.save();
+        });
+        cx.notify();
+    }
+
+    // --- its servers ---
+
+    /// An address as the browser of this computer has to load it. None if a way to
+    /// it is still being made, after which `again` goes on.
+    pub fn lead_here(
+        &mut self,
+        address: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+        again: impl FnOnce(&mut Self, &mut Window, &mut Context<Self>) + 'static,
+    ) -> Option<String> {
+        // Elsewhere than on a Mac, pages are loaded by the bridge and so are there already.
+        let port = own_port(address).filter(|_| crate::panes::ARE_OURS && !self.is_here());
+        let Some(port) = port else { return Some(address.to_owned()) };
+        let open = self.browser.as_ref().and_then(|browser| browser.forwards.0.get(&port));
+        if let Some(here) = open.and_then(|forward| forward.here) {
+            return Some(with_port(address, here));
+        }
+        self.forward(port, Some(Box::new(again)), window, cx);
+        None
+    }
+
+    /// Makes a port of the other computer one of this.
+    pub fn forward(&mut self, port: u16, then: Option<Later>, window: &mut Window, cx: &mut Context<Self>) {
+        let home = self.columns.iter().find(|column| column.id == self.home);
+        let tunnels = home.and_then(|column| column.tunnels.clone());
+        let Some((tunnels, browser)) = tunnels.zip(self.browser.as_mut()) else { return };
+        if let Some(forward) = browser.forwards.0.get_mut(&port) {
+            return forward.waiting.extend(then.filter(|_| forward.here.is_none()));
+        }
+        browser.forwards.0.insert(port, Forward { waiting: then.into_iter().collect(), ..Forward::default() });
+        let opening = crate::runtime().spawn(async move { tunnels.open(port).await });
+        cx.spawn_in(window, async move |this, cx| {
+            let opened = opening.await;
+            this.update_in(cx, |this, window, cx| {
+                let Some(browser) = &mut this.browser else { return };
+                let Ok(Ok((here, serving))) = opened else {
+                    browser.forwards.0.remove(&port);
+                    return this.show_toast(format!("Could not reach port {port} there"), cx);
+                };
+                let forward = browser.forwards.0.entry(port).or_default();
+                (forward.here, forward.serving) = (Some(here), Some(Serving(serving)));
+                for then in std::mem::take(&mut forward.waiting) {
+                    then(this, window, cx);
+                }
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    // --- drawing ---
+
+    /// Which computer it is, once there are several; opens the list of them.
+    pub fn render_computer(&self, theme: Theme, cx: &Context<Self>) -> Option<impl IntoElement + use<>> {
+        if cx.global::<Computers>().all().is_empty() {
+            return None;
+        }
+        let connected = self.transcript.read(cx).replica.connected;
+        let color = match connected {
+            true => theme.added,
+            false if self.refused.is_some() => theme.removed,
+            false => theme.working,
+        };
+        let button = div()
+            .id("computer")
+            .reachable(&theme)
+            .min_w_0()
+            .h(px(26.))
+            .px(px(8.))
+            .flex()
+            .items_center()
+            .gap(px(7.))
+            .rounded(px(8.))
+            .cursor_pointer()
+            .text_size(px(12.))
+            .text_color(theme.muted)
+            .hover(move |s| s.bg(theme.hover).text_color(theme.text))
+            .tooltip(ui::tip_of("Switch computer"))
+            .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .on_click(|_, window, cx| window.dispatch_action(Box::new(crate::keys::ChooseComputer), cx))
+            .child(ui::dot(color))
+            .child(div().min_w_0().truncate().child(self.computer_name(cx)));
+        Some(button)
+    }
+
+    pub fn render_devices(&self, theme: Theme, cx: &mut Context<Self>) -> gpui::Div {
+        let computers = cx.global::<Computers>().all().to_vec();
+        let connected = self.transcript.read(cx).replica.connected;
+        let own = (None, own_name(), "This computer".to_owned());
+        let others = computers.into_iter().map(|computer| {
+            let is_current = self.computer.as_ref() == Some(&computer.id);
+            let detail = match () {
+                () if !is_current => "Its chats, agents and terminals, from here".to_owned(),
+                () if self.refused.is_some() => "It does not let this computer in. Connect it again".to_owned(),
+                () if connected => "Connected".to_owned(),
+                () => "Connecting…".to_owned(),
+            };
+            (Some(computer.id), computer.name, detail)
+        });
+        let rows = std::iter::once(own).chain(others).map(|(id, name, detail)| {
+            let is_current = self.computer == id;
+            let key = id.clone().unwrap_or_else(|| "own".into());
+            let wanted = id.clone();
+            let choose = match is_current {
+                true => div()
+                    .flex()
+                    .items_center()
+                    .gap(px(7.))
+                    .child("In use")
+                    .child(ui::icon("check", &theme).size(px(13.)).text_color(theme.accent))
+                    .into_any_element(),
+                false => ui::button(gpui::ElementId::Name(format!("switch to {key}").into()), "Switch", &theme)
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        this.look_at_computer(wanted.clone(), window, cx);
+                    }))
+                    .into_any_element(),
+            };
+            let remove = id.map(|id| {
+                let confirming = self.removing_phone.as_ref() == Some(&id);
+                let label = if confirming { "Click again to remove" } else { "Remove" };
+                ui::button(gpui::ElementId::Name(format!("remove {id}").into()), label, &theme)
+                    .text_color(theme.removed)
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        if this.removing_phone.replace(id.clone()).as_ref() == Some(&id) {
+                            this.removing_phone = None;
+                            this.remove_computer(&id, window, cx);
+                        }
+                        cx.notify();
+                    }))
+            });
+            let control = div().flex_none().flex().items_center().gap_2().child(choose).children(remove);
+            crate::settings::row(
+                ui::icon("laptop", &theme),
+                name,
+                detail,
+                control.into_any_element(),
+                is_current,
+                theme,
+            )
+        });
+        let rows: Vec<_> = rows.collect();
+        let page = ui::page("Devices", &theme)
+            .child(div().mt(px(-8.)).mb(px(18.)).text_color(theme.muted).child(
+                "Work on your other computers from this one, and on this one from your phone. They talk to each other directly where they can, and always encrypted.",
+            ))
+            .child(ui::card(rows.into_iter().chain([self.render_adding(theme, cx)]).collect::<Vec<_>>(), &theme));
+        let phones = match self.is_here() {
+            true => self.render_paired(theme, cx),
+            false => div()
+                .text_color(theme.muted)
+                .child(format!("That is decided on {}, in its own settings.", self.computer_name(cx))),
+        };
+        page.child(ui::section(
+            if self.is_here() { "What can connect to this computer" } else { "What can connect to it" },
+            &theme,
+        ))
+        .child(phones)
+    }
+
+    fn render_adding(&self, theme: Theme, cx: &mut Context<Self>) -> gpui::AnyElement {
+        let Some(adding) = &self.adding else {
+            return ui::setting(
+                "Connect another computer",
+                Some("One with Tive on it, wherever it is".into()),
+                ui::primary("add-computer", "Connect…", &theme)
+                    .on_click(cx.listener(|this, _, window, cx| this.start_adding(window, cx))),
+                &theme,
+            )
+            .into_any_element();
+        };
+        let said = match &adding.link {
+            Some((link, key)) => format!("{} should show {key} beside its code.", link.name),
+            None if adding.input.read(cx).text().trim().is_empty() => {
+                "On the other computer, open Settings, Devices, Show code, and copy the link. It works once, for five minutes.".into()
+            }
+            None => "That is not a link of Tive.".into(),
+        };
+        let ready = adding.link.is_some();
+        div()
+            .px_4()
+            .py(px(12.))
+            .flex()
+            .flex_col()
+            .gap(px(9.))
+            .child(div().font_weight(gpui::FontWeight::MEDIUM).child("Connect another computer"))
+            .child(ui::field(&adding.input, &theme))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .child(div().flex_1().min_w_0().text_size(px(12.)).text_color(theme.muted).child(said))
+                    .child(ui::button("cancel-adding", "Cancel", &theme).on_click(cx.listener(|this, _, _, cx| {
+                        this.adding = None;
+                        cx.notify();
+                    })))
+                    .child(
+                        ui::primary("finish-adding", "Connect", &theme)
+                            .when(!ready, |d| d.opacity(0.45))
+                            .on_click(cx.listener(|this, _, window, cx| this.finish_adding(window, cx))),
+                    ),
+            )
+            .into_any_element()
+    }
+
+    /// Folders of the other computer, whose own dialog nobody could see here.
+    pub fn list_folders(&mut self, path: &str, cx: &mut Context<Self>) {
+        self.command("list_dir", json!({"path": path}), cx);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn addresses_of_the_other_computer_lead_to_ports_here() {
+        assert_eq!(own_port("http://localhost:3000/a?b"), Some(3000));
+        assert_eq!(own_port("http://127.0.0.1"), Some(80));
+        assert_eq!(own_port("https://[::1]:8443#x"), Some(8443));
+        assert_eq!(own_port("https://example.com:3000"), None);
+        assert_eq!(with_port("http://localhost:3000/a?b=http://c", 41000), "http://localhost:41000/a?b=http://c");
+        assert_eq!(with_port("http://127.0.0.1?q", 5), "http://localhost:5?q");
+
+        let forwards = Forwards(HashMap::from([
+            (3000, Forward { here: Some(41000), ..Forward::default() }),
+            (5173, Forward { here: Some(5173), ..Forward::default() }),
+        ]));
+        assert_eq!(forwards.there("http://localhost:41000/a"), "http://localhost:3000/a");
+        assert_eq!(forwards.there("http://localhost:5173/a"), "http://localhost:5173/a");
+        assert_eq!(forwards.there("https://example.com/"), "https://example.com/");
+    }
+}

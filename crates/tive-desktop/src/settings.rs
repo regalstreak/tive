@@ -97,7 +97,7 @@ fn qr(link: &str, side: f32) -> gpui::AnyElement {
         .into_any_element()
 }
 
-fn row(
+pub fn row(
     icon: gpui::Svg,
     name: String,
     detail: String,
@@ -136,7 +136,7 @@ pub enum SettingsTab {
     #[default]
     General,
     Agents,
-    Phone,
+    Devices,
     Shortcuts,
     Bridge,
     About,
@@ -145,7 +145,7 @@ pub enum SettingsTab {
 const TABS: [(SettingsTab, &str, &str); 6] = [
     (SettingsTab::General, "General", "settings"),
     (SettingsTab::Agents, "Agents", "spark"),
-    (SettingsTab::Phone, "Phone", "phone"),
+    (SettingsTab::Devices, "Devices", "laptop"),
     (SettingsTab::Shortcuts, "Shortcuts", "keyboard"),
     (SettingsTab::Bridge, "Bridge", "terminal"),
     (SettingsTab::About, "About", "info"),
@@ -189,6 +189,7 @@ const GROUPS: [(&str, &[&str]); 4] = [
             "split-down",
             "schedules",
             "settings",
+            "computer",
         ],
     ),
 ];
@@ -215,7 +216,7 @@ impl Workspace {
                 .on_click(cx.listener(move |this, _, _, cx| {
                     this.settings_tab = tab;
                     this.recording = None;
-                    if tab == SettingsTab::Phone {
+                    if tab == SettingsTab::Devices {
                         this.request(serde_json::json!({"type": "devices"}), cx);
                     } else {
                         this.stop_pairing(cx);
@@ -263,7 +264,7 @@ impl Workspace {
         let page = match self.settings_tab {
             SettingsTab::General => self.render_general(theme, cx),
             SettingsTab::Agents => self.render_agent_settings(theme, cx),
-            SettingsTab::Phone => self.render_phone(theme, cx),
+            SettingsTab::Devices => self.render_devices(theme, cx),
             SettingsTab::Shortcuts => self.render_shortcuts(theme, cx),
             SettingsTab::Bridge => self.render_bridge(theme, cx),
             SettingsTab::About => self.render_about(theme),
@@ -410,13 +411,14 @@ impl Workspace {
         .into_any_element();
         let others: Vec<_> = missing.into_iter().map(|agent| agent.name).collect();
         ui::page("Agents", &theme)
-            .child(
-                div()
-                    .mt(px(-8.))
-                    .mb(px(14.))
-                    .text_color(theme.muted)
-                    .child("Tive runs the agents installed on this computer, with the sign-ins they already have."),
-            )
+            .child(div().mt(px(-8.)).mb(px(14.)).text_color(theme.muted).child(match self.is_here() {
+                true => {
+                    "Tive runs the agents installed on this computer, with the sign-ins they already have.".to_owned()
+                }
+                false => {
+                    format!("The agents installed on {}, with the sign-ins they have there.", self.computer_name(cx))
+                }
+            }))
             .child(ui::card(rows, &theme))
             .child(div().h(px(14.)))
             .child(ui::card([browses], &theme))
@@ -439,21 +441,17 @@ impl Workspace {
             )
     }
 
-    fn stop_pairing(&mut self, cx: &mut Context<Self>) {
+    pub fn stop_pairing(&mut self, cx: &mut Context<Self>) {
         let offered = self.transcript.update(cx, |t, _| t.replica.pairing.take());
         if offered.is_some() {
             self.request(serde_json::json!({"type": "unpair"}), cx);
         }
     }
 
-    fn render_phone(&self, theme: Theme, cx: &mut Context<Self>) -> gpui::Div {
+    /// The phones and other computers that may look at this one.
+    pub fn render_paired(&self, theme: Theme, cx: &mut Context<Self>) -> gpui::Div {
         let replica = &self.transcript.read(cx).replica;
         let (devices, pairing) = (replica.devices.clone(), replica.pairing.clone());
-        let page = ui::page("Phone", &theme).child(
-            div().mt(px(-8.)).mb(px(18.)).text_color(theme.muted).child(
-                "Your chats on your phone, wherever you are. It talks to this computer directly where it can, and always encrypted.",
-            ),
-        );
         let pair = match pairing {
             Some(link) => div().flex().items_center().gap(px(26.)).p(px(20.)).child(qr(&link, 190.)).child(
                 div()
@@ -466,13 +464,13 @@ impl Workspace {
                     .child(
                         div()
                             .text_color(theme.muted)
-                            .child("Open Tive on your phone and point it here. The code works once, for five minutes. The phone can then do everything you can do on this computer, so only connect your own."),
+                            .child("Open Tive on your phone and point it here, or copy the link for another computer. It works once, for five minutes. Whatever is connected can do everything you can do on this computer, so only connect your own."),
                     )
                     .children(key_start(&link).map(|start| {
                         div()
                             .text_size(px(12.))
                             .text_color(theme.faint)
-                            .child(format!("Your phone should show {start}"))
+                            .child(format!("The other one should show {start}"))
                     }))
                     .child(
                         div()
@@ -494,7 +492,7 @@ impl Workspace {
                     ),
             ),
             None => ui::setting(
-                if devices.is_empty() { "Connect a phone" } else { "Connect another phone" },
+                if devices.is_empty() { "Connect a phone or a computer" } else { "Connect another one" },
                 Some("Until you do, nothing outside this computer can reach it".into()),
                 ui::primary("pair", "Show code", &theme).on_click(cx.listener(|this, _, _, cx| {
                     this.request(serde_json::json!({"type": "pair"}), cx);
@@ -502,9 +500,9 @@ impl Workspace {
                 &theme,
             ),
         };
-        let page = page.child(ui::card([pair.into_any_element()], &theme));
+        let pair = ui::card([pair.into_any_element()], &theme);
         if devices.is_empty() {
-            return page;
+            return div().child(pair);
         }
         let rows = devices.into_iter().map(|device| {
             let detail = match device.online {
@@ -532,10 +530,11 @@ impl Workspace {
                     }
                 },
             ));
-            row(ui::icon("phone", &theme), device.name, detail, remove.into_any_element(), device.online, theme)
+            let icon = if device.kind == "computer" { "laptop" } else { "phone" };
+            row(ui::icon(icon, &theme), device.name, detail, remove.into_any_element(), device.online, theme)
         });
         let rows: Vec<_> = rows.collect();
-        page.child(ui::section("Connected phones", &theme)).child(ui::card(rows, &theme))
+        div().child(pair).child(div().h(px(14.))).child(ui::card(rows, &theme))
     }
 
     fn render_shortcuts(&self, theme: Theme, cx: &mut Context<Self>) -> gpui::Div {
@@ -570,6 +569,17 @@ impl Workspace {
     }
 
     fn render_bridge(&self, theme: Theme, cx: &mut Context<Self>) -> gpui::Div {
+        if !self.is_here() {
+            let there = self.computer_name(cx);
+            let back = ui::setting(
+                "You are using another computer",
+                Some(format!("The bridge of {there} is looked after there")),
+                ui::button("back-here", "Switch to this computer", &theme)
+                    .on_click(cx.listener(|this, _, window, cx| this.look_at_computer(None, window, cx))),
+                &theme,
+            );
+            return ui::page("Bridge", &theme).child(ui::card([back.into_any_element()], &theme));
+        }
         let connected = self.transcript.read(cx).replica.connected;
         let working = self.progress == Progress::Working;
         let (color, status) = match () {
@@ -606,7 +616,7 @@ impl Workspace {
         let rows = [
             ui::setting(
                 "Status",
-                Some(self.endpoint.clone()),
+                Some(crate::endpoint().url),
                 div().flex().items_center().gap_2().text_color(theme.muted).child(ui::dot(color)).child(status),
                 &theme,
             )

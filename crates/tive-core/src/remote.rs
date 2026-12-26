@@ -1,6 +1,8 @@
-//! A phone's side of the connection to a bridge somewhere else.
+//! The side of a phone, or of another computer, of the connection to a bridge
+//! somewhere else.
 
 use std::net::{Ipv4Addr, SocketAddr};
+use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
 use futures_util::StreamExt as _;
@@ -49,6 +51,18 @@ pub struct Bridge {
     pub name: String,
     /// The code that was scanned, until it has worked once.
     pub code: Option<String>,
+    /// It is a computer that asks, and no phone.
+    pub from_computer: bool,
+}
+
+/// The way to the network, for all connections of an app that has several. Each
+/// with its own would push the others out of the relay, as they have one name.
+#[derive(Clone, Default)]
+pub struct Shared(Arc<tokio::sync::OnceCell<Endpoint>>);
+
+async fn bind(key: &[u8; 32]) -> Result<Endpoint, String> {
+    let key = SecretKey::from_bytes(key);
+    Endpoint::builder(presets::N0).secret_key(key).bind().await.map_err(|error| error.to_string())
 }
 
 /// Enough of a bridge's key to compare by eye. None if it is not a key.
@@ -78,10 +92,20 @@ enum Ended {
 /// once, or asks an open connection whether it still is one. That is answered
 /// with the frame `pong`, or with `Disconnected` and a new connection.
 pub fn connect(bridge: Bridge) -> (Client, UnboundedSender<()>, Tunnels) {
-    connect_from(bridge, None)
+    connect_from(bridge, None, None)
 }
 
-fn connect_from(bridge: Bridge, mut endpoint: Option<Endpoint>) -> (Client, UnboundedSender<()>, Tunnels) {
+/// The same, over a way to the network that others use as well. They have to
+/// have the same key.
+pub fn connect_sharing(bridge: Bridge, shared: &Shared) -> (Client, UnboundedSender<()>, Tunnels) {
+    connect_from(bridge, None, Some(shared.clone()))
+}
+
+fn connect_from(
+    bridge: Bridge,
+    mut endpoint: Option<Endpoint>,
+    shared: Option<Shared>,
+) -> (Client, UnboundedSender<()>, Tunnels) {
     let (commands, mut outgoing) = unbounded_channel();
     let (events, incoming) = unbounded_channel();
     let (wake, mut woken) = unbounded_channel::<()>();
@@ -96,6 +120,9 @@ fn connect_from(bridge: Bridge, mut endpoint: Option<Endpoint>) -> (Client, Unbo
         let mut direct = Vec::new();
         loop {
             let started = Instant::now();
+            if let Some(shared) = shared.as_ref().filter(|_| endpoint.is_none()) {
+                endpoint = shared.0.get_or_try_init(|| bind(&bridge.key)).await.ok().cloned();
+            }
             let ended =
                 session(&mut bridge, &mut endpoint, &mut direct, limit, &mut outgoing, &mut woken, &events, &current)
                     .await;
@@ -138,7 +165,7 @@ fn connect_from(bridge: Bridge, mut endpoint: Option<Endpoint>) -> (Client, Unbo
             }
             while outgoing.try_recv().is_ok() {}
         }
-        if let Some(endpoint) = endpoint {
+        if let Some(endpoint) = endpoint.filter(|_| shared.is_none()) {
             Endpoint::close(&endpoint).await;
         }
     });
@@ -158,11 +185,7 @@ async fn enter(
     let id = bridge.id.parse::<EndpointId>().map_err(|_| Ended::Refused("the code is damaged".into()))?;
     let endpoint = match endpoint {
         Some(endpoint) => endpoint,
-        None => {
-            let key = SecretKey::from_bytes(&bridge.key);
-            let bound = Endpoint::builder(presets::N0).secret_key(key).bind().await.map_err(|error| lost(&error))?;
-            endpoint.insert(bound)
-        }
+        None => endpoint.insert(bind(&bridge.key).await.map_err(Ended::Lost)?),
     };
     let mut address = EndpointAddr::new(id);
     if let Some(relay) = bridge.relay.as_ref().and_then(|relay| relay.parse().ok()) {
@@ -175,7 +198,10 @@ async fn enter(
     let connecting = timeout(limit, endpoint.connect(address, ALPN));
     let connection = connecting.await.map_err(late)?.map_err(|error| lost(&error))?;
     let (mut send, mut receive) = connection.open_bi().await.map_err(|error| lost(&error))?;
-    let hello = json!({"name": bridge.name, "code": bridge.code});
+    let mut hello = json!({"name": bridge.name, "code": bridge.code});
+    if bridge.from_computer {
+        hello["kind"] = "computer".into();
+    }
     write(&mut send, &hello).await.map_err(|error| lost(&error))?;
     let first = timeout(limit, read(&mut receive)).await.map_err(late)?.map_err(|error| lost(&error))?;
     if first["type"] == "refused" {
@@ -471,8 +497,8 @@ mod tests {
         let address = EndpointAddr::new(computer.id()).with_ip_addr((Ipv4Addr::LOCALHOST, port).into());
         let phone = here().address_lookup(MemoryLookup::from_endpoint_info([address])).bind().await.unwrap();
         let id = computer.id().to_string();
-        let bridge = Bridge { id, relay: None, key: new_key(), name: "Pixel".into(), code: None };
-        let (client, wake, _) = connect_from(bridge, Some(phone));
+        let bridge = Bridge { id, relay: None, key: new_key(), name: "Pixel".into(), code: None, from_computer: false };
+        let (client, wake, _) = connect_from(bridge, Some(phone), None);
         (computer, client, wake)
     }
 

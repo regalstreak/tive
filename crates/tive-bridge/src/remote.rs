@@ -44,6 +44,9 @@ pub struct Device {
     pub paired_at: i64,
     #[serde(default)]
     pub seen_at: i64,
+    /// `computer`, or nothing for a phone.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kind: Option<String>,
     /// How to wake it, if it wants that.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub push: Option<Push>,
@@ -270,7 +273,7 @@ impl Remote {
             self.save(&state.devices);
             return Ok(());
         }
-        let Some(code) = hello["code"].as_str() else { return Err("this phone is not paired") };
+        let Some(code) = hello["code"].as_str() else { return Err("this device is not paired with it") };
         let offer = state.offer.as_mut().filter(|offer| offer.until > Instant::now());
         let Some(offer) = offer else { return Err("the code is no longer valid; show a new one") };
         if !same_token(&offer.code, code) {
@@ -281,7 +284,9 @@ impl Remote {
             return Err("wrong code");
         }
         state.offer = None;
-        state.devices.push(Device { id: id.to_owned(), name, paired_at: now_ms(), seen_at: now_ms(), push: None });
+        let kind = hello["kind"].as_str().filter(|kind| *kind == "computer").map(str::to_owned);
+        let now = now_ms();
+        state.devices.push(Device { id: id.to_owned(), name, paired_at: now, seen_at: now, kind, push: None });
         self.save(&state.devices);
         Ok(())
     }

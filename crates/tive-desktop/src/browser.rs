@@ -11,6 +11,7 @@ use gpui::{AnyElement, Context, Entity, FontWeight, ImageFormat, Subscription, W
 use serde::Deserialize;
 use serde_json::{Value, json};
 
+use crate::computers::Forwards;
 use crate::glass::{Glass, Material as _};
 use crate::input::{InputEvent, TextInput};
 use crate::motion::Glide;
@@ -76,6 +77,8 @@ pub struct Browser {
     address: Entity<TextInput>,
     servers: Vec<Server>,
     strip: ui::Strip,
+    /// Where the servers of another computer are here.
+    pub forwards: Forwards,
     wishes: UnboundedSender<Wish>,
     turn: RefCell<Turn>,
     _typed: Subscription,
@@ -162,7 +165,7 @@ impl Browser {
     }
 
     fn write_address(&self, cx: &mut gpui::App) {
-        let address = self.tab().map(|tab| tab.visit.address.clone()).unwrap_or_default();
+        let address = self.tab().map(|tab| self.forwards.there(&tab.visit.address)).unwrap_or_default();
         self.address.update(cx, |input, cx| input.set_text(&address, cx));
     }
 }
@@ -202,6 +205,7 @@ impl Workspace {
                 address: input,
                 servers: Vec::new(),
                 strip: ui::Strip::default(),
+                forwards: Forwards::default(),
                 wishes,
                 turn: RefCell::default(),
                 _typed: typed,
@@ -243,10 +247,27 @@ impl Workspace {
         self.pages_listed(cx);
     }
 
-    pub fn servers_found(&mut self, frame: &Value, cx: &mut Context<Self>) {
-        if let Some(browser) = &mut self.browser {
-            browser.servers = Vec::deserialize(&frame["servers"]).unwrap_or_default();
-            cx.notify();
+    pub fn servers_found(&mut self, frame: &Value, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(browser) = &mut self.browser else { return };
+        browser.servers = Vec::deserialize(&frame["servers"]).unwrap_or_default();
+        // The pages of a project ask its other servers for things, by their ports.
+        // Those of others stay where they are until someone goes there.
+        let ours: Vec<_> = browser.servers.iter().filter(|server| server.ours).map(|server| server.port).collect();
+        if crate::panes::ARE_OURS && !self.is_here() {
+            ours.into_iter().for_each(|port| self.forward(port, None, window, cx));
+        }
+        cx.notify();
+    }
+
+    /// Loads an address in a tab, once there is a way to it.
+    fn load(&mut self, id: usize, address: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let later = address.to_owned();
+        let again =
+            move |this: &mut Self, window: &mut Window, cx: &mut Context<Self>| this.load(id, &later, window, cx);
+        let Some(address) = self.lead_here(address, window, cx, again) else { return };
+        let tabs = self.browser.iter().flat_map(|browser| browser.tabs.values()).flat_map(|tabs| &tabs.all);
+        if let Some(web) = tabs.filter(|tab| tab.id == id).find_map(|tab| tab.web.as_ref()) {
+            web.load(&address);
         }
     }
 
@@ -287,12 +308,10 @@ impl Workspace {
         if tab.web.is_none() {
             tab.web = Web::new(browser.wishes.clone(), window).map(Rc::new);
         }
-        if let Some(web) = &tab.web {
-            web.load(address);
-            tab.problem = None;
-            tab.visit.loading = true;
-        }
+        (tab.problem, tab.visit.loading) = (None, tab.web.is_some());
+        let id = tab.id;
         browser.address.update(cx, |input, cx| input.set_text(address, cx));
+        self.load(id, address, window, cx);
         cx.notify();
     }
 
@@ -310,11 +329,13 @@ impl Workspace {
                 // Behind the one that is read, as in other browsers.
                 let Some(before) = browser.tabs.get(&browser.folder).map(|tabs| tabs.chosen) else { return };
                 let web = Web::new(browser.wishes.clone(), window);
-                web.iter().for_each(|web| web.load(&address));
+                let id = browser.next_id;
                 browser.add(web);
                 if let Some(tabs) = browser.tabs.get_mut(&browser.folder) {
                     tabs.chosen = before;
                 }
+                self.load(id, &address, window, cx);
+                return cx.notify();
             }
             Wish::Failed(page, why) => {
                 let typed = browser.address.read(cx).text().to_owned();
@@ -486,10 +507,14 @@ impl Workspace {
     /// The tabs of a project, for an agent.
     pub fn pages_of(&self, folder: &str) -> Value {
         let tabs = self.browser.as_ref().and_then(|browser| browser.tabs.get(folder));
+        let there = |address: &str| match &self.browser {
+            Some(browser) => browser.forwards.there(address),
+            None => address.to_owned(),
+        };
         let pages = tabs.into_iter().flat_map(|tabs| {
             tabs.all.iter().enumerate().filter(|(_, tab)| tab.web.is_some()).map(|(ix, tab)| {
                 let visit = &tab.visit;
-                json!({"tab": tab.id, "address": visit.address, "title": visit.title, "chosen": ix == tabs.chosen})
+                json!({"tab": tab.id, "address": there(&visit.address), "title": visit.title, "chosen": ix == tabs.chosen})
             })
         });
         Value::Array(pages.collect())
@@ -544,13 +569,13 @@ impl Workspace {
         if tab.web.is_none() {
             tab.web = Web::new(wishes, window).map(Rc::new);
         }
-        tab.web.as_ref()?.load(address);
         tab.problem = None;
         tab.visit.loading = true;
         let id = tab.id;
         if browser.folder == folder {
             browser.write_address(cx);
         }
+        self.load(id, address, window, cx);
         Some(id)
     }
 

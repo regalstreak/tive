@@ -64,6 +64,8 @@ pub enum Change {
     Terminal(Value),
     /// What serves something on the machine of the bridge.
     Servers(Value),
+    /// `dir_listing`: the folders in a folder.
+    Listing(Value),
     /// `folder`, `file` or `file_saved`, for the open chat.
     File(Value),
     /// The bridge stored the schedule just sent.
@@ -295,6 +297,8 @@ pub struct Device {
     pub name: String,
     pub seen_at: f64,
     pub online: bool,
+    /// `computer`, or empty for a phone.
+    pub kind: String,
 }
 
 /// The copy of a project that a chat works in.
@@ -853,6 +857,7 @@ impl Replica {
             }
             "page_picture" | "page_opened" => vec![Change::Page(frame)],
             "servers" if ours => vec![Change::Servers(frame)],
+            "dir_listing" => vec![Change::Listing(frame)],
             // Goes on while another chat is open.
             "file_part" => vec![Change::File(frame)],
             "folder" | "file" | "file_saved" if ours => vec![Change::File(frame)],

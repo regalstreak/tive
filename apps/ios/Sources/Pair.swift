@@ -31,7 +31,7 @@ struct PairPage: View {
                         }
                     }.aspectRatio(1, contentMode: .fit).frame(maxWidth: 340).clipShape(RoundedRectangle(cornerRadius: 30, style: .continuous))
                         .overlay(RoundedRectangle(cornerRadius: 30, style: .continuous).strokeBorder(Color.hairline))
-                    Text("In Tive on your Mac, open Settings, then Phone, and scan the code there.").type(15, .muted).multilineTextAlignment(.center).padding(.top, 8).padding(.bottom, 12)
+                    Text("In Tive on your computer, open Settings, then Devices, and scan the code there.").type(15, .muted).multilineTextAlignment(.center).padding(.top, 8).padding(.bottom, 12)
                     Field(value: $link, hint: "Or paste the link").textInputAutocapitalization(.never).autocorrectionDisabled()
                     if let problem { Text(problem).type(14, .removed) }
                     if !link.allSatisfy(\.isWhitespace) { Pill("Connect", primary: true, wide: true) { pair(link) } }

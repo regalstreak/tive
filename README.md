@@ -13,7 +13,7 @@ scripts/build-mac-app.sh    # /Applications/Tive.app, which sets up the service 
 ```
 
 For the phone, build `scripts/build-android.sh`, install the APK, and scan the
-code in the Mac app under Settings, Phone. The two connect directly when they
+code in the Mac app under Settings, Devices. The two connect directly when they
 can, and are always encrypted.
 
 Sessions you start with `pi` in a terminal show up in the app too.

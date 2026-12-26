@@ -214,8 +214,14 @@ impl App {
             drop(state);
             return self.tell(updates);
         };
-        let bridge =
-            Bridge { id: computer.id, relay: computer.relay, key, name: self.name.clone(), code: computer.code };
+        let bridge = Bridge {
+            id: computer.id,
+            relay: computer.relay,
+            key,
+            name: self.name.clone(),
+            code: computer.code,
+            from_computer: false,
+        };
         let _inside = self.runtime.enter();
         let (mut client, wake, tunnels) = remote::connect(bridge);
         state.tunnels = Some(tunnels);

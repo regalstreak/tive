@@ -528,8 +528,10 @@ impl Workspace {
                             .on_click(|_, window, cx| window.dispatch_action(Box::new(OpenSchedules), cx)),
                     )
                     .child(div().flex_1())
-                    .when(!connected, |d| {
-                        d.child(div().pr_2().text_size(px(12.)).text_color(theme.working).child("Connecting…"))
+                    .map(|d| match self.render_computer(theme, cx) {
+                        Some(computer) => d.child(computer),
+                        None if connected => d,
+                        None => d.child(div().pr_2().text_size(px(12.)).text_color(theme.working).child("Connecting…")),
                     }),
             )
     }
@@ -921,6 +923,7 @@ impl Workspace {
         let in_copy = row.is_some_and(|s| s.worktree.is_some()).then(|| menu.sid.clone());
         let is_pi = row.is_none_or(|s| matches!(&*s.agent, "" | "pi"));
         let (window_sid, beside) = (menu.sid.clone(), menu.sid.clone());
+        let window_computer = self.computer.clone();
         // Keep it on screen, however low or far right the chat was clicked.
         let items = 5 + usize::from(is_pi) + usize::from(in_copy.is_some());
         let (height, width) = (items as f32 * 30. + 8., 236.);
@@ -967,7 +970,7 @@ impl Workspace {
                 })))
                 .child(item("window", "Open in new window").on_click(cx.listener(move |this, _, _, cx| {
                     this.row_menu = None;
-                    crate::open_window(Some(window_sid.clone()), cx);
+                    crate::open_window(Some(window_sid.clone()), window_computer.clone(), cx);
                     cx.notify();
                 })))
                 .children(in_copy.map(|sid| {

@@ -80,7 +80,7 @@ fun PairPage(store: Store, onBack: (() -> Unit)?, onDone: () -> Unit) = Column(M
                 Pill("Scan the code", primary = true) { ask.launch(Manifest.permission.CAMERA) }
             }
         }
-        val how = "In Tive on your Mac, open Settings, then Phone, and scan the code there."
+        val how = "In Tive on your computer, open Settings, then Devices, and scan the code there."
         Txt(how, Modifier.padding(top = 8.dp, bottom = 12.dp), color = colors.muted, align = TextAlign.Center)
         Field(
             link, "Or paste the link",

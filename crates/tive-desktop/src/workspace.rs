@@ -14,12 +14,13 @@ use gpui::{
     Subscription, SystemNotification, Window, div, img, point, prelude::*, px, size,
 };
 use serde_json::{Value, json};
-use tive_core::client::{Client, Event};
+use tive_core::client::Event;
 use tive_core::replica::{Change, Found, Model, Replica, Start, Totals};
 
 use crate::beside::{Column, fades};
 use crate::browser::Browser;
 use crate::changes::Changes;
+use crate::computers::Connected;
 use crate::files::Files;
 use crate::find::Find;
 use crate::glass::{Glass, Material as _};
@@ -177,7 +178,13 @@ pub struct Workspace {
     sidebar_shown: Glide,
     welcoming: Glide,
     pub sidebar_glass: Option<gpui::NativeView>,
-    pub endpoint: String,
+    /// The one whose chats these are; none for the one this runs on.
+    pub computer: Option<String>,
+    /// Why it does not let this app in.
+    pub refused: Option<String>,
+    pub adding: Option<crate::computers::Adding>,
+    /// The folder of another computer being looked into.
+    pub browsing: Option<Value>,
     /// The chat to start with.
     wanted: Option<String>,
     /// The first window speaks for all: only it notifies.
@@ -196,8 +203,8 @@ pub struct ComposerAt {
 
 impl Workspace {
     pub fn new(
-        client: Client,
-        endpoint: String,
+        connected: Connected,
+        computer: Option<String>,
         wanted: Option<String>,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -207,12 +214,13 @@ impl Workspace {
         cx.observe_window_appearance(window, |_, _, cx| cx.notify()).detach();
         cx.observe_window_activation(window, |this, window, cx| {
             if window.is_window_active() {
+                this.wake_connections();
                 this.mark_seen(cx);
             }
             cx.notify();
         })
         .detach();
-        let column = Self::new_column(0, transcript.clone(), client, window, cx);
+        let column = Self::new_column(0, transcript.clone(), connected, window, cx);
         let (composer_events, received) = futures::channel::mpsc::unbounded();
         Self::listen(received, window, cx, Self::composer_event);
         let (tapped, taps) = futures::channel::mpsc::unbounded();
@@ -307,7 +315,10 @@ impl Workspace {
             sidebar_shown: Glide::default(),
             welcoming: Glide::default(),
             sidebar_glass: mac::sidebar_glass(window, cx),
-            endpoint,
+            computer,
+            refused: None,
+            adding: None,
+            browsing: None,
             wanted,
             is_first: cx.windows().len() <= 1,
             _recorder: recorder,
@@ -356,9 +367,14 @@ impl Workspace {
                     self.forget_terminals();
                     self.offer_browser(cx);
                 }
+                self.computer_answered(None, cx);
                 self.connection_changed(true, cx);
             }
-            Event::Disconnected(_) | Event::Refused(_) => self.connection_changed(false, cx),
+            Event::Refused(why) => {
+                self.computer_answered(Some(why), cx);
+                self.connection_changed(false, cx);
+            }
+            Event::Disconnected(_) => self.connection_changed(false, cx),
             Event::Frame(_) => {}
         }
         let changes = self.replica(cx, |replica| replica.hear(event));
@@ -383,7 +399,8 @@ impl Workspace {
                     self.show_files(&query, files, cx);
                 }
                 Change::File(frame) => self.file_answered(&frame, cx),
-                Change::Servers(frame) => self.servers_found(&frame, cx),
+                Change::Servers(frame) => self.servers_found(&frame, window, cx),
+                Change::Listing(frame) => self.folders_listed(&frame, window, cx),
                 Change::Pages if self.active == self.home => self.pages_listed(cx),
                 Change::Page(frame) if self.active == self.home => self.page_said(&frame, window, cx),
                 Change::BrowserAsk(frame) if self.active == self.home => self.browser_asked(frame, window, cx),
@@ -693,6 +710,10 @@ impl Workspace {
     }
 
     pub fn browse_folders(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.is_here() {
+            let from = self.transcript.read(cx).replica.default_cwd.clone();
+            return self.list_folders(&from, cx);
+        }
         let options =
             PathPromptOptions { files: false, directories: true, multiple: false, prompt: Some("Choose".into()) };
         let chosen = cx.prompt_for_paths(options);
@@ -710,7 +731,7 @@ impl Workspace {
     // --- attachments ---
 
     /// Forgets the attachments, and the pictures decoded to show them.
-    fn drop_attachments(&mut self, cx: &mut Context<Self>) {
+    pub fn drop_attachments(&mut self, cx: &mut Context<Self>) {
         for preview in self.attachments.drain(..).filter_map(|a| a.preview) {
             preview.remove_asset(cx);
         }
@@ -1295,7 +1316,10 @@ impl Workspace {
                 this.show_palette(Kind::Commands, window, cx);
             }))
             .on_action(cx.listener(|this, _: &AddToMessage, window, cx| this.show_palette(Kind::Add, window, cx)))
-            .on_action(|_: &NewWindow, _, cx| crate::open_window(None, cx))
+            .on_action(cx.listener(|this, _: &NewWindow, _, cx| crate::open_window(None, this.computer.clone(), cx)))
+            .on_action(cx.listener(|this, _: &ChooseComputer, window, cx| {
+                this.show_palette(Kind::Computers, window, cx);
+            }))
             .on_action(cx.listener(|this, _: &ChatBeside, window, cx| this.open_beside(None, window, cx)))
             .on_action(cx.listener(|this, _: &ChatRight, window, cx| this.step_column(1, window, cx)))
             .on_action(cx.listener(|this, _: &ChatLeft, window, cx| this.step_column(-1, window, cx)))
