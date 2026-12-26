@@ -1385,6 +1385,7 @@ impl State {
     fn holds_tool(&mut self, conn: u64, sid: &str, command: &Value) -> bool {
         let acts = match text_of(command, "type") {
             "terminal_type" => true,
+            "terminal_new" => command["run"].is_string(),
             "browser" => matches!(text_of(command, "action"), "eval" | "click" | "type" | "key"),
             _ => false,
         };
@@ -1395,7 +1396,8 @@ impl State {
         }
         session.tool_asks.push((conn, command.clone()));
         if session.dialog.is_null() {
-            let wanted = ["text", "script", "key"].iter().find_map(|key| string(command, key)).unwrap_or_default();
+            let wanted =
+                ["text", "run", "script", "key"].iter().find_map(|key| string(command, key)).unwrap_or_default();
             session.dialog = json!({"id": TOOLS, "method": "select",
                 "title": "Let this chat act in your terminals and browser?",
                 "message": wanted.trim(), "options": [YES_TOOLS, "No"], "prefill": ""});
@@ -1671,7 +1673,8 @@ impl State {
                 if kind == "failed" {
                     log!("could not start a terminal: {}", text_of(frame, "error"));
                 }
-                self.shells.ended(id);
+                let (_, frames) = self.shells.exited(id, frame["code"].as_i64());
+                self.send_all(frames);
                 self.terminals_changed();
             }
             _ => {}
@@ -3117,7 +3120,7 @@ impl State {
                 let Some(cwd) = self.project_of(&sid, &command) else {
                     return self.send(conn, &error("no such project"));
                 };
-                match self.shells.start(&cwd, &command) {
+                match self.shells.start(&cwd, &command, &sid) {
                     Ok(terminal) => {
                         self.terminals_changed();
                         self.send(conn, &json!({"type": "terminal_started", "id": id, "sid": sid, "terminal": terminal}));
@@ -3171,7 +3174,9 @@ impl State {
                                 }
                             }
                         }
-                        self.shells.close(terminal);
+                        if self.shells.close(terminal) {
+                            self.terminals_changed();
+                        }
                     }
                 }
                 self.send_all(frames);

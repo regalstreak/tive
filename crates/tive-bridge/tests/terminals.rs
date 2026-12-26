@@ -147,6 +147,59 @@ fn a_terminal_goes_on_without_the_bridge_and_comes_back_after_a_restart() {
 }
 
 #[test]
+fn a_command_gets_a_terminal_that_says_how_it_ended() {
+    let mut bridge = Bridge::start();
+    let project = bridge.project("shell");
+    std::fs::create_dir_all(&project).unwrap();
+    let config = json!({"port": bridge.port(), "token": support::TOKEN}).to_string();
+    std::fs::write(bridge.dir.join("state/config.json"), config).unwrap();
+    let mut app = bridge.connect();
+    app.new_chat(&project);
+    let tive = |words: &[&str]| {
+        let ran = std::process::Command::new(env!("CARGO_BIN_EXE_tive-bridge"))
+            .args(words)
+            .current_dir(&project)
+            .env("TIVE_HOME", bridge.dir.join("state"))
+            .output()
+            .unwrap();
+        let said = [ran.stdout, ran.stderr].map(|said| String::from_utf8_lossy(&said).into_owned());
+        (ran.status.code(), said.join(""))
+    };
+    let (code, said) = tive(&["run", "--wait", "--", "echo", "two words"]);
+    assert!(code == Some(0) && said.contains("two words"), "{code:?} {said}");
+    let (code, said) = tive(&["run", "--name", "tests", "--wait", "--", "echo failing; exit 3"]);
+    assert!(code == Some(3) && said.contains("failing") && said.contains("ended with 3"), "{code:?} {said}");
+    tive(&["run", "--name", "once", "--", "echo once; sleep 60"]);
+    let (_, server) = tive(&["run", "--name", "server", "--again", "--", "echo up; sleep 60"]);
+    let (code, said) = tive(&["terminal", "wait", server.trim(), "up"]);
+    assert_eq!(code, Some(0), "{said}");
+    // One that ends while no bridge is there.
+    tive(&["run", "--name", "short", "--again", "--", "sleep 1; exit 4"]);
+    bridge.kill();
+    std::thread::sleep(Duration::from_millis(1500));
+    bridge.launch();
+    let mut app = bridge.connect();
+    app.send(json!({"type": "terminals"}));
+    let ended = |one: &Value| one["name"] == "short" && one["job"]["code"] == 4;
+    app.wait(0, "how it ended", |f| f["type"] == "terminals" && f["terminals"].as_array().unwrap().iter().any(ended));
+    bridge.stop();
+    bridge.kill_all();
+    bridge.launch();
+
+    let mut app = bridge.connect();
+    app.send(json!({"type": "terminals"}));
+    let all = app.wait_type(0, "terminals")["terminals"].clone();
+    let job = |name: &str| all.as_array().unwrap().iter().find(|one| one["name"] == name).unwrap()["job"].clone();
+    assert_eq!((&job("tests")["has_ended"], &job("tests")["code"]), (&json!(true), &json!(3)));
+    assert_eq!(job("server")["has_ended"], false, "a server starts again");
+    assert_eq!(
+        (&job("once")["has_ended"], &job("once")["code"]),
+        (&json!(true), &Value::Null),
+        "and nothing else does"
+    );
+}
+
+#[test]
 fn files_are_listed_read_and_saved() {
     let bridge = Bridge::start();
     let project = bridge.project("files");

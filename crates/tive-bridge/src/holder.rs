@@ -10,7 +10,7 @@
 //! `start {id, program, args, env, cwd, note, columns?, lines?}` (a terminal, if it has a size),
 //! `attach {id}`, `input {id, at, note?, data?}`, `mark {id, at, through}` (all before is on disk), `got {id, at}`,
 //! `resize {id, columns, lines}`, `hangup {id}` (ends it), `kill {id}` (and forgets it). To it: `held {all}` first, then
-//! `started {id}`, `output {id, at, data}`, `exited {id, status, complaint}`.
+//! `started {id}`, `output {id, at, data}`, `exited {id, status, code, complaint}`.
 
 use std::collections::{HashMap, VecDeque};
 use std::io::{Read as _, Write as _};
@@ -45,7 +45,16 @@ pub enum Event {
     Left(u64),
     /// Its reader goes on when told.
     Output(String, Vec<u8>, oneshot::Sender<()>),
-    Exited(String, String, String),
+    Exited(String, Ended),
+}
+
+/// How a program ended.
+#[derive(Clone)]
+pub struct Ended {
+    status: String,
+    /// None if something ended it.
+    code: Option<i64>,
+    complaint: String,
 }
 
 type Events = mpsc::UnboundedSender<Event>;
@@ -74,7 +83,7 @@ struct Held {
     input: mpsc::UnboundedSender<Vec<u8>>,
     kill: Kill,
     terminal: Option<Box<dyn MasterPty + Send>>,
-    exited: Option<(String, String)>,
+    exited: Option<Ended>,
 }
 
 impl Held {
@@ -121,8 +130,9 @@ impl Held {
             bridge.send(json!({"type": "output", "id": id, "at": self.sent, "data": data})).ok();
             self.sent += piece.len() as u64;
         }
-        if let Some((status, complaint)) = &self.exited {
-            bridge.send(json!({"type": "exited", "id": id, "status": status, "complaint": complaint})).ok();
+        if let Some(Ended { status, code, complaint }) = &self.exited {
+            let frame = json!({"type": "exited", "id": id, "status": status, "code": code, "complaint": complaint});
+            bridge.send(frame).ok();
         }
     }
 
@@ -243,8 +253,9 @@ fn with_pipes(
         }
         reading.abort();
         let complaint = tokio::time::timeout(DRAIN, complaint).await.ok().and_then(Result::ok).unwrap_or_default();
+        let code = status.as_ref().ok().and_then(|status| status.code()).map(i64::from);
         let status = status.map_or_else(|error| error.to_string(), |status| status.to_string());
-        events.send(Event::Exited(id, status, complaint)).ok();
+        events.send(Event::Exited(id, Ended { status, code, complaint })).ok();
     });
     Ok(kill)
 }
@@ -281,8 +292,11 @@ fn in_terminal(
                 break;
             }
         }
-        let status = child.wait().map_or_else(|error| error.to_string(), |status| status.to_string());
-        events.send(Event::Exited(id, status, String::new())).ok();
+        let status = child.wait();
+        let code = status.as_ref().ok().filter(|status| status.signal().is_none());
+        let code = code.map(|status| i64::from(status.exit_code()));
+        let status = status.map_or_else(|error| error.to_string(), |status| status.to_string());
+        events.send(Event::Exited(id, Ended { status, code, complaint: String::new() })).ok();
     });
     Ok((killer, pair.master))
 }
@@ -348,9 +362,9 @@ impl Holder {
                 }
                 held.release();
             }
-            Event::Exited(id, status, complaint) => {
+            Event::Exited(id, ended) => {
                 let Some(held) = self.all.get_mut(&id) else { return };
-                held.exited = Some((status, complaint));
+                held.exited = Some(ended);
                 // Kept until the bridge knows of it, and says `kill`.
                 if let Some((_, bridge)) = &self.bridge {
                     held.send(&id, bridge);

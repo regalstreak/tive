@@ -13,7 +13,7 @@ use serde_json::{Value, json};
 use tokio_tungstenite::tungstenite::{Error, Message, WebSocket, client};
 
 const PATIENCE: Duration = Duration::from_secs(40);
-const TOKEN: &str = "testtoken";
+pub const TOKEN: &str = "testtoken";
 pub const LIVE_TOKEN: &str = "livetesttoken";
 
 /// `REAL_PI=1` runs the suites against the installed `pi` and its default model.
@@ -210,6 +210,10 @@ impl Bridge {
 }
 
 impl Bridge {
+    pub fn port(&self) -> u16 {
+        self.port
+    }
+
     /// Who holds the agents and terminals, in a process of its own.
     pub fn holder(&self) -> Option<u32> {
         let card = std::fs::read(self.dir.join("state/holder.json")).ok()?;

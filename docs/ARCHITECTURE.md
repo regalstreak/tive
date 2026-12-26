@@ -273,6 +273,10 @@ shell command, it falls under whatever the agent has to ask for before it runs o
   tool runs a `tive` command, so there is one way in and one permission. `TIVE_CHAT` says which chat asks (`shared` in a process
   of several, where OpenCode's `OPENCODE_SESSION_ID` says it), `TIVE_HOME` where the
   bridge keeps its state; the folder is on their `PATH`.
+- **`tive run -- COMMAND`** gives a command a terminal of its own (`terminal_new` with `run`).
+  It stays when it has ended, with `job {command, by, again, has_ended, code}` in
+  `terminals`; `--wait` ends as the command did. After a reboot only those with `--again`
+  start again: anything else could do harm a second time.
 - **Terminals** are the bridge's: `terminal_text`, `terminal_type`, `project`.
 - **The browser** is the Mac app's. It says `browser_host {on}` as its settings have it;
   the bridge passes `browser` from a connection on this machine on as `browser_ask`, and

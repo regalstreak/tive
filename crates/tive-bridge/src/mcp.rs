@@ -22,11 +22,20 @@ fn tools() -> Value {
     let number = |about: &str| json!({"type": "integer", "description": about});
     let id = || text("Start of the id, from terminal_list or terminal_new");
     json!([
+        tool(
+            "terminal_run",
+            "Runs a command in a terminal of its own that the user can watch. Use it for what keeps running, such as \
+             development servers, instead of the background of a shell. Returns the id; with wait, the output and \
+             whether it failed.",
+            json!({"command": text("A line for the shell"), "name": text("Shown to the user"),
+                "wait": {"type": "boolean", "description": "Until it has ended"},
+                "again": {"type": "boolean", "description": "Start it again after a restart of the computer: for servers"}}),
+            &["command"]
+        ),
         tool("terminal_list", "The user's terminals of this project.", json!({}), &[]),
         tool(
             "terminal_new",
-            "Starts a terminal that the user can watch; returns its id. Use it for whatever keeps running, such as \
-             development servers, and not the background of a shell.",
+            "Starts an empty terminal that the user can watch; returns its id.",
             json!({"beside": text("Splits the room of this terminal")}),
             &[]
         ),
@@ -94,6 +103,13 @@ fn command(name: &str, given: &Value) -> Option<Vec<String>> {
         _ => None,
     };
     let option = |flag: &str, key: &str| word(key).map(|value| vec![flag.to_owned(), value]).unwrap_or_default();
+    if name == "terminal_run" {
+        let mut words = vec!["run".to_owned()];
+        words.extend(option("--name", "name"));
+        words.extend(["wait", "again"].iter().filter(|flag| given[**flag] == true).map(|flag| format!("--{flag}")));
+        words.extend(["--".to_owned(), word("command")?]);
+        return Some(words);
+    }
     let (tool, action) = name.split_once('_')?;
     let mut words = vec![tool.to_owned(), action.to_owned()];
     match name {
@@ -128,7 +144,10 @@ async fn call(name: &str, given: &Value) -> (String, bool) {
     let ran = tokio::process::Command::new(program).args(words).stdin(std::process::Stdio::null()).output().await;
     match ran {
         Ok(ran) if ran.status.success() => (String::from_utf8_lossy(&ran.stdout).trim_end().to_owned(), false),
-        Ok(ran) => (String::from_utf8_lossy(&ran.stderr).trim_end().to_owned(), true),
+        Ok(ran) => {
+            let said = [&ran.stdout, &ran.stderr].map(|said| String::from_utf8_lossy(said).trim_end().to_owned());
+            (format!("{}\n({})", said.join("\n").trim(), ran.status), true)
+        }
         Err(error) => (error.to_string(), true),
     }
 }
@@ -175,7 +194,7 @@ mod tests {
 
     #[test]
     fn every_tool_is_a_command() {
-        let given = json!({"id": "ab", "text": "npm run dev", "key": "enter", "address": "a.b", "number": 3});
+        let given = json!({"command": "make", "id": "ab", "text": "npm run dev", "key": "enter", "address": "a.b", "number": 3});
         for tool in tools().as_array().unwrap() {
             let name = tool["name"].as_str().unwrap();
             assert!(command(name, &given).is_some(), "{name}");

@@ -15,6 +15,7 @@ use alacritty_terminal::term::{Config, Term};
 use alacritty_terminal::vte::ansi::Processor;
 use base64::Engine as _;
 use base64::prelude::BASE64_STANDARD;
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use crate::held::Link;
@@ -86,6 +87,8 @@ struct Shell {
     number: usize,
     /// Given by the user; all in a tab get the same.
     name: Option<String>,
+    /// What it runs, if that is not a shell for the user.
+    job: Option<Job>,
     size: Size,
     /// Worked through, over all it ever printed.
     at: Arc<AtomicU64>,
@@ -100,6 +103,19 @@ struct Shell {
     /// Changed since it was last saved.
     is_new: bool,
     viewers: HashMap<u64, Viewer>,
+}
+
+/// A command with a terminal of its own. It stays when it has ended, to be read.
+#[derive(Clone, Serialize, Deserialize)]
+struct Job {
+    command: String,
+    /// The chat that started it.
+    by: Option<String>,
+    /// Starts again after a restart of the computer.
+    again: bool,
+    has_ended: bool,
+    /// None if something ended it.
+    code: Option<i64>,
 }
 
 /// Frames, and the connections they are for.
@@ -235,7 +251,9 @@ impl Shells {
         shells.sort_by_key(|(_, shell)| (&shell.folder, shell.number));
         let shells = shells
             .into_iter()
-            .map(|(id, shell)| json!({"id": id, "folder": shell.folder, "number": shell.number, "name": shell.name}));
+            .map(|(id, shell)| {
+            json!({"id": id, "folder": shell.folder, "number": shell.number, "name": shell.name, "job": shell.job})
+        });
         let tabs: Vec<_> = self.tabs.iter().map(Pane::wire).collect();
         json!({"type": "terminals", "terminals": shells.collect::<Vec<_>>(), "tabs": tabs})
     }
@@ -277,9 +295,41 @@ impl Shells {
         shell.is_some()
     }
 
-    /// A shell for the user.
-    pub fn start(&mut self, folder: &Path, command: &Value) -> anyhow::Result<String> {
-        self.run(&uuid::Uuid::new_v4().to_string(), &shell(), folder, command)
+    /// A shell for the user, or a command.
+    pub fn start(&mut self, folder: &Path, command: &Value, by: &str) -> anyhow::Result<String> {
+        let id = uuid::Uuid::new_v4().to_string();
+        let Some(line) = command["run"].as_str().filter(|line| !line.trim().is_empty()) else {
+            return self.run(&id, &shell(), folder, command);
+        };
+        if self.all.len() >= MOST {
+            // One that is over makes room.
+            let over = |shell: &Shell| shell.viewers.is_empty() && shell.job.as_ref().is_some_and(|job| job.has_ended);
+            let over = self.all.iter().find(|(_, shell)| over(shell)).map(|(id, _)| id.clone());
+            over.into_iter().for_each(|id| self.ended(&id));
+        }
+        self.run(&id, &with_shell(line), folder, command)?;
+        self.rename(&id, command["name"].as_str().unwrap_or(line));
+        let by = (!by.is_empty()).then(|| by.to_owned());
+        let job = Job { command: line.into(), by, again: command["again"] == true, has_ended: false, code: None };
+        self.all.entry(id.clone()).and_modify(|shell| shell.job = Some(job));
+        Ok(id)
+    }
+
+    /// Its program ended. Returns whether that closes the terminal.
+    pub fn exited(&mut self, id: &str, code: Option<i64>) -> (bool, Outgoing) {
+        let job = self.all.get_mut(id).and_then(|shell| shell.job.as_mut()).filter(|job| !job.has_ended);
+        let Some(job) = job else {
+            self.ended(id);
+            return (true, Vec::new());
+        };
+        (job.has_ended, job.code) = (true, code);
+        self.link.end(id);
+        let how = match code {
+            Some(0) => "done".to_owned(),
+            Some(code) => format!("ended with {code}"),
+            None => "stopped".to_owned(),
+        };
+        (false, self.show(id, format!("\r\n\x1b[0m\x1b[2m[{how}]\x1b[0m\r\n").as_bytes()))
     }
 
     /// Shows what a program writes to a file, as if it ran here.
@@ -344,6 +394,7 @@ impl Shells {
             folder: folder.to_owned(),
             number,
             name,
+            job: None,
             size,
             at,
             answered,
@@ -375,7 +426,8 @@ impl Shells {
             let (Some(id), Some(folder)) = (one["id"].as_str(), one["folder"].as_str().map(Path::new)) else {
                 continue;
             };
-            let running = held.iter().find(|held| held["id"] == id && held["exited"] != true);
+            // One that ended meanwhile is there as well, and says how.
+            let running = held.iter().find(|held| held["id"] == id);
             // What only followed something ended with it.
             if running.is_none() && (one["follows"] == true || !folder.is_dir()) {
                 continue;
@@ -383,6 +435,8 @@ impl Shells {
             let (number, name) = (one["number"].as_u64().unwrap_or(1) as usize, one["name"].as_str());
             let answered = running.and_then(|held| held["at"].as_u64()).unwrap_or(0);
             shells.add(id, folder, number, name.map(str::to_owned), size(one), answered);
+            let job: Option<Job> = serde_json::from_value(one["job"].clone()).ok();
+            shells.all.entry(id.to_owned()).and_modify(|shell| shell.job.clone_from(&job));
             if running.is_some() {
                 shells.link.say(json!({"type": "attach", "id": id}));
                 continue;
@@ -391,7 +445,13 @@ impl Shells {
                 // Leaves whatever mode a program had put it in.
                 shells.show(id, &[&before, &b"\x1b[?1049l\x1b[!p\x1b[0m\r\n"[..]].concat());
             }
-            shells.launch(id, &shell(), folder, size(one));
+            match job {
+                None => shells.launch(id, &shell(), folder, size(one)),
+                Some(job) if job.has_ended => {}
+                Some(job) if job.again => shells.launch(id, &with_shell(&job.command), folder, size(one)),
+                // Twice could do harm.
+                Some(_) => drop(shells.exited(id, None)),
+            }
         }
         // Nobody would ever see those again.
         for one in held.iter().filter(|held| held["note"]["kind"] == "terminal") {
@@ -524,9 +584,15 @@ impl Shells {
         shell.viewers.keys().map(|conn| (*conn, frame.clone())).collect()
     }
 
-    /// The holder says when it has ended.
-    pub fn close(&mut self, id: &str) {
+    /// The holder says when it has ended. Returns whether it was over already.
+    pub fn close(&mut self, id: &str) -> bool {
+        let Some(shell) = self.all.get_mut(id) else { return false };
+        if shell.job.take().is_some_and(|job| job.has_ended) {
+            self.ended(id);
+            return true;
+        }
         self.link.say(json!({"type": "hangup", "id": id}));
+        false
     }
 
     pub fn ids(&self) -> Vec<String> {
@@ -546,6 +612,13 @@ fn shell() -> Vec<String> {
     let usual = ["/bin/zsh", "/bin/bash", "/bin/sh"].into_iter().find(|shell| Path::new(shell).exists());
     // As a login shell: a service has none of the PATH set up for one.
     vec![std::env::var("SHELL").unwrap_or_else(|_| usual.unwrap_or("/bin/sh").into()), "-l".into()]
+}
+
+/// A command with all that the user's own shell sets up.
+fn with_shell(line: &str) -> Vec<String> {
+    let mut words = shell();
+    words.extend([if cfg!(windows) { "-Command" } else { "-c" }.to_owned(), line.to_owned()]);
+    words
 }
 
 #[cfg(windows)]
