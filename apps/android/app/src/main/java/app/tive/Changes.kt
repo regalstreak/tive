@@ -225,7 +225,7 @@ private fun FileRow(modifier: Modifier, file: ChangedFile, open: Boolean, sure: 
 }
 
 @Composable
-private fun DiffRow(line: DiffLine, modifier: Modifier) {
+fun DiffRow(line: DiffLine, modifier: Modifier) {
     if (line.kind == "~") {
         Row(modifier.fillMaxWidth().padding(vertical = 8.dp), Arrangement.spacedBy(10.dp), Alignment.CenterVertically) {
             Box(Modifier.weight(1f).height(1.dp).background(colors.hairline))

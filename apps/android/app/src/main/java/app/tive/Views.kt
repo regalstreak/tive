@@ -1,0 +1,160 @@
+package app.tive
+
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonPrimitive
+
+/** Views of plugins, and what there is to open. */
+@Composable
+fun ViewsPage(store: Store, nav: Navigator) {
+    LaunchedEffect(store.connected) { if (store.connected) store.request("plugin_gallery") }
+    val views = store.ownViews
+    val chosen = store.view
+    Column(Modifier.fillMaxSize().imePadding()) {
+        if (views.isNotEmpty()) TabStrip(
+            views, chosen, { it.id }, { it.title }, "Close this view",
+            onChoose = { store.chooseView(it.id) },
+            onClose = { view ->
+                val at = views.indexOf(view)
+                store.chooseView((views.getOrNull(at + 1) ?: views.getOrNull(at - 1))?.id)
+                store.request("view_close", "view" to JsonPrimitive(view.id))
+            },
+            onNew = { store.chooseView(null) }, Modifier.padding(bottom = 4.dp),
+        )
+        Swap(chosen?.id, Modifier.weight(1f), at = { id -> views.indexOfFirst { it.id == id }.let { if (it < 0) views.size else it } }) { id ->
+            if (id == null) Launcher(store, nav) else One(store, nav, id)
+        }
+    }
+}
+
+@Composable
+private fun One(store: Store, nav: Navigator, id: String) {
+    val held = remember(id) { store.held.getOrPut(id) { Held(store, nav, id) } }
+    // The computer only sends what someone sees.
+    DisposableEffect(id, store.current) {
+        store.watch(id)
+        onDispose { store.watch(null, instead = id) }
+    }
+    val view = store.views.firstOrNull { it.id == id }
+    Column(Modifier.fillMaxSize()) {
+        view?.problem?.let { Problem(store, nav, view, it) }
+        val tree = store.trees[id]
+        Box(Modifier.weight(1f).fillMaxWidth()) {
+            if (tree != null) ViewTree(held, tree)
+            else if (!store.connected) Offline(store, Modifier.align(Alignment.Center))
+            else if (view?.problem == null) Working(Modifier.align(Alignment.Center))
+        }
+    }
+}
+
+@Composable
+private fun Problem(store: Store, nav: Navigator, view: PluginView, why: String) =
+    Column(Modifier.padding(horizontal = 14.dp, vertical = 6.dp).fillMaxWidth().lit(Lit.Card, RoundedCornerShape(16.dp)).padding(14.dp), Arrangement.spacedBy(12.dp)) {
+        Txt(why, size = 13.5.sp, color = colors.removed, lines = 7)
+        Row(Modifier, Arrangement.spacedBy(8.dp)) {
+            Pill("Start again", height = 38.dp) { store.request("plugin_restart", "plugin" to JsonPrimitive(view.plugin)) }
+            if (store.plugins.any { it.id == view.plugin && it.folder != null }) Pill("Have it fixed", height = 38.dp) {
+                draft.put("Fix the Tive plugin “${view.plugin}”: $why")
+                nav.place = null
+            }
+        }
+    }
+
+@Composable
+fun PluginRow(icon: String, title: String, detail: String, modifier: Modifier = Modifier, end: @Composable () -> Unit = {}) = Row(
+    modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 9.dp), Arrangement.spacedBy(14.dp), Alignment.CenterVertically,
+) {
+    Box(Modifier.size(42.dp).lit(Lit.Button, RoundedCornerShape(13.dp)), Alignment.Center) { Icon(icon.ifEmpty { "puzzle" }, size = 20.dp, color = colors.text) }
+    Column(Modifier.weight(1f)) {
+        Txt(title, size = 16.sp, weight = FontWeight.Medium, lines = 1)
+        if (detail.isNotEmpty()) Txt(detail, size = 13.5.sp, color = colors.muted, lines = 3)
+    }
+    end()
+}
+
+@Composable
+private fun Title(text: String) = Txt(
+    text, Modifier.padding(start = 10.dp, top = 18.dp, bottom = 5.dp).semantics { heading() }, size = 13.5.sp, color = colors.muted, weight = FontWeight.Medium,
+)
+
+/** What there is to open, to allow and to get. */
+@Composable
+private fun Launcher(store: Store, nav: Navigator) {
+    if (!store.connected && store.plugins.isEmpty()) return Offline(store)
+    val here = store.plugins.filter { it.project == null || it.project == store.meta.cwd }
+    val ready = here.filter { it.state == "on" }.flatMap { plugin -> plugin.views.filter { !it.hidden }.map { plugin to it } }
+    val asking = here.filter { it.state == "new" || it.state == "broken" }
+    val more = store.gallery.filter { ours -> store.plugins.none { it.id == ours.id } }
+    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(8.dp, 0.dp, 8.dp, 40.dp)) {
+        if (asking.isNotEmpty()) item { Title("New") }
+        items(asking, { "asks ${it.id}" }) { plugin ->
+            if (plugin.state == "new") {
+                val by = if (plugin.by.isEmpty()) "" else " By ${plugin.by}."
+                PluginRow(plugin.icon, plugin.name, "${plugin.description.trimEnd('.')}.$by It can do all that you can on your computer.") {
+                    Pill("Allow", primary = true, height = 38.dp) { store.request("plugin_set", "plugin" to JsonPrimitive(plugin.id), "allowed" to JsonPrimitive(true)) }
+                }
+            } else PluginRow(plugin.icon, plugin.name, plugin.problem.orEmpty()) {
+                Pill("Fix", height = 38.dp) {
+                    draft.put("Fix the Tive plugin “${plugin.id}”: ${plugin.problem}")
+                    nav.place = null
+                }
+            }
+        }
+        item { Title("Open") }
+        items(ready, { (plugin, view) -> "${plugin.id} ${view.name}" }) { (plugin, view) ->
+            PluginRow(view.icon.ifEmpty { plugin.icon }, view.title.ifEmpty { plugin.name }, plugin.description, Modifier.press {
+                store.command("view_open", "plugin" to JsonPrimitive(plugin.id), "name" to JsonPrimitive(view.name))
+            })
+        }
+        item {
+            PluginRow("sparkle", "Make your own", "Say what you want to see, and an agent builds it", Modifier.press {
+                draft.put("Make a Tive plugin (see `tive plugin guide`) that shows ")
+                nav.place = null
+            })
+        }
+        if (more.isNotEmpty()) item { Title("More from Tive") }
+        items(more, { "get ${it.id}" }) { plugin ->
+            PluginRow(plugin.icon, plugin.name, plugin.description) { Pill("Get", height = 38.dp) { store.request("plugin_get", "plugin" to JsonPrimitive(plugin.id)) } }
+        }
+    }
+}
+
+/** In the settings. */
+@Composable
+fun PluginSettings(store: Store) = Card(Modifier.fillMaxWidth()) {
+    Column {
+        store.plugins.forEachIndexed { ix, plugin ->
+            if (ix > 0) Rule(16.dp)
+            val isNew = plugin.state == "new"
+            PluginRow(plugin.icon, plugin.name, if (plugin.state == "broken") plugin.problem.orEmpty() else plugin.description, Modifier.padding(horizontal = 4.dp)) {
+                fun set(what: String, on: Boolean) = store.request("plugin_set", "plugin" to JsonPrimitive(plugin.id), what to JsonPrimitive(on))
+                if (isNew) Pill("Allow", height = 36.dp) { set("allowed", true) }
+                else Toggle(plugin.state == "on", plugin.name) { set("on", it) }
+            }
+        }
+    }
+}
+
+/** What an item offers, from the bottom. */
+@Composable
+fun MenuSheet(sheet: Sheet.Menu, close: () -> Unit) = LazyColumn(Modifier.padding(horizontal = 8.dp)) {
+    if (sheet.title.isNotEmpty()) item { SheetTitle(sheet.title) }
+    items(sheet.items) { item ->
+        val danger = item.flag("danger")
+        Option(item.text("title"), item.text("detail"), item.some("icon"), item.flag("chosen"), if (danger) colors.removed else null) {
+            close()
+            sheet.pick(item)
+        }
+    }
+}

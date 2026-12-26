@@ -11,7 +11,10 @@ use tive_proto::{ChatMessage, Role};
 
 pub fn everything(replica: &Replica, live: Option<&Live>) -> Vec<Value> {
     // The open chat first, or none would seem to be open.
-    vec![status(replica), reset(replica, live), meta(replica), sessions(replica), schedules(replica)]
+    let mut all = vec![status(replica), reset(replica, live), meta(replica), sessions(replica), schedules(replica)];
+    all.extend([plugins(replica), views(replica)]);
+    all.extend(replica.seen.keys().filter_map(|id| view(replica, id)));
+    all
 }
 
 pub fn changes(replica: &Replica, live: Option<&Live>, changes: Vec<Change>, out: &mut Vec<Value>) {
@@ -61,6 +64,17 @@ pub fn changes(replica: &Replica, live: Option<&Live>, changes: Vec<Change>, out
                 "width": frame["width"], "height": frame["height"]}),
             // Handled before, as it has more to it than the replica knows.
             Change::Terminal(_) | Change::BrowserAsk(_) => continue,
+            Change::Plugins => plugins(replica),
+            Change::Views => views(replica),
+            // Only the last of several changes to one view counts.
+            Change::View(id) => match view(replica, &id) {
+                Some(update) => {
+                    out.retain(|earlier| earlier["t"] != "view" || earlier["view"] != update["view"]);
+                    update
+                }
+                None => continue,
+            },
+            Change::Plugin(frame) => json!({"t": "plugin", "frame": frame}),
             Change::Speech => json!({"t": "speech", "speech": replica.speech}),
             Change::Transcribed(frame) => {
                 json!({"t": "transcribed", "id": frame["id"], "text": frame["text"], "problem": frame["problem"]})
@@ -89,6 +103,42 @@ fn sessions(replica: &Replica) -> Value {
 /// Pages of the computer's own browser.
 pub fn pages(replica: &Replica) -> Value {
     json!({"t": "pages", "pages": replica.pages, "blocks": replica.blocks()})
+}
+
+fn plugins(replica: &Replica) -> Value {
+    json!({"t": "plugins", "plugins": replica.plugins, "gallery": replica.gallery, "openers": replica.openers})
+}
+
+fn views(replica: &Replica) -> Value {
+    json!({"t": "views", "views": replica.views, "blocks": replica.blocks()})
+}
+
+/// What a plugin shows, once there is something.
+pub fn view(replica: &Replica, id: &str) -> Option<Value> {
+    let tree = &replica.seen.get(id)?.tree;
+    (!tree.is_null()).then(|| json!({"t": "view", "view": id, "tree": dressed(tree)}))
+}
+
+/// The same parts, with their text parsed and coloured.
+fn dressed(part: &Value) -> Value {
+    let mut out = match part {
+        Value::Object(map) => map.iter().map(|(key, value)| (key.clone(), dressed(value))).collect::<Value>(),
+        Value::Array(all) => return all.iter().map(dressed).collect(),
+        other => return other.clone(),
+    };
+    let text = |key: &str| part[key].as_str().unwrap_or_default();
+    match text("type") {
+        "markdown" => out["blocks"] = page(text("text")),
+        "code" => {
+            let lines = highlight::lines(text("text"), text("language")).into_iter();
+            out["lines"] = lines.map(|(line, colors)| json!([line, tokens(&line, colors.into_iter())])).collect();
+        }
+        "diff" => out["lines"] = diff(text("text"), text("path")),
+        _ => return out,
+    }
+    // It is in the lines.
+    out["text"] = Value::Null;
+    out
 }
 
 fn schedules(replica: &Replica) -> Value {

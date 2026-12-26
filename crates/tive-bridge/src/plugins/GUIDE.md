@@ -149,6 +149,7 @@ do, sort})`. A row is a list of cells, or `{id, cells, do, menu}`; a cell is a t
 Only what comes into sight is asked for. Change `version` when the rows are others, as after sorting. Lists can do the same.
 
 **Boards:** `ui.board({columns: [{id, title, tone, items}], move: ({id, to, at}) => .., add: (column) => .., do})`.
+With `move`, cards can be dragged, and their menu offers the other columns by itself.
 
 **Tones** have a meaning: `good`, `bad`, `busy`, `accent`, `muted`. For telling things apart there are `blue`, `sky`, `green`,
 `yellow`, `orange`, `red`, `pink`, `purple`, `grey`. No other colours, so that it looks right in the dark and in the light.

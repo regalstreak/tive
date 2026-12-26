@@ -86,6 +86,11 @@ fun SettingsPage(store: Store, nav: Navigator, askToNotify: () -> Unit, onBack: 
             Line(name, detail, "mic", onTap = { nav.sheet = Sheet.Dictation }) { Icon("right", size = 15.dp, color = colors.faint) }
         }
 
+        if (store.plugins.isNotEmpty()) {
+            Heading("Plugins")
+            PluginSettings(store)
+        }
+
         Heading("This phone")
         Card(Modifier.fillMaxWidth()) {
             Column {

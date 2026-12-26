@@ -79,6 +79,8 @@ sealed interface Sheet {
     data class Queued(val message: app.tive.Queued) : Sheet
     /** A page that an agent has open. */
     data class Live(val page: String) : Sheet
+    /** What an item in a view of a plugin offers. */
+    data class Menu(val title: String, val items: List<Part>, val pick: (Part) -> Unit) : Sheet
 }
 
 class Navigator {
@@ -122,6 +124,10 @@ fun Shell(store: Store, shared: Intent?, onShared: () -> Unit, askToNotify: () -
             if (sidebar) focus.clearFocus()
             open.animateTo(if (sidebar) 1f else 0f, glide(), speed / travel)
         }
+        // A view that was just opened, by the user or by the agent of this chat.
+        LaunchedEffect(store.viewsCalled) { if (store.viewsCalled > 0) nav.show(Tool.Plugins) }
+        LaunchedEffect(store.filesCalled) { if (store.filesCalled > 0) nav.show(Tool.Files) }
+        LaunchedEffect(store.composeCalled) { if (store.composeCalled > 0) nav.place = null }
         LaunchedEffect(store.called) {
             if (store.called == 0) return@LaunchedEffect
             nav.place = null
@@ -250,7 +256,7 @@ fun Shell(store: Store, shared: Intent?, onShared: () -> Unit, askToNotify: () -
                     .background(canvas),
             ) {
                 val openFile = { path: String ->
-                    if (!store.look(path)) {
+                    if (!store.look(path) && !store.openByPlugin(path)) {
                         store.readFile(path)
                         nav.show(Tool.Files)
                     }

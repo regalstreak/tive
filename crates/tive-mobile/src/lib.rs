@@ -314,6 +314,15 @@ impl App {
                     match frame["type"].as_str() {
                         Some("pong") => state.checking = false,
                         Some("error") if frame["cmd"] == "open" => state.gone = true,
+                        // Rows go on as they are; the rest of the view stays as it was.
+                        Some("view_rows") => {
+                            if !state.replica.apply(frame.clone()).is_empty() {
+                                let mut rows = frame;
+                                rows["t"] = "rows".into();
+                                updates.push(rows);
+                            }
+                            continue;
+                        }
                         _ => {}
                     }
                     state.replica.apply(frame)
@@ -477,7 +486,7 @@ impl App {
             }
             "address" => {
                 let more: Vec<_> =
-                    ["entry", "thumb"].into_iter().filter_map(|key| Some((key, optional(key)?))).collect();
+                    ["entry", "thumb", "dropped"].into_iter().filter_map(|key| Some((key, optional(key)?))).collect();
                 let more: Vec<_> = more.iter().map(|(key, value)| (*key, &**value)).collect();
                 return json!({"address": self.address(&text("path"), &more)}).to_string();
             }
@@ -516,6 +525,17 @@ impl App {
             }
             "back_to" => {
                 replica.load_back_to(call["at"].as_u64().unwrap_or(0) as usize);
+                Vec::new()
+            }
+            // The view of a plugin that is on screen, if any.
+            "look" => {
+                replica.look(optional("view").as_deref(), call["wide"] == true);
+                let shown = optional("view").filter(|id| replica.seen.contains_key(id));
+                shown.map(tive_core::replica::Change::View).into_iter().collect()
+            }
+            "want" => {
+                let at = |key: &str| call[key].as_u64().unwrap_or(0) as usize;
+                replica.want_rows(text("view"), text("list"), at("from")..at("to"));
                 Vec::new()
             }
             // About the open chat.
@@ -577,6 +597,26 @@ mod tests {
         // Kotlin counts UTF-16, where é is one.
         assert_eq!(block["spans"][0], json!([0, 1, "b", null]));
         assert_eq!(block["spans"][1], json!([4, 5, "c", null]));
+        std::fs::remove_dir_all(folder).unwrap();
+    }
+
+    #[test]
+    fn views_of_plugins_come_out_ready_to_draw() {
+        let (app, told, folder) = app();
+        let views = json!({"type": "views", "views": [{"id": "v", "plugin": "p", "title": "Mine"}]});
+        assert!(app.received(1, vec![Event::Frame(views)]));
+        app.act(&json!({"do": "look", "view": "v"}));
+        let tree = json!({"type": "column", "children": [{"type": "markdown", "text": "**a**"},
+            {"type": "code", "text": "let a = 1;", "language": "rs"}, {"type": "list", "id": "l", "count": 3, "version": 1}]});
+        let rows = json!({"type": "view_rows", "view": "v", "list": "l", "from": 0, "version": 1, "rows": [{"id": 1}]});
+        let shown = json!({"type": "view_shown", "view": "v", "seq": 1, "tree": tree});
+        assert!(app.received(1, [shown, rows].into_iter().map(Event::Frame).collect()));
+        let told = told.lock().unwrap();
+        let last = |t: &str| told.iter().rfind(|update| update["t"] == t).unwrap_or_else(|| panic!("no {t}"));
+        let parts = &last("view")["tree"]["children"];
+        assert_eq!(parts[0]["blocks"][0]["spans"][0], json!([0, 1, "b", null]));
+        assert_eq!(parts[1]["lines"][0][0], "let a = 1;");
+        assert_eq!((&last("rows")["rows"][0]["id"], &last("rows")["list"]), (&json!(1), &json!("l")));
         std::fs::remove_dir_all(folder).unwrap();
     }
 

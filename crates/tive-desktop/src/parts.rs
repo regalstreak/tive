@@ -592,7 +592,7 @@ impl Parts {
                 .child(div().min_w_0().truncate().child(text(item, "title").to_owned()))
                 .on_click(cx.listener(move |this, _, _, cx| match &field {
                     Some(field) => this.choose(field, form, &action, value.clone(), cx),
-                    None => this.act(&action, Value::Null, cx),
+                    None => this.act(&action, value.clone(), cx),
                 }))
         });
         let made = div()

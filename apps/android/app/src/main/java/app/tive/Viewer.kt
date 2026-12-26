@@ -276,7 +276,7 @@ private suspend fun PointerInputScope.followFingers(zoom: Zoom, onPull: (Float) 
     if (pulls) onLetGo(speed.calculateVelocity().y)
 }
 
-private fun load(address: String): ByteArray {
+fun load(address: String): ByteArray {
     val asked = URL(address).openConnection() as HttpURLConnection
     asked.connectTimeout = 15_000
     asked.readTimeout = 40_000
@@ -289,7 +289,7 @@ private fun load(address: String): ByteArray {
 }
 
 /** Turned the right way up, and no larger than any screen can make use of. */
-private fun decode(bytes: ByteArray, most: Int): Drawable = ImageDecoder.decodeDrawable(ImageDecoder.createSource(ByteBuffer.wrap(bytes))) { decoder, about, _ ->
+fun decode(bytes: ByteArray, most: Int): Drawable = ImageDecoder.decodeDrawable(ImageDecoder.createSource(ByteBuffer.wrap(bytes))) { decoder, about, _ ->
     val large = maxOf(about.size.width, about.size.height)
     if (large > most) decoder.setTargetSize((about.size.width.toLong() * most / large).toInt().coerceAtLeast(1), (about.size.height.toLong() * most / large).toInt().coerceAtLeast(1))
     decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE

@@ -21,6 +21,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshots.Snapshot
 import androidx.core.content.edit
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
@@ -100,6 +103,25 @@ class Store(private val context: Context) {
     var parent by mutableStateOf<Parent?>(null)
     var pages by mutableStateOf(emptyList<LivePage>())
     var sight by mutableStateOf<Sight?>(null)
+    var plugins by mutableStateOf(emptyList<Plugin>())
+
+    /** Those of ours that one can get. */
+    var gallery by mutableStateOf(emptyList<Plugin>())
+    private var openers = emptyMap<String, String>()
+    var views by mutableStateOf(emptyList<PluginView>())
+
+    /** What views show, and rows of their long lists by where they start. */
+    val trees = mutableStateMapOf<String, Part>()
+    val rows = mutableStateMapOf<String, Map<Int, List<JsonElement>>>()
+    val held = HashMap<String, Held>()
+
+    /** By folder; null is what there is to open. Until one chooses, it is the view that was opened last. */
+    private val chosenView = mutableStateMapOf<String, String?>()
+
+    /** How often something wanted to be on screen. */
+    var viewsCalled by mutableIntStateOf(0)
+    var filesCalled by mutableIntStateOf(0)
+    var composeCalled by mutableIntStateOf(0)
     var screen by mutableStateOf<Screen?>(null)
     val chosenShell = mutableStateMapOf<String, String>()
 
@@ -158,6 +180,11 @@ class Store(private val context: Context) {
                 if (current != null && current != update.text("current")) {
                     saves.cancelAll()
                     speech = null
+                    trees.clear()
+                    rows.clear()
+                    held.clear()
+                    plugins = emptyList()
+                    views = emptyList()
                 }
                 // The first list is of those from before.
                 if (knowsComputers && list.size > computers.size) feel(Feel.Yes)
@@ -328,6 +355,44 @@ class Store(private val context: Context) {
             val list = update.read<List<Server>>("servers").orEmpty();
             { servers = list }
         }
+        "plugins" -> {
+            val list = update.read<List<Plugin>>("plugins").orEmpty()
+            val more = update.read<List<Plugin>>("gallery").orEmpty()
+            val who = update.read<Map<String, String>>("openers").orEmpty();
+            {
+                plugins = list
+                gallery = more
+                openers = who
+            }
+        }
+        "views" -> {
+            val started = update.read<List<Started>>("blocks").orEmpty()
+            val list = update.read<List<PluginView>>("views").orEmpty();
+            {
+                blocks = started
+                views = list
+                (trees.keys - list.map { it.id }.toSet()).forEach { gone ->
+                    trees.remove(gone)
+                    held.remove(gone)
+                    rows.keys.removeAll { it.startsWith("$gone/") }
+                }
+            }
+        }
+        "view" -> {
+            val tree = (update["tree"] as? JsonObject)?.let(::Part);
+            { if (tree != null) trees[update.text("view").orEmpty()] = tree }
+        }
+        "rows" -> {
+            val some = (update["rows"] as? JsonArray).orEmpty().toList()
+            val key = "${update.text("view")}/${update["list"]?.jsonPrimitive?.contentOrNull.orEmpty()}";
+            {
+                // As many as one could look at; the furthest go first.
+                val from = update.number("from")
+                val all = rows[key].orEmpty() + (from to some)
+                rows[key] = if (all.size <= 40) all else all - all.keys.maxBy { kotlin.math.abs(it - from) }
+            }
+        }
+        "plugin" -> update["frame"]?.jsonObject?.let { frame -> { pluginSaid(frame) } }
         "matches" -> {
             val at = update.read<List<Int>>("at").orEmpty();
             { matches = update.text("query").orEmpty() to at }
@@ -607,6 +672,108 @@ class Store(private val context: Context) {
         val all = among.filter { lookOf(it) != null }.ifEmpty { listOf(path) }
         viewing = Viewing(all.map(::thing), all.indexOf(path).coerceAtLeast(0))
         return true
+    }
+
+    // --- plugins ---
+
+    /** Those of this project, and of this chat wherever it works. */
+    val ownViews get() = views.filter { it.folder == place || (it.by != null && it.by == open) || it.id == chosenView[place] }
+    private val place get() = meta.cwd ?: defaultCwd
+    val view get() = if (place in chosenView) ownViews.firstOrNull { it.id == chosenView[place] } else ownViews.lastOrNull()
+
+    fun chooseView(id: String?) {
+        chosenView[place] = id
+    }
+
+    fun showView(id: String) {
+        chosenView[place] = id
+        viewsCalled++
+    }
+
+    /** With `instead`, only if that is what is looked at. */
+    fun watch(view: String?, instead: String? = null) {
+        if (instead != null && looked != instead) return
+        looked = view
+        tell("look", "view" to text(view))
+    }
+    private var looked: String? = null
+
+    fun want(view: String, list: String, from: Int, to: Int) =
+        tell("want", "view" to text(view), "list" to text(list), "from" to JsonPrimitive(from), "to" to JsonPrimitive(to))
+
+    /** Shows a file by the plugin that is there for such files. */
+    fun openByPlugin(path: String): Boolean {
+        val name = path.substringAfterLast('/').lowercase()
+        val isShown = path.endsWith('/') || name.indices.any { name[it] == '.' && name.substring(it + 1) in openers }
+        if (isShown) command("open_file", "path" to text(path))
+        return isShown
+    }
+
+    private fun pluginSaid(frame: JsonObject) {
+        // What an agent shows goes to its own chat, and not over another one.
+        if (frame.flag("show") && frame.text("sid") != open) return
+        when (frame.text("type")) {
+            "view_opened" -> showView(frame.text("view") ?: return)
+            "file_opened" -> {
+                val path = frame.text("path").orEmpty()
+                val shown = frame.text("view")
+                if (shown != null) showView(shown) else if (!look(path)) {
+                    readFile(path)
+                    filesCalled++
+                }
+            }
+            "view_says" -> when (frame.text("do")) {
+                "toast" -> toast = frame.text("text")
+                "copy" -> {
+                    copy(frame.text("text").orEmpty())
+                    toast = "Copied"
+                }
+                "link" -> webLink(frame.text("url").orEmpty())?.let { openLink(context, it) }
+                "compose" -> {
+                    val before = draft.text.let { if (it.isEmpty() || it.last().isWhitespace()) it else "$it\n" }
+                    draft.put(before + frame.text("text").orEmpty())
+                    composeCalled++
+                }
+            }
+        }
+    }
+
+    /** Puts files of this phone on the computer, for a plugin to do something with. */
+    fun sendFiles(uris: List<android.net.Uri>, onSent: (List<String>) -> Unit) {
+        val what = if (uris.size == 1) "1 file" else "${uris.size} files"
+        toast = "Sending $what…"
+        picking.launch {
+            val there = withContext(Dispatchers.IO) { runCatching { uris.map { sendFile(it) } } }
+            there.onSuccess {
+                toast = "Sent $what"
+                onSent(it)
+            }.onFailure { toast = "Not sent: ${it.message}" }
+        }
+    }
+
+    private fun sendFile(uri: android.net.Uri): String {
+        val resolver = context.contentResolver
+        val columns = arrayOf(android.provider.OpenableColumns.DISPLAY_NAME, android.provider.OpenableColumns.SIZE)
+        val (name, size) = resolver.query(uri, columns, null, null, null)?.use { if (it.moveToFirst()) it.getString(0) to (if (it.isNull(1)) -1L else it.getLong(1)) else null }
+            ?: ("file" to -1L)
+        val address = (json.parseToJsonElement(Native.call(call("address", "path" to text(""), "dropped" to text(name)))) as? JsonObject)?.text("address")
+        val asked = java.net.URL(address ?: error("your computer cannot be reached")).openConnection() as java.net.HttpURLConnection
+        try {
+            asked.requestMethod = "PUT"
+            asked.doOutput = true
+            val from = resolver.openInputStream(uri) ?: error("it cannot be read")
+            from.use { stream ->
+                // Some do not say how large they are.
+                if (size >= 0) asked.setFixedLengthStreamingMode(size)
+                val whole = if (size < 0) stream.readBytes().also { asked.setFixedLengthStreamingMode(it.size) } else null
+                asked.outputStream.use { to -> if (whole != null) to.write(whole) else stream.copyTo(to) }
+            }
+            val answer = (if (asked.responseCode < 400) asked.inputStream else asked.errorStream).use { it.readBytes().decodeToString() }
+            val said = json.parseToJsonElement(answer).jsonObject
+            return said.text("path") ?: error(said.text("error") ?: "it broke off")
+        } finally {
+            asked.disconnect()
+        }
     }
 
     // --- next to the chat ---

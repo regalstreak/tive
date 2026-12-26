@@ -63,8 +63,7 @@ const move = (project: string, id: string, to: string, at = Infinity) =>
     target.cards.splice(at, 0, take(columns, id));
   });
 
-function menu(view: View, card: Card, now: string, columns: Column[]) {
-  const others = columns.filter((one) => one.id !== now);
+function menu(view: View, card: Card, columns: Column[]) {
   return [
     {
       title: "Give it to an agent",
@@ -75,7 +74,6 @@ function menu(view: View, card: Card, now: string, columns: Column[]) {
       },
     },
     { title: "Edit", icon: "edit", do: () => (view.state.editing = card.id) },
-    ...others.map((one) => ({ title: `Move to ${one.title}`, icon: "right", do: () => move(view.project, card.id, one.id) })),
     { title: "Remove", icon: "trash", danger: true, do: () => change(view.project, (all) => void take(all, card.id)) },
   ];
 }
@@ -120,7 +118,7 @@ serve({
         grow: true,
         columns: columns.map(({ cards, ...about }) => ({
           ...about,
-          items: cards.map((card) => ({ ...card, menu: menu(view, card, about.id, columns) })),
+          items: cards.map((card) => ({ ...card, menu: menu(view, card, columns) })),
         })),
         do: (id) => (view.state.editing = id),
         move: ({ id, to, at }) => move(view.project, id, to, at),

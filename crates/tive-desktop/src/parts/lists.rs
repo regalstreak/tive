@@ -562,7 +562,13 @@ impl Parts {
         let own = format!("{key}/{}", said(&item["id"]));
         let title: SharedString = text(item, "title").to_owned().into();
         let (does, value) = does(item, &part["do"], at);
-        let menu = list(item, "menu");
+        // For whoever does not drag.
+        let others = part["columns"].as_array().into_iter().flatten().filter(|to| to["id"] != *column);
+        let ways = others.filter(|_| !part["move"].is_null()).map(|to| {
+            let moved = json!({"id": item["id"], "to": to["id"], "at": 0});
+            json!({"title": format!("Move to {}", text(to, "title")), "icon": "right", "do": part["move"], "value": moved})
+        });
+        let menu: Vec<_> = ways.chain(list(item, "menu")).collect();
         let dragged = DraggedCard { id: item["id"].clone(), title: title.clone(), board: key.to_owned() };
         let (hover, line) = (theme.hover, theme.accent);
         let detail = some(item, "detail").map(|detail| {

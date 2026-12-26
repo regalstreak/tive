@@ -24,7 +24,10 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
 import kotlinx.coroutines.launch
+import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -329,13 +332,14 @@ private fun Running(store: Store, nav: Navigator) {
                 when (block.kind) {
                     "chat" -> store.open(block.id)
                     "page" -> nav.sheet = Sheet.Live(block.id)
+                    "view" -> store.showView(block.id)
                     else -> {
                         store.meta.cwd?.let { store.chosenShell[it] = block.id }
                         nav.show(Tool.Terminal)
                     }
                 }
             }
-            val icon = if (block.isChat) "agent-${block.agent}" else if (block.kind == "page") "globe" else "terminal"
+            val icon = if (block.isChat) "agent-${block.agent}" else when (block.kind) { "page" -> "globe"; "view" -> "puzzle"; else -> "terminal" }
             val text = if (block.isChat) tidyTitle(block.title) else block.title
             Strip(icon, text, Modifier.tap(label = "Open it", onTap = open), block.detail.replace('\n', ' ')) {
                 if (block.branch != null) Icon("branch", Modifier.padding(end = 8.dp), 14.dp, colors.faint)
@@ -434,7 +438,7 @@ fun Field(
     // A search or a path wants no correcting, capitalising or return key; prose does.
     keys: KeyboardOptions = KeyboardOptions(),
     // Part of a card, which is what can be seen of it.
-    bare: Boolean = false, onChange: (String) -> Unit,
+    bare: Boolean = false, secret: Boolean = false, onDone: (() -> Unit)? = null, onChange: (String) -> Unit,
 ) {
     var typing by remember { mutableStateOf(false) }
     Box(
@@ -446,6 +450,8 @@ fun Field(
         BasicTextField(
             value, onChange, Modifier.fillMaxWidth().semantics { contentDescription = hint }, singleLine = single, minLines = lines,
             cursorBrush = SolidColor(colors.accent), keyboardOptions = keys,
+            keyboardActions = if (onDone == null) KeyboardActions.Default else KeyboardActions { onDone() },
+            visualTransformation = if (secret) PasswordVisualTransformation() else VisualTransformation.None,
             textStyle = TextStyle(color = colors.text, fontSize = 16.sp, lineHeight = 1.4.em),
         )
     }

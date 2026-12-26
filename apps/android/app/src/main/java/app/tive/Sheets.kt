@@ -64,6 +64,7 @@ fun Sheets(store: Store, nav: Navigator, pickers: Pickers, sheet: Sheet) {
         is Sheet.Project -> ProjectMenu(store, sheet.folder, close)
         is Sheet.Queued -> QueuedMenu(store, sheet.message, close)
         is Sheet.Live -> LiveSheet(store, sheet.page, close)
+        is Sheet.Menu -> MenuSheet(sheet, close)
     }
 }
 
@@ -87,23 +88,23 @@ private fun QueuedMenu(store: Store, queued: Queued, close: () -> Unit) = Column
 }
 
 @Composable
-private fun SheetTitle(text: String) {
+fun SheetTitle(text: String) {
     val edge = Modifier.padding(start = 14.dp, end = 14.dp, top = 2.dp, bottom = 10.dp).semantics { heading() }
     Txt(text, edge, size = 20.sp, weight = FontWeight.SemiBold, lines = 1)
 }
 
 @Composable
-private fun Option(
-    name: String, detail: String = "", icon: String? = null, chosen: Boolean = false, onTap: () -> Unit,
+fun Option(
+    name: String, detail: String = "", icon: String? = null, chosen: Boolean = false, tint: Color? = null, onTap: () -> Unit,
 ) = Row(
     Modifier.fillMaxWidth()
         .press(RoundedCornerShape(16.dp), onTap = onTap).semantics { selected = chosen }.heightIn(min = 50.dp)
         .padding(horizontal = 14.dp, vertical = 9.dp),
     Arrangement.spacedBy(14.dp), Alignment.CenterVertically,
 ) {
-    if (icon != null) Icon(icon, size = 20.dp, color = colors.soft)
+    if (icon != null) Icon(icon, size = 20.dp, color = tint ?: colors.soft)
     Column(Modifier.weight(1f)) {
-        Txt(name, size = 16.sp, weight = if (chosen) FontWeight.Medium else FontWeight.Normal, lines = 1)
+        Txt(name, size = 16.sp, weight = if (chosen) FontWeight.Medium else FontWeight.Normal, lines = 1, color = tint ?: colors.text)
         if (detail.isNotEmpty()) Txt(detail, size = 13.5.sp, color = colors.muted, lines = 1)
     }
     if (chosen) Icon("check", size = 20.dp, color = colors.accent)

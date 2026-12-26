@@ -230,6 +230,27 @@ data class LivePage(
     val problem: String? = null, val back: Boolean = false,
 )
 
+/** A view of a plugin that is open, whether someone looks at it or not. */
+@Immutable
+@Serializable
+data class PluginView(
+    val id: String = "", val plugin: String = "", val title: String = "", val state: String = "", val note: String = "",
+    val folder: String = "", val by: String? = null, val problem: String? = null,
+)
+
+@Immutable
+@Serializable
+data class PluginKind(val name: String = "", val title: String = "", val icon: String = "", val hidden: Boolean = false)
+
+@Immutable
+@Serializable
+data class Plugin(
+    val id: String = "", val name: String = "", val description: String = "", val icon: String = "", val by: String = "",
+    /** `on`, `off`, `new` until the user allows it, or `broken`. */
+    val state: String = "",
+    val folder: String? = null, val project: String? = null, val problem: String? = null, val views: List<PluginKind> = emptyList(),
+)
+
 /** What such a page looks like now, and the size it has for itself. */
 class Sight(val page: String, val image: androidx.compose.ui.graphics.ImageBitmap, val width: Float, val height: Float)
 

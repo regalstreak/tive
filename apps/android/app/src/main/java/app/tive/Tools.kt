@@ -25,6 +25,7 @@ enum class Tool(val icon: String, val title: String) {
     Files("folder", "Files"),
     Browser("globe", "Browser"),
     Terminal("terminal", "Terminal"),
+    Plugins("puzzle", "Plugins"),
 }
 
 @Composable
@@ -39,6 +40,7 @@ fun ToolsPage(store: Store, nav: Navigator, tool: Tool, onBack: () -> Unit) = Co
             Tool.Files -> FilesPage(store, nav)
             Tool.Browser -> WebPage(store, nav)
             Tool.Terminal -> TerminalPage(store, nav)
+            Tool.Plugins -> ViewsPage(store, nav)
         }
     }
 }

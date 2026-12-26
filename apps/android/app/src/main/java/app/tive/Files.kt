@@ -106,7 +106,7 @@ private fun Tree(
                     moves.fillMaxWidth().press(onHold = { draft.put("${draft.text}@$path "); nav.place = null }) {
                         if (!entry.isDir) {
                             val beside = { rows.filter { !it.second.isDir && it.first.substringBeforeLast('/', "") == path.substringBeforeLast('/', "") }.map { it.first } }
-                            if (!store.look(path, beside())) store.readFile(path)
+                            if (!store.look(path, beside()) && !store.openByPlugin(path)) store.readFile(path)
                         } else if (open.remove(path) == null) {
                             open[path] = true
                             store.listFolder(path)
