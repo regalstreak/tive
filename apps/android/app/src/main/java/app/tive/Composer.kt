@@ -38,6 +38,8 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -96,7 +98,6 @@ fun Composer(store: Store, nav: Navigator, shared: Intent?, onShared: () -> Unit
         delay(700)
         if (sid == store.open) store.prefs.keepDraft(sid, draft.value.text)
     }
-    LaunchedEffect(nav.editing) { nav.editing?.let { draft.put(it.text) } }
     LaunchedEffect(shared) {
         val intent = shared ?: return@LaunchedEffect
         intent.getStringExtra(Intent.EXTRA_TEXT)?.let { draft.put((draft.value.text + "\n" + it).trim()) }
@@ -137,6 +138,14 @@ fun Composer(store: Store, nav: Navigator, shared: Intent?, onShared: () -> Unit
     val focus = LocalFocusManager.current
     val field = remember { FocusRequester() }
     val keyboard = LocalSoftwareKeyboardController.current
+    // Editing an earlier message puts the text in, the caret at its end and the keyboard up.
+    LaunchedEffect(nav.editing) {
+        nav.editing?.let {
+            draft.put(it.text)
+            field.requestFocus()
+            keyboard?.show()
+        }
+    }
     // Whoever puts the keyboard away is done writing for now.
     val typing = WindowInsets.ime
     val density = LocalDensity.current
@@ -194,7 +203,7 @@ fun Composer(store: Store, nav: Navigator, shared: Intent?, onShared: () -> Unit
                         BasicTextField(
                             draft.value, { draft.value = it },
                             Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).focusRequester(field)
-                                .onFocusChanged { focused = it.isFocused },
+                                .onFocusChanged { focused = it.isFocused }.semantics { contentDescription = "Message" },
                             textStyle = style, cursorBrush = SolidColor(colors.accent),
                             keyboardOptions = KeyboardOptions(KeyboardCapitalization.Sentences),
                         )
@@ -283,7 +292,7 @@ private fun Choice(text: String, color: Color = colors.muted, weight: FontWeight
 
 @Composable
 private fun Strip(icon: String, text: String, end: @Composable () -> Unit) = Row(
-    Modifier.appears().fillMaxWidth().height(44.dp).glass(CircleShape).padding(start = 14.dp, end = 4.dp),
+    Modifier.appears().fillMaxWidth().heightIn(min = 44.dp).glass(CircleShape).padding(start = 14.dp, end = 4.dp),
     Arrangement.spacedBy(10.dp), Alignment.CenterVertically,
 ) {
     Icon(icon, size = 15.dp, color = colors.faint)
@@ -361,12 +370,17 @@ private fun Chip(file: Outgoing, onRemove: () -> Unit) = Box {
 }
 
 @Composable
-fun Field(value: String, hint: String, modifier: Modifier = Modifier, single: Boolean = true, onChange: (String) -> Unit) = Box(
+fun Field(
+    value: String, hint: String, modifier: Modifier = Modifier, single: Boolean = true,
+    // A search or a path wants no correcting, capitalising or return key; prose does.
+    keys: KeyboardOptions = KeyboardOptions(), onChange: (String) -> Unit,
+) = Box(
     modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(colors.active).padding(horizontal = 14.dp, vertical = 12.dp),
 ) {
     if (value.isEmpty()) Txt(hint, color = colors.faint, size = 16.sp)
     BasicTextField(
-        value, onChange, Modifier.fillMaxWidth(), singleLine = single, cursorBrush = SolidColor(colors.accent),
+        value, onChange, Modifier.fillMaxWidth().semantics { contentDescription = hint }, singleLine = single,
+        cursorBrush = SolidColor(colors.accent), keyboardOptions = keys,
         textStyle = TextStyle(color = colors.text, fontSize = 16.sp, lineHeight = 1.4.em),
     )
 }

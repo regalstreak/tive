@@ -10,13 +10,15 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
 @Composable
 private fun Heading(text: String) {
-    val edge = Modifier.padding(start = 6.dp, top = 24.dp, bottom = 9.dp)
+    val edge = Modifier.padding(start = 6.dp, top = 24.dp, bottom = 9.dp).semantics { heading() }
     Txt(text, edge, size = 14.sp, color = colors.muted, weight = FontWeight.Medium)
 }
 

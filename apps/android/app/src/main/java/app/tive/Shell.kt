@@ -40,6 +40,10 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.min
@@ -185,6 +189,8 @@ fun Shell(store: Store, shared: Intent?, onShared: () -> Unit, askToNotify: () -
                 moving = false
             }
         }
+        // With the chats open, back closes them; the same handler above is off then.
+        BackHandler(open.targetValue > 0f) { show(false) }
         Box(
             Modifier.fillMaxSize().draggable(
                 drag, Orientation.Horizontal, enabled = nav.place == null,
@@ -318,7 +324,8 @@ private fun Toast(store: Store) {
     }
     if (at.value == 0f) return
     Raised(at.value, { store.toast = null }) {
-        Txt(shown, Modifier.padding(horizontal = 16.dp, vertical = 11.dp), size = 14.sp, lines = 8)
+        // A live region, so that a toast is read out as it appears.
+        Txt(shown, Modifier.padding(horizontal = 16.dp, vertical = 11.dp).semantics { liveRegion = LiveRegionMode.Polite }, size = 14.sp, lines = 8)
     }
 }
 
@@ -382,7 +389,20 @@ fun PageHead(title: String, onBack: () -> Unit, end: @Composable () -> Unit = {}
     verticalAlignment = Alignment.CenterVertically,
 ) {
     RoundButton("back", "Back", size = 44.dp, onTap = onBack)
-    Txt(title, Modifier.padding(start = 4.dp), size = 18.sp, weight = androidx.compose.ui.text.font.FontWeight.SemiBold, lines = 1)
+    Txt(
+        title, Modifier.padding(start = 4.dp).semantics { heading() }, size = 18.sp,
+        weight = androidx.compose.ui.text.font.FontWeight.SemiBold, lines = 1,
+    )
     Gap()
     end()
+}
+
+/** Nothing to show because the computer cannot be reached, with a way to try again. */
+@Composable
+fun Offline(store: Store, modifier: Modifier = Modifier) = Column(
+    modifier.fillMaxWidth().padding(32.dp), Arrangement.Center, Alignment.CenterHorizontally,
+) {
+    Txt("Cannot reach your computer", size = 17.sp, weight = androidx.compose.ui.text.font.FontWeight.Medium)
+    Txt("Is it awake and online?", Modifier.padding(top = 4.dp, bottom = 20.dp), color = colors.muted, align = androidx.compose.ui.text.style.TextAlign.Center)
+    Pill("Try again") { store.wake() }
 }

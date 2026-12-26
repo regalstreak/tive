@@ -20,6 +20,8 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.ClipEntry
 import androidx.compose.ui.platform.LocalClipboard
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.LinkAnnotation
 import androidx.compose.ui.text.SpanStyle
@@ -102,7 +104,8 @@ fun BlockView(block: Block) {
         "p" -> Told(block)
         "h" -> {
             val size = listOf(23, 20, 18, 16)[block.level.coerceIn(1, 4) - 1].sp
-            Told(block, Modifier.padding(top = 6.dp), size = size, weight = FontWeight.SemiBold, height = 1.3.em)
+            // So that a long answer can be walked by its headings.
+            Told(block, Modifier.padding(top = 6.dp).semantics { heading() }, size = size, weight = FontWeight.SemiBold, height = 1.3.em)
         }
         "item" -> Row(Modifier.padding(start = (block.depth * 18).dp)) {
             val marker = Modifier.widthIn(min = 22.dp).padding(end = 6.dp)

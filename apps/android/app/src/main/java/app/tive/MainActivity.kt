@@ -26,7 +26,14 @@ class MainActivity : ComponentActivity() {
 
     /** Shared from another app, for the next message. */
     private var shared by mutableStateOf<Intent?>(null)
-    private val asks = registerForActivityResult(ActivityResultContracts.RequestPermission()) {}
+    private val asks = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        // Without permission nothing can be shown, so say so and stop asking the computer to push.
+        if (!granted) {
+            store.prefs.stay = false
+            store.registerPush()
+            store.toast = "Allow notifications for Tive in your phone's settings"
+        }
+    }
 
     private var locked by mutableStateOf(false)
     private var left = 0L

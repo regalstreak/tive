@@ -19,6 +19,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -27,6 +28,8 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardCapitalization
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -79,7 +82,12 @@ fun PairPage(store: Store, onBack: (() -> Unit)?, onDone: () -> Unit) = Column(M
         }
         val how = "In Tive on your Mac, open Settings, then Phone, and scan the code there."
         Txt(how, Modifier.padding(top = 8.dp, bottom = 12.dp), color = colors.muted, align = TextAlign.Center)
-        Field(link, "Or paste the link") { link = it }
+        Field(
+            link, "Or paste the link",
+            keys = KeyboardOptions(
+                autoCorrectEnabled = false, capitalization = KeyboardCapitalization.None, keyboardType = KeyboardType.Uri,
+            ),
+        ) { link = it }
         problem?.let { Txt(it, color = colors.removed, size = 14.sp) }
         if (link.isNotBlank()) Pill("Connect", Modifier.fillMaxWidth(), primary = true) { pair(link) }
         Spacer(Modifier.height(16.dp))

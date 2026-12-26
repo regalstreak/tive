@@ -12,6 +12,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -21,8 +22,10 @@ import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicText
@@ -272,7 +275,7 @@ fun Pill(
     modifier
         .graphicsLayer { alpha = if (enabled) 1f else 0.5f }
         .tap(enabled, onTap = onTap)
-        .height(height)
+        .heightIn(min = height)
         .clip(RoundedCornerShape(14.dp))
         .background(if (primary) colors.accent else colors.raised)
         .padding(horizontal = 18.dp),
@@ -299,7 +302,10 @@ fun Working(modifier: Modifier = Modifier, dot: Dp = 5.dp) {
 }
 
 @Composable
-fun Dot(color: Color, size: Dp = 7.dp) = Box(Modifier.size(size).clip(CircleShape).background(color))
+fun Dot(color: Color, size: Dp = 7.dp, label: String? = null) = Box(
+    Modifier.size(size).then(if (label != null) Modifier.semantics { contentDescription = label } else Modifier)
+        .clip(CircleShape).background(color),
+)
 
 /** Tiles of projects, top and bottom, as on the Mac. The last is for what is none. */
 val TILES = listOf(
@@ -355,10 +361,16 @@ fun Toggle(on: Boolean, label: String, onChange: (Boolean) -> Unit) {
     val at = remember { Animatable(if (on) 1f else 0f) }
     LaunchedEffect(on) { at.animateTo(if (on) 1f else 0f, glide()) }
     val track = lerp(colors.active.compositeOver(colors.canvas), colors.accent, at.value)
+    // A switch, so that a screen reader reads whether it is on, and a touch target of 48.
     Box(
-        Modifier.size(50.dp, 30.dp).tap(label = label) { onChange(!on) }.clip(CircleShape).background(track).padding(3.dp),
+        Modifier.sizeIn(minWidth = 50.dp, minHeight = 48.dp)
+            .toggleable(value = on, role = Role.Switch, onValueChange = onChange)
+            .semantics { contentDescription = label },
+        Alignment.Center,
     ) {
-        Box(Modifier.graphicsLayer { translationX = 20.dp.toPx() * at.value }.size(24.dp).clip(CircleShape).background(Color.White))
+        Box(Modifier.size(50.dp, 30.dp).clip(CircleShape).background(track).padding(3.dp)) {
+            Box(Modifier.graphicsLayer { translationX = 20.dp.toPx() * at.value }.size(24.dp).clip(CircleShape).background(Color.White))
+        }
     }
 }
 

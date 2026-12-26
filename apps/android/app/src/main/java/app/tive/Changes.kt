@@ -3,6 +3,7 @@ package app.tive
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -23,6 +24,7 @@ private val TURN = "scope" to JsonPrimitive("turn")
 fun ChangesPage(store: Store) {
     LaunchedEffect(Unit) { store.refreshChanges() }
     val open = remember { mutableStateMapOf<String, Boolean>() }
+    val list = rememberLazyListState()
     // What was tapped once to be undone; everything if empty.
     var sure by remember { mutableStateOf<String?>(null) }
     val standing = store.standing
@@ -60,7 +62,7 @@ fun ChangesPage(store: Store) {
                     Txt(text, Modifier.tap { undo("") }.padding(10.dp), size = 14.sp, color = if (asks) colors.removed else colors.soft)
                 }
             }
-            LazyColumn(Modifier.weight(1f).padding(horizontal = 8.dp)) {
+            LazyColumn(Modifier.weight(1f).padding(horizontal = 8.dp).dismissKeyboardOnScroll(list), list) {
                 files.forEach { file ->
                     val isOpen = open[file.path] == true
                     item(file.path) {
@@ -100,7 +102,7 @@ fun Choices(names: List<String>, chosen: Int, onChoose: (Int) -> Unit) {
         names.forEachIndexed { ix, name ->
             val on = ix == chosen
             Box(
-                slide.place(ix).tap { onChoose(ix) }.height(30.dp).padding(horizontal = 12.dp),
+                slide.place(ix).tap { onChoose(ix) }.heightIn(min = 30.dp).padding(horizontal = 12.dp),
                 Alignment.Center,
             ) { Txt(name, size = 13.5.sp, color = if (on) colors.text else colors.muted, weight = FontWeight.Medium) }
         }
@@ -109,7 +111,9 @@ fun Choices(names: List<String>, chosen: Int, onChoose: (Int) -> Unit) {
 
 @Composable
 private fun Empty(store: Store, standing: Standing?, modifier: Modifier) =
-    Column(modifier.fillMaxWidth().padding(32.dp), Arrangement.Center, Alignment.CenterHorizontally) {
+    // A computer that cannot be reached is not the same as nothing to show.
+    if (standing == null && !store.connected) Offline(store, modifier)
+    else Column(modifier.fillMaxWidth().padding(32.dp), Arrangement.Center, Alignment.CenterHorizontally) {
         if (standing == null) {
             Working()
             return@Column
