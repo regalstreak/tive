@@ -11,9 +11,9 @@ use std::time::{Duration, Instant};
 use base64::Engine as _;
 use gpui::{
     AnyElement, App, ClipboardItem, Context, Entity, FocusHandle, FollowMode, FontStyle, FontWeight, HighlightStyle,
-    InteractiveText, IntoElement, ListAlignment, ListState, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent,
-    Pixels, Point, Render, RenderImage, SharedString, StrikethroughStyle, StyledText, Subscription, TextLayout,
-    UnderlineStyle, Window, combine_highlights, div, img, list, prelude::*, px,
+    InteractiveText, IntoElement, KeyDownEvent, ListAlignment, ListState, MouseButton, MouseDownEvent, MouseMoveEvent,
+    MouseUpEvent, Pixels, Point, Render, RenderImage, SharedString, StrikethroughStyle, StyledText, Subscription,
+    TextLayout, UnderlineStyle, Window, combine_highlights, div, img, list, prelude::*, px,
 };
 use serde_json::json;
 use tive_core::markdown::{self, Block, Marker, Rich, picture_id};
@@ -545,6 +545,69 @@ impl Transcript {
             cx.emit(Asked::Copied);
         } else {
             cx.propagate();
+        }
+    }
+
+    /// The page and end keys move through the chat, as the wheel does.
+    fn key_down(&mut self, event: &KeyDownEvent, _: &mut Window, cx: &mut Context<Self>) {
+        let key = event.keystroke.key.as_str();
+        let platform = event.keystroke.modifiers.platform;
+        let count = self.list.item_count();
+        let page = self.list.viewport_bounds().size.height * 0.9;
+        let top = gpui::ListOffset { item_ix: 0, offset_in_item: px(0.) };
+        let handled = match key {
+            // The ends, and the page keys between them.
+            "up" if platform => {
+                self.list.pause_following_tail();
+                self.list.scroll_to(top);
+                true
+            }
+            "down" if platform => {
+                self.list.set_follow_mode(FollowMode::Tail);
+                self.list.scroll_to_end();
+                true
+            }
+            "home" => {
+                self.list.pause_following_tail();
+                self.list.scroll_to(top);
+                true
+            }
+            "end" => {
+                self.list.set_follow_mode(FollowMode::Tail);
+                self.list.scroll_to_end();
+                true
+            }
+            "pageup" => {
+                // From the end `hold` moves a page and stops following it.
+                if count > 0 && self.list.logical_scroll_top().item_ix >= count {
+                    self.hold();
+                } else {
+                    self.list.pause_following_tail();
+                    self.list.scroll_by(-page);
+                }
+                true
+            }
+            "pagedown" => {
+                self.list.scroll_by(page);
+                if self.list.is_scrolled_to_end() == Some(true) {
+                    self.list.set_follow_mode(FollowMode::Tail);
+                }
+                true
+            }
+            "up" => {
+                self.hold();
+                self.list.scroll_by(px(-60.));
+                true
+            }
+            "down" => {
+                self.list.scroll_by(px(60.));
+                true
+            }
+            _ => false,
+        };
+        if handled {
+            cx.stop_propagation();
+            cx.notify();
         }
     }
 
@@ -1602,6 +1665,7 @@ impl Render for Transcript {
             .cursor_text()
             .on_action(cx.listener(Self::copy))
             .on_action(cx.listener(Self::select_all))
+            .on_key_down(cx.listener(Self::key_down))
             .on_mouse_down(MouseButton::Left, cx.listener(Self::mouse_down))
             .on_mouse_move(cx.listener(Self::mouse_move))
             .on_mouse_up(MouseButton::Left, cx.listener(Self::mouse_up))
