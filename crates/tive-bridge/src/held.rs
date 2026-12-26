@@ -1,8 +1,11 @@
 //! The bridge's side of the holder (`holder.rs`): finds the one that runs, or
 //! starts it, and passes frames on.
 
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use anyhow::Context as _;
@@ -21,18 +24,49 @@ use crate::hub::{Hub, Msg};
 const BORED: Duration = Duration::from_secs(30);
 const PATIENCE: Duration = Duration::from_secs(10);
 
+type Ways = Arc<Mutex<HashMap<String, mpsc::UnboundedSender<Value>>>>;
+
 /// To the holder. What is said before it is there waits for it.
 #[derive(Clone)]
-pub struct Link(mpsc::UnboundedSender<Value>);
+pub struct Link {
+    sender: mpsc::UnboundedSender<Value>,
+    /// Who hears of what; the hub hears the rest.
+    ways: Ways,
+    is_leaving: Arc<AtomicBool>,
+}
 
 impl Link {
     /// Leads nowhere, for a bridge that only stands by.
     pub fn none() -> Self {
-        Self(mpsc::unbounded_channel().0)
+        Self::to(mpsc::unbounded_channel().0)
+    }
+
+    fn to(sender: mpsc::UnboundedSender<Value>) -> Self {
+        Self { sender, ways: Ways::default(), is_leaving: Arc::default() }
     }
 
     pub fn say(&self, frame: Value) {
-        self.0.send(frame).ok();
+        if !self.is_leaving.load(Ordering::Relaxed) {
+            self.sender.send(frame).ok();
+        }
+    }
+
+    /// From here on nothing is ended any more: the next bridge goes on with it.
+    pub fn leave(&self) {
+        self.is_leaving.store(true, Ordering::Relaxed);
+    }
+
+    /// What the holder says about one program.
+    pub fn hear(&self, id: &str) -> mpsc::UnboundedReceiver<Value> {
+        let (sender, receiver) = mpsc::unbounded_channel();
+        self.ways.lock().unwrap_or_else(PoisonError::into_inner).insert(id.to_owned(), sender);
+        receiver
+    }
+
+    /// Ends a program and forgets it.
+    pub fn end(&self, id: &str) {
+        self.say(json!({"type": "kill", "id": id}));
+        self.ways.lock().unwrap_or_else(PoisonError::into_inner).remove(id);
     }
 
     /// Input for a program, from a bridge that had worked through its output up to `at`.
@@ -60,7 +94,9 @@ fn card(state: &Path) -> PathBuf {
 /// Connects, and tells what the holder has. If it is ever lost, so is all in
 /// it: the hub hears `None`, and a new one takes its place.
 pub async fn connect(state: PathBuf, hub: Hub) -> (Link, Vec<Value>) {
-    let (sender, mut frames) = mpsc::unbounded_channel();
+    let (sender, mut frames) = mpsc::unbounded_channel::<Value>();
+    let link = Link::to(sender);
+    let ways = link.ways.clone();
     let (found, first) = oneshot::channel();
     tokio::spawn(async move {
         let mut found = Some(found);
@@ -81,7 +117,6 @@ pub async fn connect(state: PathBuf, hub: Hub) -> (Link, Vec<Value>) {
                 tokio::select! {
                     frame = frames.recv() => match frame {
                         Some(frame) => {
-                            let frame: Value = frame;
                             if write.write_all(format!("{frame}\n").as_bytes()).await.is_err() {
                                 break;
                             }
@@ -90,8 +125,11 @@ pub async fn connect(state: PathBuf, hub: Hub) -> (Link, Vec<Value>) {
                     },
                     line = lines.next_line() => match line {
                         Ok(Some(line)) => {
-                            if let Ok(frame) = serde_json::from_str(&line) {
-                                hub.send(Msg::Held(Some(frame)));
+                            let Ok(frame) = serde_json::from_str::<Value>(&line) else { continue };
+                            let ways = ways.lock().unwrap_or_else(PoisonError::into_inner);
+                            match ways.get(frame["id"].as_str().unwrap_or_default()) {
+                                Some(way) => drop(way.send(frame)),
+                                None => hub.send(Msg::Held(Some(frame))),
                             }
                         }
                         _ => break,
@@ -99,10 +137,12 @@ pub async fn connect(state: PathBuf, hub: Hub) -> (Link, Vec<Value>) {
                 }
             }
             crate::log!("the holder is gone");
+            // Whoever listened hears that nobody will speak any more.
+            ways.lock().unwrap_or_else(PoisonError::into_inner).clear();
             hub.send(Msg::Held(None));
         }
     });
-    (Link(sender), first.await.unwrap_or_default())
+    (link, first.await.unwrap_or_default())
 }
 
 type Reached = (TcpStream, Vec<Value>);

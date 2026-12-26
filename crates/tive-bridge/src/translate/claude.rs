@@ -4,15 +4,17 @@ use std::collections::HashMap;
 use std::io::{BufRead as _, BufReader};
 use std::path::PathBuf;
 
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-use super::{Access, Launch, Out, Tool, Translate, explain, images, pictures, tool_args};
+use super::{Access, Launch, Out, Tool, Translate, explain, images, keeps_its_state, pictures, tool_args};
 use crate::transcript::string;
 
 const ONCE: &str = "Allow once";
 const ALWAYS: &str = "Always allow";
 const DENY: &str = "Don't allow";
 
+#[derive(Serialize, Deserialize)]
 struct Ask {
     input: Value,
     /// Rules that would keep it from asking again.
@@ -21,7 +23,9 @@ struct Ask {
     question: Option<String>,
 }
 
+#[derive(Serialize, Deserialize)]
 pub struct Claude {
+    #[serde(skip)]
     launch: Launch,
     ready: bool,
     held: Vec<Value>,
@@ -342,6 +346,8 @@ fn stored_chats() -> Vec<Value> {
 }
 
 impl Translate for Claude {
+    keeps_its_state!();
+
     fn start(&mut self, out: &mut Out) {
         self.control(json!({"subtype": "initialize", "hooks": null}), json!({"type": "initialize"}), out);
     }

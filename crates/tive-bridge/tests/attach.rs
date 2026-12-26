@@ -262,7 +262,8 @@ fn a_terminal_takes_over_from_an_agent_nobody_used() {
     assert!(text(&refused, "reason").contains("already runs"), "{refused}");
 
     // The app is back before the terminal, and typing starts an agent.
-    bridge.restart();
+    bridge.kill_all();
+    bridge.launch();
     let mut app = bridge.connect();
     let from = app.mark();
     app.send(json!({"type": "open", "sid": sid}));

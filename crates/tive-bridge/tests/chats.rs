@@ -327,6 +327,60 @@ fn chats_continue_after_a_bridge_restart() {
 }
 
 #[test]
+fn a_reply_goes_on_while_the_bridge_is_gone() {
+    if !fake() {
+        return;
+    }
+    let mut bridge = Bridge::start();
+    let mut app = bridge.connect();
+    let (sid, _) = app.new_chat(&bridge.project("a"));
+    app.turn(&sid, "first TOOL", "L1");
+    let from = app.prompt(&sid, "SLOW one two three four five", "L2");
+    app.wait_text(from, &sid);
+    app.send(json!({"type": "prompt", "sid": sid, "text": "and then", "localId": "L3", "whenDone": true}));
+    app.wait_meta(from, &sid, "the waiting message", |meta| meta["queue"][0]["text"] == "and then");
+    // Once in the middle of it, and once for longer than it takes.
+    bridge.restart();
+    let mut app = bridge.connect();
+    let snapshot = app.open(&sid);
+    assert_eq!(snapshot["meta"]["busy"], true, "{}", snapshot["meta"]);
+    bridge.kill();
+    std::thread::sleep(Duration::from_secs(9));
+    bridge.launch();
+    let mut app = bridge.connect();
+    app.open(&sid);
+    app.wait(0, "the reply to the one that waited", |f| f.to_string().contains("Echo: and then"));
+    let messages = app.messages(&sid);
+    let users: Vec<_> = messages.iter().filter(|m| m["role"] == "user").map(|m| text(m, "id")).collect();
+    assert_eq!(users, ["L1", "L2", "L3"]);
+    let slow = messages.iter().position(|m| m["id"] == "L2").unwrap() + 1;
+    // What a reply says without any restart.
+    let mut other = Bridge::start();
+    let mut calm = other.connect();
+    let (calm_sid, _) = calm.new_chat(&other.project("a"));
+    calm.turn(&calm_sid, "SLOW one two three four five", "L2");
+    assert_eq!(messages[slow]["text"], calm.messages(&calm_sid)[1]["text"]);
+    other.kill_all();
+
+    // A question waits for its answer all the same.
+    let from = app.prompt(&sid, "ASK me", "L4");
+    app.wait_meta(from, &sid, "a question", |meta| meta["dialog"]["id"].is_string());
+    bridge.restart();
+    let mut app = bridge.connect();
+    let dialog = app.open(&sid)["meta"]["dialog"].clone();
+    assert!(dialog["id"].is_string(), "{dialog}");
+
+    // Switched off in the middle, it says so.
+    bridge.kill_all();
+    bridge.launch();
+    let mut app = bridge.connect();
+    let meta = app.open(&sid)["meta"].clone();
+    assert_eq!((&meta["busy"], &meta["problem"]["interrupted"]), (&json!(false), &json!(true)), "{meta}");
+    app.turn(&sid, "go on", "L5");
+    assert_eq!(app.messages(&sid).last().unwrap()["text"], "Echo: go on");
+}
+
+#[test]
 fn a_queued_message_waits_and_can_be_changed_or_sent_early() {
     let bridge = Bridge::start();
     let mut app = bridge.connect();

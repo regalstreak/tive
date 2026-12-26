@@ -3,7 +3,7 @@
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
-use serde_json::Value;
+use serde_json::{Value, json};
 use tive_proto::{ChatMessage, Role};
 
 use crate::now_ms;
@@ -44,6 +44,17 @@ impl Messages {
         self.list = list;
         self.live = None;
         self.tool_updates.clear();
+    }
+
+    /// All of it, for the next bridge.
+    pub fn state(&self) -> Value {
+        json!({"list": self.list, "live": self.live, "counter": self.counter})
+    }
+
+    pub fn restore(&mut self, state: &Value) {
+        self.replace(serde_json::from_value(state["list"].clone()).unwrap_or_default());
+        self.live = string(state, "live").map(str::to_owned);
+        self.counter = state["counter"].as_u64().unwrap_or_default();
     }
 
     pub fn all(&self) -> &[ChatMessage] {

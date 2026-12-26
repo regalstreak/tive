@@ -10,6 +10,7 @@ mod codex;
 
 use std::path::{Component, Path, PathBuf};
 
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use crate::transcript::string;
@@ -163,6 +164,23 @@ pub struct Launch {
     pub tools: Value,
 }
 
+impl Default for Launch {
+    fn default() -> Self {
+        Self {
+            kind: &KINDS[0],
+            sid: String::new(),
+            cwd: String::new(),
+            native: None,
+            model: None,
+            thinking: None,
+            access: Access::default(),
+            was_answered: false,
+            replay: false,
+            tools: Value::Null,
+        }
+    }
+}
+
 /// Changing these makes something run later, without being asked again.
 const RUNS: [&str; 17] = [
     ".git",
@@ -269,7 +287,28 @@ pub trait Translate: Send {
     fn command(&mut self, command: &Value, out: &mut Out);
     /// A line the agent printed.
     fn output(&mut self, line: &Value, out: &mut Out);
+    /// All it knows, for the translator of the next bridge.
+    fn state(&self) -> Value;
+    /// Goes on from there. Not if another version wrote it that knew other things.
+    fn restore(&mut self, state: Value) -> bool;
 }
+
+/// Both for a translator that can be written down, but for its `launch`.
+macro_rules! keeps_its_state {
+    () => {
+        fn state(&self) -> Value {
+            serde_json::to_value(self).unwrap_or_default()
+        }
+
+        fn restore(&mut self, state: Value) -> bool {
+            let Ok(known) = serde_json::from_value::<Self>(state) else { return false };
+            let launch = std::mem::take(&mut self.launch);
+            *self = Self { launch, ..known };
+            true
+        }
+    };
+}
+use keeps_its_state;
 
 /// What came of translating one line.
 #[derive(Default)]
@@ -279,9 +318,9 @@ pub struct Out {
     /// For the hub.
     pub events: Vec<Value>,
     /// Whether an assistant message is being streamed.
-    speaking: bool,
+    pub speaking: bool,
     /// Whether the agent showed anything since the turn started.
-    spoke: bool,
+    pub spoke: bool,
 }
 
 impl Out {
@@ -388,7 +427,7 @@ impl Out {
     }
 }
 
-#[derive(Clone, Default)]
+#[derive(Clone, Default, Serialize, Deserialize)]
 struct Tool {
     id: String,
     /// By pi's names: `bash`, `read`, `edit`, `write`, `grep`, `find`, `ls`, or

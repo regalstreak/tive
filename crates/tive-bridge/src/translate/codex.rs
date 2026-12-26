@@ -3,12 +3,17 @@
 use std::collections::HashMap;
 use std::path::Path;
 
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-use super::{Access, Launch, Out, Tool, Translate, data_url, diff_lines, explain, images, pictures, unwrap_shell};
+use super::{
+    Access, Launch, Out, Tool, Translate, data_url, diff_lines, explain, images, keeps_its_state, pictures,
+    unwrap_shell,
+};
 use crate::files::picture_part;
 use crate::transcript::string;
 
+#[derive(Serialize, Deserialize)]
 enum Waiting {
     Initialize,
     Models,
@@ -21,6 +26,7 @@ enum Waiting {
     Command(Value),
 }
 
+#[derive(Serialize, Deserialize)]
 enum Ask {
     /// For the rest of the chat, or once.
     Permission,
@@ -28,7 +34,9 @@ enum Ask {
     Question(String),
 }
 
+#[derive(Serialize, Deserialize)]
 pub struct Codex {
+    #[serde(skip)]
     launch: Launch,
     thread: Option<String>,
     turn: Option<String>,
@@ -314,6 +322,8 @@ impl Codex {
 }
 
 impl Translate for Codex {
+    keeps_its_state!();
+
     fn start(&mut self, out: &mut Out) {
         let client = json!({"name": "tive", "title": "Tive", "version": env!("CARGO_PKG_VERSION")});
         let params = json!({"clientInfo": client, "capabilities": {"experimentalApi": true}});

@@ -1,5 +1,6 @@
 //! One agent process: `pi --mode rpc`, or another agent behind a translator.
 
+use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
 use std::process::{ExitStatus, Stdio};
 use std::time::Duration;
@@ -10,7 +11,9 @@ use tokio::process::{ChildStdout, Command};
 use tokio::sync::{mpsc, oneshot};
 use tokio::task::JoinHandle;
 
+use crate::held::{self, Link};
 use crate::shared::{Line, Shared};
+use crate::transcript::string;
 use crate::translate::{Out, Translate};
 
 /// How long output may keep arriving after the process itself has exited.
@@ -22,6 +25,9 @@ pub enum Output {
     Event(Value),
     /// Its status, and the last thing it complained about.
     Exited(String, String),
+    /// All before this was passed on. With what the hub knows now and this,
+    /// another bridge can go on from here.
+    Mark(Value),
 }
 
 /// Dropping this kills the process.
@@ -38,6 +44,18 @@ pub struct Spawn<'a> {
     /// Of the bridge, where `tive` is.
     pub state: &'a Path,
     pub translator: Option<Box<dyn Translate>>,
+}
+
+/// All that an agent finds in its environment.
+fn environment(own: &[(&'static str, String)], state: &Path) -> serde_json::Map<String, Value> {
+    let mut env = held::environment();
+    env.remove("CLAUDECODE");
+    let ours = [("TERM", "dumb"), ("NO_COLOR", "1"), ("TIVECODE_LIVE_DISABLE", "1")];
+    env.extend(ours.map(|(name, value)| (name.to_owned(), value.into())));
+    env.extend(own.iter().map(|(name, value)| ((*name).to_owned(), value.clone().into())));
+    env.insert("PATH".into(), crate::cli::path(state).into());
+    env.insert("TIVE_HOME".into(), json!(state));
+    env
 }
 
 /// A process that was started, whoever it is for.
@@ -119,7 +137,207 @@ pub async fn exit_of(
     (status.map_or_else(|e| e.to_string(), |s| s.to_string()), complaint.unwrap_or_default())
 }
 
+/// So much output may have to be worked through again.
+const UNMARKED: u64 = 4 * 1024 * 1024;
+
+/// An agent in the holder that an earlier bridge had started.
+pub struct Again {
+    pub id: String,
+    /// As it was last marked.
+    pub mark: Value,
+    /// What the holder says about it.
+    pub held: Value,
+}
+
+/// An agent in the holder. Whoever works through the same output and commands
+/// in the same order comes to know the same, so that is what is kept.
+struct Held {
+    id: String,
+    link: Link,
+    translator: Option<Box<dyn Translate>>,
+    out: Out,
+    /// Worked through, over all it ever printed; what is not yet a line; and
+    /// where that ends.
+    at: u64,
+    rest: Vec<u8>,
+    /// Commands so far, over all bridges.
+    commands: u64,
+    marked: u64,
+    /// Commands an earlier bridge gave, from after the mark, and where.
+    past: VecDeque<(u64, Value)>,
+    /// How far that one had written answers.
+    answered: u64,
+}
+
+impl Held {
+    /// Passes on what came of a command or a line. `written` if the agent got it already.
+    fn pass(&mut self, note: Value, written: bool, on_output: &mut dyn FnMut(Output)) {
+        let lines: String = self.out.write.drain(..).map(|line| format!("{line}\n")).collect();
+        if !written && !(lines.is_empty() && note.is_null()) {
+            self.link.input(&self.id, self.at, note, lines.as_bytes());
+        }
+        self.out.events.drain(..).for_each(|event| on_output(Output::Event(event)));
+    }
+
+    fn command(&mut self, command: &Value, written: bool, on_output: &mut dyn FnMut(Output)) {
+        self.commands += 1;
+        match &mut self.translator {
+            // The very first is ours.
+            Some(translator) if command.is_null() => translator.start(&mut self.out),
+            Some(translator) => translator.command(command, &mut self.out),
+            None if command.is_null() => {}
+            None => self.out.write.push(command.clone()),
+        }
+        self.pass(json!({"n": self.commands, "command": command}), written, on_output);
+    }
+
+    fn mark(&mut self, on_output: &mut dyn FnMut(Output)) {
+        self.marked = self.at;
+        let state = self.translator.as_ref().map(|translator| translator.state());
+        on_output(Output::Mark(json!({"id": self.id, "at": self.at, "through": self.commands, "state": state,
+            "speaking": self.out.speaking, "spoke": self.out.spoke})));
+    }
+
+    /// Works through what there is. Returns whether a turn ended.
+    fn work(&mut self, on_output: &mut dyn FnMut(Output)) -> bool {
+        let mut settled = false;
+        let mut done = 0;
+        loop {
+            while self.past.front().is_some_and(|(at, _)| *at <= self.at) {
+                let (_, command) = self.past.pop_front().unwrap_or_default();
+                self.command(&command, true, on_output);
+            }
+            let Some(length) = self.rest[done..].iter().position(|byte| *byte == b'\n') else { break };
+            let line = &self.rest[done..=done + length];
+            done += length + 1;
+            self.at += length as u64 + 1;
+            if let Ok(event @ Value::Object(_)) = serde_json::from_slice(line) {
+                match &mut self.translator {
+                    Some(translator) => translator.output(&event, &mut self.out),
+                    None => self.out.events.push(event),
+                }
+                settled |= self.out.events.iter().any(|event| event["type"] == "agent_settled");
+                self.pass(Value::Null, self.at <= self.answered, on_output);
+            }
+        }
+        self.rest.drain(..done);
+        settled
+    }
+}
+
 impl Agent {
+    /// Starts an agent in the holder, or goes on with one that is there.
+    pub fn hold(
+        link: &Link,
+        spawn: Spawn,
+        again: Option<Again>,
+        mut on_output: impl FnMut(Output) + Send + 'static,
+    ) -> Self {
+        let id = again.as_ref().map_or_else(|| uuid::Uuid::new_v4().to_string(), |again| again.id.clone());
+        let mut frames = link.hear(&id);
+        let mut held = Held {
+            id: id.clone(),
+            link: link.clone(),
+            translator: spawn.translator,
+            out: Out::default(),
+            at: 0,
+            rest: Vec::new(),
+            commands: 0,
+            marked: 0,
+            past: VecDeque::new(),
+            answered: 0,
+        };
+        // Up to here it is the past.
+        let mut end = 0;
+        let mut problem = None;
+        match again {
+            None => {
+                let (program, first) = script_of(spawn.program);
+                let args: Vec<_> = first.iter().map(|path| path.to_string_lossy().into_owned()).collect();
+                let args: Vec<_> = args.iter().chain(spawn.args).collect();
+                let env = environment(&spawn.env, spawn.state);
+                link.say(json!({"type": "start", "id": id, "program": program, "args": args, "env": env,
+                    "cwd": spawn.cwd, "note": {"kind": "agent"}}));
+                // The hub waits for a first sign of life before it says anything.
+                if held.translator.is_some() {
+                    held.out.events.push(json!({"type": "ready"}));
+                }
+                held.command(&Value::Null, false, &mut on_output);
+            }
+            Some(Again { mark, held: there, .. }) => {
+                let number = |value: &Value| value.as_u64().unwrap_or(0);
+                (held.at, held.commands) = (number(&mark["at"]), number(&mark["through"]));
+                held.marked = held.at;
+                (held.out.speaking, held.out.spoke) = (mark["speaking"] == true, mark["spoke"] == true);
+                (held.answered, end) = (number(&there["at"]), number(&there["end"]));
+                let notes = there["notes"].as_array().into_iter().flatten();
+                let notes = notes.filter(|note| number(&note["note"]["n"]) > held.commands);
+                held.past = notes.map(|note| (number(&note["at"]), note["note"]["command"].clone())).collect();
+                if let Some(translator) = &mut held.translator
+                    && !translator.restore(mark["state"].clone())
+                {
+                    problem = Some("Tive was updated and cannot follow it any more");
+                }
+                if number(&there["start"]) > held.at {
+                    problem = Some("some of what it said is gone");
+                }
+                link.say(json!({"type": "attach", "id": id}));
+            }
+        }
+        let (input, mut commands) = mpsc::unbounded_channel::<Value>();
+        let (kill, mut killed) = oneshot::channel::<()>();
+        let link = link.clone();
+        tokio::spawn(async move {
+            if let Some(problem) = problem {
+                link.end(&id);
+                return on_output(Output::Exited(problem.into(), String::new()));
+            }
+            // Where what we have ends, which is not always the end of a line.
+            let mut seen = held.at;
+            held.work(&mut on_output);
+            loop {
+                let is_past = !held.past.is_empty() || seen < end;
+                tokio::select! {
+                    // Only the hub drops the handle, and it has moved on.
+                    _ = &mut killed => return link.end(&id),
+                    Some(command) = commands.recv(), if !is_past => {
+                        held.command(&command, false, &mut on_output);
+                        // Questions change nothing.
+                        if !string(&command, "type").unwrap_or_default().starts_with("get_") {
+                            held.mark(&mut on_output);
+                        }
+                    }
+                    frame = frames.recv() => {
+                        let Some(frame) = frame else {
+                            return on_output(Output::Exited("it was gone".into(), String::new()));
+                        };
+                        match string(&frame, "type").unwrap_or_default() {
+                            "output" => {
+                                let (from, bytes) = (frame["at"].as_u64().unwrap_or(0), held::bytes(&frame));
+                                // The holder starts with what we already know.
+                                let known = seen.saturating_sub(from).min(bytes.len() as u64);
+                                held.rest.extend_from_slice(&bytes[known as usize..]);
+                                seen = seen.max(from + bytes.len() as u64);
+                                let settled = held.work(&mut on_output);
+                                if held.past.is_empty() && (settled || held.at - held.marked > UNMARKED) {
+                                    held.mark(&mut on_output);
+                                }
+                            }
+                            kind @ ("exited" | "failed") => {
+                                link.end(&id);
+                                let text = |key: &str| string(&frame, key).unwrap_or_default().to_owned();
+                                let status = text(if kind == "failed" { "error" } else { "status" });
+                                return on_output(Output::Exited(status, text("complaint")));
+                            }
+                            _ => {}
+                        }
+                    }
+                }
+            }
+        });
+        Self { input, _kill: kill }
+    }
+
     pub fn spawn(spawn: Spawn, mut on_output: impl FnMut(Output) + Send + 'static) -> std::io::Result<Self> {
         let mut child = Child::start(&spawn, spawn.translator.is_some())?;
         let (input, mut commands) = mpsc::unbounded_channel::<Value>();

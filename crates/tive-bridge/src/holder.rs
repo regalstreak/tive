@@ -8,7 +8,7 @@
 //!
 //! Frames are lines of JSON, bytes in them base64. From the bridge:
 //! `start {id, program, args, env, cwd, note, columns?, lines?}` (a terminal, if it has a size),
-//! `attach {id}`, `input {id, at, note?, data?}`, `mark {id, at, state}`, `got {id, at}`,
+//! `attach {id}`, `input {id, at, note?, data?}`, `mark {id, at, through}` (all before is on disk), `got {id, at}`,
 //! `resize {id, columns, lines}`, `hangup {id}` (ends it), `kill {id}` (and forgets it). To it: `held {all}` first, then
 //! `started {id}`, `output {id, at, data}`, `exited {id, status, complaint}`.
 
@@ -65,8 +65,6 @@ struct Held {
     notes: Vec<Value>,
     /// How far the bridge had worked through the output when it last wrote.
     at: u64,
-    /// What the bridge knew at `start`.
-    state: Value,
     /// Sent to this bridge, and worked through by it.
     sent: u64,
     got: u64,
@@ -130,7 +128,7 @@ impl Held {
 
     fn wire(&self, id: &str) -> Value {
         json!({"id": id, "note": self.note, "start": self.start, "end": self.end(), "at": self.at,
-            "state": self.state, "notes": self.notes, "exited": self.exited.is_some()})
+            "notes": self.notes, "exited": self.exited.is_some()})
     }
 }
 
@@ -173,7 +171,6 @@ fn start(frame: &Value, events: &Events) -> anyhow::Result<Held> {
         start: 0,
         notes: Vec::new(),
         at: 0,
-        state: Value::Null,
         sent: 0,
         got: 0,
         attached: true,
@@ -402,8 +399,8 @@ impl Holder {
             "mark" => {
                 held.trim(at);
                 held.at = held.at.max(at);
-                held.state = frame["state"].clone();
-                held.notes.clear();
+                let through = frame["through"].as_u64().unwrap_or(0);
+                held.notes.retain(|note| note["note"]["n"].as_u64().is_some_and(|n| n > through));
                 held.release();
             }
             "got" => {
@@ -538,7 +535,7 @@ mod tests {
         assert_eq!(held, json!([]));
         first.say(script("a", "echo one; read x; echo got $x; sleep 0.3; echo later; read y; echo and $y")).await;
         let (_, at) = first.until("one\n").await;
-        first.say(input("a", at, json!("asked"), "hello\n")).await;
+        first.say(input("a", at, json!({"n": 1}), "hello\n")).await;
         first.until("got hello\n").await;
         drop(first);
         tokio::time::sleep(Duration::from_millis(600)).await;
@@ -546,20 +543,20 @@ mod tests {
         let (mut second, held) = bench.bridge().await;
         let one = &held[0];
         assert_eq!((&one["note"]["sid"], &one["at"], &one["exited"]), (&json!("chat"), &json!(at), &json!(false)));
-        assert_eq!(one["notes"], json!([{"at": at, "note": "asked"}]));
+        assert_eq!(one["notes"], json!([{"at": at, "note": {"n": 1}}]));
         second.say(json!({"type": "attach", "id": "a"})).await;
         // All of it again, with what nobody heard.
         let (said, end) = second.until("later\n").await;
         assert_eq!(said, "one\ngot hello\nlater\n");
-        second.say(json!({"type": "mark", "id": "a", "at": end, "state": {"n": 3}})).await;
-        second.say(input("a", end, Value::Null, "bye\n")).await;
+        second.say(json!({"type": "mark", "id": "a", "at": end, "through": 1})).await;
+        second.say(input("a", end, json!({"n": 2}), "bye\n")).await;
         second.until("and bye\n").await;
         assert!(text(&second.next("exited").await, "status").contains('0'));
 
         // Its end is kept as well, until someone was told and says so.
         let (mut third, held) = bench.bridge().await;
-        assert_eq!((&held[0]["state"], &held[0]["start"]), (&json!({"n": 3}), &json!(end)));
-        assert_eq!((&held[0]["notes"], &held[0]["exited"]), (&json!([]), &json!(true)));
+        assert_eq!(held[0]["start"], end);
+        assert_eq!((&held[0]["notes"][0]["note"]["n"], &held[0]["exited"]), (&json!(2), &json!(true)));
         third.say(json!({"type": "attach", "id": "a"})).await;
         assert_eq!(third.until("bye\n").await.0, "and bye\n");
         third.next("exited").await;

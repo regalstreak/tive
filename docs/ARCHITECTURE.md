@@ -301,7 +301,20 @@ leaves when it has nothing to hold and no bridge.
 - **It outlives versions of the bridge.** Its frames may grow but not change.
 - After a restart of the computer there is no holder. `terminals.json` and `terminals/`
   have the tabs, names and last output, and a new shell starts below that.
-- Agents are not in it yet: they still end with the bridge.
+- **Agents** are in it as well (`Agent::hold`). What a chat looks like follows from what
+  the agent said and was told, in that order. So the bridge writes down a *mark* after each
+  command, each turn and every 4 MB: the chat, and what its translator knows at that point
+  (`live/<sid>.json`). The holder keeps the output after the mark, and the commands with
+  where in the output they were given (`note`), which it takes in one step with what was
+  written to the agent. The next bridge works through the same again and gets to the same
+  point; what the agent got already is not written twice.
+- A translator is written down with `serde` and must do no more than that from its state:
+  no clocks, no randomness. If a new version cannot read it, the agent is ended and the
+  chat says so.
+- With no holder left, as after a reboot, a chat that was busy gets
+  `meta.problem.interrupted`. It is not continued by itself: a step may be half done.
+- OpenCode is not in it yet, as one process has many chats (`shared.rs`). It ends with the
+  bridge.
 
 ## 5i. What an agent runs in the background
 

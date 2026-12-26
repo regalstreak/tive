@@ -369,6 +369,56 @@ impl Session {
         self.kind.protocol == Protocol::Pi
     }
 
+    fn of(head: Head) -> Self {
+        let mut session = Self::new(head.cwd);
+        session.kind = translate::kind(&head.agent);
+        session.native = head.native;
+        session.name = head.name;
+        session.preview = head.preview;
+        session.mtime = head.mtime;
+        session.model = head.model;
+        session.thinking = head.thinking;
+        session.access = head.access.as_deref().and_then(Access::parse).unwrap_or_default();
+        session.origin = head.origin;
+        session.usage = head.usage;
+        session
+    }
+
+    /// What another bridge needs to go on with the turn, next to the agent's own.
+    fn live(&self) -> Value {
+        let process = self.process.as_ref().map(|process| {
+            json!({"run": process.run, "ready": process.ready, "live": process.live, "engaged": process.engaged,
+                "queued": process.queued})
+        });
+        json!({"head": self.head(), "path": self.path, "messages": self.messages.state(), "process": process,
+            "busy": self.busy, "turnActive": self.turn_active, "note": self.note, "problem": self.problem,
+            "dialog": self.dialog, "mayUseTools": self.may_use_tools, "tasks": self.tasks, "began": self.began,
+            "outstanding": self.outstanding, "changes": self.changes, "carried": self.carried,
+            "carriedFrom": self.carried_from, "queueHeld": self.queue_held})
+    }
+
+    /// The other way round, without the process.
+    fn revive(live: &Value) -> Option<Self> {
+        let mut session = Self::of(serde_json::from_value(live["head"].clone()).ok()?);
+        let text = |key: &str| string(live, key).map(str::to_owned);
+        session.path = text("path").map(PathBuf::from);
+        session.messages.restore(&live["messages"]);
+        session.loaded = true;
+        session.busy = live["busy"] == true;
+        session.turn_active = live["turnActive"] == true;
+        session.note = text("note");
+        session.problem = live["problem"].clone();
+        session.dialog = live["dialog"].clone();
+        session.may_use_tools = live["mayUseTools"] == true;
+        session.tasks = serde_json::from_value(live["tasks"].clone()).unwrap_or_default();
+        session.began = text("began");
+        session.outstanding = serde_json::from_value(live["outstanding"].clone()).unwrap_or_default();
+        session.changes = live["changes"].clone();
+        (session.carried, session.carried_from) = (text("carried"), text("carriedFrom"));
+        session.queue_held = live["queueHeld"] == true;
+        Some(session)
+    }
+
     fn head(&self) -> Head {
         Head {
             agent: self.kind.id.into(),
@@ -478,6 +528,7 @@ struct State {
     probe: Option<(&'static str, Agent)>,
     to_probe: Vec<&'static str>,
     schedules: Schedules,
+    link: crate::held::Link,
     shells: crate::shells::Shells,
     remote: Remote,
     marks: Marks,
@@ -550,7 +601,8 @@ pub async fn run(config: Config) -> anyhow::Result<()> {
             .and_then(|raw| serde_json::from_slice(&raw).ok())
             .unwrap_or_default(),
         schedules: Schedules::load(config.schedules.clone()),
-        shells: crate::shells::Shells::restore(link, &config.state_dir, &held),
+        shells: crate::shells::Shells::restore(link.clone(), &config.state_dir, &held),
+        link,
         config: config.clone(),
         hub: hub.clone(),
         instance,
@@ -569,6 +621,9 @@ pub async fn run(config: Config) -> anyhow::Result<()> {
         to_probe: Vec::new(),
         runs: 0,
     };
+    if state.lock.held {
+        state.go_on(held);
+    }
     state.publish_health();
     // Before anything with side effects, so a taken port fails cleanly.
     if let Err(error) = connection::listen(config.clone(), hub.clone(), health_reader).await {
@@ -609,8 +664,11 @@ pub async fn run(config: Config) -> anyhow::Result<()> {
             () = &mut stop => break,
         }
     }
-    // Dropping the state kills the agents. Terminals go on in the holder.
+    // Agents and terminals go on in the holder. What it was told last has to
+    // get there first.
     state.shells.save_output();
+    state.link.leave();
+    tokio::time::sleep(Duration::from_millis(100)).await;
     state.lock.release();
     #[cfg(unix)]
     if state.lock.held {
@@ -678,7 +736,9 @@ impl State {
             }
             Msg::Held(Some(frame)) => self.held(&frame),
             Msg::Holding(link, held) => {
-                self.shells = crate::shells::Shells::restore(link, &self.config.state_dir, &held);
+                self.shells = crate::shells::Shells::restore(link.clone(), &self.config.state_dir, &held);
+                self.link = link;
+                self.go_on(held);
                 self.terminals_changed();
             }
             Msg::Held(None) => {
@@ -700,6 +760,7 @@ impl State {
                         self.agent_event(&sid, event);
                     }
                     Output::Exited(status, complaint) => self.process_exited(&sid, &status, &complaint),
+                    Output::Mark(mark) => self.mark(&sid, &mark),
                 }
             }
             Msg::CatalogProbe { agent, .. } if self.probe.as_ref().is_none_or(|(id, _)| *id != agent) => {}
@@ -727,6 +788,7 @@ impl State {
                         event["type"] == "agent_failed" || (agent == "pi" && answered && !catalog.models.is_empty())
                     }
                     Output::Exited(..) => true,
+                    Output::Mark(_) => false,
                 };
                 if finished {
                     self.probed(agent);
@@ -1137,18 +1199,8 @@ impl State {
 
     fn find_session(&mut self, sid: &str) -> bool {
         if let Some(head) = self.chats.get(sid).cloned() {
-            let mut session = Session::new(head.cwd);
-            session.kind = translate::kind(&head.agent);
-            session.native = head.native;
+            let mut session = Session::of(head);
             session.path = Some(self.chats.path(sid));
-            session.name = head.name;
-            session.preview = head.preview;
-            session.mtime = head.mtime;
-            session.model = head.model;
-            session.thinking = head.thinking;
-            session.access = head.access.as_deref().and_then(Access::parse).unwrap_or_default();
-            session.origin = head.origin;
-            session.usage = head.usage;
             self.sessions.insert(sid.to_owned(), session);
             return true;
         }
@@ -1451,7 +1503,7 @@ impl State {
         };
         let agent = match kind.is_shared() {
             true => shared(&mut self.shared, spawn, kind, on_output),
-            false => Agent::spawn(spawn, on_output),
+            false => Ok(Agent::hold(&self.link, spawn, None, on_output)),
         };
         let agent = match agent {
             Ok(agent) => agent,
@@ -1484,7 +1536,126 @@ impl State {
             session.process = None;
         }
         self.end_tasks(sid);
+        std::fs::remove_file(self.live_file(sid)).ok();
         self.publish_health();
+    }
+
+    fn live_file(&self, sid: &str) -> PathBuf {
+        self.config.state_dir.join("live").join(format!("{sid}.json"))
+    }
+
+    /// Everything the agent did so far has arrived here. Written down with what
+    /// its translator knows, the two fit together.
+    fn mark(&mut self, sid: &str, mark: &Value) {
+        let Some(session) = self.sessions.get(sid) else { return };
+        let mut live = session.live();
+        live["mark"] = mark.clone();
+        let file = self.live_file(sid);
+        crate::config::private_folder(file.parent().unwrap_or(&file)).ok();
+        match write_private(&file, live.to_string().as_bytes()) {
+            // Only now is what came before not needed any more.
+            Ok(()) => {
+                self.link.say(json!({"type": "mark", "id": mark["id"], "at": mark["at"], "through": mark["through"]}))
+            }
+            Err(error) => log!("could not write down {}: {error}", short(sid)),
+        }
+    }
+
+    /// Goes on with the chats of the bridge before this one.
+    fn go_on(&mut self, held: Vec<Value>) {
+        let folder = self.config.state_dir.join("live");
+        let files = std::fs::read_dir(folder).into_iter().flatten().flatten().map(|entry| entry.path());
+        let mut held: HashMap<String, Value> = held
+            .into_iter()
+            .filter(|held| held["note"]["kind"] == "agent")
+            .map(|held| (text_of(&held, "id").to_owned(), held))
+            .collect();
+        for path in files {
+            let sid = path.file_stem().unwrap_or_default().to_string_lossy().into_owned();
+            let live: Option<Value> = std::fs::read(&path).ok().and_then(|raw| serde_json::from_slice(&raw).ok());
+            let Some(live) = live else { continue };
+            let Some(mut session) = Session::revive(&live) else { continue };
+            session.queue = self.queues.get(&sid).cloned().unwrap_or_default();
+            let there = held.remove(text_of(&live["mark"], "id"));
+            let was_busy = session.busy;
+            self.sessions.insert(sid.clone(), session);
+            match there {
+                Some(there) => self.reattach(&sid, &live, there),
+                None => {
+                    std::fs::remove_file(&path).ok();
+                    self.cut_off(&sid, was_busy);
+                }
+            }
+        }
+        // Started, but never told anything.
+        for id in held.keys() {
+            self.link.end(id);
+        }
+        self.publish_health();
+    }
+
+    fn reattach(&mut self, sid: &str, live: &Value, held: Value) {
+        let Some(session) = self.sessions.get_mut(sid) else { return };
+        let past = &live["process"];
+        let run = past["run"].as_u64().unwrap_or(0);
+        self.runs = self.runs.max(run);
+        let launch = Launch {
+            kind: session.kind,
+            sid: sid.to_owned(),
+            cwd: session.cwd.to_string_lossy().into_owned(),
+            native: session.native.clone(),
+            model: string(&session.model, "modelId").map(str::to_owned),
+            thinking: session.thinking.clone(),
+            access: session.access,
+            was_answered: true,
+            replay: false,
+            tools: json!([crate::mcp::server(&self.config.state_dir, sid)]),
+        };
+        let spawn = Spawn {
+            program: Path::new(""),
+            args: &[],
+            env: Vec::new(),
+            cwd: &session.cwd,
+            state: &self.config.state_dir,
+            translator: launch.translator(),
+        };
+        let mark = live["mark"].clone();
+        let again = crate::agent::Again { id: text_of(&mark, "id").to_owned(), mark, held };
+        let (hub, id) = (self.hub.clone(), sid.to_owned());
+        let on_output = move |output| hub.send(Msg::Agent { sid: id.clone(), run, output });
+        session.process = Some(Process {
+            agent: Agent::hold(&self.link, spawn, Some(again), on_output),
+            run,
+            ready: past["ready"] == true,
+            live: past["live"] == true,
+            engaged: past["engaged"] == true,
+            queued: past["queued"].as_array().cloned().unwrap_or_default(),
+            turn_watch: 0,
+            model_changes: HashMap::new(),
+        });
+        log!("goes on with {} {} busy={}", session.kind.id, short(sid), session.busy);
+        // Had it been told something that it never began with.
+        let waiting = session.outstanding.values().next().filter(|_| session.busy && !session.turn_active);
+        if let Some(command) = waiting.cloned() {
+            self.hub.after(TURN_START, Msg::TurnOverdue { sid: sid.to_owned(), run, watch: 0, command });
+        }
+        self.hub.after(BOOT_DEAD, Msg::BootDead { sid: sid.to_owned(), run });
+    }
+
+    /// The agent ended with the computer. What it had said stays.
+    fn cut_off(&mut self, sid: &str, was_busy: bool) {
+        let Some(session) = self.sessions.get_mut(sid) else { return };
+        session.messages.apply(&json!({"type": "agent_settled"}));
+        (session.busy, session.turn_active, session.note) = (false, false, None);
+        (session.dialog, session.tasks) = (Value::Null, HashMap::new());
+        session.outstanding.clear();
+        // The user decides what happens with those.
+        session.queue_held = !session.queue.is_empty();
+        if was_busy {
+            session.problem = json!({"title": "Cut off by a restart",
+                "advice": "Its last step may be half done. Ask it to check and go on.", "interrupted": true});
+        }
+        self.save_chat(sid);
     }
 
     fn held(&mut self, frame: &Value) {
@@ -1556,6 +1727,7 @@ impl State {
     fn process_exited(&mut self, sid: &str, status: &str, complaint: &str) {
         let Some(session) = self.sessions.get_mut(sid) else { return };
         session.process = None;
+        std::fs::remove_file(self.config.state_dir.join("live").join(format!("{sid}.json"))).ok();
         log!("{} {} exited ({status}) busy={} {}", session.kind.id, short(sid), session.busy, brief(complaint));
         let was_busy = std::mem::take(&mut session.busy);
         session.turn_active = false;

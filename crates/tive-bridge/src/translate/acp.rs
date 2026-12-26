@@ -2,11 +2,13 @@
 
 use std::collections::{HashMap, VecDeque};
 
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-use super::{Access, Launch, Out, Tool, Translate, diff_lines, explain, images, pictures, tool_args};
+use super::{Access, Launch, Out, Tool, Translate, diff_lines, explain, images, keeps_its_state, pictures, tool_args};
 use crate::transcript::string;
 
+#[derive(Serialize, Deserialize)]
 enum Waiting {
     Initialize,
     Open,
@@ -17,7 +19,9 @@ enum Waiting {
     List,
 }
 
+#[derive(Serialize, Deserialize)]
 pub struct Acp {
+    #[serde(skip)]
     launch: Launch,
     session: Option<String>,
     calls: u64,
@@ -410,6 +414,8 @@ impl Acp {
 }
 
 impl Translate for Acp {
+    keeps_its_state!();
+
     fn start(&mut self, out: &mut Out) {
         let params = json!({"protocolVersion": 1,
             "clientCapabilities": {"fs": {"readTextFile": false, "writeTextFile": false}, "terminal": false},
