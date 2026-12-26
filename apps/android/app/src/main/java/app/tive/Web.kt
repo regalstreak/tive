@@ -47,6 +47,8 @@ import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -485,7 +487,12 @@ fun WebPage(store: Store, nav: Navigator) {
     val tabs = remember(folder) { projects.getOrPut(folder) { Tabs() } }
     val tab = tabs.chosen
     val web = tab.web
-    var typed by remember(tab, tab.address) { mutableStateOf(TextFieldValue(tab.address)) }
+    var typed by remember(tab) { mutableStateOf(TextFieldValue(tab.address)) }
+    var writing by remember(tab) { mutableStateOf(false) }
+    // A page that loads, redirects or commits must not rewrite an address being typed.
+    LaunchedEffect(tab.address, writing) {
+        if (!writing && typed.text != tab.address) typed = TextFieldValue(tab.address)
+    }
     fun visit(tab: Tab, to: String) {
         focus.clearFocus()
         val view = tab.web ?: view(context, Client(store), tabs, tab)
@@ -536,13 +543,15 @@ fun WebPage(store: Store, nav: Navigator) {
                 Modifier.weight(1f).height(42.dp).clip(RoundedCornerShape(14.dp)).background(colors.raised).padding(horizontal = 14.dp),
                 Alignment.CenterStart,
             ) {
-                if (typed.text.isEmpty()) Txt("Port, address or search", color = colors.faint, lines = 1)
+                val hint = "Port, address or search"
+                if (typed.text.isEmpty()) Txt(hint, color = colors.faint, lines = 1)
                 BasicTextField(
                     typed, { typed = it },
                     Modifier.fillMaxWidth().onFocusChanged {
+                        writing = it.isFocused
                         // After the tap has put the cursor somewhere.
                         if (it.isFocused) scope.launch { delay(80); typed = typed.copy(selection = TextRange(0, typed.text.length)) }
-                    }, singleLine = true, cursorBrush = SolidColor(colors.accent),
+                    }.semantics { contentDescription = hint }, singleLine = true, cursorBrush = SolidColor(colors.accent),
                     textStyle = TextStyle(color = colors.text, fontSize = 15.sp),
                     keyboardOptions = KeyboardOptions(autoCorrectEnabled = false, keyboardType = KeyboardType.Uri, imeAction = ImeAction.Go),
                     keyboardActions = KeyboardActions { address(typed.text)?.let { visit(tab, it) } },
