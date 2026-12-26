@@ -129,6 +129,8 @@ pub struct Workspace {
     pub form: Option<ScheduleForm>,
     /// The schedule whose Delete was clicked once.
     pub deleting: Option<String>,
+    /// The phone whose Remove was clicked once.
+    pub removing_phone: Option<String>,
     /// The shortcut waiting for new keys.
     pub recording: Option<&'static str>,
     /// Only chats that work, or only those that wait.
@@ -265,6 +267,7 @@ impl Workspace {
             logos: Logos::default(),
             form: None,
             deleting: None,
+            removing_phone: None,
             recording: None,
             filter: None,
             show_archived: false,
@@ -1610,7 +1613,7 @@ impl Render for Workspace {
             .children(self.render_terminal_drag(cx))
             .children(self.render_split_drag(cx))
             .children(self.render_palette(theme, window, cx))
-            .children(self.render_row_menu(theme, cx))
+            .children(self.render_row_menu(theme, window, cx))
             .children(self.render_icon_panel(theme, window, cx))
             .children(has_strip.then(|| crate::frame::strip(card_left, &theme)))
             .children(toast)

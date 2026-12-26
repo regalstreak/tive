@@ -519,8 +519,23 @@ impl Workspace {
 
     /// Shows or hides the sidebar; in the same place either way.
     pub fn render_toggle(&self, theme: Theme, cx: &Context<Self>) -> impl IntoElement + use<> {
-        ui::tool("toggle-sidebar", "sidebar", tip("sidebar", cx), false, &theme)
-            .on_click(|_, window, cx| window.dispatch_action(Box::new(ToggleSidebar), cx))
+        let toggle = ui::tool("toggle-sidebar", "sidebar", tip("sidebar", cx), false, &theme)
+            .on_click(|_, window, cx| window.dispatch_action(Box::new(ToggleSidebar), cx));
+        // With the sidebar hidden, a dot is all that says a chat wants you.
+        let mark = cx
+            .global::<Prefs>()
+            .sidebar_hidden
+            .then(|| self.transcript.read(cx).replica.sessions.iter().filter_map(|s| self.mark_of(s)).min())
+            .flatten();
+        let dot = mark.map(|mark| {
+            let color = match mark {
+                Mark::Blocked => theme.working,
+                Mark::Unseen => theme.accent,
+                Mark::Working => theme.muted,
+            };
+            div().absolute().top(px(3.)).right(px(3.)).size(px(7.)).rounded_full().bg(color)
+        });
+        div().relative().child(toggle).children(dot)
     }
 
     pub fn render_new_chat(&self, theme: Theme, cx: &Context<Self>) -> gpui::Stateful<gpui::Div> {

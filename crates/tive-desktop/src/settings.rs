@@ -504,11 +504,25 @@ impl Workspace {
                     format!("Last here {} ago", crate::sidebar::ago(device.seen_at)).replace("now ago", "just now")
                 }
             };
-            let remove = ui::button(gpui::ElementId::Name(format!("remove {}", device.id).into()), "Remove", &theme)
-                .text_color(theme.removed)
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    this.request(serde_json::json!({"type": "remove_device", "device": device.id}), cx);
-                }));
+            // A paired phone can do everything the user can, so this asks twice
+            // as the other destructive actions do.
+            let id = device.id.clone();
+            let confirming = self.removing_phone.as_deref() == Some(&*id);
+            let first = id.clone();
+            let element = gpui::ElementId::Name(format!("remove {id}").into());
+            let label = if confirming { "Click again to remove" } else { "Remove" };
+            let remove = ui::button(element, label, &theme).text_color(theme.removed).on_click(cx.listener(
+                move |this, _, _, cx| match confirming {
+                    true => {
+                        this.removing_phone = None;
+                        this.request(serde_json::json!({"type": "remove_device", "device": id.clone()}), cx);
+                    }
+                    false => {
+                        this.removing_phone = Some(first.clone());
+                        cx.notify();
+                    }
+                },
+            ));
             row(ui::icon("phone", &theme), device.name, detail, remove.into_any_element(), device.online, theme)
         });
         let rows: Vec<_> = rows.collect();
