@@ -3692,10 +3692,10 @@ fn run_git(cwd: &Path, sid: &str, kind: &str, command: &Value) -> Result<Value, 
         }
         _ => {}
     }
-    let mut changes = match &turn {
-        Some(None) => json!({"files": []}),
-        turn => repo.changes(turn.as_ref().and_then(Option::as_ref))?,
-    };
+    let mut changes = repo.changes(turn.as_ref().and_then(Option::as_ref))?;
+    if matches!(turn, Some(None)) {
+        changes["files"] = json!([]);
+    }
     changes["type"] = "changes".into();
     changes["isRepo"] = true.into();
     changes["note"] = note;

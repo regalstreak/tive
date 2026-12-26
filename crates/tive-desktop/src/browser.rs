@@ -634,7 +634,7 @@ impl Workspace {
                 cx.stop_propagation();
                 this.close_page(id, cx);
             });
-            ui::tab(("page-tab", id), tab.name(), ix == tabs.chosen, "Close this tab", close, &theme)
+            ui::open_tab(("page-tab", id), tab.name(), ix == tabs.chosen, "Close this tab", close, &theme)
                 .on_click(cx.listener(move |this, _, _, cx| this.choose_page(ix, cx)))
         });
         let plus = || {
@@ -654,7 +654,7 @@ impl Workspace {
             .items_center()
             .gap(px(2.))
             .text_size(px(12.))
-            .child(ui::tabs("page-tabs", &browser.strip, tabs.chosen, pages.collect::<Vec<_>>()))
+            .child(ui::tabs("page-tabs", &browser.strip, tabs.chosen, pages.collect(), &theme, window, cx))
             .child(plus());
         let tool = |id: &'static str, icon: &'static str, tip: &'static str, enabled: bool| {
             ui::icon_button(id, icon, &theme).size(px(26.)).when(!enabled, |d| d.opacity(0.35)).tooltip(ui::tip_of(tip))

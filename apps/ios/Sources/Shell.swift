@@ -53,7 +53,7 @@ enum Sheet: Identifiable {
     func showSidebar(_ on: Bool) { withAnimation(still ? nil : .glide) { sidebar = on } }
 }
 
-/// What a sheet lies on: a card of its own while it is there, a little smaller. The system does so only for sheets as high as the screen.
+/// What a sheet lies on: a little smaller while it is there, with nothing around it. The system does so only for sheets as high as the screen.
 private struct StepsBack: ViewModifier {
     let away: Bool
 
@@ -64,7 +64,6 @@ private struct StepsBack: ViewModifier {
         content
             .background(Color.canvas.ignoresSafeArea())
             .mask { shape.ignoresSafeArea() }
-            .overlay { shape.strokeBorder(.white.opacity(away ? 0.16 : 0), lineWidth: 1).ignoresSafeArea().allowsHitTesting(false) }
             .scaleEffect(away ? 0.925 : 1)
             .background(Color.canvas.ignoresSafeArea())
             .animation(.calm, value: away)
@@ -128,8 +127,9 @@ struct Main: View {
     }
 
     private func chat(_ open: CGFloat, _ under: CGFloat) -> some View {
-        // Halfway it is the most of a thing of its own; out of sight, nothing of it may show.
-        let lifted = under > 0 ? min(4 * under * (1 - under), 1) : open
+        // It has no edge: what it slides over goes dark towards it. At rest there is nothing of that.
+        let share = under > 0 ? under : open
+        let shade = LinearGradient(colors: [.canvas, .canvas.opacity(0)], startPoint: under > 0 ? .leading : .trailing, endPoint: under > 0 ? .trailing : .leading)
         return ChatPage()
             .overlay {
                 // Beside the open sidebar, the chat only brings itself back.
@@ -139,8 +139,10 @@ struct Main: View {
                 }
             }
             .background(Color.canvas.ignoresSafeArea())
-            .mask { RoundedRectangle(cornerRadius: open > 0 || under > 0 ? 26 : 0, style: .continuous).ignoresSafeArea() }
-            .shadow(color: .black.opacity(0.3 * lifted), radius: 24)
+            .mask { Rectangle().ignoresSafeArea() }
+            .overlay(alignment: under > 0 ? .trailing : .leading) {
+                shade.frame(width: 28).offset(x: under > 0 ? 28 : -28).opacity(4 * share * (1 - share)).ignoresSafeArea().allowsHitTesting(false)
+            }
     }
 
     @ViewBuilder private var page: some View {

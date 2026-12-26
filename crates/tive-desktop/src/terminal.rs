@@ -825,7 +825,7 @@ impl Workspace {
     }
 
     /// The terminals of the project as tabs, and the chosen one.
-    pub fn render_terminal(&self, theme: Theme, cx: &mut Context<Self>) -> AnyElement {
+    pub fn render_terminal(&self, theme: Theme, window: &Window, cx: &mut Context<Self>) -> AnyElement {
         let shells: Vec<_> = self.transcript.read(cx).replica.shells().cloned().collect();
         let panes = self.terminal_tabs(cx);
         let at = self.chosen_tab(&panes, cx);
@@ -840,7 +840,7 @@ impl Workspace {
                 ids.iter().for_each(|id| this.end_terminal(id, cx));
             });
             let (folder, key) = (folder.clone(), gpui::ElementId::Name(format!("terminal-{first}").into()));
-            let tab = ui::tab(key, name.unwrap_or_default(), ix == at, "End this terminal", close, &theme);
+            let tab = ui::open_tab(key, name.unwrap_or_default(), ix == at, "End this terminal", close, &theme);
             let tab = tab.on_click(cx.listener(move |this, event: &gpui::ClickEvent, window, cx| {
                 if event.click_count() == 2 {
                     this.terminals.wants_keyboard = false;
@@ -864,7 +864,7 @@ impl Workspace {
             .items_center()
             .gap(px(2.))
             .text_size(px(12.))
-            .child(ui::tabs("terminal-tabs", &self.terminals.strip, at, tabs))
+            .child(ui::tabs("terminal-tabs", &self.terminals.strip, at, tabs, &theme, window, cx))
             .child(
                 ui::icon_button("new-terminal", "plus", &theme)
                     .size(px(24.))

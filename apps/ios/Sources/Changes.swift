@@ -1,5 +1,10 @@
 import SwiftUI
 
+private enum Scope: String, CaseIterable, Identifiable {
+    case all = "Not committed", turn = "Last turn"
+    var id: Self { self }
+}
+
 /// Files, their diffs, and the one next step from here to a pull request.
 struct ChangesPage: View {
     @Environment(Store.self) private var store
@@ -18,8 +23,8 @@ struct ChangesPage: View {
     var body: some View {
         let files = store.standing?.files ?? []
         VStack(spacing: 0) {
-            Choices(names: ["Not committed", "Last turn"], chosen: store.turnOnly ? 1 : 0) { store.showScope($0 == 1); opened = []; moving = nil; wanted = nil; sure = nil }
-                .frame(maxWidth: .infinity, alignment: .leading).padding(.leading, 14).padding(.vertical, 4)
+            TabStrip(all: Scope.allCases, chosen: store.turnOnly ? .turn : .all, name: \.rawValue, onChoose: { store.showScope($0 == .turn); opened = []; moving = nil; wanted = nil; sure = nil })
+                .frame(maxWidth: .infinity, alignment: .leading)
                 .overlay(alignment: .trailing) {
                     // The sum of it belongs to what is chosen beside it.
                     if !files.isEmpty { Counts(added: files.reduce(0) { $0 + $1.additions }, removed: files.reduce(0) { $0 + $1.deletions }).padding(.trailing, 20) }
@@ -193,7 +198,9 @@ private struct Foot: View {
 
     private var next: String? {
         let side = standing.branch != nil && standing.branch != standing.defaultBranch, shares = standing.remote != nil && standing.branch != nil
-        if !standing.files.isEmpty { return store.turnOnly ? nil : "commit" }
+        // What the last turn did is not all there is to know for a next step.
+        if store.turnOnly { return nil }
+        if !standing.files.isEmpty { return "commit" }
         if store.meta.isCopy { return standing.ownCommits == 0 ? "remove_worktree" : "merge" }
         if shares && (standing.ahead > 0 || standing.upstream == nil) { return "push" }
         return shares && side ? "pull_request" : nil

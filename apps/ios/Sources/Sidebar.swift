@@ -40,17 +40,17 @@ struct Sidebar: View {
                 Spacer()
                 RoundButton("compose", "New chat", size: 38, glyph: 19, color: .ink, lit: .quiet) { store.newChat(); nav.showSidebar(false) }
             }.padding(EdgeInsets(top: 8, leading: 20, bottom: 0, trailing: 12))
-            Search(query: $query).padding(.horizontal, 14).padding(.vertical, 8)
+            Search(query: $query).padding(EdgeInsets(top: 8, leading: 14, bottom: 5, trailing: 14))
             if query.isEmpty && waiting + working > 0 {
                 HStack(spacing: 8) {
                     if waiting > 0 { count(waiting == 1 ? "1 needs you" : "\(waiting) need you", .blocked) }
                     if working > 0 { count("\(working) working", .working) }
                     Spacer()
-                }.padding(.leading, 14).padding(.bottom, 2)
+                }.padding(.leading, 14)
             }
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 0) {
-                    ForEach(rows) { row in view(row) }
+                    ForEach(rows) { row in view(row, isFirst: row.id == rows.first?.id) }
                     if rows.isEmpty {
                         if query.isEmpty && !store.connected {
                             VStack(spacing: 10) {
@@ -63,7 +63,7 @@ struct Sidebar: View {
                         }
                     }
                 }.padding(.horizontal, 8).animation(.glide, value: rows.map(\.id))
-            }.scrollDismissesKeyboard(.immediately)
+            }.scrollDismissesKeyboard(.immediately).modifier(GoesUnder(color: .frame))
             HStack(spacing: 0) {
                 RoundButton("settings", "Settings", size: 44) { show(.settings) }
                 RoundButton("clock", "Schedules", size: 44) { show(.schedules) }
@@ -100,10 +100,10 @@ struct Sidebar: View {
             .tap { filter = filter == mark ? nil : mark }
     }
 
-    @ViewBuilder private func view(_ row: Row) -> some View {
+    @ViewBuilder private func view(_ row: Row, isFirst: Bool) -> some View {
         switch row {
-        case .label(let text): Text(text).type(13, .muted, .medium).padding(EdgeInsets(top: 16, leading: 12, bottom: 6, trailing: 0))
-        case .project(let folder, let folded, let more, let mark): project(folder, folded, more, mark)
+        case .label(let text): Text(text).type(13, .muted, .medium).padding(EdgeInsets(top: isFirst ? 8 : 16, leading: 12, bottom: 6, trailing: 0))
+        case .project(let folder, let folded, let more, let mark): project(folder, folded, more, mark).padding(.top, isFirst ? 0 : 10)
         case .chat(let session, let away, let snippet):
             ChatRow(session: session, away: away, snippet: snippet) { store.open(session.sid); query = ""; nav.showSidebar(false) }
         case .rest(let name, let count):
@@ -129,7 +129,7 @@ struct Sidebar: View {
                     .tap { if more == 0 { unfolded.remove(folder) } else { unfolded.insert(folder) } }
             }
             RoundButton("plus", "New chat in \(projectName(folder))", glyph: 17, color: .muted) { store.newChat(folder); nav.showSidebar(false) }
-        }.padding(.top, 10)
+        }
     }
 
     private func rows() -> [Row] {

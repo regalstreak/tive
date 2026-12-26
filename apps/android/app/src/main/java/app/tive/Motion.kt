@@ -1,5 +1,9 @@
 package app.tive
 
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.fadeIn
@@ -62,7 +66,8 @@ class Slide {
     private var at = Animatable(1f)
 
     private fun now(): Rect? {
-        val to = chosen?.let { places[it] } ?: return null
+        // What is new has no place yet.
+        val to = places[chosen ?: return null] ?: return from
         return from?.let { lerp(it, to, at.value) } ?: to
     }
 
@@ -113,4 +118,16 @@ fun Modifier.dismissKeyboardOnScroll(list: LazyListState) = composed {
         snapshotFlow { list.isScrollInProgress }.collect { if (it) focus.clearFocus() }
     }
     this
+}
+
+/** What scrolls goes under what is above and below it, into `color`, and is not cut off there. Where the list ends, there is nothing of that. */
+fun Modifier.goesUnder(list: LazyListState, color: Color) = drawWithContent {
+    drawContent()
+    val reach = 28.dp.toPx()
+    val above = if (list.firstVisibleItemIndex > 0) 1f else (list.firstVisibleItemScrollOffset / reach).coerceAtMost(1f)
+    val last = list.layoutInfo.visibleItemsInfo.lastOrNull()
+    val left = if (last == null) 0f else if (last.index < list.layoutInfo.totalItemsCount - 1) reach else (last.offset + last.size - list.layoutInfo.viewportEndOffset).toFloat()
+    val ends = listOf(color, color.copy(alpha = 0f))
+    drawRect(Brush.verticalGradient(ends, 0f, reach), size = Size(size.width, reach), alpha = above)
+    drawRect(Brush.verticalGradient(ends.reversed(), size.height - reach, size.height), Offset(0f, size.height - reach), Size(size.width, reach), alpha = (left / reach).coerceIn(0f, 1f))
 }

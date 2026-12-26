@@ -88,3 +88,23 @@ extension View {
         background { Slab(top: color.mix(with: .white, by: 0.12), bottom: color, ink: .white, levels: (0.42, 0.06), corner: corner) }
     }
 }
+
+/// What scrolls goes under what is above and below it, into `color`, and is not cut off there. Where the list ends, there is nothing of that.
+struct GoesUnder: ViewModifier {
+    let color: Color
+    @State private var above: CGFloat = 0
+    @State private var below: CGFloat = 0
+    private let reach: CGFloat = 28
+
+    func body(content: Content) -> some View {
+        content
+            .onScrollGeometryChange(for: CGFloat.self) { [reach] in min(max(($0.contentOffset.y + $0.contentInsets.top) / reach, 0), 1) } action: { above = $1 }
+            .onScrollGeometryChange(for: CGFloat.self) { [reach] in min(max(($0.contentSize.height + $0.contentInsets.bottom - $0.contentOffset.y - $0.containerSize.height) / reach, 0), 1) } action: { below = $1 }
+            .overlay(alignment: .top) { shade(.top, .bottom).opacity(above) }
+            .overlay(alignment: .bottom) { shade(.bottom, .top).opacity(below) }
+    }
+
+    private func shade(_ from: UnitPoint, _ to: UnitPoint) -> some View {
+        LinearGradient(colors: [color, color.opacity(0)], startPoint: from, endPoint: to).frame(height: reach).allowsHitTesting(false)
+    }
+}

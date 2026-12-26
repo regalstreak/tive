@@ -56,12 +56,13 @@ fun ChangesPage(store: Store) {
         if (store.turnOnly) store.git("undo_turn", "path" to file, TURN) else store.git("discard", "path" to file)
     }
     Column(Modifier.fillMaxSize()) {
-        Row(Modifier.fillMaxWidth().padding(start = 14.dp, end = 20.dp, top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-            Choices(listOf("Not committed", "Last turn"), if (store.turnOnly) 1 else 0) {
-                store.showScope(it == 1)
+        Row(Modifier.fillMaxWidth().padding(end = 20.dp), verticalAlignment = Alignment.CenterVertically) {
+            val choose = { turn: Boolean ->
+                store.showScope(turn)
                 open.clear()
                 sure = null
             }
+            TabStrip(listOf(false, true), store.turnOnly, { it }, { if (it) "Last turn" else "Not committed" }, null, choose, {}, null)
             Gap()
             // The sum of it belongs to what is chosen beside it.
             if (files.isNotEmpty()) Counts(files.sumOf { it.additions }, files.sumOf { it.deletions })
@@ -257,7 +258,9 @@ private fun Foot(store: Store, standing: Standing) {
     val side = standing.branch != null && standing.branch != standing.defaultBranch
     val shares = standing.remote != null && standing.branch != null
     val next = when {
-        standing.files.isNotEmpty() -> if (store.turnOnly) null else "commit"
+        // What the last turn did is not all there is to know for a next step.
+        store.turnOnly -> null
+        standing.files.isNotEmpty() -> "commit"
         copy && standing.ownCommits == 0 -> "remove_worktree"
         copy -> "merge"
         shares && (standing.ahead > 0 || standing.upstream == null) -> "push"

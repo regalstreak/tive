@@ -185,7 +185,7 @@ impl Workspace {
             Tool::Changes => self.render_changes(theme, window, cx),
             Tool::Files => self.render_files(width, theme, cx),
             Tool::Browser => self.render_browser(theme, window, cx),
-            Tool::Terminal => self.render_terminal(theme, cx),
+            Tool::Terminal => self.render_terminal(theme, window, cx),
         };
         let layer = |body, left: f32, opacity: f32| {
             div().absolute().top_0().left(px(left)).w_full().h_full().flex().flex_col().opacity(opacity).child(body)

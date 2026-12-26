@@ -1,11 +1,14 @@
 package app.tive
 
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.draw.drawBehind
 import android.content.Intent
 import androidx.activity.BackEventCompat
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.PredictiveBackHandler
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.Orientation
 import androidx.compose.foundation.gestures.draggable
 import androidx.compose.foundation.gestures.rememberDraggableState
@@ -34,7 +37,6 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
@@ -204,9 +206,9 @@ fun Shell(store: Store, shared: Intent?, onShared: () -> Unit, askToNotify: () -
             }
         }
         // Where a sheet is; what it lies on steps back for it.
-        val sheetAt = remember { bounded(1f) }
+        val sheet = remember { Pull() }
         Box(Modifier.fillMaxSize().background(colors.canvas))
-        Box(Modifier.fillMaxSize().behindSheet(sheetAt).background(colors.frame)) {
+        Box(Modifier.fillMaxSize().behindSheet(sheet).background(colors.frame)) {
         Box(
             Modifier.fillMaxSize().draggable(
                 drag, Orientation.Horizontal, enabled = nav.place == null,
@@ -228,17 +230,23 @@ fun Shell(store: Store, shared: Intent?, onShared: () -> Unit, askToNotify: () -
             // Another computer is connected from the settings.
             Aside(side, side.shown is Place.Tools, back, content = page)
             val away = if (side.shown is Place.Tools) 1f - side.at.value else 0f
-            // Halfway it is the most of a thing of its own.
-            val lifted = if (away > 0f) (4f * away).coerceAtMost(1f) else open.value
-            val corner = RoundedCornerShape(CORNER * lifted)
+            val canvas = colors.canvas
             Box(
                 Modifier
                     .offset { IntOffset((travel * open.value - (wide + 1f) * away).roundToInt(), 0) }
                     .fillMaxSize()
-                    .then(if (lifted > 0f && away < 1f) Modifier.shadow(24.dp, corner, clip = false) else Modifier)
-                    .clip(corner)
-                    .background(colors.canvas)
-                    .then(if (lifted > 0f && away < 1f) Modifier.border(1.dp, rim(), corner) else Modifier),
+                    .drawBehind {
+                        // It has no edge: what it slides over goes dark towards it. At rest there is nothing of that.
+                        val share = if (away > 0f) away else open.value
+                        val reach = 28.dp.toPx() * if (away > 0f) 1f else -1f
+                        val edge = if (away > 0f) size.width else 0f
+                        val ends = listOf(canvas, canvas.copy(alpha = 0f))
+                        drawRect(
+                            if (reach > 0f) Brush.horizontalGradient(ends, edge, edge + reach) else Brush.horizontalGradient(ends.reversed(), edge + reach, edge),
+                            Offset(edge.coerceAtMost(edge + reach), 0f), Size(abs(reach), size.height), alpha = 4f * share * (1f - share),
+                        )
+                    }
+                    .background(canvas),
             ) {
                 val openFile = { path: String ->
                     store.readFile(path)
@@ -260,14 +268,11 @@ fun Shell(store: Store, shared: Intent?, onShared: () -> Unit, askToNotify: () -
         Aside(side, side.shown != null && side.shown !is Place.Tools, back, content = page)
         }
         val pickers = rememberPickers(store)
-        SheetHost(nav.sheet, { nav.sheet = null }, sheetAt) { sheet -> Sheets(store, nav, pickers, sheet) }
+        SheetHost(nav.sheet, { nav.sheet = null }, sheet) { Sheets(store, nav, pickers, it) }
         Toast(store)
         Offered(store)
     }
 }
-
-/** Of the chat while it is pushed aside: a page, and no bubble. */
-private val CORNER = 18.dp
 
 /** Far enough towards the sidebar, or the tools, to go there when let go. */
 private fun opensFrom(spot: Float) = abs(spot) > if (spot < 0f) 0.35f else 0.5f
@@ -279,13 +284,24 @@ private class Side(place: Place?) {
 
     /** Of the finger that let go of it. */
     var speed = 0f
+    private var stays = place != null
+
+    /** Someone lets go of it. What is on its way out already goes on, as closing it once more would change nothing. */
+    suspend fun letGo(speed: Float, fast: Float, onClose: () -> Unit) {
+        val goes = speed > fast || (speed > -fast && at.value > 0.4f)
+        if (!stays) leave(speed)
+        else if (goes) { this.speed = speed; onClose() }
+        else at.animateTo(0f, glide(), speed)
+    }
 
     suspend fun come(place: Place) {
+        stays = true
         shown = place
         at.animateTo(0f, glide(), speed.also { speed = 0f })
     }
 
     suspend fun leave(speed: Float = 0f) {
+        stays = false
         at.animateTo(1f, glide(), speed)
         shown = null
     }
@@ -322,14 +338,8 @@ private fun Aside(side: Side, isHere: Boolean, onClose: () -> Unit, content: @Co
                 .solid()
                 .draggable(
                     drag, Orientation.Horizontal,
-                    onDragStopped = { speed ->
-                        if (speed > 600f || (speed > -600f && at.value > 0.4f)) {
-                            side.speed = speed / width
-                            onClose()
-                        } else {
-                            scope.launch { at.animateTo(0f, glide(), speed / width) }
-                        }
-                    },
+                    // Not in the scope of the drag, which ends with the next touch.
+                    onDragStopped = { speed -> scope.launch { side.letGo(speed / width, 600f / width, onClose) } },
                 ),
         ) { content(page) }
     }

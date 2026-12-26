@@ -1,12 +1,15 @@
 package app.tive
 
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
+import androidx.compose.runtime.key
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.selected
 import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
@@ -65,35 +68,47 @@ fun <T : Any> MarkTabs(
     }
 }
 
-/** Several things open in one tool, and a button for another. Only words, as the tool itself is chosen among tabs with a mark. */
+/** What there is to choose from within one tool: things that are open, which can be closed, and a button for another. Only words, as the tool itself is chosen among tabs with a mark. */
 @Composable
 fun <T> TabStrip(
-    all: List<T>, chosen: T?, id: (T) -> Any, name: (T) -> String, closing: String,
-    onChoose: (T) -> Unit, onClose: (T) -> Unit, onNew: () -> Unit, modifier: Modifier = Modifier,
+    all: List<T>, chosen: T?, id: (T) -> Any, name: (T) -> String, closing: String?,
+    onChoose: (T) -> Unit, onClose: (T) -> Unit, onNew: (() -> Unit)?, modifier: Modifier = Modifier,
 ) = Row(modifier.height(40.dp), verticalAlignment = Alignment.CenterVertically) {
-    val state = rememberLazyListState()
-    val at = all.indexOf(chosen)
-    LaunchedEffect(at, all.size) { if (at >= 0) state.animateScrollToItem(at) }
-    LazyRow(
-        Modifier.weight(1f, fill = false), state,
-        contentPadding = PaddingValues(horizontal = 12.dp),
+    val slide = remember { Slide() }
+    slide.Follow(chosen?.let(id))
+    val sight = remember { BringIntoViewRequester() }
+    LaunchedEffect(chosen?.let(id), all.size) {
+        // It has no place before it is drawn.
+        withFrameNanos {}
+        sight.bringIntoView()
+    }
+    Row(
+        Modifier.weight(1f, fill = false).horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp).then(slide.behind(Lit.Row.look, 10.dp)),
+        Arrangement.spacedBy(2.dp),
     ) {
-        items(all, id) { one ->
+        all.forEach { one ->
             val isChosen = one == chosen
-            Box(Modifier.tap { onChoose(one) }.semantics { selected = isChosen }.height(40.dp), Alignment.Center) {
-                Row(
-                    Modifier.height(30.dp).widthIn(max = 180.dp).animateContentSize(glide())
-                        .padding(start = 12.dp, end = if (isChosen) 2.dp else 12.dp),
-                    verticalAlignment = Alignment.CenterVertically,
+            key(id(one)) {
+                Box(
+                    Modifier.then(if (isChosen) Modifier.bringIntoViewRequester(sight) else Modifier).tap { onChoose(one) }
+                        .semantics { selected = isChosen }.height(40.dp),
+                    Alignment.Center,
                 ) {
-                    val color = if (isChosen) colors.text else colors.muted
-                    Txt(name(one), Modifier.weight(1f, fill = false), size = 13.sp, color = color, weight = FontWeight.Medium, lines = 1)
-                    if (isChosen) Box(Modifier.tap(label = closing) { onClose(one) }.size(30.dp), Alignment.Center) {
-                        Icon("close", size = 10.dp, color = colors.muted)
+                    val closes = isChosen && closing != null
+                    Row(
+                        slide.place(id(one)).height(30.dp).widthIn(max = 180.dp).animateContentSize(glide())
+                            .padding(start = 12.dp, end = if (closes) 2.dp else 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        val color = if (isChosen) colors.text else colors.muted
+                        Txt(name(one), Modifier.weight(1f, fill = false), size = 13.sp, color = color, weight = FontWeight.Medium, lines = 1)
+                        if (closes) Box(Modifier.tap(label = closing) { onClose(one) }.size(30.dp), Alignment.Center) {
+                            Icon("close", size = 10.dp, color = colors.muted)
+                        }
                     }
                 }
             }
         }
     }
-    Box(Modifier.tap(label = "New tab", shrink = 0.9f, onTap = onNew).size(44.dp, 40.dp), Alignment.Center) { Icon("plus", size = 16.dp, color = colors.soft) }
+    if (onNew != null) Box(Modifier.tap(label = "New tab", shrink = 0.9f, onTap = onNew).size(44.dp, 40.dp), Alignment.Center) { Icon("plus", size = 16.dp, color = colors.soft) }
 }

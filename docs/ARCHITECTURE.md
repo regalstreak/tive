@@ -393,11 +393,11 @@ its own. When all of it shines, nothing stands out, so there are three kinds:
 3. **Carved in**, for what is typed into (`Well`): dark inside, and the light falls on its
    lower lip instead of its top. So a field never looks like what is chosen.
 
-On phones the chat lies on top, with corners of a page: it slides right off the chats and left
-off the tools. Settings and the like come over everything. Sheets are one plain surface with
-the edge of the screen on Android, and the system's on iPhone. Tools are black, the terminal
-above all. Tabs of which there are few are marks, and only the chosen one says its name
-(`MarkTabs`). Whatever is tapped is felt (`Touch`, `Feel.tap`), unless what it did is.
+On phones the chat lies on top and slides right off the chats and left off the tools. It has
+no edge: what it slides over goes dark towards it. Settings and the like come over everything.
+Sheets are one plain surface with the edge of the screen on Android, and the system's on
+iPhone. Tools are black, the terminal above all. Tabs of which there are few are marks, and
+only the chosen one says its name (`MarkTabs`). Whatever is tapped is felt (`Touch`, `Feel.tap`), unless what it did is.
 
 Color is for what means something, and then a dot is enough: the state of a chat, added and
 removed, the accent. The dot is a small lamp (`Dot`, `ui::dot`), the words beside it are not
@@ -406,9 +406,14 @@ high, with a little of its color rising from below; a brighter one shows behind 
 terminal is open there.
 
 Rows of tabs do not repeat each other: a tool is chosen among tabs with a mark, and what is
-open in it among plain words, which a single page of the browser does without. What belongs
+open in it, or which changes are shown, among words (`TabStrip`, `ui::tabs`), which a single
+page of the browser does without. In both, the same dim mark glides behind the chosen one. A
+list goes under what is above it (`goesUnder`) rather than being cut off. What belongs
 together is one card, as the message box is, such as a commit with its branch and button.
-On phones, what a sheet lies on steps back while it is there (`behindSheet`, `StepsBack`).
+On phones, what a sheet lies on steps back while it is there (`behindSheet`, `StepsBack`),
+with no line around it. On Android a `Pull` says where a sheet is: a finger can catch it at any
+time, also on its way out, and once none is on it, it goes where it belongs. Never let the end
+of a gesture be the only thing that does so, as the system takes fingers away without a word.
 What opens is uncovered like a curtain: it stands still and at most a screen of it is drawn.
 
 ## 5l. Blocks (`hub/blocks.rs`, `Block` in the core)

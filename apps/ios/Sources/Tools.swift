@@ -45,34 +45,40 @@ struct MarkTabs<Tab: Identifiable>: View {
     }
 }
 
-/// Several things open in one tool, and a button for another. Only words, as the tool itself is chosen among tabs with a mark.
+/// What there is to choose from within one tool: things that are open, which can be closed, and a button for another. Only words, as the tool itself is chosen among tabs with a mark.
 struct TabStrip<Tab: Identifiable>: View {
-    let all: [Tab], chosen: Tab.ID?, name: (Tab) -> String, closing: String
-    let onChoose: (Tab) -> Void, onClose: (Tab) -> Void, onNew: () -> Void
+    let all: [Tab], chosen: Tab.ID?, name: (Tab) -> String
+    var closing: String?
+    let onChoose: (Tab) -> Void
+    var onClose: (Tab) -> Void = { _ in }
+    var onNew: (() -> Void)?
+    @Namespace private var room
+    @Namespace private var scrolled
 
     var body: some View {
         HStack(spacing: 0) {
             // The button stays beside the last tab until there are too many.
             ViewThatFits(in: .horizontal) {
-                tabs
+                tabs(room)
                 ScrollViewReader { reader in
-                    ScrollView(.horizontal, showsIndicators: false) { tabs }
+                    ScrollView(.horizontal, showsIndicators: false) { tabs(scrolled) }
                         .onChange(of: chosen, initial: true) { if let chosen { withAnimation(.glide) { reader.scrollTo(chosen) } } }
                 }
             }.animation(.glide, value: all.map(\.id)).animation(.glide, value: chosen)
-            Icon("plus", 16, .soft).frame(width: 44, height: 40).tap("New tab", shrink: 0.9, onTap: onNew)
+            if let onNew { Icon("plus", 16, .soft).frame(width: 44, height: 40).tap("New tab", shrink: 0.9, onTap: onNew) }
         }.frame(height: 40)
     }
 
-    private var tabs: some View {
-        HStack(spacing: 0) {
+    private func tabs(_ room: Namespace.ID) -> some View {
+        HStack(spacing: 2) {
             ForEach(all) { one in
-                let isChosen = one.id == chosen
+                let isChosen = one.id == chosen, closes = isChosen && closing != nil
                 HStack(spacing: 0) {
                     Text(name(one)).type(13, isChosen ? .ink : .muted, .medium).lineLimit(1).frame(maxWidth: 140).fixedSize()
-                    if isChosen { Icon("close", 10, .muted).frame(width: 30, height: 30).tap(closing) { onClose(one) } }
-                }.padding(.leading, 12).padding(.trailing, isChosen ? 2 : 12).frame(height: 30)
-                    .frame(height: 40).tap { onChoose(one) }.id(one.id)
+                    if closes, let closing { Icon("close", 10, .muted).frame(width: 30, height: 30).tap(closing) { onClose(one) } }
+                }.padding(.leading, 12).padding(.trailing, closes ? 2 : 12).frame(height: 30)
+                    .background { if isChosen { Pane(lit: .row, corner: 10).matchedGeometryEffect(id: "chosen", in: room) } }
+                    .frame(height: 40).tap { onChoose(one) }.id(one.id).accessibilityAddTraits(isChosen ? .isSelected : [])
             }
         }.padding(.horizontal, 12)
     }

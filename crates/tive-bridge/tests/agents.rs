@@ -193,6 +193,10 @@ fn changes_of_a_turn_are_shown_undone_and_committed() {
     std::fs::write(project.join("mine.txt"), "mine\n").unwrap();
     let mut app = bridge.connect();
     let sid = new_chat(&mut app, json!({"access": "full"}));
+    // Before there was a turn, it is known where one is all the same.
+    app.send(json!({"type": "changes", "scope": "turn", "sid": sid}));
+    let none = app.wait_type(0, "changes");
+    assert_eq!((&none["files"], text(&none, "branch")), (&json!([]), "main"));
     let from = app.prompt(&sid, "WRITE", "w");
     app.wait_done(from, &sid);
     app.wait_meta(from, &sid, "the count of changes", |meta| meta["changes"]["files"] == 2);

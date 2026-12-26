@@ -858,7 +858,7 @@ impl Workspace {
         }
     }
 
-    fn render_bottom(&self, height: f32, theme: Theme, cx: &mut Context<Self>) -> gpui::AnyElement {
+    fn render_bottom(&self, height: f32, theme: Theme, window: &Window, cx: &mut Context<Self>) -> gpui::AnyElement {
         let edge = div()
             .id("terminal-edge")
             .absolute()
@@ -870,7 +870,7 @@ impl Workspace {
             .cursor(gpui::CursorStyle::ResizeUpDown)
             .on_mouse_down(MouseButton::Left, cx.listener(move |this, _, _, _| this.resizing_terminal = Some(height)));
         let panel = div().relative().h(px(height)).w_full().border_t_1().border_color(theme.hairline);
-        panel.child(self.render_terminal(theme, cx)).child(edge).into_any_element()
+        panel.child(self.render_terminal(theme, window, cx)).child(edge).into_any_element()
     }
 
     /// While the edge of the terminal is dragged, all of the window listens.
@@ -1610,7 +1610,7 @@ impl Render for Workspace {
         });
         let header = self.render_header(theme, welcome, if at == 0 { beside_buttons } else { 0. }, is_last, cx);
         let terminal = (terminal_shown > 0. && self.panel != Some(Tool::Terminal))
-            .then(|| self.render_bottom(terminal_height, theme, cx));
+            .then(|| self.render_bottom(terminal_height, theme, window, cx));
         let looked_at = div()
             .w(px(column_width))
             .h_full()

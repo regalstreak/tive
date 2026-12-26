@@ -452,39 +452,45 @@ pub struct Strip {
     scroll: ScrollHandle,
     /// The chosen tab and how many there were, when it last came into sight.
     seen: Cell<(usize, usize)>,
+    slide: Slide,
 }
 
 /// A row of tabs that scrolls when there are more than fit, to the chosen one
-/// whenever that is another.
-pub fn tabs(id: &'static str, strip: &Strip, chosen: usize, tabs: Vec<Stateful<Div>>) -> Stateful<Div> {
+/// whenever that is another. The mark behind that glides over to it.
+pub fn tabs<V: 'static>(
+    id: &'static str,
+    strip: &Strip,
+    chosen: usize,
+    tabs: Vec<Stateful<Div>>,
+    theme: &Theme,
+    window: &Window,
+    cx: &gpui::Context<V>,
+) -> Stateful<Div> {
     let now = (chosen, tabs.len());
     if strip.seen.replace(now) != now {
-        strip.scroll.scroll_to_item(chosen);
+        // The mark is the first of them.
+        strip.scroll.scroll_to_item(chosen + 1);
     }
+    let view = cx.entity_id();
+    let tabs = tabs.into_iter().enumerate();
+    let tabs = tabs.map(|(ix, tab)| tab.relative().when(ix == chosen, |d| d.child(strip.slide.chosen(view))));
     div()
         .id(id)
+        .relative()
         .min_w_0()
         .flex()
         .items_center()
         .gap(px(2.))
         .overflow_x_scroll()
         .track_scroll(&strip.scroll)
+        .child(strip.slide.mark(theme, window, cx))
         .children(tabs)
 }
 
-/// One of several things open in a tool, with a button to close it. Only words, as
-/// the tool itself is chosen among tabs with a mark.
-pub fn tab(
-    id: impl Into<ElementId>,
-    name: impl Into<SharedString>,
-    chosen: bool,
-    tip: &'static str,
-    on_close: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
-    theme: &Theme,
-) -> Stateful<Div> {
+/// One of several things to choose from within a tool. Only words, as the tool
+/// itself is chosen among tabs with a mark.
+pub fn tab(id: impl Into<ElementId>, name: impl Into<SharedString>, chosen: bool, theme: &Theme) -> Stateful<Div> {
     let (text, hover, pressed) = (theme.text, theme.hover, theme.pressed);
-    let close =
-        icon_button("close-tab", "close", theme).size(px(18.)).rounded(px(5.)).tooltip(tip_of(tip)).on_click(on_close);
     div()
         .id(id)
         .reachable(theme)
@@ -492,8 +498,7 @@ pub fn tab(
         .flex_none()
         .h(px(24.))
         .max_w(px(170.))
-        .pl(px(9.))
-        .pr(px(3.))
+        .px(px(9.))
         .flex()
         .items_center()
         .gap(px(3.))
@@ -501,9 +506,23 @@ pub fn tab(
         .cursor_pointer()
         .text_color(if chosen { text } else { theme.muted })
         .when(chosen, |d| d.font_weight(FontWeight::MEDIUM))
-        .when(!chosen, |d| d.hover(move |s| s.bg(hover)))
-        .active(move |s| s.bg(pressed))
+        .when(!chosen, |d| d.hover(move |s| s.bg(hover)).active(move |s| s.bg(pressed)))
         .child(div().min_w_0().truncate().child(name.into()))
+}
+
+/// One of several things open in a tool, with a button to close it.
+pub fn open_tab(
+    id: impl Into<ElementId>,
+    name: impl Into<SharedString>,
+    chosen: bool,
+    tip: &'static str,
+    on_close: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+    theme: &Theme,
+) -> Stateful<Div> {
+    let close =
+        icon_button("close-tab", "close", theme).size(px(18.)).rounded(px(5.)).tooltip(tip_of(tip)).on_click(on_close);
+    tab(id, name, chosen, theme)
+        .pr(px(3.))
         .child(div().flex_none().when(!chosen, |d| d.invisible().group_hover("tab", |s| s.visible())).child(close))
 }
 

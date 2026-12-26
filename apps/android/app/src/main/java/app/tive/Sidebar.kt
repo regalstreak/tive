@@ -110,9 +110,9 @@ fun Sidebar(store: Store, nav: Navigator, onOpened: () -> Unit) {
                 onOpened()
             }
         }
-        Search(query, Modifier.padding(horizontal = 14.dp, vertical = 8.dp)) { query = it }
+        Search(query, Modifier.padding(start = 14.dp, end = 14.dp, top = 8.dp, bottom = 4.dp)) { query = it }
         if (query.isEmpty() && waiting + working > 0) {
-            Row(Modifier.padding(start = 14.dp, bottom = 2.dp), Arrangement.spacedBy(8.dp)) {
+            Row(Modifier.padding(start = 14.dp), Arrangement.spacedBy(8.dp)) {
                 if (waiting > 0) {
                     Count(if (waiting == 1) "1 needs you" else "$waiting need you", Mark.Blocked, filter == Mark.Blocked) {
                         filter = if (filter == Mark.Blocked) null else Mark.Blocked
@@ -126,15 +126,15 @@ fun Sidebar(store: Store, nav: Navigator, onOpened: () -> Unit) {
             }
         }
         val list = rememberLazyListState()
-        LazyColumn(Modifier.weight(1f).padding(horizontal = 8.dp).dismissKeyboardOnScroll(list), list) {
+        LazyColumn(Modifier.weight(1f).goesUnder(list, colors.frame).padding(horizontal = 8.dp).dismissKeyboardOnScroll(list), list) {
             items(rows, { it.key }) { row ->
                 Box(Modifier.animateItem(placementSpec = glide(), fadeInSpec = glide(), fadeOutSpec = glide())) {
                     when (row) {
                         is Row.Label -> Txt(
-                            row.text, Modifier.padding(start = 12.dp, top = 16.dp, bottom = 6.dp),
+                            row.text, Modifier.padding(start = 12.dp, top = if (row == rows.first()) 8.dp else 16.dp, bottom = 6.dp),
                             size = 13.sp, color = colors.muted, weight = FontWeight.Medium,
                         )
-                        is Row.Project -> ProjectRow(store, nav, row, unfolded) { store.newChat(row.folder); onOpened() }
+                        is Row.Project -> ProjectRow(store, nav, row, row == rows.first(), unfolded) { store.newChat(row.folder); onOpened() }
                         is Row.Chat -> ChatRow(store, nav, row) { store.open(row.session.sid); query = ""; onOpened() }
                         is Row.Rest -> Txt(
                             when {
@@ -289,9 +289,9 @@ private fun Count(text: String, mark: Mark, on: Boolean, onTap: () -> Unit) = Ro
 
 @Composable
 private fun ProjectRow(
-    store: Store, nav: Navigator, row: Row.Project, unfolded: MutableMap<String, Boolean>, onNew: () -> Unit,
+    store: Store, nav: Navigator, row: Row.Project, isFirst: Boolean, unfolded: MutableMap<String, Boolean>, onNew: () -> Unit,
 ) = Row(
-    Modifier.padding(top = 10.dp).fillMaxWidth()
+    Modifier.padding(top = if (isFirst) 0.dp else 10.dp).fillMaxWidth()
         .press(onHold = { nav.sheet = Sheet.Project(row.folder) }) { store.prefs.fold(row.folder) }
         .padding(start = 12.dp),
     Arrangement.spacedBy(10.dp), Alignment.CenterVertically,

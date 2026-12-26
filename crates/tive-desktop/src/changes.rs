@@ -97,6 +97,8 @@ pub struct Changes {
     sid: Option<String>,
     /// Only what the last turn changed.
     turn: bool,
+    /// To choose that from.
+    strip: ui::Strip,
     /// Nothing has arrived yet.
     loading: bool,
     standing: Standing,
@@ -224,7 +226,9 @@ impl Changes {
         let shares = s.remote.is_some() && s.branch.is_some();
         let is_side_branch = s.branch.is_some() && s.branch != s.default_branch;
         match () {
-            () if !s.files.is_empty() && !self.turn => Some(Next::Commit),
+            // What the last turn did is not all there is to know for a next step.
+            () if self.turn => None,
+            () if !s.files.is_empty() => Some(Next::Commit),
             () if self.copy && s.own_commits == 0 => Some(Next::RemoveCopy),
             () if self.copy => Some(Next::Merge),
             () if shares && (s.ahead > 0 || s.upstream.is_none()) => Some(Next::Push),
@@ -248,6 +252,7 @@ impl Workspace {
         self.changes = Some(Changes {
             sid: None,
             turn: false,
+            strip: ui::Strip::default(),
             loading: true,
             standing: Standing::default(),
             open: HashSet::new(),
@@ -563,39 +568,33 @@ impl Workspace {
                 }
             }
         };
-        let summary = standing.is_repo.then(|| self.render_change_summary(theme, cx));
+        let summary = standing.is_repo.then(|| self.render_change_summary(theme, window, cx));
         let foot = standing.is_repo.then(|| self.render_change_foot(theme, cx)).flatten();
         div().size_full().flex().flex_col().children(summary).child(body).children(foot).into_any_element()
     }
 
-    fn render_change_summary(&self, theme: Theme, cx: &Context<Self>) -> AnyElement {
+    fn render_change_summary(&self, theme: Theme, window: &Window, cx: &Context<Self>) -> AnyElement {
         let Some(changes) = &self.changes else { return div().into_any_element() };
         let files = &changes.standing.files;
         let count = if files.len() == 1 { "1 file".into() } else { format!("{} files", files.len()) };
         let (added, removed) = files.iter().fold((0, 0), |sum, file| (sum.0 + file.additions, sum.1 + file.deletions));
         let confirming = changes.confirming.as_deref() == Some("");
         let scope = |id: &'static str, label: &'static str, turn: bool| {
-            let chosen = changes.turn == turn;
-            div()
-                .id(id)
-                .reachable(&theme)
-                .cursor_pointer()
-                .text_color(if chosen { theme.text } else { theme.muted })
-                .hover(move |s| s.text_color(theme.text))
-                .child(label)
+            ui::tab(id, label, changes.turn == turn, &theme)
                 .on_click(cx.listener(move |this, _, _, cx| this.show_scope(turn, cx)))
         };
+        let scopes = vec![scope("scope-all", "Uncommitted", false), scope("scope-turn", "Last turn", true)];
         div()
             .flex_none()
-            .h(px(30.))
-            .px(px(14.))
+            .h(px(34.))
+            .pl(px(5.))
+            .pr(px(14.))
             .flex()
             .items_center()
             .gap(px(8.))
             .text_size(px(12.))
             .text_color(theme.faint)
-            .child(scope("scope-all", "Uncommitted", false))
-            .child(scope("scope-turn", "Last turn", true))
+            .child(ui::tabs("scopes", &changes.strip, usize::from(changes.turn), scopes, &theme, window, cx))
             .child(div().flex_1())
             .when(!files.is_empty(), |d| d.child(count).children(counts(added, removed, &theme)))
             .when(changes.turn && !files.is_empty(), |d| {
