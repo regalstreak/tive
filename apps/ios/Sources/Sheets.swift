@@ -278,7 +278,7 @@ private struct Folders: View {
                                 Text(projectName(folder)).type(16).lineLimit(1)
                                 Text(shortPath(folder)).type(13, .muted).lineLimit(1)
                             }.frame(maxWidth: .infinity, alignment: .leading)
-                            if folder == store.meta.folder { Icon("check", 19, .accent) }
+                            if folder == store.meta.folder { Icon("check", 19, .ink) }
                         }.padding(.horizontal, 14).padding(.vertical, 9).press { choose(folder) }
                     }
                 }

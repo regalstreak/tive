@@ -438,7 +438,7 @@ private fun Chip(file: Outgoing, onRemove: () -> Unit) = Box {
 
 @Composable
 fun Field(
-    value: String, hint: String, modifier: Modifier = Modifier, single: Boolean = true,
+    value: String, hint: String, modifier: Modifier = Modifier, single: Boolean = true, lines: Int = 1,
     // A search or a path wants no correcting, capitalising or return key; prose does.
     keys: KeyboardOptions = KeyboardOptions(), onChange: (String) -> Unit,
 ) {
@@ -449,7 +449,7 @@ fun Field(
     ) {
         if (value.isEmpty()) Txt(hint, color = colors.faint, size = 16.sp)
         BasicTextField(
-            value, onChange, Modifier.fillMaxWidth().semantics { contentDescription = hint }, singleLine = single,
+            value, onChange, Modifier.fillMaxWidth().semantics { contentDescription = hint }, singleLine = single, minLines = lines,
             cursorBrush = SolidColor(colors.accent), keyboardOptions = keys,
             textStyle = TextStyle(color = colors.text, fontSize = 16.sp, lineHeight = 1.4.em),
         )

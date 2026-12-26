@@ -59,7 +59,7 @@ struct SettingsPage: View {
                             let ready = agent.problem == nil
                             if agent.id != store.agents.first?.id { Rule(inset: 65) }
                             Line(title: agent.name, detail: ready ? "\(agent.models.count) models" : "Not ready on your computer", icon: "agent-" + agent.id, dim: !ready, onTap: ready ? { prefs.agent = agent.id } : nil) {
-                                if prefs.agent == agent.id { Icon("check", 19, .accent) }
+                                if prefs.agent == agent.id { Icon("check", 19, .ink) }
                                 else if !ready { Pill("Check again", height: 34) { store.request("models", ["refresh": true]); store.toast = "Asking your agents again…" } }
                             }
                         }

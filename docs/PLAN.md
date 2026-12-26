@@ -16,7 +16,7 @@ What is being done now, in this order. `BACKLOG.md` has what comes later.
 7. [x] OpenCode in the holder; background tasks of Codex and pi; the Mac app by keyboard;
        swiping chats on iPhone; less power while streaming
 8. [x] Relay and push ready for many users: limits, load tests, monitoring, deployment
-9. [ ] Audit of security, then of the apps: Mac, Windows and Linux alike, Android and
+9. [x] Audit of security, then of the apps: Mac, Windows and Linux alike, Android and
        iPhone alike
 
 Each step is done when it works and was looked at on every platform it touches.

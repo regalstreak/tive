@@ -142,7 +142,7 @@ private fun Form(store: Store, schedule: Schedule, onDone: () -> Unit) = Column(
         Label("Name")
         Field(name, "Morning check") { name = it }
         Label("What should the agent do?")
-        Field(prompt, "Every run starts a new chat with this", single = false) { prompt = it }
+        Field(prompt, "Every run starts a new chat with this", single = false, lines = 3) { prompt = it }
         Label("When")
         Chips(PRESETS.map { it.first }, PRESETS.indexOfFirst { it.second == time }) { time = PRESETS[it].second }
         Field(

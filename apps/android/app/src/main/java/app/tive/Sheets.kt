@@ -254,7 +254,7 @@ private fun Folders(store: Store, close: () -> Unit) {
                         Txt(projectName(folder), size = 16.sp, lines = 1)
                         Txt(shortPath(folder), size = 13.sp, color = colors.muted, lines = 1)
                     }
-                    if (folder == store.meta.folder) Icon("check", size = 19.dp, color = colors.accent)
+                    if (folder == store.meta.folder) Icon("check", size = 19.dp, color = colors.text)
                 }
             }
         }
