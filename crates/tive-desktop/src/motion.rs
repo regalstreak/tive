@@ -9,7 +9,7 @@ use std::rc::Rc;
 
 use gpui::{
     Animation, AnyElement, App, AvailableSpace, Bounds, ContentMask, Element, ElementId, GlobalElementId,
-    InspectorElementId, LayoutId, Pixels, SpringAnimation, SpringConfig, SpringState, Style, Window, px, size,
+    InspectorElementId, LayoutId, Pixels, Size, SpringAnimation, SpringConfig, SpringState, Style, Window, px, size,
 };
 
 /// Radians per second.
@@ -106,7 +106,7 @@ pub struct Grows {
     height: Rc<RefCell<Glide>>,
     width: Pixels,
     /// This much of its height, from 0 to 1, instead of gliding.
-    share: Option<f32>,
+    share: Option<(f32, f32)>,
 }
 
 /// `width` is what it will get, as its height has to be known before layout.
@@ -114,9 +114,10 @@ pub fn grows(height: Rc<RefCell<Glide>>, width: Pixels, content: AnyElement) -> 
     Grows { content, height, width, share: None }
 }
 
-/// Something that opens or closes: only that share of it, from the top.
-pub fn unfolds(share: f32, width: Pixels, content: AnyElement) -> Grows {
-    Grows { content, height: Rc::default(), width, share: Some(share) }
+/// Something that opens or closes: only that share of what of it fits in the
+/// room, from the top.
+pub fn unfolds(share: f32, room: Size<Pixels>, content: AnyElement) -> Grows {
+    Grows { content, height: Rc::default(), width: room.width, share: Some((share, f32::from(room.height))) }
 }
 
 impl Element for Grows {
@@ -147,7 +148,7 @@ impl Element for Grows {
         }
         let mut style = Style::default();
         let height = match self.share {
-            Some(share) => full * share.clamp(0., 1.),
+            Some((share, most)) => full.min(most) * share.clamp(0., 1.),
             None => height.to(full, window, cx),
         };
         style.size = size(self.width.into(), px(height).into());

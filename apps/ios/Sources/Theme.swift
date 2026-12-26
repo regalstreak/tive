@@ -32,6 +32,8 @@ extension Color {
 extension Animation {
     /// The one spring of all apps: critically damped, there in about a fifth of a second.
     static let glide = Animation.interpolatingSpring(mass: 1, stiffness: 28 * 28, damping: 2 * 28)
+    /// For what crosses half the screen, which is a blur any faster.
+    static let calm = Animation.interpolatingSpring(mass: 1, stiffness: 20.5 * 20.5, damping: 2 * 20.5)
 }
 
 extension View {

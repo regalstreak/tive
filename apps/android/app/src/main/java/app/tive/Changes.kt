@@ -1,5 +1,7 @@
 package app.tive
 
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.spring
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -9,13 +11,19 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.serialization.json.JsonPrimitive
+import kotlin.math.roundToInt
 
 private val TURN = "scope" to JsonPrimitive("turn")
 
@@ -25,6 +33,15 @@ fun ChangesPage(store: Store) {
     LaunchedEffect(Unit) { store.refreshChanges() }
     val open = remember { mutableStateMapOf<String, Boolean>() }
     val list = rememberLazyListState()
+    val curtain = remember { Curtain() }
+    val scope = rememberCoroutineScope()
+    // Opens as soon as its diff is here.
+    var wanted by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(wanted, store.diffs[wanted]) {
+        val path = wanted?.takeIf { it in store.diffs } ?: return@LaunchedEffect
+        scope.launch { curtain.move(path, true) }
+        wanted = null
+    }
     // What was tapped once to be undone; everything if empty.
     var sure by remember { mutableStateOf<String?>(null) }
     val standing = store.standing
@@ -65,32 +82,84 @@ fun ChangesPage(store: Store) {
             LazyColumn(Modifier.weight(1f).padding(horizontal = 8.dp).dismissKeyboardOnScroll(list), list) {
                 files.forEach { file ->
                     val isOpen = open[file.path] == true
+                    val lines = store.diffs[file.path]
                     item(file.path) {
                         FileRow(
-                            Modifier.animateItem(glide(), glide(), glide()),
+                            // What a curtain moves must not be late by a spring of its own.
+                            Modifier.animateItem(glide(), if (curtain.path == null) glide() else null, glide()),
                             file, isOpen, sure == file.path, { undo(file.path) }) {
                             sure = null
-                            if (isOpen) {
-                                open.remove(file.path)
-                            } else {
-                                open[file.path] = true
-                                if (file.path !in store.diffs) store.loadDiff(file.path)
+                            if (isOpen) open.remove(file.path) else open[file.path] = true
+                            if (file.path in store.diffs || file.binary) scope.launch { curtain.move(file.path, !isOpen) }
+                            else if (isOpen) wanted = null
+                            else {
+                                wanted = file.path
+                                store.loadDiff(file.path)
                             }
                         }
                     }
-                    val lines = store.diffs[file.path]
                     when {
+                        curtain.path == file.path -> item("${file.path} curtain") {
+                            Column(Modifier.fillMaxWidth().unfolded(list.layoutInfo.viewportSize.height) { curtain.share.value }) {
+                                when {
+                                    file.binary -> Note(BINARY, Modifier)
+                                    lines == null -> {}
+                                    lines.isEmpty() -> Note(NO_LINES, Modifier)
+                                    else -> lines.take(FITS).forEach { DiffRow(it, Modifier) }
+                                }
+                            }
+                        }
                         !isOpen -> {}
-                        file.binary -> item("${file.path} note") { Note("Not text, so there is nothing to show", Modifier.animateItem(glide(), glide(), glide())) }
-                        lines == null -> item("${file.path} note") { Box(Modifier.animateItem(glide(), glide(), glide()).padding(20.dp)) { Working() } }
-                        lines.isEmpty() -> item("${file.path} note") { Note("Only its name or permissions changed", Modifier.animateItem(glide(), glide(), glide())) }
-                        else -> items(lines.size, { "${file.path} $it" }) { DiffRow(lines[it], Modifier.animateItem(glide(), glide(), glide())) }
+                        file.binary -> item("${file.path} note") { Note(BINARY, Modifier) }
+                        lines == null || wanted == file.path -> item("${file.path} waits") { Late { Box(Modifier.padding(20.dp)) { Working() } } }
+                        lines.isEmpty() -> item("${file.path} note") { Note(NO_LINES, Modifier) }
+                        else -> items(lines.size, { "${file.path} $it" }) { DiffRow(lines[it], Modifier) }
                     }
                 }
             }
         }
         if (standing?.isRepo == true) Foot(store, standing)
     }
+}
+
+private const val BINARY = "Not text, so there is nothing to show"
+private const val NO_LINES = "Only its name or permissions changed"
+
+/** More lines than any phone shows at once. */
+private const val FITS = 56
+
+/** A diff on its way open or closed: what fits on the screen, uncovered from the top. The rest is only there after. */
+private class Curtain {
+    var path by mutableStateOf<String?>(null)
+    val share = Animatable(0f)
+
+    suspend fun move(to: String, opens: Boolean) {
+        // Whoever changes their mind halfway goes on from there.
+        if (path != to) share.snapTo(if (opens) 0f else 1f)
+        path = to
+        share.animateTo(if (opens) 1f else 0f, spring(stiffness = 420f, visibilityThreshold = 0.0005f))
+        path = null
+    }
+}
+
+/** Only that share of what fits in `most`, from the top. A little of it is only a hint. */
+private fun Modifier.unfolded(most: Int, share: () -> Float) = clipToBounds().layout { it, room ->
+    val placed = it.measure(room)
+    val shown = minOf(placed.height, most) * share()
+    layout(placed.width, shown.roundToInt()) {
+        placed.placeWithLayer(0, 0) {
+            alpha = (shown / 64.dp.toPx()).coerceAtMost(1f)
+            compositingStrategy = CompositingStrategy.ModulateAlpha
+        }
+    }
+}
+
+/** Says that something takes long, once it does. */
+@Composable
+private fun Late(content: @Composable () -> Unit) {
+    var late by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) { delay(300); late = true }
+    if (late) content()
 }
 
 /** One of a few, side by side. */

@@ -206,9 +206,10 @@ impl Changes {
             }
             None => note(LOADING, theme),
         };
-        // Soft at first, so that a short one does not pop up.
-        let content = div().w(self.room.width).opacity((it.now * 2.5).min(1.)).child(content).into_any_element();
-        motion::unfolds(it.now, self.room.width, content).into_any_element()
+        // A little of it is only a hint, so that a short one does not pop up.
+        let soft = (it.now * f32::from(self.room.height) / 64.).min(1.);
+        let content = div().w(self.room.width).opacity(soft).child(content).into_any_element();
+        motion::unfolds(it.now, self.room, content).into_any_element()
     }
 
     /// The keyboard is in the commit message.

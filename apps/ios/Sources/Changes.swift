@@ -4,6 +4,12 @@ import SwiftUI
 struct ChangesPage: View {
     @Environment(Store.self) private var store
     @State private var opened: Set<String> = []
+    /// The diff on its way open or closed, of which only what fits is there, and how much of that shows.
+    @State private var moving: String?
+    @State private var share: CGFloat = 0
+    @State private var room: CGFloat = 800
+    /// Opens as soon as its diff is here.
+    @State private var wanted: String?
     /// What was tapped once to be undone; everything if empty.
     @State private var sure: String?
     /// Says so when the computer stays out of reach.
@@ -12,7 +18,7 @@ struct ChangesPage: View {
     var body: some View {
         let files = store.standing?.files ?? []
         VStack(spacing: 0) {
-            Choices(names: ["Not committed", "Last turn"], chosen: store.turnOnly ? 1 : 0) { store.showScope($0 == 1); opened = []; sure = nil }
+            Choices(names: ["Not committed", "Last turn"], chosen: store.turnOnly ? 1 : 0) { store.showScope($0 == 1); opened = []; moving = nil; wanted = nil; sure = nil }
                 .frame(maxWidth: .infinity, alignment: .leading).padding(.leading, 14).padding(.bottom, 6)
             if files.isEmpty { empty } else {
                 HStack(spacing: 9) {
@@ -25,10 +31,16 @@ struct ChangesPage: View {
                     LazyVStack(alignment: .leading, spacing: 0) {
                         ForEach(files) { file in
                             row(file)
-                            if opened.contains(file.path) { diff(file).transition(.opacity) }
+                            if moving == file.path {
+                                VStack(alignment: .leading, spacing: 0) { diff(file, most: 56) }.modifier(Unfolded(share: share, most: room))
+                            } else if opened.contains(file.path) {
+                                if wanted == file.path || !file.binary && store.diffs[file.path] == nil { Late { Working().padding(20) } } else { diff(file) }
+                            }
                         }
-                    }.padding(.horizontal, 8).animation(.glide, value: files.map(\.path)).animation(.glide, value: store.diffs.count)
-                }.scrollDismissesKeyboard(.immediately)
+                    }.padding(.horizontal, 8).animation(.glide, value: files.map(\.path))
+                }
+                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { room = $0 }
+                .onChange(of: wanted.map { store.diffs[$0] != nil }) { _, here in if here == true, let path = wanted { move(path, opens: true); wanted = nil } }.scrollDismissesKeyboard(.immediately)
             }
             if let standing = store.standing, standing.isRepo { Foot(standing: standing) }
         }.onAppear(perform: store.refreshChanges)
@@ -36,6 +48,17 @@ struct ChangesPage: View {
             late = false
             try? await Task.sleep(for: .seconds(3.5))
             if !Task.isCancelled { late = true }
+        }
+    }
+
+    private func move(_ path: String, opens: Bool) {
+        // Whoever changes their mind halfway goes on from there.
+        if moving != path { share = opens ? 0 : 1; moving = path }
+        // The next frame, as this one puts it where it starts.
+        DispatchQueue.main.async {
+            withAnimation(.calm, completionCriteria: .logicallyComplete) { share = opens ? 1 : 0 } completion: {
+                if moving == path && share == (opens ? 1 : 0) { moving = nil }
+            }
         }
     }
 
@@ -74,9 +97,10 @@ struct ChangesPage: View {
                 }.frame(maxWidth: .infinity, alignment: .leading)
             }.padding(.leading, 12).padding(.vertical, 9).press {
                 sure = nil
-                if isOpen { withAnimation(.glide) { _ = opened.remove(file.path) } } else {
-                    withAnimation(.glide) { _ = opened.insert(file.path) }
-                    if store.diffs[file.path] == nil { store.loadDiff(file.path) }
+                if isOpen { opened.remove(file.path) } else { opened.insert(file.path) }
+                if file.binary || store.diffs[file.path] != nil { move(file.path, opens: !isOpen) } else {
+                    wanted = isOpen ? nil : file.path
+                    if !isOpen { store.loadDiff(file.path) }
                 }
             }
             if sure == file.path { Text("Tap again to undo").type(14, .removed).padding(10).tap { undo(file.path) } } else {
@@ -86,14 +110,54 @@ struct ChangesPage: View {
         }.padding(.trailing, 4)
     }
 
-    @ViewBuilder private func diff(_ file: ChangedFile) -> some View {
+    @ViewBuilder private func diff(_ file: ChangedFile, most: Int = .max) -> some View {
         if file.binary { note("Not text, so there is nothing to show") } else if let lines = store.diffs[file.path] {
             if lines.isEmpty { note("Only its name or permissions changed") }
-            ForEach(lines.indices, id: \.self) { DiffRow(line: lines[$0]) }
-        } else { Working().padding(20) }
+            ForEach(lines.indices.prefix(most), id: \.self) { DiffRow(line: lines[$0]) }
+        }
     }
 
     private func note(_ text: String) -> some View { Text(text).type(14, .faint).padding(EdgeInsets(top: 6, leading: 34, bottom: 12, trailing: 0)) }
+}
+
+/// Only that share of what fits in `most`, uncovered from the top. A little of it is only a hint.
+private struct Unfolded: ViewModifier, Animatable {
+    var share: CGFloat
+    let most: CGFloat
+    var animatableData: CGFloat {
+        get { share }
+        set { share = newValue }
+    }
+
+    func body(content: Content) -> some View {
+        Part(share: share, most: most) { content }.clipped().opacity(Double(min(share * most * 0.016, 1)))
+    }
+
+    private struct Part: Layout {
+        let share: CGFloat, most: CGFloat
+
+        func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+            let size = subviews.first?.sizeThatFits(ProposedViewSize(width: proposal.width, height: nil)) ?? .zero
+            return CGSize(width: size.width, height: min(size.height, most) * share)
+        }
+
+        func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+            subviews.first?.place(at: bounds.origin, proposal: ProposedViewSize(width: bounds.width, height: nil))
+        }
+    }
+}
+
+/// Says that something takes long, once it does.
+private struct Late<Content: View>: View {
+    @ViewBuilder let content: Content
+    @State private var late = false
+
+    var body: some View {
+        ZStack { if late { content } }.task {
+            try? await Task.sleep(for: .seconds(0.3))
+            late = true
+        }
+    }
 }
 
 private struct DiffRow: View {
