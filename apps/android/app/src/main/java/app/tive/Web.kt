@@ -542,9 +542,9 @@ fun WebPage(store: Store, nav: Navigator) {
     Column(Modifier.fillMaxSize()) {
         TabStrip(
             tabs.all, tab, { it.id }, { it.name }, "Close this tab", { tabs.chosen = it }, { tabs.close(it) },
-            { if (tab.address.isNotEmpty()) tabs.add() }, Modifier.fillMaxWidth(),
+            { if (tab.address.isNotEmpty()) tabs.add() }, Modifier.fillMaxWidth().background(colors.strip),
         )
-        Column(Modifier.weight(1f).background(colors.sheet).imePadding()) {
+        Column(Modifier.weight(1f).background(colors.canvas).imePadding()) {
         Row(Modifier.padding(start = 2.dp, end = 10.dp, top = 5.dp), Arrangement.spacedBy(0.dp), Alignment.CenterVertically) {
             if (tab.back) RoundButton("back", "Back") { back() } else Spacer(Modifier.width(8.dp))
             Box(
@@ -604,7 +604,7 @@ fun WebPage(store: Store, nav: Navigator) {
                 when {
                     problem != null -> Failed(problem) { visit(shown, shown.address) }
                     shown.address.isEmpty() -> Servers(store) { visit(shown, it) }
-                    !shown.painted -> Box(Modifier.fillMaxSize().background(colors.sheet))
+                    !shown.painted -> Box(Modifier.fillMaxSize().background(colors.canvas))
                 }
             }
         }
@@ -615,7 +615,7 @@ fun WebPage(store: Store, nav: Navigator) {
 /** Instead of the page for errors that Chromium has. */
 @Composable
 private fun Failed(why: String, onAgain: () -> Unit) = Column(
-    Modifier.fillMaxSize().background(colors.sheet).solid().padding(32.dp), Arrangement.Center, Alignment.CenterHorizontally,
+    Modifier.fillMaxSize().background(colors.canvas).solid().padding(32.dp), Arrangement.Center, Alignment.CenterHorizontally,
 ) {
     Txt("This page did not load", size = 17.sp, weight = FontWeight.Medium)
     Txt(why, Modifier.padding(top = 5.dp, bottom = 20.dp), color = colors.muted, align = TextAlign.Center)

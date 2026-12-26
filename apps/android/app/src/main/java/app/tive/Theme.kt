@@ -84,8 +84,10 @@ data class Colors(
     val canvas: Color,
     val frame: Color,
     val popover: Color,
-    /** What a tab of the tools opens into, and what rises from the bottom. */
+    /** What rises from the bottom. */
     val sheet: Color,
+    /** Behind tabs, of which the chosen one is as black as its page. */
+    val strip: Color,
     val text: Color,
     val soft: Color,
     val muted: Color,
@@ -102,7 +104,7 @@ data class Colors(
 )
 
 private val Dark = Colors(
-    dark = true, canvas = Color.Black, frame = Color(0xFF0A0A0B), popover = Color(0xFF141416), sheet = Color(0xFF19191C),
+    dark = true, canvas = Color.Black, frame = Color(0xFF0A0A0B), popover = Color(0xFF141416), sheet = Color(0xFF19191C), strip = Color(0xFF1C1C1F),
     text = Color(0xFFEDEDF0), soft = Color(0xFFB8B8BE), muted = Color(0xFF8E8E96), faint = Color(0xFF65656C),
     hairline = Color(0x1CFFFFFF), raised = Color(0xFF1A1A1C), code = Color(0xFF0C0C0E), hover = Color(0x0DFFFFFF),
     active = Color(0x1AFFFFFF), accent = Color(0xFF3B93FF), working = Color(0xFFF0713F), added = Color(0xFF5FD38D),
@@ -110,7 +112,7 @@ private val Dark = Colors(
 )
 
 private val Light = Colors(
-    dark = false, canvas = Color.White, frame = Color(0xFFF4F4F6), popover = Color.White, sheet = Color.White, text = Color(0xFF1D1D1F),
+    dark = false, canvas = Color.White, frame = Color(0xFFF4F4F6), popover = Color.White, sheet = Color.White, strip = Color(0xFFE6E6EA), text = Color(0xFF1D1D1F),
     soft = Color(0xFF48484D), muted = Color(0xFF6E6E73), faint = Color(0xFF9A9AA0), hairline = Color(0x14000000),
     raised = Color(0xFFF2F2F4), code = Color(0xFFF6F6F8), hover = Color(0x0A000000), active = Color(0x14000000),
     accent = Color(0xFF0A6CFF), working = Color(0xFFE5602C), added = Color(0xFF1A8F4C), removed = Color(0xFFD1383D),

@@ -14,8 +14,8 @@ extension Color {
     static let canvas = Color(Color(0x000000), Color(0xFFFFFF))
     static let frame = Color(Color(0x0A0A0B), Color(0xF4F4F6))
     static let popover = Color(Color(0x141416), Color(0xFFFFFF))
-    /// What a tab of the tools opens into.
-    static let sheet = Color(Color(0x19191C), Color(0xFFFFFF))
+    /// Behind tabs, of which the chosen one is as black as its page.
+    static let strip = Color(Color(0x1C1C1F), Color(0xE6E6EA))
     static let ink = Color(Color(0xEDEDF0), Color(0x1D1D1F))
     static let soft = Color(Color(0xB8B8BE), Color(0x48484D))
     static let muted = Color(Color(0x8E8E96), Color(0x6E6E73))

@@ -83,7 +83,7 @@ private fun DrawScope.drawTab(color: Color, at: Rect) {
     }, color)
 }
 
-/** Several things open in one tool, and a button for another. What is below has the colour of a sheet. */
+/** Several things open in one tool, and a button for another. What is below is as black as the chosen tab. */
 @Composable
 fun <T> TabStrip(
     all: List<T>, chosen: T?, id: (T) -> Any, name: (T) -> String, closing: String,
@@ -94,9 +94,9 @@ fun <T> TabStrip(
     LaunchedEffect(at, all.size) { if (at >= 0) state.animateScrollToItem(at) }
     val slide = remember { Slide() }
     slide.Follow(chosen?.let(id))
-    val sheet = colors.sheet
+    val page = colors.canvas
     LazyRow(
-        Modifier.weight(1f, fill = false).then(slide.behind { drawTab(sheet, it) }), state,
+        Modifier.weight(1f, fill = false).then(slide.behind { drawTab(page, it) }), state,
         contentPadding = PaddingValues(horizontal = 12.dp),
     ) {
         items(all, id) { one ->

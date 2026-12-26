@@ -370,7 +370,7 @@ struct WebPage: View {
             HStack(spacing: 0) {
                 TabStrip(all: tabs.all, chosen: tab.id, name: \.name, closing: "Close this tab", onChoose: { tabs.chosen = $0.id }, onClose: tabs.close) { if !tab.address.isEmpty { tabs.add() } }
                 Spacer(minLength: 0)
-            }
+            }.background(Color.strip)
             VStack(spacing: 0) {
             HStack(spacing: 0) {
                 if tab.canGoBack { RoundButton("back", "Back", onTap: tab.back) } else { Color.clear.frame(width: 8, height: 44) }
@@ -386,9 +386,9 @@ struct WebPage: View {
             GeometryReader { room in if tab.progress < 1 && tab.web != nil && tab.problem == nil { Color.accent.frame(width: room.size.width * tab.progress) } }.frame(height: 2).padding(.top, 6)
             ZStack {
                 if let web = tab.web { WebScreen(web: web).id(tab.id).transition(.opacity) }
-                if let problem = tab.problem { failed(problem, tab).transition(.opacity) } else if tab.address.isEmpty { servers(tab) } else if !tab.painted { Color.sheet }
+                if let problem = tab.problem { failed(problem, tab).transition(.opacity) } else if tab.address.isEmpty { servers(tab) } else if !tab.painted { Color.canvas }
             }.frame(maxHeight: .infinity).animation(.glide, value: tab.id)
-            }.background(Color.sheet.ignoresSafeArea(edges: .bottom))
+            }.background(Color.canvas.ignoresSafeArea(edges: .bottom))
         }
         .onChange(of: [tab.id.uuidString, tab.address], initial: true) { if !focused { typed = tab.address } }
         .onChange(of: focused) {
@@ -415,7 +415,7 @@ struct WebPage: View {
             Text("This page did not load").type(17, .ink, .medium)
             Text(why).type(15, .muted).multilineTextAlignment(.center).padding(.bottom, 15)
             Pill("Try again") { tab.visit(tab.address) }
-        }.padding(32).frame(maxWidth: .infinity, maxHeight: .infinity).background(Color.sheet)
+        }.padding(32).frame(maxWidth: .infinity, maxHeight: .infinity).background(Color.canvas)
     }
 
     /// Instead of an empty page: what runs on the computer.
@@ -428,7 +428,7 @@ struct WebPage: View {
                     Text("Start your app, in the terminal or by asking the agent, and it shows up here").type(15, .muted).multilineTextAlignment(.center).padding(.bottom, 15)
                     Pill("Look again") { store.command("servers") }
                 }
-            }.padding(24).frame(maxWidth: .infinity, maxHeight: .infinity).background(Color.sheet)
+            }.padding(24).frame(maxWidth: .infinity, maxHeight: .infinity).background(Color.canvas)
         } else {
             // Those of this project first, as one of them is what was meant.
             let ours = servers.filter(\.ours), others = servers.filter { !$0.ours }
@@ -437,7 +437,7 @@ struct WebPage: View {
                     if !ours.isEmpty { some("This project", ours, tab) }
                     if !others.isEmpty { some(ours.isEmpty ? "Running on your computer" : "Also running", others, tab) }
                 }.padding(.horizontal, 8).padding(.vertical, 6)
-            }.background(Color.sheet)
+            }.background(Color.canvas)
         }
     }
 

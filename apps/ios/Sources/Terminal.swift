@@ -79,7 +79,7 @@ final class TerminalView: UIView, UIKeyInput, UITextInputTraits {
     private func color(_ number: Int) -> UIColor {
         switch number {
         case -1: UIColor(.ink).resolvedColor(with: traitCollection)
-        case -2: UIColor(.sheet).resolvedColor(with: traitCollection)
+        case -2: UIColor(.canvas).resolvedColor(with: traitCollection)
         case 0..<16: UIColor(Color((traitCollection.userInterfaceStyle == .light ? lightInks : darkInks)[number]))
         default: UIColor(Color(UInt32(number & 0xFFFFFF)))
         }
@@ -176,7 +176,7 @@ struct TerminalPage: View {
                 TabStrip(all: store.ownShells, chosen: shell?.id, name: \.title, closing: "End this terminal", onChoose: { store.chosenShell[$0.folder] = $0.id }, onClose: close) { store.command("terminal_new") }
                 Spacer(minLength: 0)
                 Text("Add to message").type(13.5, .soft, .medium).lineLimit(1).fixedSize().padding(8).tap { store.draft.quote("From the terminal:", "", store.terminalText()); nav.leave() }
-            }.padding(.trailing, 8)
+            }.padding(.trailing, 8).background(Color.strip)
             VStack(spacing: 0) {
             ZStack {
                 TerminalScreen(screen: store.screen?.terminal == shell?.id ? store.screen : nil, onMade: { view = $0 }) { view in
@@ -201,7 +201,7 @@ struct TerminalPage: View {
                     }.frame(width: 62, height: 40)
                 }.padding(.horizontal, 8).padding(.vertical, 7)
             }
-            }.background(Color.sheet.ignoresSafeArea(edges: .bottom))
+            }.background(Color.canvas.ignoresSafeArea(edges: .bottom))
         }
         // The first terminal of a project starts when someone looks for it.
         .onChange(of: [shell?.id, store.open, "\(store.connected)"], initial: true) {

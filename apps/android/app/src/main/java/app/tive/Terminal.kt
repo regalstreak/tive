@@ -267,7 +267,7 @@ fun TerminalPage(store: Store, nav: Navigator) = Column(Modifier.fillMaxSize()) 
         control = false
     }
 
-    Row(Modifier.fillMaxWidth().padding(end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+    Row(Modifier.fillMaxWidth().background(colors.strip).padding(end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
         TabStrip(
             store.ownShells, shell, { it.id }, { it.name ?: if (it.number == 1) "Terminal" else "Terminal ${it.number}" },
             "End this terminal", { store.chosenShell[it.folder] = it.id },
@@ -285,7 +285,7 @@ fun TerminalPage(store: Store, nav: Navigator) = Column(Modifier.fillMaxSize()) 
             size = 13.5.sp, color = colors.soft, weight = FontWeight.Medium,
         )
     }
-    Column(Modifier.weight(1f).background(colors.sheet).navigationBarsPadding().imePadding()) {
+    Column(Modifier.weight(1f).background(colors.canvas).navigationBarsPadding().imePadding()) {
 
     val theme = colors
     val screen = store.screen?.takeIf { it.terminal == shell?.id }
@@ -304,7 +304,7 @@ fun TerminalPage(store: Store, nav: Navigator) = Column(Modifier.fillMaxSize()) 
         this.screen = screen
         dark = theme.dark
         ink = theme.text.toArgb()
-        paper = theme.sheet.toArgb()
+        paper = theme.canvas.toArgb()
         accent = theme.accent.toArgb()
         invalidate()
     }

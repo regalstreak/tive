@@ -388,8 +388,8 @@ Four ranks, with the same numbers in every app and by one call (`.glass(Glass::R
 
 On phones the chat lies on top: it slides right off the chats and left off the tools. Settings
 and the like come over everything. Sheets are one plain surface with the edge of the screen on
-Android, and the system's on iPhone. Tabs of the browser and the terminal open into what is
-below them, which has the color of a sheet. Tabs of which there are few are marks, and only the
+Android, and the system's on iPhone. Tabs of the browser and the terminal lie on
+a lighter strip, and the chosen one opens into its page: both are black, as a terminal has to be. Tabs of which there are few are marks, and only the
 chosen one says its name (`MarkTabs`). Whatever is tapped is felt (`Touch`, `Feel.tap`), unless
 what it did is felt already.
 
