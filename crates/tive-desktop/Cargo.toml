@@ -26,6 +26,7 @@ unicode-segmentation = "1"
 uuid = { version = "1", features = ["v4"] }
 tokio.workspace = true
 futures = "0.3"
+cpal = "0.18"
 gethostname = "1"
 gpui = "0.3"
 gpui_platform = { version = "0.3", features = ["font-kit", "runtime_shaders", "wayland", "x11"] }
@@ -36,6 +37,7 @@ alacritty_terminal = "0.26.0"
 block2 = "0.6"
 objc2 = "0.6"
 objc2-app-kit = "0.3"
+objc2-av-foundation = { version = "0.3", default-features = false, features = ["std", "AVCaptureDevice", "AVMediaFormat", "block2"] }
 objc2-foundation = "0.3"
 objc2-quartz-core = "0.3"
 objc2-web-kit = "0.3"

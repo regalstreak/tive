@@ -73,12 +73,6 @@ pub fn set_appearance(dark: Option<bool>) {
     crate::theme::choose(dark);
 }
 
-fn bead() -> std::sync::Arc<gpui::Image> {
-    static BEAD: std::sync::OnceLock<std::sync::Arc<gpui::Image>> = std::sync::OnceLock::new();
-    let load = || gpui::Image::from_bytes(gpui::ImageFormat::Png, crate::bead::png().to_vec()).into();
-    BEAD.get_or_init(load).clone()
-}
-
 /// Text and cursor as they should be. The field is brought in line when it is
 /// drawn, as only then it can be changed.
 #[derive(Default)]
@@ -401,7 +395,7 @@ impl Composer {
                 true => drop(events.unbounded_send(ComposerEvent::Stop)),
                 false => submit(&state, &events),
             })
-            .child(gpui::img(bead()).absolute().inset_0().size_full())
+            .child(gpui::img(ui::bead()).absolute().inset_0().size_full())
             .child(match stops {
                 true => div().relative().size(px(11.)).rounded(px(2.)).bg(gpui::white()).into_any_element(),
                 false => ui::icon("arrow-up", theme).relative().text_color(gpui::white()).into_any_element(),
@@ -432,6 +426,7 @@ impl Composer {
                     .child(button(Control::Add).child(ui::icon("plus", theme)))
                     .children(labelled)
                     .child(div().flex_1())
+                    .child(button(Control::Voice).tooltip(ui::tip_of("Dictate")).child(ui::icon("mic", theme)))
                     .child(send),
             )
             .into_any_element()

@@ -64,6 +64,10 @@ pub enum Change {
     Terminal(Value),
     /// What serves something on the machine of the bridge.
     Servers(Value),
+    /// What can write down what is said, or how it stands with that.
+    Speech,
+    /// `transcribed`: what was said, or why it is not known.
+    Transcribed(Value),
     /// `dir_listing`: the folders in a folder.
     Listing(Value),
     /// `folder`, `file` or `file_saved`, for the open chat.
@@ -301,6 +305,39 @@ pub struct Device {
     pub kind: String,
 }
 
+/// How the bridge writes down what is said.
+#[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Speech {
+    /// The id of the model in use, if one is chosen and there.
+    pub model: Option<String>,
+    pub tidy: bool,
+    pub models: Vec<SpeechModel>,
+}
+
+#[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct SpeechModel {
+    pub id: String,
+    pub name: String,
+    pub detail: String,
+    /// Who runs it.
+    pub place: String,
+    /// `ready`, or what it lacks: `key`, `absent`, `loading`.
+    pub state: String,
+    pub recommended: bool,
+    /// It has a key that was given to Tive.
+    pub own_key: bool,
+    /// In bytes, of one to download, and how many of them are there.
+    pub size: u64,
+    #[serde(deserialize_with = "or_none")]
+    pub done: u64,
+}
+
+fn or_none<'de, D: serde::Deserializer<'de>>(from: D) -> Result<u64, D::Error> {
+    Ok(Option::deserialize(from)?.unwrap_or_default())
+}
+
 /// The copy of a project that a chat works in.
 #[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq)]
 #[serde(default)]
@@ -528,6 +565,8 @@ pub struct Replica {
     pub agents: Vec<Agent>,
     /// Agents that Tive knows but this machine does not have.
     pub missing: Vec<Agent>,
+    /// None until it was asked for.
+    pub speech: Option<Speech>,
     pub devices: Vec<Device>,
     /// What a phone has to scan, while one is being paired.
     pub pairing: Option<String>,
@@ -858,6 +897,11 @@ impl Replica {
             "page_picture" | "page_opened" => vec![Change::Page(frame)],
             "servers" if ours => vec![Change::Servers(frame)],
             "dir_listing" => vec![Change::Listing(frame)],
+            "speech" => {
+                self.speech = Some(parse(&frame));
+                vec![Change::Speech]
+            }
+            "transcribed" => vec![Change::Transcribed(frame)],
             // Goes on while another chat is open.
             "file_part" => vec![Change::File(frame)],
             "folder" | "file" | "file_saved" if ours => vec![Change::File(frame)],

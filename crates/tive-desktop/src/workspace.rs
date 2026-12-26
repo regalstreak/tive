@@ -170,7 +170,7 @@ pub struct Workspace {
     /// What a Copy button on that toast would put on the clipboard.
     toast_copy: Option<String>,
     toasts: u64,
-    focus: FocusHandle,
+    pub focus: FocusHandle,
     pub composer: Option<mac::Composer>,
     pub composer_at: ComposerAt,
     /// 1 while the sidebar shows, and 1 while a new chat waits for its first
@@ -183,6 +183,11 @@ pub struct Workspace {
     /// Why it does not let this app in.
     pub refused: Option<String>,
     pub adding: Option<crate::computers::Adding>,
+    /// Someone speaks, or did a moment ago.
+    pub voice: Option<crate::voice::Voice>,
+    /// The microphone was pressed before it was known what listens.
+    pub wants_voice: bool,
+    pub speech_key: Option<crate::voice::KeyField>,
     /// The folder of another computer being looked into.
     pub browsing: Option<Value>,
     /// The chat to start with.
@@ -318,6 +323,9 @@ impl Workspace {
             computer,
             refused: None,
             adding: None,
+            voice: None,
+            wants_voice: false,
+            speech_key: None,
             browsing: None,
             wanted,
             is_first: cx.windows().len() <= 1,
@@ -374,7 +382,10 @@ impl Workspace {
                 self.computer_answered(Some(why), cx);
                 self.connection_changed(false, cx);
             }
-            Event::Disconnected(_) => self.connection_changed(false, cx),
+            Event::Disconnected(_) => {
+                self.voice_interrupted();
+                self.connection_changed(false, cx);
+            }
             Event::Frame(_) => {}
         }
         let changes = self.replica(cx, |replica| replica.hear(event));
@@ -400,6 +411,9 @@ impl Workspace {
                 }
                 Change::File(frame) => self.file_answered(&frame, cx),
                 Change::Servers(frame) => self.servers_found(&frame, window, cx),
+                Change::Speech if self.wants_voice => self.start_voice(window, cx),
+                Change::Speech => cx.notify(),
+                Change::Transcribed(frame) => self.voice_written(&frame, window, cx),
                 Change::Listing(frame) => self.folders_listed(&frame, window, cx),
                 Change::Pages if self.active == self.home => self.pages_listed(cx),
                 Change::Page(frame) if self.active == self.home => self.page_said(&frame, window, cx),
@@ -638,7 +652,7 @@ impl Workspace {
     pub fn focus_main(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         window.focus(&self.focus, cx);
         if let Some(composer) = &self.composer {
-            if self.page == Page::Chat {
+            if self.page == Page::Chat && self.voice.is_none() {
                 composer.set_visible(true);
                 composer.focus();
             } else {
@@ -807,7 +821,7 @@ impl Workspace {
             ComposerEvent::Control(Control::Add) => self.show_palette(Kind::Add, window, cx),
             ComposerEvent::Control(Control::Model) => self.show_palette(Kind::Models, window, cx),
             ComposerEvent::Control(Control::Thinking) => self.show_palette(Kind::Thinking, window, cx),
-            ComposerEvent::Control(Control::Voice) => self.composer.iter().for_each(mac::Composer::dictate),
+            ComposerEvent::Control(Control::Voice) => self.toggle_voice(window, cx),
             ComposerEvent::Control(Control::Access) => self.show_palette(Kind::Access, window, cx),
             ComposerEvent::Menu(MenuKey::Up) => self.move_slash_menu(-1, cx),
             ComposerEvent::Menu(MenuKey::Down) => self.move_slash_menu(1, cx),
@@ -866,6 +880,9 @@ impl Workspace {
     /// Typing anywhere in a chat goes to the composer.
     fn key_down(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         let keys = &event.keystroke;
+        if !self.types_elsewhere(window, cx) && self.voice_key(keys, cx) {
+            return cx.stop_propagation();
+        }
         let elsewhere = self.types_elsewhere(window, cx);
         if elsewhere || keys.modifiers.platform || keys.modifiers.control || keys.modifiers.function {
             return;
@@ -958,6 +975,8 @@ impl Workspace {
     fn dismiss(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.palette.is_some() {
             self.close_palette(window, cx);
+        } else if self.voice.is_some() && self.page == Page::Chat {
+            self.cancel_voice(window, cx);
         } else if self.find.is_some() {
             self.close_find(window, cx);
         } else if self.editing.is_some() {
@@ -1340,7 +1359,7 @@ impl Workspace {
             .on_action(cx.listener(|this, _: &ToggleTerminal, window, cx| this.toggle_terminal(window, cx)))
             .on_action(cx.listener(|this, _: &FindInChat, window, cx| this.show_find(window, cx)))
             .on_action(cx.listener(|this, _: &NextWaiting, window, cx| this.next_waiting(window, cx)))
-            .on_action(cx.listener(|this, _: &Dictate, _, _| this.composer.iter().for_each(mac::Composer::dictate)))
+            .on_action(cx.listener(|this, _: &Dictate, window, cx| this.toggle_voice(window, cx)))
             .on_action(cx.listener(|this, _: &ToggleChanges, window, cx| this.toggle_tool(Tool::Changes, window, cx)))
             .on_action(cx.listener(|this, _: &ShowFiles, window, cx| this.toggle_tool(Tool::Files, window, cx)))
             .on_action(cx.listener(|this, _: &ShowBrowser, window, cx| this.toggle_tool(Tool::Browser, window, cx)))
@@ -1441,6 +1460,7 @@ impl Render for Workspace {
         let panel_width = between(beside, room, wide);
         let panel_left = room - panel_width * panel_shown;
         let available = if wide == 1. { panel_left } else { room - beside * panel_shown };
+        self.mind_voice(window, cx);
         let places = self.place_columns(available, window, cx);
         let at = places.iter().position(|place| place.id == self.active).unwrap_or(0);
         let (place, is_last) = (places[at], at + 1 == places.len());
@@ -1488,13 +1508,13 @@ impl Render for Workspace {
             let covered =
                 welcome && self.palette.as_ref().is_some_and(|p| matches!(p.kind, Kind::Commands | Kind::Rename(_)));
             // Above all of ours, it would lie on the panel that grows below it.
-            let left = 1. - (4. * wide * panel_shown).min(1.);
-            composer.set_opacity(left);
-            composer.set_visible(self.page == Page::Chat && !covered && left > 0.);
+            let seen = 1. - (4. * wide * panel_shown).min(1.);
+            composer.set_opacity(seen);
+            composer.set_visible(self.page == Page::Chat && !covered && seen > 0. && self.voice.is_none());
             regains = composer.lost_keyboard();
             composer.set_return_sends(return_sends);
             composer.set_labels(&model, &thinking, access);
-            composer_height = composer.height(width);
+            composer_height = if self.voice.is_some() { crate::voice::HEIGHT } else { composer.height(width) };
             let middle = (bottom * 0.54 - composer_height / 2. - GAP).max(MARGIN);
             below = between(MARGIN, middle, welcoming);
             let top = bottom - (composer_height + below + GAP + 1.);
@@ -1716,6 +1736,7 @@ impl Render for Workspace {
         let composer = None::<gpui::AnyElement>;
         #[cfg(not(mac))]
         let composer = self.composer.as_ref().and_then(|composer| composer.element(&theme, window, cx));
+        let voice = self.render_voice(theme, window, cx);
         self.with_actions(root, cx)
             .children(glass)
             // The glass would otherwise swallow scrolling.
@@ -1724,6 +1745,7 @@ impl Render for Workspace {
             .child(main)
             .children(top_bar)
             .children(composer)
+            .children(voice)
             .children((shown == 1.).then(|| self.render_edge(sidebar_width, cx)))
             .children((panel_shown == 1. && wide == 0.).then(|| self.render_panel_edge(page_left + available, cx)))
             .children(self.render_terminal_drag(cx))

@@ -42,6 +42,8 @@ pub struct Prefs {
     pub sidebar_hidden: bool,
     /// Agents may use the browser beside the chat.
     pub agents_browse: bool,
+    /// `system` for that of the Mac; what the bridge has chosen if empty.
+    pub dictation: String,
     /// Programs in the terminal may change the clipboard.
     pub terminals_copy: bool,
     pub sidebar_width: f32,
@@ -73,6 +75,7 @@ impl Default for Prefs {
             send_with_command: false,
             sidebar_hidden: false,
             agents_browse: true,
+            dictation: String::new(),
             terminals_copy: false,
             sidebar_width: crate::sidebar::WIDTH,
             changes_width: crate::panel::WIDTH,

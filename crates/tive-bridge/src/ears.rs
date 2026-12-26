@@ -104,6 +104,13 @@ impl Ears {
         });
     }
 
+    /// For whoever only wanted it to have been there once.
+    pub fn close_unless_used(&self) {
+        if self.used.load(Ordering::Relaxed) == 1 {
+            self.close();
+        }
+    }
+
     /// Lets go of the file.
     pub fn close(&self) {
         let ears = self.clone();

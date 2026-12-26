@@ -18,6 +18,7 @@ mod input;
 mod keys;
 #[cfg_attr(not(mac), path = "portable.rs")]
 mod mac;
+mod mic;
 mod motion;
 mod palette;
 mod panel;
@@ -33,6 +34,7 @@ mod terminal;
 mod theme;
 mod transcript;
 mod ui;
+mod voice;
 mod waiting;
 mod welcome;
 mod workspace;

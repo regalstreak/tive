@@ -345,6 +345,13 @@ impl Render for Tip {
     }
 }
 
+/// The button that sends, which `bead.rs` draws.
+pub fn bead() -> std::sync::Arc<gpui::Image> {
+    static BEAD: std::sync::OnceLock<std::sync::Arc<gpui::Image>> = std::sync::OnceLock::new();
+    let load = || gpui::Image::from_bytes(gpui::ImageFormat::Png, crate::bead::png().to_vec()).into();
+    BEAD.get_or_init(load).clone()
+}
+
 /// How something is, in one color: a small lamp, lit from above like all else.
 pub fn dot(color: gpui::Hsla) -> Div {
     let top = color.blend(gpui::white().opacity(0.32));

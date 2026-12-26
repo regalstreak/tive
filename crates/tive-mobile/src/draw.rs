@@ -61,6 +61,10 @@ pub fn changes(replica: &Replica, live: Option<&Live>, changes: Vec<Change>, out
                 "width": frame["width"], "height": frame["height"]}),
             // Handled before, as it has more to it than the replica knows.
             Change::Terminal(_) | Change::BrowserAsk(_) => continue,
+            Change::Speech => json!({"t": "speech", "speech": replica.speech}),
+            Change::Transcribed(frame) => {
+                json!({"t": "transcribed", "id": frame["id"], "text": frame["text"], "problem": frame["problem"]})
+            }
             // Only asked for on a computer.
             Change::Listing(_) => continue,
             Change::File(frame) => crate::tools::file(frame),

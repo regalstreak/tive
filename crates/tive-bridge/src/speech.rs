@@ -209,7 +209,19 @@ impl Speech {
     pub fn load(folder: &Path, hub: Hub) -> Self {
         let settings = serde_json::from_value(read_json(&folder.join("speech.json"))).unwrap_or_default();
         let state = Arc::new(Mutex::new(State { settings, ..State::default() }));
-        Self { folder: folder.to_owned(), hub, ears: Ears::default(), state }
+        let speech = Self { folder: folder.to_owned(), hub, ears: Ears::default(), state };
+        // The first time after an update takes ten seconds, which nobody should wait
+        // for who has just spoken.
+        if let Ok(Some(path)) = speech.local(&speech.chosen()) {
+            let ears = speech.ears.clone();
+            tokio::spawn(async move {
+                tokio::time::sleep(Duration::from_secs(5)).await;
+                if ears.warm(&path).await.is_ok() {
+                    ears.close_unless_used();
+                }
+            });
+        }
+        speech
     }
 
     fn lock(&self) -> MutexGuard<'_, State> {
@@ -243,7 +255,7 @@ impl Speech {
         })];
         if let Some((_, name)) = routed.filter(|_| key_of_openrouter().is_some()) {
             models.push(json!({"id": "openrouter", "name": name, "place": "OpenRouter", "state": "ready",
-                "detail": "With the OpenRouter sign-in you already have. About $0.20 an hour"}));
+                "detail": "The sign-in of pi. About $0.20 an hour"}));
         }
         for offered in &OFFERED {
             let state = match downloading.get(offered.id) {

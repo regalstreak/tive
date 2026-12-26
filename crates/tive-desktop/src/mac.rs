@@ -170,6 +170,29 @@ pub enum Control {
     Voice,
 }
 
+/// Asks for the microphone if nobody has yet. Says why it cannot be had.
+pub fn microphone_refused() -> Option<&'static str> {
+    use objc2_av_foundation::{AVAuthorizationStatus, AVCaptureDevice, AVMediaTypeAudio};
+    // For tests, which bring a voice of their own.
+    if std::env::var_os("TIVE_MIC").is_some() {
+        return None;
+    }
+    // SAFETY: A constant of the framework.
+    let audio = unsafe { AVMediaTypeAudio }?;
+    // SAFETY: It takes any media type.
+    let status = unsafe { AVCaptureDevice::authorizationStatusForMediaType(audio) };
+    match status {
+        AVAuthorizationStatus::Authorized => None,
+        AVAuthorizationStatus::NotDetermined => {
+            let answered = block2::RcBlock::new(|_: objc2::runtime::Bool| {});
+            // SAFETY: The block may be called from anywhere, as it does nothing.
+            unsafe { AVCaptureDevice::requestAccessForMediaType_completionHandler(audio, &answered) };
+            Some("Allow the microphone for Tive, then press it again")
+        }
+        _ => Some("Tive may not use the microphone. Allow it in System Settings, Privacy & Security, Microphone"),
+    }
+}
+
 /// Whether the system was told to use less power.
 pub fn saves_power() -> bool {
     objc2_foundation::NSProcessInfo::processInfo().isLowPowerModeEnabled()

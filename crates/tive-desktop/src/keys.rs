@@ -148,8 +148,8 @@ fn here(keys: &str) -> String {
         // Ctrl and D ends what runs in a terminal, and Shift alone leaves too little.
         "cmd-d" => "ctrl-alt-d".to_owned(),
         "cmd-shift-d" => "ctrl-alt-shift-d".to_owned(),
-        // Pastes in terminals, and there is no dictation to start.
-        "cmd-shift-v" => return String::new(),
+        // Pastes in terminals.
+        "cmd-shift-v" => "ctrl-alt-v".to_owned(),
         keys => keys.replace("cmd", "ctrl"),
     };
     Keystroke::parse_with_os(&keys, HERE).map_or(keys, |keystroke| keystroke.unparse(HERE))

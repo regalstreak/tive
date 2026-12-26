@@ -259,6 +259,7 @@ impl Workspace {
         if let Some(composer) = &self.composer {
             composer.set_text(open.and_then(|sid| self.drafts.get(&sid)).map_or("", String::as_str));
         }
+        self.focus_main(window, cx);
         cx.notify();
     }
 

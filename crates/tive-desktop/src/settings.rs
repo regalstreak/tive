@@ -97,6 +97,18 @@ fn qr(link: &str, side: f32) -> gpui::AnyElement {
         .into_any_element()
 }
 
+/// What stands in front of a line, bright if that is ready or in use.
+pub fn tile(icon: gpui::Svg, bright: bool, theme: &Theme) -> gpui::Div {
+    div()
+        .flex_none()
+        .size(px(32.))
+        .flex()
+        .items_center()
+        .justify_center()
+        .glass(Glass::Button, 9., theme)
+        .child(icon.size(px(17.)).text_color(if bright { theme.text } else { theme.muted }))
+}
+
 pub fn row(
     icon: gpui::Svg,
     name: String,
@@ -105,14 +117,7 @@ pub fn row(
     ready: bool,
     theme: Theme,
 ) -> gpui::AnyElement {
-    let tile = div()
-        .flex_none()
-        .size(px(32.))
-        .flex()
-        .items_center()
-        .justify_center()
-        .glass(Glass::Button, 9., &theme)
-        .child(icon.size(px(17.)).text_color(if ready { theme.text } else { theme.muted }));
+    let tile = tile(icon, ready, &theme);
     div()
         .px(px(14.))
         .py(px(10.))
@@ -136,15 +141,17 @@ pub enum SettingsTab {
     #[default]
     General,
     Agents,
+    Dictation,
     Devices,
     Shortcuts,
     Bridge,
     About,
 }
 
-const TABS: [(SettingsTab, &str, &str); 6] = [
+const TABS: [(SettingsTab, &str, &str); 7] = [
     (SettingsTab::General, "General", "settings"),
     (SettingsTab::Agents, "Agents", "spark"),
+    (SettingsTab::Dictation, "Dictation", "mic"),
     (SettingsTab::Devices, "Devices", "laptop"),
     (SettingsTab::Shortcuts, "Shortcuts", "keyboard"),
     (SettingsTab::Bridge, "Bridge", "terminal"),
@@ -216,6 +223,9 @@ impl Workspace {
                 .on_click(cx.listener(move |this, _, _, cx| {
                     this.settings_tab = tab;
                     this.recording = None;
+                    if tab == SettingsTab::Dictation {
+                        this.request(serde_json::json!({"type": "speech"}), cx);
+                    }
                     if tab == SettingsTab::Devices {
                         this.request(serde_json::json!({"type": "devices"}), cx);
                     } else {
@@ -264,6 +274,7 @@ impl Workspace {
         let page = match self.settings_tab {
             SettingsTab::General => self.render_general(theme, cx),
             SettingsTab::Agents => self.render_agent_settings(theme, cx),
+            SettingsTab::Dictation => self.render_dictation(theme, cx),
             SettingsTab::Devices => self.render_devices(theme, cx),
             SettingsTab::Shortcuts => self.render_shortcuts(theme, cx),
             SettingsTab::Bridge => self.render_bridge(theme, cx),
