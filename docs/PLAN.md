@@ -3,7 +3,7 @@
 What is being done now, in this order. `BACKLOG.md` has what comes later.
 
 1. [x] Pasting pictures: message box on Android and iPhone, terminals everywhere
-2. [ ] Reconnecting sooner after a crash, without more traffic while all is well
+2. [x] Reconnecting sooner after a crash, without more traffic while all is well
 3. [ ] One premium look: near-black glass with light on its rim for whatever is typed in or
        chosen, project icons as soft letters on black, colour only where it means something.
        Every screen of every app, dark and light

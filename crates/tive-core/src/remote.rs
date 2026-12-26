@@ -17,7 +17,9 @@ use tokio::time::{Instant, timeout};
 
 use crate::client::{Client, Event};
 
-const CONNECT_TIMEOUT: Duration = Duration::from_secs(20);
+/// An attempt to connect can hang where a new one gets through at once, so the
+/// first is short. Bad networks need the longer ones.
+const CONNECT: (Duration, Duration) = (Duration::from_secs(6), Duration::from_secs(20));
 const RETRY: (Duration, Duration) = (Duration::from_millis(500), Duration::from_secs(20));
 /// Older than this, an attempt to connect starts over when the phone wakes.
 const HANGS_AFTER: Duration = Duration::from_secs(1);
@@ -29,6 +31,10 @@ const QUIET: Duration = Duration::from_millis(1200);
 /// Both sides give a sign of life every 5 seconds. Without any for this long,
 /// it is worth asking.
 const SILENT: Duration = Duration::from_secs(6);
+/// Whatever is sent is confirmed at once. Without that for so long, it is too.
+const UNCONFIRMED: Duration = Duration::from_secs(2);
+/// How often to look whether anything arrived. Costs no traffic.
+const LOOK: Duration = Duration::from_secs(1);
 
 /// Where a bridge is and who asks.
 #[derive(Clone, Debug)]
@@ -84,14 +90,17 @@ fn connect_from(bridge: Bridge, mut endpoint: Option<Endpoint>) -> (Client, Unbo
     tokio::spawn(async move {
         let mut bridge = bridge;
         let mut wait = RETRY.0;
+        let mut limit = CONNECT.0;
         // Where it was met without a relay. The endpoint forgets that after a
         // minute, and to find out again takes seconds.
         let mut direct = Vec::new();
         loop {
             let started = Instant::now();
             let ended =
-                session(&mut bridge, &mut endpoint, &mut direct, &mut outgoing, &mut woken, &events, &current).await;
-            current.send_replace(None);
+                session(&mut bridge, &mut endpoint, &mut direct, limit, &mut outgoing, &mut woken, &events, &current)
+                    .await;
+            let was_connected = current.send_replace(None).is_some();
+            limit = if was_connected { CONNECT.0 } else { (limit * 2).min(CONNECT.1) };
             let at_once = matches!(ended, Ended::Stale(_));
             match ended {
                 Ended::Finished => break,
@@ -139,7 +148,12 @@ fn connect_from(bridge: Bridge, mut endpoint: Option<Endpoint>) -> (Client, Unbo
 type Streams = (Connection, SendStream, RecvStream, Value);
 
 /// Connects and is let in. Returns the first frame as well.
-async fn enter(bridge: &Bridge, endpoint: &mut Option<Endpoint>, direct: &[SocketAddr]) -> Result<Streams, Ended> {
+async fn enter(
+    bridge: &Bridge,
+    endpoint: &mut Option<Endpoint>,
+    direct: &[SocketAddr],
+    limit: Duration,
+) -> Result<Streams, Ended> {
     let lost = |error: &dyn std::fmt::Display| Ended::Lost(error.to_string());
     let id = bridge.id.parse::<EndpointId>().map_err(|_| Ended::Refused("the code is damaged".into()))?;
     let endpoint = match endpoint {
@@ -158,22 +172,24 @@ async fn enter(bridge: &Bridge, endpoint: &mut Option<Endpoint>, direct: &[Socke
         address = address.with_ip_addr(*known);
     }
     let late = |_| lost(&"the computer does not answer");
-    let connecting = timeout(CONNECT_TIMEOUT, endpoint.connect(address, ALPN));
+    let connecting = timeout(limit, endpoint.connect(address, ALPN));
     let connection = connecting.await.map_err(late)?.map_err(|error| lost(&error))?;
     let (mut send, mut receive) = connection.open_bi().await.map_err(|error| lost(&error))?;
     let hello = json!({"name": bridge.name, "code": bridge.code});
     write(&mut send, &hello).await.map_err(|error| lost(&error))?;
-    let first = timeout(CONNECT_TIMEOUT, read(&mut receive)).await.map_err(late)?.map_err(|error| lost(&error))?;
+    let first = timeout(limit, read(&mut receive)).await.map_err(late)?.map_err(|error| lost(&error))?;
     if first["type"] == "refused" {
         return Err(Ended::Refused(first["message"].as_str().unwrap_or("not allowed").to_owned()));
     }
     Ok((connection, send, receive, first))
 }
 
+#[allow(clippy::too_many_arguments)]
 async fn session(
     bridge: &mut Bridge,
     endpoint: &mut Option<Endpoint>,
     direct: &mut Vec<SocketAddr>,
+    limit: Duration,
     outgoing: &mut UnboundedReceiver<Value>,
     woken: &mut UnboundedReceiver<()>,
     events: &UnboundedSender<Event>,
@@ -182,7 +198,7 @@ async fn session(
     // Unlike `Instant`, this goes on while the phone sleeps.
     let started = SystemTime::now();
     let entered = {
-        let entering = enter(bridge, endpoint, direct);
+        let entering = enter(bridge, endpoint, direct, limit);
         tokio::pin!(entering);
         loop {
             tokio::select! {
@@ -231,6 +247,7 @@ async fn session(
             }
         }
     };
+    let (sent, mut unconfirmed) = watch::channel(());
     let writing = async {
         loop {
             let command = tokio::select! {
@@ -241,13 +258,17 @@ async fn session(
             if let Err(error) = write(&mut send, &command).await {
                 return Ended::Lost(error.to_string());
             }
+            sent.send_replace(());
         }
     };
     // A connection that died while the phone slept, or with the bridge, does not
     // say so itself for half a minute.
     let checking = async {
+        let arrived = || connection.stats().udp_rx.datagrams;
+        let mut heard = (arrived(), Instant::now());
+        // Since when something is sent that nobody confirmed.
+        let mut waits: Option<Instant> = None;
         loop {
-            let heard = connection.stats().udp_rx.datagrams;
             tokio::select! {
                 Some(()) = woken.recv() => {
                     while woken.try_recv().is_ok() {}
@@ -255,17 +276,35 @@ async fn session(
                         endpoint.network_change().await;
                     }
                 }
-                () = tokio::time::sleep(SILENT) => {
-                    if connection.stats().udp_rx.datagrams != heard {
+                Ok(()) = unconfirmed.changed() => {
+                    waits.get_or_insert_with(Instant::now);
+                    continue;
+                }
+                () = tokio::time::sleep(LOOK) => {
+                    let count = arrived();
+                    if count != heard.0 {
+                        heard = (count, Instant::now());
+                        waits = None;
+                        continue;
+                    }
+                    // Far away, or with a bad signal, everything takes longer.
+                    let patience = UNCONFIRMED.max(round_trip(&connection) * 4);
+                    let is_quiet = heard.1.elapsed() > SILENT || waits.is_some_and(|since| since.elapsed() > patience);
+                    if !is_quiet {
                         continue;
                     }
                 }
             }
             answers.mark_unchanged();
             ask.send(json!({"type": "ping"})).ok();
-            if !answers_in_time(&mut answers, || connection.stats().udp_rx.datagrams).await {
+            let quiet = QUIET.max(round_trip(&connection) * 2);
+            if !answers_in_time(&mut answers, quiet, arrived).await {
                 return Ended::Stale("the connection was gone");
             }
+            heard = (arrived(), Instant::now());
+            waits = None;
+            // The question itself is confirmed by its answer.
+            unconfirmed.mark_unchanged();
         }
     };
     let remembering = async {
@@ -292,16 +331,22 @@ async fn session(
     ended
 }
 
+/// How long something takes there and back, on the way that is in use.
+fn round_trip(connection: &Connection) -> Duration {
+    let paths = connection.paths();
+    paths.iter().filter(|path| path.is_selected()).map(|path| path.rtt()).max().unwrap_or_default()
+}
+
 /// Waits for the answer as long as anything at all arrives: it can be behind
 /// something large.
-async fn answers_in_time(answers: &mut watch::Receiver<()>, arrived: impl Fn() -> u64) -> bool {
+async fn answers_in_time(answers: &mut watch::Receiver<()>, quiet: Duration, arrived: impl Fn() -> u64) -> bool {
     loop {
         // What was sent before proves nothing, and is all here soon.
         if let Ok(answer) = timeout(SETTLES, answers.changed()).await {
             return answer.is_ok();
         }
         let before = arrived();
-        if let Ok(answer) = timeout(QUIET, answers.changed()).await {
+        if let Ok(answer) = timeout(quiet, answers.changed()).await {
             return answer.is_ok();
         }
         if arrived() == before {
@@ -486,7 +531,7 @@ mod tests {
             tokio::time::sleep(2 * (SETTLES + QUIET)).await;
             answered.send_replace(());
         };
-        let (alive, ()) = tokio::join!(answers_in_time(&mut answers, arriving), late);
+        let (alive, ()) = tokio::join!(answers_in_time(&mut answers, QUIET, arriving), late);
         assert!(alive);
     }
 }
