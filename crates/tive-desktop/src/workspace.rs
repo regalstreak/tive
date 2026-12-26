@@ -506,7 +506,9 @@ impl Workspace {
         cx.spawn(async move |this, cx| {
             cx.background_executor().timer(Duration::from_secs(seconds.min(20))).await;
             this.update(cx, |this, cx| {
-                this.toast.take_if(|(shown, _)| *shown == id);
+                if this.toast.take_if(|(shown, _)| *shown == id).is_some() {
+                    this.toast_copy = None;
+                }
                 cx.notify();
             })
             .ok();
@@ -1504,6 +1506,7 @@ impl Render for Workspace {
                 .cursor_pointer()
                 .on_click(cx.listener(|this, _, _, cx| {
                     this.toast = None;
+                    this.toast_copy = None;
                     cx.notify();
                 }))
                 .child(text.clone())
