@@ -1,4 +1,5 @@
 import SwiftUI
+import UniformTypeIdentifiers
 import WebKit
 
 // Many sites send whoever says to be part of an app a page for phones of long ago, or do not let them log in.
@@ -36,6 +37,8 @@ private func isOfComputer(_ url: URL?) -> Bool { url?.scheme == "http" && ["loca
     /// Until when a tap counts as asking for a download.
     @ObservationIgnored private var tapped = Date.distantPast
     @ObservationIgnored private var saving: [ObjectIdentifier: (URL, String)] = [:]
+    /// Holds a page's file picker until it answers.
+    @ObservationIgnored private var panel: Panel?
 
     var name: String { title.isEmpty ? URL(string: address)?.host() ?? "New tab" : title }
 
@@ -229,6 +232,19 @@ private func isOfComputer(_ url: URL?) -> Bool { url?.scheme == "http" && ["loca
     func webView(_ web: WKWebView, runJavaScriptConfirmPanelWithMessage message: String, initiatedByFrame frame: WKFrameInfo, completionHandler done: @escaping (Bool) -> Void) { ask(message, cancel: true) { done($0 != nil) } }
     func webView(_ web: WKWebView, runJavaScriptTextInputPanelWithPrompt prompt: String, defaultText: String?, initiatedByFrame frame: WKFrameInfo, completionHandler done: @escaping (String?) -> Void) { ask(prompt, defaultText ?? "", cancel: true, done) }
 
+    /// An `<input type="file">` gets the phone's file picker, as on the other apps. WebKit offers this from 18.4.
+    @available(iOS 18.4, *)
+    func webView(_ web: WKWebView, runOpenPanelWith parameters: WKOpenPanelParameters, initiatedByFrame frame: WKFrameInfo, completionHandler: @escaping ([URL]?) -> Void) {
+        let picker = UIDocumentPickerViewController(forOpeningContentTypes: [.item], asCopy: true)
+        picker.allowsMultipleSelection = parameters.allowsMultipleSelection
+        let panel = Panel { [weak self] urls in self?.panel = nil; completionHandler(urls) }
+        self.panel = panel
+        picker.delegate = panel
+        var top = web.window?.rootViewController
+        while let next = top?.presentedViewController { top = next }
+        if let top { top.present(picker, animated: true) } else { completionHandler(nil) }
+    }
+
     // MARK: Downloads
 
     func webView(_ web: WKWebView, navigationAction: WKNavigationAction, didBecome download: WKDownload) { download.delegate = self }
@@ -319,6 +335,16 @@ private func isOfComputer(_ url: URL?) -> Bool { url?.scheme == "http" && ["loca
         store.stopForwarding()
         store.questions.filter { $0.kind == .save || $0.kind == .reach }.forEach { store.answer($0, false) }
     }
+}
+
+/// The page waits for this; it is let go of once the picker is done.
+private final class Panel: NSObject, UIDocumentPickerDelegate {
+    private let done: ([URL]?) -> Void
+
+    init(_ done: @escaping ([URL]?) -> Void) { self.done = done }
+
+    func documentPicker(_ controller: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL]) { done(urls) }
+    func documentPickerWasCancelled(_ controller: UIDocumentPickerViewController) { done(nil) }
 }
 
 private struct WebScreen: UIViewRepresentable {

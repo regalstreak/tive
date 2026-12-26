@@ -350,7 +350,7 @@ private struct Lost: View {
                         Text(store.refused != nil ? "Not let in" : "Cannot reach your computer").type(14, .ink, .medium)
                         Text(store.refused ?? "Is it awake and online? Trying again…").type(13, .muted)
                     }.frame(maxWidth: .infinity, alignment: .leading)
-                    if store.refused != nil { Pill("Pair", height: 36) { withAnimation(.glide) { nav.place = .pair } } }
+                    if store.refused != nil { Pill("Pair", height: 36) { withAnimation(nav.still ? nil : .glide) { nav.place = .pair } } }
                     else { Pill("Try again", height: 36) { store.wake() } }
                 }.padding(14).background(Color.popover, in: RoundedRectangle(cornerRadius: 16))
                     .overlay(RoundedRectangle(cornerRadius: 16).strokeBorder(Color.hairline)).padding(.horizontal, 16).appears()

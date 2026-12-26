@@ -15,7 +15,7 @@ struct ToolsPage: View {
                         if chosen { Text(one.title).type(15, .ink, .medium).lineLimit(1).fixedSize() }
                     }.padding(.horizontal, 13).frame(height: 38)
                         .background { if chosen { RoundedRectangle(cornerRadius: 12).fill(Color.active).matchedGeometryEffect(id: "chosen", in: room) } }
-                        .tap(one.title) { withAnimation(.glide) { nav.tool = one } }.accessibilityAddTraits(chosen ? .isSelected : [])
+                        .tap(one.title) { withAnimation(nav.still ? nil : .glide) { nav.tool = one } }.accessibilityAddTraits(chosen ? .isSelected : [])
                 }
                 Spacer()
             }.padding(EdgeInsets(top: 6, leading: 6, bottom: 8, trailing: 10))

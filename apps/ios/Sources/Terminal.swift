@@ -10,7 +10,7 @@ private let lightInks: [UInt32] = [
 
 /// Draws the screen the core keeps, and takes what a keyboard types letter by letter.
 final class TerminalView: UIView, UIKeyInput, UITextInputTraits {
-    var screen: Screen? { didSet { setNeedsDisplay() } }
+    var screen: Screen? { didSet { setNeedsDisplay(); accessibilityValue = screen.map(spoken) } }
     var onSize: (Int, Int) -> Void = { _, _ in }
     var onKey: (_ name: String, _ text: String?, _ held: UIKeyModifierFlags) -> Void = { _, _, _ in }
     var onText: (String) -> Void = { _ in }
@@ -116,6 +116,16 @@ final class TerminalView: UIView, UIKeyInput, UITextInputTraits {
     }
 
     func deleteBackward() { onKey("backspace", nil, []) }
+
+    /// The last screenful in the order it is read, for VoiceOver.
+    private func spoken(_ screen: Screen) -> String {
+        var lines: [Int: [(Int, String)]] = [:]
+        for run in screen.runs { lines[run.line, default: []].append((run.column, run.text)) }
+        let last = lines.keys.max() ?? 0, first = max(last - max(told.1, 10) + 1, 0)
+        return (first...max(last, first)).compactMap { at in
+            lines[at]?.sorted { $0.0 < $1.0 }.map(\.1).joined()
+        }.filter { !$0.allSatisfy(\.isWhitespace) }.joined(separator: "\n")
+    }
 
     /// A real keyboard, with its Control and arrows.
     override func pressesBegan(_ presses: Set<UIPress>, with event: UIPressesEvent?) {

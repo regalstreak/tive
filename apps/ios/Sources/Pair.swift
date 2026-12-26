@@ -14,7 +14,7 @@ struct PairPage: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            if !isFirst { PageHead(title: "Connect a computer", onBack: { withAnimation(.glide) { nav.place = .settings } }) {} }
+            if !isFirst { PageHead(title: "Connect a computer", onBack: { withAnimation(nav.still ? nil : .glide) { nav.place = .settings } }) {} }
             ScrollView {
                 VStack(spacing: 10) {
                     if isFirst {

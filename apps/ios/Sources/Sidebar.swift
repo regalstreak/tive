@@ -86,7 +86,7 @@ struct Sidebar: View {
         }
     }
 
-    private func show(_ place: Place) { withAnimation(.glide) { nav.place = place } }
+    private func show(_ place: Place) { withAnimation(nav.still ? nil : .glide) { nav.place = place } }
 
     private func count(_ text: String, _ color: Color, _ mark: Mark) -> some View {
         HStack(spacing: 7) {
@@ -119,6 +119,7 @@ struct Sidebar: View {
                 }.frame(maxWidth: .infinity, alignment: .leading)
                 if let mark { MarkView(mark: mark) }
             }.padding(.leading, 12).frame(height: 44).press(onHold: { nav.sheet = .project(folder) }) { store.prefs.fold(folder) }
+                .accessibilityHint("Hold to change its colour or start a chat here")
             if let more {
                 Text(more == 0 ? "Less" : "\(more) more").type(13, .faint).padding(6)
                     .tap { if more == 0 { unfolded.remove(folder) } else { unfolded.insert(folder) } }
@@ -215,6 +216,7 @@ private struct ChatRow: View {
         .padding(.horizontal, 14).padding(.vertical, 8).frame(minHeight: 44)
         .background { if isOpen { Capsule().fill(Color.active).overlay(Capsule().strokeBorder(Color.hairline)) } }
         .press(21, onHold: { nav.sheet = .chat(session) }, onTap: onTap)
+        .accessibilityHint("Hold for pin, rename, archive or remove")
     }
 
     /// Commands tend to start by going somewhere, which says nothing about what they do.

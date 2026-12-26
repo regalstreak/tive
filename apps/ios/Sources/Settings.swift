@@ -109,7 +109,7 @@ struct SettingsPage: View {
                 }
                 Rule(inset: 65)
             }
-            Line(title: "Connect another computer", icon: "plus", onTap: { withAnimation(.glide) { nav.place = .pair } }) {}
+            Line(title: "Connect another computer", icon: "plus", onTap: { withAnimation(nav.still ? nil : .glide) { nav.place = .pair } }) {}
         }
     }
 }
