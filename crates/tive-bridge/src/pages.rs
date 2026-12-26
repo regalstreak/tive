@@ -380,9 +380,7 @@ impl Pages {
         let (events, heard) = unbounded_channel();
         let (tools, child) = start(&self.profile, events).await?;
         tools.call(None, "Target.setDiscoverTargets", json!({"discover": true})).await?;
-        let downloads = std::env::home_dir().unwrap_or_default().join("Downloads");
-        let allows = json!({"behavior": "allow", "downloadPath": downloads});
-        tools.call(None, "Browser.setDownloadBehavior", allows).await.ok();
+        downloads(&tools, false);
         let mut state = locked(&self.state);
         (state.tools, state.child) = (Some(tools.clone()), Some(child));
         tokio::spawn(self.clone().listen(heard));
@@ -424,6 +422,13 @@ impl Pages {
                         let (pages, target) = (self.clone(), text_of(info, "targetId").to_owned());
                         tokio::spawn(async move { pages.adopt(target, folder, by).await });
                     }
+                }
+                "Browser.downloadWillBegin" => {
+                    let name = text_of(params, "suggestedFilename").to_owned();
+                    let frame = json!({"type": "toast", "text": format!("Saving {name} to Downloads")});
+                    let viewers: Vec<_> =
+                        locked(&self.state).pages.values().flat_map(|page| page.viewers.keys().copied()).collect();
+                    viewers.into_iter().for_each(|conn| self.hub.send(Msg::Reply { conn, frame: frame.clone() }));
                 }
                 "Target.targetDestroyed" => self.forget(|page| page.target == text_of(params, "targetId")),
                 method => self.page_event(text_of(&event, "sessionId"), method, params),
@@ -617,6 +622,9 @@ impl Pages {
             page.shown = None;
             if let Some(tools) = tools {
                 tools.send(Some(&page.session), "Page.stopScreencast", json!({}));
+                if state.pages.values().all(|page| page.viewers.is_empty()) {
+                    downloads(&tools, false);
+                }
             }
             return;
         }
@@ -654,6 +662,7 @@ impl Pages {
                     let mut state = locked(&self.state);
                     let page = state.pages.get_mut(id).ok_or("there is no such page")?;
                     page.viewers.insert(conn, Viewer { behind: false });
+                    downloads(&tools, true);
                     page.shown = None;
                 }
                 let quality = number("quality", 80.).clamp(20., 100.) as u32;
@@ -808,6 +817,14 @@ impl Pages {
             _ => Err(format!("the browser cannot {action}")),
         }
     }
+}
+
+/// Files are only saved while somebody looks, as a page may start that by itself.
+fn downloads(tools: &Tools, allowed: bool) {
+    let to = std::env::home_dir().unwrap_or_default().join("Downloads");
+    let behavior = if allowed { "allow" } else { "deny" };
+    let params = json!({"behavior": behavior, "downloadPath": to, "eventsEnabled": true});
+    tools.send(None, "Browser.setDownloadBehavior", params);
 }
 
 /// What went wrong, for people.

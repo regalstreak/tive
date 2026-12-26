@@ -559,6 +559,9 @@ async fn browser(mut bridge: Bridge, action: &str, mut words: Words) -> anyhow::
         "eval" => println!("{}", text("result")),
         "picture" => {
             let file = file.unwrap_or_default();
+            // Never over something else that happens to have the name.
+            let is_png = |start: Vec<u8>| start.starts_with(b"\x89PNG");
+            ensure!(!file.exists() || std::fs::read(&file).is_ok_and(is_png), "{} is no picture", file.display());
             std::fs::write(&file, BASE64_STANDARD.decode(text("png"))?)?;
             println!("{}", std::path::absolute(&file)?.display());
         }

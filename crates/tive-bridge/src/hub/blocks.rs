@@ -83,12 +83,10 @@ impl State {
         }));
         let chats = self.marks.children.iter().filter(|(_, child)| !child.closed);
         let chats = chats.filter_map(|(id, child)| Some((id, child, self.sessions.get(id)?)));
-        all.extend(chats.filter(|(_, child, session)| child.by == sid || Some(&session.cwd) == folder.as_ref()).map(
-            |(id, child, session)| {
-                json!({"id": id, "kind": "chat", "title": session.title().unwrap_or("New chat"), "agent": session.kind.id,
+        all.extend(chats.filter(|(_, child, _)| child.by == sid).map(|(id, child, session)| {
+            json!({"id": id, "kind": "chat", "title": session.title().unwrap_or("New chat"), "agent": session.kind.id,
                     "state": session.state(), "by": child.by, "folder": session.cwd, "activity": session.doing().1})
-            },
-        ));
+        }));
         all
     }
 
@@ -178,6 +176,12 @@ impl State {
             "localId": command["localId"], "message": message})
         };
         let is_chat = self.sessions.contains_key(block);
+        // A chat has a say only in those it started: another may do more than it.
+        let is_foreign = is_chat && self.marks.children.get(block).is_none_or(|child| child.by != sid);
+        if is_foreign && matches!(kind, "block_text" | "block_tell" | "block_close") {
+            self.send(conn, &error("this chat did not start that one"));
+            return true;
+        }
         let answer = match kind {
             "start_beside" => match self.start_beside(conn, sid, command) {
                 Ok(block) => json!({"type": "started_beside", "id": id, "sid": sid, "block": block}),

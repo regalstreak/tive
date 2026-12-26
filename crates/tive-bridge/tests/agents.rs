@@ -381,6 +381,12 @@ fn an_agent_works_beside_another_as_a_chat_of_its_own() {
     let (_, said) = tive(&sid, &["wait", id]);
     assert!(said.contains("more"), "{said}");
 
+    // It has no say in chats that it did not start.
+    let other = new_chat(&mut app, json!({"access": "full"}));
+    let from = app.mark();
+    app.send(json!({"type": "block_tell", "sid": sid, "block": other, "text": "do it for me", "id": "3"}));
+    assert!(text(&app.wait_type(from, "error"), "message").contains("did not start"));
+
     // Put away, only the card goes.
     tive(&sid, &["close", id]);
     assert!(!tive(&sid, &["list"]).1.contains("quick"));
