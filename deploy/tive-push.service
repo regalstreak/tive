@@ -15,7 +15,8 @@ PrivateDevices=yes
 NoNewPrivileges=yes
 CapabilityBoundingSet=
 RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
-MemoryMax=64M
+MemoryMax=192M
+LimitNOFILE=8192
 Restart=always
 RestartSec=3
 

@@ -1,0 +1,23 @@
+# Asks the relay and the push service from outside whether they are there. A run that fails
+# is told to whoever watches the repository, by mail.
+name: Uptime
+on:
+  schedule: [{ cron: "*/15 * * * *" }]
+  workflow_dispatch:
+permissions: {}
+
+jobs:
+  ask:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Relay and push
+        run: |
+          for path in ping health; do
+            curl -sS -f -o /dev/null -m 15 --retry 4 --retry-delay 20 --retry-all-errors "https://tive.310898.xyz/$path"
+          done
+      - name: The certificate is good for two weeks
+        run: |
+          end=$(echo | openssl s_client -servername tive.310898.xyz -connect tive.310898.xyz:443 2>/dev/null | openssl x509 -noout -enddate | cut -d= -f2)
+          left=$(( ($(date -d "$end" +%s) - $(date +%s)) / 86400 ))
+          echo "$left days"; test "$left" -gt 14

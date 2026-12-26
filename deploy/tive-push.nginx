@@ -7,8 +7,8 @@ map $remote_addr $tive_from {
 }
 # A zone keeps its key until nginx starts anew: another key needs another name, or
 # reloading fails, which only the error log tells.
-limit_req_zone $tive_from zone=tive_send:1m rate=2r/s;
-limit_conn_zone $tive_from zone=tive_relays:1m;
+limit_req_zone $tive_from zone=tive_wakes:10m rate=5r/s;
+limit_conn_zone $tive_from zone=tive_conns:10m;
 
 server {
     listen 443 ssl;
@@ -25,7 +25,8 @@ server {
 
     # The relay for phones that cannot be reached directly: tive-relay.service.
     location ~ ^/(relay|ping|generate_204)$ {
-        limit_conn tive_relays 40;
+        # A carrier can have thousands of phones behind one address.
+        limit_conn tive_conns 2000;
         proxy_pass http://127.0.0.1:9011;
         proxy_http_version 1.1;
         proxy_set_header Upgrade $http_upgrade;
@@ -46,7 +47,7 @@ server {
     }
 
     location / {
-        limit_req zone=tive_send burst=20 nodelay;
+        limit_req zone=tive_wakes burst=60 nodelay;
         proxy_pass http://127.0.0.1:9010;
     }
 }

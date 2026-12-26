@@ -7,8 +7,9 @@ enable_metrics = true
 metrics_bind_addr = "127.0.0.1:9012"
 
 [limits]
-accept_conn_limit = 20.0
-accept_conn_burst = 60
+# After a restart everybody comes back at once: ten thousand in under a minute.
+accept_conn_limit = 300.0
+accept_conn_burst = 2000
 
 # Enough for a page or a picture, too little to be worth abusing.
 [limits.client.rx]

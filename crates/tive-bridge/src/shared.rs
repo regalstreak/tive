@@ -153,8 +153,11 @@ pub async fn share(words: Vec<String>) -> anyhow::Result<()> {
                 });
             }
             _ = &mut running => {
-                // Time for the seats to hear of it.
-                tokio::time::sleep(DRAIN).await;
+                // Each seat leaves once it was told why.
+                let told = std::time::Instant::now();
+                while seats.load(Ordering::SeqCst) > 0 && told.elapsed() < Duration::from_secs(5) {
+                    tokio::time::sleep(Duration::from_millis(20)).await;
+                }
                 break;
             }
             () = tokio::time::sleep(Duration::from_secs(1)) => {

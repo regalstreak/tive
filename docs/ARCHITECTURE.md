@@ -187,10 +187,17 @@ goes to everyone, and content ops go to that session's viewers.
   others to add, or with `only ` before them to use alone. The bridge does not listen
   for phones until one is paired.
 - **Our relay** is `iroh-relay`, unchanged, on our server: `tive-relay.service` with
-  `/etc/tive-relay.toml` behind the nginx of `tive-push` (`deploy/`). It is open to
-  anyone, with a limit of 2 MB/s for each. `curl 127.0.0.1:9012/metrics` there says how
-  much it is used. UDP 7842, for finding direct ways, is closed by the host of the
-  server; those of n0 do that.
+  `/etc/tive-relay.toml` behind the nginx of `tive-push`. `scripts/deploy-server.sh HOST`
+  puts all of `deploy/` there. It is open to anyone, with a limit of 2 MB/s for each.
+  `curl 127.0.0.1:9012/metrics` there says how much it is used. UDP 7842, for finding direct
+  ways, is closed by the host of the server; those of n0 do that.
+- **How many it can take**, measured on that server (two ARM cores) on 2026-12-26: 12,000
+  connections at 34 KB each, and some 6,000 messages of 900 bytes a second without loss;
+  40,000 a second were too many. nginx had been the limit, at 720. If it is ever full or
+  gone, bridges and phones use the relays of n0 by themselves, and direct connections do not
+  need any.
+- **Watching it:** `uptime.yml` asks from outside every 15 minutes, and GitHub mails if
+  nobody answers or the certificate is about to end.
 - **Pairing.** `pair`, only from the Mac itself, answers with a link that is shown
   as a QR code: `tive://pair?bridge=<key>&code=<secret>&name=&relay=`. The code
   works once and for 5 minutes. After that the phone's own key is what lets it

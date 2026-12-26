@@ -16,8 +16,12 @@ PrivateTmp=yes
 NoNewPrivileges=yes
 CapabilityBoundingSet=
 RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
-MemoryMax=256M
-LimitNOFILE=8192
+# 34 KB for each connection: 12,000 of them took 405 MB (docs/ARCHITECTURE.md).
+MemoryHigh=1536M
+MemoryMax=2G
+LimitNOFILE=131072
+# Others on this server go first if there is not enough for all.
+CPUWeight=80
 Restart=always
 RestartSec=3
 

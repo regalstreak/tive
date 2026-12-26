@@ -25,13 +25,13 @@ const PATIENCE: Duration = Duration::from_secs(15);
 /// One phone gets at most this many in that time.
 const MOST: u32 = 60;
 const WINDOW: Duration = Duration::from_secs(10 * 60);
-const AT_ONCE: usize = 64;
+const AT_ONCE: usize = 256;
 /// Google's are about 160 letters long.
 const LONGEST_TOKEN: usize = 512;
 /// Phones counted at a time, and messages a minute for all of them together.
 /// Someone who makes up phones runs into these, not into the memory or Google.
-const MOST_PHONES: usize = 50_000;
-const MOST_A_MINUTE: u32 = 1200;
+const MOST_PHONES: usize = 500_000;
+const MOST_A_MINUTE: u32 = 30_000;
 
 #[derive(Deserialize)]
 struct Account {
