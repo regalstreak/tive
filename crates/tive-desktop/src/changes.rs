@@ -457,28 +457,42 @@ impl Workspace {
 
         let standing = &changes.standing;
         let empty = match () {
-            () if changes.loading => Some(("", "")),
             () if !standing.is_repo => Some(("No git here", "Run `git init` in this folder to see and undo changes")),
             () if standing.files.is_empty() && turn => Some(("Nothing", "The last turn changed no files")),
             () if standing.files.is_empty() => Some(("All committed", "Changes show up here as they are made")),
             () => None,
         };
-        let body = match empty {
-            Some((title, detail)) => div()
+        // `git status` is not instant in a large repository, so say what is happening.
+        let body = if changes.loading {
+            div()
                 .flex_1()
                 .flex()
-                .flex_col()
                 .items_center()
                 .justify_center()
-                .gap(px(4.))
-                .px_6()
-                .text_center()
-                .child(div().font_weight(FontWeight::MEDIUM).text_color(theme.soft).child(title))
-                .child(div().text_size(px(12.5)).text_color(theme.faint).child(detail))
-                .into_any_element(),
-            None => {
-                let row = cx.processor(move |this: &mut Self, ix, _, cx| this.render_change_row(ix, &theme, cx));
-                div().flex_1().min_h_0().child(list(changes.list.clone(), row).size_full()).into_any_element()
+                .gap_2()
+                .text_size(px(12.5))
+                .text_color(theme.muted)
+                .child(ui::working("changes-loading", &theme))
+                .child("Reading the repository…")
+                .into_any_element()
+        } else {
+            match empty {
+                Some((title, detail)) => div()
+                    .flex_1()
+                    .flex()
+                    .flex_col()
+                    .items_center()
+                    .justify_center()
+                    .gap(px(4.))
+                    .px_6()
+                    .text_center()
+                    .child(div().font_weight(FontWeight::MEDIUM).text_color(theme.soft).child(title))
+                    .child(div().text_size(px(12.5)).text_color(theme.faint).child(detail))
+                    .into_any_element(),
+                None => {
+                    let row = cx.processor(move |this: &mut Self, ix, _, cx| this.render_change_row(ix, &theme, cx));
+                    div().flex_1().min_h_0().child(list(changes.list.clone(), row).size_full()).into_any_element()
+                }
             }
         };
         let summary = standing.is_repo.then(|| self.render_change_summary(theme, cx));

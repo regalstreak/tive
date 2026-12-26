@@ -1043,6 +1043,19 @@ impl Transcript {
             )
         } else if let Some(note) = &meta.note {
             Some(div().text_size(px(12.5)).text_color(theme.muted).child(note.clone()).into_any_element())
+        } else if self.replica.is_loading() && self.replica.messages.is_empty() {
+            // A chat just opened: say so rather than leave the page blank.
+            Some(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .h(px(20.))
+                    .text_size(px(13.))
+                    .text_color(theme.muted)
+                    .child(ui::working("tail-loading", theme))
+                    .into_any_element(),
+            )
         } else if meta.busy {
             let seconds = self.working_since.map_or(0, |since| since.elapsed().as_secs());
             let elapsed = match seconds {

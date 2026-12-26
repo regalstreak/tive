@@ -677,7 +677,13 @@ impl Workspace {
                     .into_any_element(),
                 None => div().into_any_element(),
             },
-            Content::Loading => note(String::new()).into_any_element(),
+            Content::Loading => div()
+                .flex_1()
+                .flex()
+                .items_center()
+                .justify_center()
+                .child(ui::working("file-loading", &theme))
+                .into_any_element(),
             Content::Other(size) => {
                 let path = shown.path.clone();
                 let reveal = ui::button(
