@@ -21,7 +21,7 @@ use crate::glass::{Glass, Material as _};
 use crate::input::{InputEvent, TextInput};
 use crate::motion::{self, Glide};
 use crate::palette::tidy_title;
-use crate::panel::Tool;
+use crate::panel::{EDGE, Tool};
 use crate::prefs::Prefs;
 use crate::theme::{MONO, Theme};
 use crate::ui::{self, Reachable as _};
@@ -590,9 +590,9 @@ impl Workspace {
         let scopes = vec![scope("scope-all", "Uncommitted", false), scope("scope-turn", "Last turn", true)];
         div()
             .flex_none()
-            .h(px(34.))
-            .pl(px(5.))
-            .pr(px(14.))
+            .h(px(32.))
+            .pl(px(EDGE))
+            .pr(px(2. * EDGE))
             .flex()
             .items_center()
             .gap(px(8.))
@@ -676,9 +676,9 @@ impl Workspace {
                     .id(("file", at))
                     .reachable(&theme)
                     .group("file")
-                    .mx(px(6.))
+                    .mx(px(EDGE))
                     .h(px(30.))
-                    .px(px(8.))
+                    .px(px(EDGE))
                     .flex()
                     .items_center()
                     .gap(px(7.))

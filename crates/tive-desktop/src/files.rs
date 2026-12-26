@@ -20,7 +20,7 @@ use tive_core::kind;
 use crate::glass::{Glass, Material as _};
 use crate::input::{InputEvent, TextInput};
 use crate::motion::{self, FADE, SHIFT};
-use crate::panel::Tool;
+use crate::panel::{EDGE, Tool};
 use crate::panes::Editor;
 use crate::prefs::Prefs;
 use crate::theme::{MONO, Theme};
@@ -528,7 +528,8 @@ impl Workspace {
             .overflow_y_scroll()
             .track_scroll(&files.scroll)
             .child(div().relative().w_full().h(px(files.rows.len() as f32 * ROW)).children(shown));
-        let search = div().flex_none().px(px(8.)).pb(px(6.)).child(ui::field(&files.search, &theme).py(px(3.)));
+        let search =
+            div().flex_none().px(px(EDGE)).pt(px(4.)).pb(px(6.)).child(ui::field(&files.search, &theme).py(px(3.)));
         div()
             .size_full()
             .flex()
@@ -555,13 +556,13 @@ impl Workspace {
         let path = row.path.clone();
         div()
             .h(px(ROW))
-            .px(px(6.))
+            .px(px(EDGE))
             .child(
                 div()
                     .id(ElementId::Name(format!("file {}", row.path).into()))
                     .reachable(&theme)
                     .h_full()
-                    .pl(px(6. + 14. * row.depth as f32))
+                    .pl(px(EDGE + 14. * row.depth as f32))
                     .pr_2()
                     .flex()
                     .items_center()

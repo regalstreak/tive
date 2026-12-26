@@ -155,7 +155,7 @@ Transport: WS text frames, one JSON object each. Auth via `?token=`.
 | `set_session_name {sid, name}` | Rename a chat; forwarded to Pi when a process is live. |
 | `delete_session {sid}` | Hide from Tive’s list (tombstone in `~/.tivecode/hidden-sessions.json`). Refused while busy. Does not unlink Pi’s jsonl. |
 | `list_schedules` / `save_schedule {schedule}` / `delete_schedule {scheduleId}` / `run_schedule {scheduleId}` | Schedules. `save_schedule` answers `schedule_saved` or an `error` carrying a message meant for the user. |
-| `speech` / `speech_set {model?, tidy?, key?}` / `speech_download`, `speech_stop`, `speech_remove {model}` / `speech_warm` | What writes down what is said. Answered with `speech`; see §5n. |
+| `speech` / `speech_set {model?, tidy?, key?, told?}` / `speech_download`, `speech_stop`, `speech_remove {model}` / `speech_warm` | What writes down what is said. Answered with `speech`; see §5n. |
 | `transcribe {id, sid?, mime, data}` | A recording, WAV or M4A in base64. Answered with `transcribed {id, text \| problem}`. |
 | `list_dir {path}` | The folders in a folder, for an app on another computer: `dir_listing`. |
 | `models {refresh?}` | The catalog again; with `refresh`, looks for installed agents and asks each what it offers. |
@@ -390,6 +390,10 @@ one that has the keyboard, and GPUI's view takes them although it does not have 
 go on to the chat. `TIVE_KEYS="!alt-left"` presses keys the way the system does and
 prints the text and what is selected.
 
+To the system, ⇧Return is Return, which sends; so `ComposerText` makes a line of it before it
+becomes a command. ⌃Return puts in U+2028, and is turned into a plain line as well. The scroll
+bar is only there when there is more than one line: with a mouse the system always shows it.
+
 All of the composer but its buttons is the text view to the mouse (`ComposerBody`), as the
 text itself is only as high as its lines and lies under the placeholder. The system takes the
 keyboard from what is hidden, so the composer asks for it back (`lost_keyboard`), unless one
@@ -472,9 +476,12 @@ bridge writes it down, so there is one choice of model for all devices, and one 
 
 - **Models.** `gemini-transcribe-1` with a key of the user; the same by way of OpenRouter, if pi
   is signed in there; Qwen3-ASR or Whisper Turbo on the computer, downloaded once and checked by
-  hash; and models other apps have downloaded (`PLACES`). Nothing is chosen until the user does,
-  as some of them send what is said to a company. The Mac and Android can also use the dictation
-  of the system, which is a setting of that device alone.
+  hash; and models other apps have downloaded (`PLACES`). Until the user chooses, `best` does:
+  what is good and on the computer, then Google with a key that is there, then OpenRouter, then
+  the smaller ones. The `news` in `speech` says which, and where what is said goes. An app shows
+  it when someone first speaks, so before anything is sent, and answers with `speech_set {told}`.
+  The Mac and Android can also use the dictation of the system, which is a setting of that device
+  alone, and what they do if nothing on the computer can listen.
 - **What is sent to Google:** the recording, and up to 200 names of files, so that they are spelled
   right. `store: false`, or Google keeps recordings. `verbatim`, as its other mode obeys what
   sounds like an order: "delete the last function" would delete what was said before.

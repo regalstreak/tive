@@ -95,7 +95,16 @@ impl Workspace {
             self.wants_voice = true;
             return self.request(json!({"type": "speech"}), cx);
         };
-        if speech.model.is_none() {
+        let (model, news) = (speech.model.clone(), speech.news.clone());
+        // An older bridge leaves it to the user to choose from what is ready.
+        let none_ready = speech.models.iter().all(|model| model.state != "ready");
+        if model.is_none() && none_ready && cfg!(mac) {
+            Prefs::change(cx, |prefs| prefs.dictation = OF_SYSTEM.into());
+            let which = "Dictating with macOS, in one language at a time. There are better ones in Settings, Dictation";
+            self.show_toast(which.into(), cx);
+            return self.composer.iter().for_each(crate::mac::Composer::dictate);
+        }
+        if model.is_none() {
             self.settings_tab = SettingsTab::Dictation;
             self.show_page(Page::Settings, window, cx);
             return;
@@ -104,8 +113,12 @@ impl Workspace {
         if let Some(why) = crate::mac::microphone_refused() {
             return self.show_toast(why.into(), cx);
         }
-        let sid = replica.open.clone();
+        let sid = self.transcript.read(cx).replica.open.clone();
         self.request(json!({"type": "speech_warm"}), cx);
+        if let Some(news) = news {
+            self.show_toast(news, cx);
+            self.request(json!({"type": "speech_set", "told": model}), cx);
+        }
         self.voice = Some(Voice {
             sid,
             sends: false,
@@ -422,6 +435,10 @@ impl Workspace {
             cx.listener(move |this: &mut Self, _: &gpui::ClickEvent, window, cx| {
                 // The button makes way for another, and would take the keyboard along.
                 this.focus_main(window, cx);
+                if kind == "speech_download" {
+                    // Whoever gets one wants to use it.
+                    Prefs::change(cx, |prefs| prefs.dictation.clear());
+                }
                 this.request(json!({"type": kind, "model": id}), cx);
             })
         };

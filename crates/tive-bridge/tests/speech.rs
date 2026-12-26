@@ -90,18 +90,24 @@ fn what_is_said_becomes_text() {
     };
     let is = |pairs: &[(&str, &str)]| pairs.iter().map(|(a, b)| ((*a).to_owned(), (*b).to_owned())).collect::<Vec<_>>();
 
-    // Nothing is chosen for the user.
+    // The best of what is here, and it is said which that is.
     app.send(json!({"type": "speech"}));
     let speech = app.wait_type(0, "speech");
     let there = is(&[("gemini", "key"), ("openrouter", "ready"), ("qwen3-asr", "absent"), ("whisper-turbo", "absent")]);
-    assert_eq!((states(&speech), &speech["model"]), (there, &Value::Null));
+    assert_eq!((states(&speech), &speech["model"]), (there, &json!("openrouter")));
+    assert!(text(&speech, "news").contains("goes to Google"), "{speech}");
     let say = |app: &mut support::Client, loudness: f32| {
         let from = app.mark();
         let data = recording(loudness);
         app.send(json!({"type": "transcribe", "id": "t", "sid": sid, "mime": "audio/wav", "data": data}));
         app.wait_type(from, "transcribed")
     };
-    assert_eq!(text(&say(&mut app, 0.5), "problem"), "Choose in the settings how Tive should listen");
+    assert_eq!(text(&say(&mut app, 0.5), "text"), "by another way");
+    // Once is enough.
+    let from = app.mark();
+    app.send(json!({"type": "speech_set", "told": "openrouter"}));
+    let speech = app.wait_type(from, "speech");
+    assert_eq!((&speech["model"], &speech["news"]), (&json!("openrouter"), &Value::Null));
 
     // A key that does not work is not kept.
     let from = app.mark();
@@ -138,6 +144,6 @@ fn what_is_said_becomes_text() {
     let from = app.mark();
     app.send(json!({"type": "speech_set", "model": "file:/etc/passwd"}));
     let speech = app.wait_type(from, "speech");
-    assert_eq!(speech["model"], Value::Null);
+    assert_eq!(speech["model"], "gemini");
     std::fs::remove_dir_all(home).ok();
 }

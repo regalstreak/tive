@@ -2,8 +2,9 @@
 //!
 //! One model is chosen for all of them. It is Google's, one that runs on this
 //! computer (`ears.rs`), or something that was already here: the sign-in of pi with
-//! OpenRouter, or a model that another app has downloaded. Nothing is chosen until
-//! the user does, as some of them send what is said to a company.
+//! OpenRouter, or a model that another app has downloaded. Until the user chooses,
+//! it is the best of what is here (`best`), and the apps say which one before they
+//! send anything, as some of them pass on what is said to a company.
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -85,6 +86,8 @@ struct Settings {
     tidy: bool,
     /// For Google.
     key: Option<String>,
+    /// The one that was not chosen by the user, and that they know of.
+    told: Option<String>,
 }
 
 #[derive(Default)]
@@ -212,15 +215,18 @@ impl Speech {
         let speech = Self { folder: folder.to_owned(), hub, ears: Ears::default(), state };
         // The first time after an update takes ten seconds, which nobody should wait
         // for who has just spoken.
-        if let Ok(Some(path)) = speech.local(&speech.chosen()) {
-            let ears = speech.ears.clone();
-            tokio::spawn(async move {
-                tokio::time::sleep(Duration::from_secs(5)).await;
-                if ears.warm(&path).await.is_ok() {
-                    ears.close_unless_used();
-                }
-            });
-        }
+        let early = speech.clone();
+        tokio::spawn(async move {
+            tokio::time::sleep(Duration::from_secs(5)).await;
+            // One that nobody has used yet may never be.
+            let is_used = early.lock().settings.model.is_some() || early.lock().settings.told.is_some();
+            if is_used
+                && let Ok(Some(path)) = early.local(&early.in_use().await)
+                && early.ears.warm(&path).await.is_ok()
+            {
+                early.ears.close_unless_used();
+            }
+        });
         speech
     }
 
@@ -273,8 +279,23 @@ impl Speech {
                 "detail": format!("{languages}. Found in {}", found.place)}));
         }
         let is_there = |id: &String| models.iter().any(|model| model["id"] == **id && model["state"] == "ready");
-        let chosen = settings.model.filter(is_there);
-        json!({"type": "speech", "model": chosen, "tidy": settings.tidy, "models": models})
+        let (chosen, news) = match settings.model.filter(is_there) {
+            Some(chosen) => (Some(chosen), None),
+            None => {
+                let best = best(&models);
+                let id = best.and_then(|model| model["id"].as_str()).map(str::to_owned);
+                (id.clone(), best.filter(|_| id != settings.told).map(introduction))
+            }
+        };
+        json!({"type": "speech", "model": chosen, "news": news, "tidy": settings.tidy, "models": models})
+    }
+
+    /// The model in use, chosen or not.
+    async fn in_use(&self) -> String {
+        self.ask_openrouter().await;
+        let speech = self.clone();
+        let wire = tokio::task::spawn_blocking(move || speech.wire()).await.unwrap_or_default();
+        wire["model"].as_str().unwrap_or_default().to_owned()
     }
 
     fn tell(&self) {
@@ -301,7 +322,7 @@ impl Speech {
             "speech_remove" => self.remove(&text("model")),
             // Someone starts to speak, and the model can be there when they are done.
             "speech_warm" => {
-                if let Ok(Some(path)) = self.local(&self.chosen()) {
+                if let Ok(Some(path)) = self.local(&self.in_use().await) {
                     self.ears.warm(&path).await.ok();
                 }
                 return;
@@ -321,6 +342,9 @@ impl Speech {
                 check_key(key).await?;
             }
             self.change(|settings| settings.key = Some(key.to_owned()).filter(|key| !key.is_empty()));
+        }
+        if let Some(told) = command["told"].as_str() {
+            self.change(|settings| settings.told = Some(told.to_owned()));
         }
         if let Some(tidy) = command["tidy"].as_bool() {
             self.change(|settings| settings.tidy = tidy);
@@ -422,10 +446,6 @@ impl Speech {
         Ok(())
     }
 
-    fn chosen(&self) -> String {
-        self.lock().settings.model.clone().unwrap_or_default()
-    }
-
     /// The file of a model that runs here. None for one that runs elsewhere.
     fn local(&self, id: &str) -> Result<Option<PathBuf>> {
         if let Some(path) = id.strip_prefix("file:") {
@@ -442,7 +462,7 @@ impl Speech {
     pub async fn transcribe(&self, command: &Value, project: Option<(PathBuf, bool)>) -> Result<String> {
         let audio = BASE64_STANDARD.decode(command["data"].as_str().unwrap_or_default())?;
         let kind = command["mime"].as_str().unwrap_or_default().to_owned();
-        let model = self.chosen();
+        let model = self.in_use().await;
         ensure!(!model.is_empty(), "Choose in the settings how Tive should listen");
         let words = tokio::task::spawn_blocking(move || project.map(|(folder, trusted)| words_of(&folder, trusted)));
         let words = words.await?.unwrap_or_default();
@@ -540,6 +560,40 @@ async fn check_key(key: &str) -> Result<()> {
     said(asked, "Google").await.map(drop)
 }
 
+/// Which of those that are ready listens until the user chooses. What stays here
+/// goes first if it is good, and what knows only English goes last.
+fn best(models: &[Value]) -> Option<&Value> {
+    let rank = |model: &Value| {
+        let text = |key: &str| model[key].as_str().unwrap_or_default().to_lowercase();
+        let (id, name) = (text("id"), text("name"));
+        let is_good =
+            ["large", "turbo", "qwen3-asr", "parakeet", "canary", "cohere"].iter().any(|it| name.contains(it));
+        match &*id {
+            "gemini" => 2,
+            "openrouter" => 3,
+            _ if text("detail").starts_with("english") => 5,
+            _ if OFFERED.iter().any(|offered| offered.id == id) => 0,
+            _ if is_good => 1,
+            _ => 4,
+        }
+    };
+    models.iter().filter(|model| model["state"] == "ready").min_by_key(|model| rank(model))
+}
+
+/// Said the first time someone speaks to a model that they did not choose.
+fn introduction(model: &Value) -> String {
+    let name = model["name"].as_str().unwrap_or_default();
+    let how = match model["id"].as_str().unwrap_or_default() {
+        "gemini" => "with the Google key found on your computer. What you say goes to Google",
+        "openrouter" => "through your OpenRouter sign-in. What you say goes to Google, paid from your balance there",
+        _ if model["detail"].as_str().is_some_and(|detail| detail.starts_with("English")) => {
+            "found on your computer. It only knows English"
+        }
+        _ => "on your computer. What you say stays there",
+    };
+    format!("Dictating with {name}, {how}. You can change this in Settings")
+}
+
 /// Names in a project that are spelled in a way of their own.
 fn words_of(folder: &Path, trusted: bool) -> Vec<String> {
     let mut files = crate::files::all(folder, trusted);
@@ -577,6 +631,26 @@ mod tests {
         {
             assert_eq!(name_of(other), None, "{other}");
         }
+    }
+
+    #[test]
+    fn the_best_of_what_is_here_listens() {
+        let model = |id: &str, name: &str, detail: &str, state: &str| json!({"id": id, "name": name, "detail": detail, "state": state});
+        let mut models = vec![
+            model("gemini", "Gemini Transcribe 1", "93 languages", "key"),
+            model("qwen3-asr", "Qwen3-ASR", "30 languages", "absent"),
+            model("file:/a", "Whisper base.en", "English only. Found in ~/a", "ready"),
+        ];
+        let chosen = |models: &[Value]| best(models).map(|model| model["id"].as_str().unwrap().to_owned());
+        assert_eq!(chosen(&models[..2]), None);
+        assert_eq!(chosen(&models).as_deref(), Some("file:/a"));
+        assert!(introduction(&models[2]).contains("only knows English"));
+        for (id, name) in [("file:/b", "Whisper small"), ("openrouter", "Gemini"), ("file:/c", "Whisper large-v3")] {
+            models.push(model(id, name, "Many languages", "ready"));
+            assert_eq!(chosen(&models).as_deref(), Some(id));
+        }
+        models[1]["state"] = "ready".into();
+        assert_eq!(chosen(&models).as_deref(), Some("qwen3-asr"));
     }
 
     #[test]

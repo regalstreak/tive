@@ -1016,6 +1016,8 @@ impl Workspace {
         welcome: bool,
         beside_buttons: f32,
         is_last: bool,
+        // To what is at its right.
+        room: f32,
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
         let is_split = self.is_split();
@@ -1033,7 +1035,7 @@ impl Workspace {
             .flex_none()
             .h(px(TITLE))
             .pl(px(16. + beside_buttons))
-            .pr(px(4.))
+            .pr(px(room))
             .flex()
             .items_center()
             .gap_2()
@@ -1652,7 +1654,10 @@ impl Render for Workspace {
                 .child(self.render_toggle(theme, cx))
                 .child(self.render_new_chat(theme, cx))
         });
-        let header = self.render_header(theme, welcome, if at == 0 { beside_buttons } else { 0. }, is_last, cx);
+        // The button of the panel is as far from the edge between them as its tabs are.
+        let header_room = between(4., panel::EDGE, if is_last { panel_shown } else { 0. });
+        let first = if at == 0 { beside_buttons } else { 0. };
+        let header = self.render_header(theme, welcome, first, is_last, header_room, cx);
         let terminal = (terminal_shown > 0. && self.panel != Some(Tool::Terminal))
             .then(|| self.render_bottom(terminal_height, theme, window, cx));
         let looked_at = div()

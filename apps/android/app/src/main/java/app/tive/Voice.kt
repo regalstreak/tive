@@ -79,7 +79,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 
 /** How the computer writes down what is said. */
 @Serializable
-data class Speech(val model: String? = null, val tidy: Boolean = false, val models: List<SpeechModel> = emptyList())
+data class Speech(val model: String? = null, val news: String? = null, val tidy: Boolean = false, val models: List<SpeechModel> = emptyList())
 
 @Serializable
 data class SpeechModel(
@@ -255,22 +255,36 @@ fun rememberDictation(store: Store, nav: Navigator): () -> Unit {
         if (given) store.voice.listen() else store.toast = "Allow the microphone for Tive in your phone's settings"
     }
     val start = remember(store, nav) {
+        val byPhone = {
+            try {
+                typed.launch(ofPhone)
+            } catch (_: ActivityNotFoundException) {
+                store.prefs.ownDictation = false
+                nav.sheet = Sheet.Dictation
+            }
+        }
         {
             val speech = store.speech
             when {
                 store.voice.stage != null -> {}
-                store.prefs.ownDictation -> try {
-                    typed.launch(ofPhone)
-                } catch (_: ActivityNotFoundException) {
-                    store.prefs.ownDictation = false
-                    nav.sheet = Sheet.Dictation
-                }
+                store.prefs.ownDictation -> byPhone()
                 !store.connected -> store.toast = "Your computer writes down what you say, and cannot be reached"
                 // It says so in a moment, and then this goes on.
                 speech == null -> { store.voice.isWanted = true; store.request("speech") }
-                speech.model == null -> nav.sheet = Sheet.Dictation
+                // An older bridge leaves it to the user to choose from what is ready.
+                speech.model == null && speech.models.any { it.state == "ready" } -> nav.sheet = Sheet.Dictation
+                // Nothing on the computer can listen.
+                speech.model == null -> {
+                    store.prefs.ownDictation = true
+                    store.toast = "Dictating with your phone's own, in one language at a time. There are better ones in Settings"
+                    byPhone()
+                }
                 else -> {
                     focus.clearFocus()
+                    speech.news?.let {
+                        store.toast = it
+                        store.request("speech_set", "told" to JsonPrimitive(speech.model))
+                    }
                     val given = ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
                     if (given) store.voice.listen() else asking.launch(Manifest.permission.RECORD_AUDIO)
                 }
@@ -410,7 +424,11 @@ fun DictationSheet(store: Store) {
             ) {
                 when (model.state) {
                     "key" -> Pill("Add key", height = 38.dp) { key = "" }
-                    "absent" -> Pill("Download", height = 38.dp) { store.request("speech_download", "model" to about) }
+                    "absent" -> Pill("Download", height = 38.dp) {
+                        // Whoever gets one wants to use it.
+                        store.prefs.ownDictation = false
+                        store.request("speech_download", "model" to about)
+                    }
                     "loading" -> Pill("Cancel", height = 38.dp) { store.request("speech_stop", "model" to about) }
                     else -> if (chosen) Icon("check", size = 20.dp, color = colors.accent)
                 }

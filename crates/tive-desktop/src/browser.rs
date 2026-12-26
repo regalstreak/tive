@@ -15,7 +15,7 @@ use crate::computers::Forwards;
 use crate::glass::{Glass, Material as _};
 use crate::input::{InputEvent, TextInput};
 use crate::motion::Glide;
-use crate::panel::Tool;
+use crate::panel::{EDGE, Tool};
 use crate::panes::{Visit, Web, Wish};
 use crate::theme::Theme;
 use crate::ui::{self, Reachable as _};
@@ -673,8 +673,9 @@ impl Workspace {
         let several = tabs.all.len() > 1;
         let strip = div()
             .flex_none()
-            .px(px(6.))
-            .pb(px(5.))
+            .pl(px(EDGE))
+            .pr(px(5.))
+            .h(px(32.))
             .flex()
             .items_center()
             .gap(px(2.))
@@ -693,8 +694,9 @@ impl Workspace {
         let outside = visit.address.clone();
         let bar = div()
             .flex_none()
-            .px(px(6.))
-            .pb(px(6.))
+            .px(px(EDGE))
+            .pt(px(4.))
+            .pb(px(EDGE))
             .flex()
             .items_center()
             .gap(px(2.))
@@ -707,7 +709,13 @@ impl Workspace {
                             .on_click(go(Web::reload)),
                     )
             })
-            .child(div().flex_1().min_w_0().px_1().child(ui::field(&browser.address, &theme).py(px(3.))))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .when(tab.web.is_some(), |d| d.px_1())
+                    .child(ui::field(&browser.address, &theme).py(px(3.))),
+            )
             .when(has_page, |d| {
                 let phone =
                     tool("page-phone", "phone", if tab.phone { "As on a computer" } else { "As on a phone" }, true)

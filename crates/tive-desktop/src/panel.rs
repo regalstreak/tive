@@ -14,6 +14,8 @@ use crate::workspace::{Page, TITLE, Workspace};
 
 pub const WIDTH: f32 = 440.;
 const NARROWEST: f32 = 320.;
+/// From its edges to whatever is marked in it, in every row alike.
+pub const EDGE: f32 = 8.;
 /// The page keeps at least this much.
 const PAGE: f32 = 420.;
 
@@ -137,7 +139,7 @@ impl Workspace {
             div()
                 .id(name)
                 .reachable(&theme)
-                .h(px(26.))
+                .h(px(28.))
                 .px(px(8.))
                 .flex()
                 .items_center()
@@ -158,7 +160,7 @@ impl Workspace {
         let head = div()
             .flex_none()
             .h(px(TITLE))
-            .pl(px(7. + beside_buttons))
+            .pl(px(EDGE + beside_buttons))
             .pr(px(4.))
             .flex()
             .items_center()

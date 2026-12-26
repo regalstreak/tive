@@ -311,6 +311,8 @@ pub struct Device {
 pub struct Speech {
     /// The id of the model in use, if one is chosen and there.
     pub model: Option<String>,
+    /// To be said once: which one it is, as the user did not choose it.
+    pub news: Option<String>,
     pub tidy: bool,
     pub models: Vec<SpeechModel>,
 }

@@ -22,7 +22,7 @@ use tive_core::terminal::{self, Cursor, Ink, Key, Screen, Size};
 use crate::keys::{Copy, FocusDown, FocusLeft, FocusRight, FocusUp, Paste};
 use crate::motion::{Glide, between};
 use crate::palette::Kind;
-use crate::panel::Tool;
+use crate::panel::{EDGE, Tool};
 use crate::theme::{MONO, Theme};
 use crate::ui;
 use crate::workspace::{Page, Workspace};
@@ -858,8 +858,9 @@ impl Workspace {
         let selected = terminal.as_ref().and_then(|terminal| terminal.read(cx).selected());
         let bar = div()
             .flex_none()
-            .h(px(34.))
-            .px(px(5.))
+            .h(px(32.))
+            .pl(px(EDGE))
+            .pr(px(6.))
             .flex()
             .items_center()
             .gap(px(2.))

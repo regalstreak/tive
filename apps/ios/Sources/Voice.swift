@@ -3,9 +3,9 @@ import SwiftUI
 
 /// How the computer writes down what is said.
 struct Speech: Equatable {
-    var model: String?, tidy = false, models: [SpeechModel] = []
+    var model: String?, news: String?, tidy = false, models: [SpeechModel] = []
 
-    init(_ json: J) { (model, tidy, models) = (json["model"].text, json["tidy"].flag, json["models"].list.map(SpeechModel.init)) }
+    init(_ json: J) { (model, news, tidy, models) = (json["model"].text, json["news"].text, json["tidy"].flag, json["models"].list.map(SpeechModel.init)) }
 }
 
 struct SpeechModel: Identifiable, Equatable {
@@ -67,6 +67,10 @@ private let longest = 600.0
         guard let speech = store.speech else { isWanted = true; store.request("speech"); return }
         if speech.model == nil { nav.sheet = .dictation; return }
         putKeyboardAway()
+        if let news = speech.news {
+            store.toast = news
+            store.request("speech_set", ["told": speech.model])
+        }
         if played != nil { return listen() }
         AVAudioApplication.requestRecordPermission { given in
             DispatchQueue.main.async { [self] in

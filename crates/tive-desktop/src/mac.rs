@@ -19,9 +19,10 @@ use objc2_app_kit::{
     NSAppearance, NSApplication, NSApplicationActivationPolicy, NSAutoresizingMaskOptions, NSButton,
     NSCellImagePosition, NSColor, NSCursor, NSEvent, NSEventMask, NSEventModifierFlags, NSEventType, NSFont,
     NSGlassEffectView, NSHapticFeedbackManager, NSHapticFeedbackPattern, NSHapticFeedbackPerformanceTime,
-    NSHapticFeedbackPerformer, NSImage, NSImageView, NSPasteboard, NSScrollView, NSScroller, NSTextDelegate,
-    NSTextField, NSTextInputClient, NSTextView, NSTextViewDelegate, NSView, NSVisualEffectBlendingMode,
-    NSVisualEffectMaterial, NSVisualEffectState, NSVisualEffectView, NSWindowOrderingMode,
+    NSHapticFeedbackPerformer, NSImage, NSImageView, NSPasteboard, NSScrollView, NSScroller,
+    NSStandardKeyBindingResponding, NSTextDelegate, NSTextField, NSTextInputClient, NSTextView, NSTextViewDelegate,
+    NSView, NSVisualEffectBlendingMode, NSVisualEffectMaterial, NSVisualEffectState, NSVisualEffectView,
+    NSWindowOrderingMode,
 };
 use objc2_foundation::{NSData, NSNotification, NSObject, NSPoint, NSRange, NSRect, NSSize, NSString};
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
@@ -268,6 +269,21 @@ define_class!(
             unsafe { msg_send![super(self), becomeFirstResponder] }
         }
 
+        /// To the system, return with shift is the same as return, which sends.
+        #[unsafe(method(keyDown:))]
+        fn key_down(&self, event: &NSEvent) {
+            let flags = event.modifierFlags();
+            let alone = !flags.intersects(NSEventModifierFlags::Command | NSEventModifierFlags::Control);
+            let is_return = matches!(event.keyCode(), 36 | 76) && flags.contains(NSEventModifierFlags::Shift);
+            // An input method that is in the middle of a word has a use for it.
+            if is_return && alone && !self.hasMarkedText() {
+                // SAFETY: Takes who asked for it, which may be nobody.
+                return unsafe { self.insertNewlineIgnoringFieldEditor(None) };
+            }
+            // SAFETY: Overrides a method with this signature.
+            unsafe { msg_send![super(self), keyDown: event] }
+        }
+
         /// A click that brings the window to the front already counts.
         #[unsafe(method(acceptsFirstMouse:))]
         fn accepts_first_mouse(&self, _: Option<&NSEvent>) -> bool {
@@ -433,8 +449,14 @@ impl ComposerDelegate {
             state.events.unbounded_send(ComposerEvent::Leave { back }).ok();
             return true;
         }
-        // Shift-return and option-return arrive as other commands and
-        // insert a line.
+        // Control-return would put in a separator that few programs know.
+        if command == sel!(insertLineBreak:) {
+            // SAFETY: Takes who asked for it, which may be nobody.
+            unsafe { state.text_view.insertNewlineIgnoringFieldEditor(None) };
+            return true;
+        }
+        // Option-return arrives as another command and inserts a line, and
+        // shift-return does not get here.
         let sends = command == sel!(insertNewline:) && state.return_sends.get();
         if sends {
             self.send();
@@ -774,7 +796,8 @@ impl Composer {
             line.setFont(font.as_deref());
             let needed = line.fittingSize().width;
             let (left, right) = self.beside(f64::from(width));
-            self.tall.set(needed > right - left - 14. || text.to_string().contains('\n'));
+            self.tall
+                .set(needed > right - left - 14. || text.to_string().contains(['\n', '\r', '\u{2028}', '\u{2029}']));
         }
         if self.frame.get().is_none_or(|frame| frame.size.width != f64::from(width))
             || self.laid_out_tall() != self.tall.get()
@@ -807,6 +830,8 @@ impl Composer {
 
     fn arrange(&self, width: f64, height: f64) {
         let (left, right) = self.beside(width);
+        // With a mouse, the system shows them all the time, and there is no room on one line.
+        self.scroll.setHasVerticalScroller(self.tall.get());
         if self.tall.get() {
             self.scroll.setFrame(rect(13., BAR, width - 26., height - BAR - 12.));
         } else {

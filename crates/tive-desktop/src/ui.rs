@@ -506,7 +506,7 @@ pub fn tab(id: impl Into<ElementId>, name: impl Into<SharedString>, chosen: bool
         .flex_none()
         .h(px(24.))
         .max_w(px(170.))
-        .px(px(9.))
+        .px(px(8.))
         .flex()
         .items_center()
         .gap(px(3.))
