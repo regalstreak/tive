@@ -159,6 +159,8 @@ pub struct Workspace {
     pub drafts: HashMap<String, String>,
     saving_draft: Option<gpui::Task<()>>,
     toast: Option<(u64, String)>,
+    /// What a Copy button on that toast would put on the clipboard.
+    toast_copy: Option<String>,
     toasts: u64,
     focus: FocusHandle,
     pub composer: Option<mac::Composer>,
@@ -287,6 +289,7 @@ impl Workspace {
             drafts: prefs::load_drafts(),
             saving_draft: None,
             toast: None,
+            toast_copy: None,
             toasts: 0,
             focus,
             composer,
@@ -485,11 +488,21 @@ impl Workspace {
     }
 
     pub fn show_toast(&mut self, text: String, cx: &mut Context<Self>) {
+        self.show_toast_with(text, None, cx);
+    }
+
+    /// A toast that offers the text a program in the terminal asked to copy.
+    pub fn show_toast_copy(&mut self, text: String, copy: String, cx: &mut Context<Self>) {
+        self.show_toast_with(text, Some(copy), cx);
+    }
+
+    fn show_toast_with(&mut self, text: String, copy: Option<String>, cx: &mut Context<Self>) {
         self.toasts += 1;
         let id = self.toasts;
         // Long ones take longer to read.
         let seconds = 4 + text.len() as u64 / 40;
         self.toast = Some((id, text));
+        self.toast_copy = copy;
         cx.spawn(async move |this, cx| {
             cx.background_executor().timer(Duration::from_secs(seconds.min(20))).await;
             this.update(cx, |this, cx| {
@@ -1173,7 +1186,13 @@ impl Workspace {
                     )))
             })
             .collect();
-        (!chips.is_empty()).then(|| div().occlude().flex().flex_wrap().gap_2().children(chips))
+        (!chips.is_empty()).then(|| {
+            div().occlude().flex().flex_wrap().gap_2().children(chips).with_animation(
+                "chips",
+                motion::fade(),
+                |d, t| d.opacity(t),
+            )
+        })
     }
 
     fn undo(&self, redo: bool) {
@@ -1461,7 +1480,8 @@ impl Render for Workspace {
             Page::Schedules => self.render_schedules(theme, cx).into_any_element(),
         };
         let toast = self.toast.as_ref().map(|(_, text)| {
-            div()
+            let copy = self.toast_copy.clone();
+            let toast = div()
                 .id("toast")
                 .absolute()
                 .top(px(HEADER + 8.))
@@ -1486,6 +1506,18 @@ impl Render for Workspace {
                     cx.notify();
                 }))
                 .child(text.clone())
+                .children(copy.map(|copy| {
+                    div().mt_2().child(ui::button("toast-copy", "Copy", &theme).on_click(cx.listener(
+                        move |this, _, _, cx| {
+                            cx.write_to_clipboard(gpui::ClipboardItem::new_string(copy.clone()));
+                            cx.stop_propagation();
+                            this.toast = None;
+                            this.toast_copy = None;
+                            this.show_toast("Copied".into(), cx);
+                        },
+                    )))
+                }));
+            toast.with_animation("toast", motion::fade(), |d, t| d.opacity(t))
         });
         // The sidebar slides out to the left as the page takes its place.
         let sidebar = (shown > 0.).then(|| {

@@ -382,9 +382,10 @@ impl Workspace {
                         .when(is_chosen, |d| d.child(ui::icon("check", &theme).size(px(13.)).text_color(theme.accent)))
                         .into_any_element(),
                     false => ui::button(gpui::ElementId::Name(format!("login {id}").into()), "Copy command", &theme)
-                        .on_click(move |_, _, cx| {
+                        .on_click(cx.listener(move |this, _, _, cx| {
                             cx.write_to_clipboard(gpui::ClipboardItem::new_string(login.clone()));
-                        })
+                            this.show_toast("Copied".into(), cx);
+                        }))
                         .into_any_element(),
                 };
                 row(ui::agent_icon(&agent.id, &theme), agent.name, detail, control, ready, theme)
@@ -473,9 +474,12 @@ impl Workspace {
                             .flex()
                             .gap_2()
                             .mt(px(6.))
-                            .child(ui::button("copy-link", "Copy link", &theme).on_click(move |_, _, cx| {
-                                cx.write_to_clipboard(gpui::ClipboardItem::new_string(link.clone()));
-                            }))
+                            .child(ui::button("copy-link", "Copy link", &theme).on_click(cx.listener(
+                                move |this, _, _, cx| {
+                                    cx.write_to_clipboard(gpui::ClipboardItem::new_string(link.clone()));
+                                    this.show_toast("Copied".into(), cx);
+                                },
+                            )))
                             .child(ui::button("stop-pairing", "Cancel", &theme).on_click(cx.listener(
                                 |this, _, _, cx| {
                                     this.stop_pairing(cx);

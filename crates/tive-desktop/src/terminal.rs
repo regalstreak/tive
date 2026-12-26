@@ -154,7 +154,8 @@ impl Terminal {
             if let Some(text) = self.engine.output(frame) {
                 match cx.global::<crate::prefs::Prefs>().terminals_copy {
                     true => cx.write_to_clipboard(ClipboardItem::new_string(text)),
-                    false => cx.emit(Say(json!({"type": "wants_to_copy"}))),
+                    // The text goes with it, so that it can still be offered.
+                    false => cx.emit(Say(json!({"type": "wants_to_copy", "text": text}))),
                 }
             }
             cx.emit(Say(json!({"type": "terminal_got", "terminal": self.id})));
@@ -252,6 +253,7 @@ impl Terminal {
     fn copy(&self, cx: &mut Context<Self>) {
         if let Some(text) = self.selected() {
             cx.write_to_clipboard(ClipboardItem::new_string(text));
+            cx.emit(Say(json!({"type": "copied"})));
         }
     }
 
@@ -740,10 +742,19 @@ impl Workspace {
             if !self.terminals.all.contains_key(&id) {
                 let terminal = cx.new(|cx| Terminal::new(id.clone(), cx));
                 cx.subscribe(&terminal, |this, _, Say(command), cx| match command["type"].as_str() {
-                    Some("wants_to_copy") => this.show_toast(
-                        "A program in the terminal wanted to change the clipboard. Settings can allow that.".into(),
-                        cx,
-                    ),
+                    // The setting stays for people who want this automatic.
+                    Some("wants_to_copy") => match command["text"].as_str() {
+                        Some(text) => this.show_toast_copy(
+                            "A program in the terminal wanted to change the clipboard.".into(),
+                            text.to_owned(),
+                            cx,
+                        ),
+                        None => this.show_toast(
+                            "A program in the terminal wanted to change the clipboard. Settings can allow that.".into(),
+                            cx,
+                        ),
+                    },
+                    Some("copied") => this.show_toast("Copied".into(), cx),
                     _ => this.request_home(command.clone()),
                 })
                 .detach();

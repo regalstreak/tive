@@ -542,6 +542,7 @@ impl Transcript {
     fn copy(&mut self, _: &Copy, _: &mut Window, cx: &mut Context<Self>) {
         if let Some(text) = self.selected_text() {
             cx.write_to_clipboard(ClipboardItem::new_string(text));
+            cx.emit(Asked::Copied);
         } else {
             cx.propagate();
         }
@@ -657,7 +658,7 @@ impl Transcript {
         styled
     }
 
-    fn render_block(&self, fragment: Fragment, block: &Block, theme: &Theme) -> AnyElement {
+    fn render_block(&self, fragment: Fragment, block: &Block, theme: &Theme, cx: &mut Context<Self>) -> AnyElement {
         match block {
             Block::Paragraph(text) => div().child(self.text(fragment, text, theme)).into_any_element(),
             Block::Heading { level, text } => {
@@ -702,7 +703,10 @@ impl Transcript {
                     .id(("copy", fragment.0 * 4096 + fragment.1))
                     .cursor_pointer()
                     .hover(|s| s.text_color(theme.text))
-                    .on_click(move |_, _, cx| cx.write_to_clipboard(ClipboardItem::new_string(copied.clone())))
+                    .on_click(cx.listener(move |_, _, _, cx| {
+                        cx.write_to_clipboard(ClipboardItem::new_string(copied.clone()));
+                        cx.emit(Asked::Copied);
+                    }))
                     .child("Copy");
                 let labelled = !language.is_empty();
                 div()
@@ -1133,9 +1137,10 @@ impl Transcript {
                                     ui::icon_button(("copy-prompt", ix), "copy", theme)
                                         .size(px(26.))
                                         .tooltip(ui::tip_of("Copy"))
-                                        .on_click(move |_, _, cx| {
+                                        .on_click(cx.listener(move |_, _, _, cx| {
                                             cx.write_to_clipboard(ClipboardItem::new_string(copied.clone()));
-                                        }),
+                                            cx.emit(Asked::Copied);
+                                        })),
                                 )
                                 .child(
                                     ui::icon_button(("edit-prompt", ix), "edit", theme)
@@ -1189,7 +1194,7 @@ impl Transcript {
                             let name = path.rsplit('/').next().unwrap_or(path).to_owned();
                             self.render_picture(picture_id(&id, path), name, PICTURE, theme, cx)
                         }
-                        _ => self.render_block((ix, part), block, theme),
+                        _ => self.render_block((ix, part), block, theme, cx),
                     };
                     rows.push(div().pt(px(gap)).child(content));
                 }
@@ -1211,9 +1216,10 @@ impl Transcript {
                             ui::icon_button(("copy-answer", ix), "copy", theme)
                                 .size(px(26.))
                                 .tooltip(ui::tip_of("Copy"))
-                                .on_click(move |_, _, cx| {
-                                    cx.write_to_clipboard(ClipboardItem::new_string(text.clone()))
-                                }),
+                                .on_click(cx.listener(move |_, _, _, cx| {
+                                    cx.write_to_clipboard(ClipboardItem::new_string(text.clone()));
+                                    cx.emit(Asked::Copied);
+                                })),
                         )
                         .child(self.branch_button(ix, theme, cx))
                 });

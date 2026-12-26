@@ -937,7 +937,7 @@ impl Workspace {
                     item("copy-id", "Copy resume command").on_click(cx.listener(move |this, _, _, cx| {
                         this.row_menu = None;
                         cx.write_to_clipboard(ClipboardItem::new_string(format!("pi --session {copy}")));
-                        cx.notify();
+                        this.show_toast("Copied".into(), cx);
                     }))
                 }))
                 .child(item("beside", "Open beside").on_click(cx.listener(move |this, _, window, cx| {
