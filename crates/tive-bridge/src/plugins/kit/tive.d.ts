@@ -7,7 +7,7 @@ declare module "tive" {
   type Child = Part | Child[] | null | undefined | false | "";
   interface Common { id?: string | number; /** Takes the room that is left. */ grow?: boolean }
 
-  interface MenuItem { title: string; icon?: string; danger?: boolean; do: Do }
+  interface MenuItem { title: string; detail?: string; icon?: string; danger?: boolean; /** Asks this before it does it. */ confirm?: string; do: Do }
   interface Item extends Common {
     title: string;
     /** Below the title, or behind it where there is room. */

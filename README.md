@@ -18,6 +18,20 @@ can, and are always encrypted.
 
 Sessions you start with `pi` in a terminal show up in the app too.
 
+## Plugins
+
+Ask an agent for a view of your own, "make me a board for these bugs", and it appears beside the chat,
+on the computer and the phone alike. A plugin is a small program in TypeScript, Python or anything
+else that says what to show; there is nothing to build, and it changes on screen as it is written.
+
+```bash
+tive plugin guide       # all there is to know, for you and for agents
+tive plugin new todo    # a first one, to change
+```
+
+Files, a viewer for tables and archives, a board, pull requests, databases and disk space are there
+already, made the same way.
+
 ## Develop
 
 ```bash

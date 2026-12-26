@@ -30,10 +30,31 @@ methods agents can call. There they are drawn like a terminal, and only on a Mac
 
 | Where | What |
 |---|---|
-| `crates/tive-bridge/src/plugins/` | `host.rs` runs them and owns views, `manifest.rs` reads `plugin.json`, `files.rs` and `viewer.rs` are our own, `kit/` has the kits, `GUIDE.md` |
-| `crates/tive-core/src/parts.rs` | What a view is made of, for the desktop; patches |
-| `crates/tive-desktop/src/parts.rs`, `Parts.kt`, `Parts.swift` | Draw it |
-| `plugins/` | Others of ours, written with the kits: board, pull requests, database |
+| `crates/tive-bridge/src/plugins/` | `host.rs` runs them and owns views, `manifest.rs` reads `plugin.json`, `parts.rs` knows every part (mistakes, `settle`, what a view says in words), `own/` has Files and Viewer, `kit/` the kits, `GUIDE.md` is for authors |
+| `crates/tive-core/src/parts.rs`, `patch.rs` | What a client keeps of a view: its tree, changes to it, rows of long lists |
+| `crates/tive-desktop/src/parts.rs` and `parts/` | Draw it with GPUI: `reading.rs`, `controls.rs`, `lists.rs`. `plugins.rs` is the tool in the panel, the page in the settings, and what plugins may ask of the app |
+| `Parts.kt`, `PartControls.kt`, `PartLists.kt`, `Views.kt` | The same for Android; `Parts.swift` and so on for the iPhone |
+| `crates/tive-mobile/src/draw.rs` | `dressed`: trees for phones with their text parsed and coloured |
+| `plugins/` | Others of ours, written with the kits: board, pull requests, database, space. They are in the program (`kit.rs`), for the user to get |
+
+A new part goes into `parts.rs` of the bridge, both kits, `GUIDE.md`, and the three that draw. One
+that an app does not know is left out there, and nothing else breaks.
+
+## Drawing, the same everywhere
+
+- **Height.** Lists, tables, code and pictures with `grow`, and boards and splits, fill the page and
+  scroll by themselves; a page without any scrolls as a whole. In a row, `grow` is sideways. In a
+  card there is nothing left to take, so the bridge drops it there (`parts::settle`).
+- **Width.** `wide` is false if any screen that shows the view is narrow: a phone, or a panel under
+  600 points. Columns of tables are as wide as what is in them and only grow; what is left over
+  goes to the first with words.
+- **Rows on demand.** A list with a `count` and no rows is asked for in pieces of 100. A new `version`
+  asks again, and the old rows stay until the new ones are there. The kits wait with an answer
+  until the view is open, as it may be woken by the question.
+- **Typing.** A field that tells with every letter does not take over what comes back meanwhile. Only
+  a form keeps what is in it, until it is sent.
+- **Phones** move cards by a menu where one drags on a desktop, and send files of their own where one
+  drops them there (`PUT /file?dropped=name`, kept for a day).
 
 ## Between bridge and apps
 
@@ -44,10 +65,12 @@ methods agents can call. There they are drawn like a terminal, and only on a Mac
 | `opener_set {ext, plugin}` | Who opens such files |
 | `views {views[]}` | What is open: plugin, title, icon, state, note, folder, chat |
 | `view_open {plugin, view?, params?, sid}` → `view_opened {view}` | |
-| `view_look {view, wide, dark}` / `view_leave {view}` | Starts and ends `view_shown` |
-| `view_shown {view, seq, tree}`, `view_changed {view, seq, ops}` | All of it, then what changed: `[path, value]`. After a gap in `seq`, look again |
+| `view_look {view, wide}` / `view_leave {view}` | Starts and ends `view_shown` |
+| `view_shown {view, seq, tree}`, `view_changed {view, seq, changes}` | All of it, then what changed: `[path, value]`. After a gap in `seq`, look again |
 | `view_event {view, action, value?}` | Someone did something. `action` is what the part said, untouched |
 | `view_rows {view, list, from, count, version}` → the same with `rows` | |
+| `view_says {view, do, ..}` | A toast, a text for the message, a link or something to copy, for whoever looks |
+| `plugin_gallery`, `plugin_new`, `plugin_log`, `plugin_restart` | |
 | `view_close {view}` | |
 | `open_file {path, sid, with?}` → `file_opened {path, with, view?, choices}` | `with` is `tive` if the app shows it itself |
 | `plugin_call {plugin, method, params, view?}` → `plugin_answer {result \| error}` | |

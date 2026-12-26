@@ -1510,7 +1510,9 @@ impl Render for Workspace {
                 files.viewer().into_iter().for_each(|viewer| viewer.rest());
             }
         }
-        self.prepare_views(shows_panel && self.panel == Some(Tool::Plugins), window, cx);
+        // By where it goes, and not on every step of the way there.
+        let panel_rests = if full { room } else { beside };
+        self.prepare_views(shows_panel && self.panel == Some(Tool::Plugins), panel_rests, window, cx);
         let wanted = self.resizing_terminal.unwrap_or(terminal_height);
         let terminal_height = wanted.clamp(100., (f32::from(viewport.height) - 320.).max(100.));
         let shows_terminal = self.terminals.open && self.page == Page::Chat;

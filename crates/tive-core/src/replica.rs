@@ -834,7 +834,7 @@ impl Replica {
 
     /// Starts to look at a view, and stops with any other.
     pub fn look(&mut self, view: Option<&str>, wide: bool) {
-        self.is_wide = wide;
+        let is_other = std::mem::replace(&mut self.is_wide, wide) != wide;
         let others: Vec<_> = self.seen.keys().filter(|id| Some(&***id) != view).cloned().collect();
         for id in others {
             self.seen.remove(&id);
@@ -842,6 +842,8 @@ impl Replica {
         }
         if let Some(view) = view.filter(|view| !self.seen.contains_key(*view)) {
             self.seen.insert(view.to_owned(), Seen::default());
+            self.outbox.push(json!({"type": "view_look", "view": view, "wide": wide}));
+        } else if let Some(view) = view.filter(|_| is_other) {
             self.outbox.push(json!({"type": "view_look", "view": view, "wide": wide}));
         }
     }

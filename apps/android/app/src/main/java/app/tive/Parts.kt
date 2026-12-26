@@ -240,7 +240,7 @@ private fun Line(part: Part, at: String, modifier: Modifier) {
 private fun RowScope.Beside(all: List<IndexedValue<Part>>, at: String) = all.forEach { (ix, child) ->
     key(child.id ?: ix) {
         val room = when {
-            child.grow || child.grows || child.type == "space" -> Modifier.weight(1f)
+            child.grow || child.grows || child.type in setOf("space", "search", "input") -> Modifier.weight(1f)
             // Gives way to what is beside it, rather than push that out.
             child.type == "text" || child.type == "column" -> Modifier.weight(1f, fill = false)
             else -> Modifier

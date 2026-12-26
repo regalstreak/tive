@@ -180,7 +180,7 @@ struct PartTable: View {
 
     private func letters(_ columns: [Part], _ rows: Rows) -> [Int] {
         let key = at + columns.map { $0.text("title") }.joined(separator: "\n")
-        var letters = held.letters[key] ?? columns.map { max($0.text("title").count + 2, $0["width"].int, 4) }
+        var letters = held.letters[key] ?? columns.map { max($0.text("title").count + (part["sort"].isThere ? 3 : 1), $0["width"].int, 4) }
         for ix in max(0, near - 30)..<max(1, min(near + 30, rows.count)) { for nth in columns.indices { letters[nth] = max(letters[nth], min(cell(rows[ix], nth).text.count, 40)) } }
         held.letters[key] = letters
         return letters
@@ -191,7 +191,9 @@ struct PartTable: View {
         let letters = letters(columns, rows), own = letters.reduce(0) { $0 + CGFloat($1) * 8 + 24 }
         GeometryReader { room in
             let whole = max(own, room.size.width)
-            let wide = letters.indices.map { CGFloat(letters[$0]) * 8 + 24 + ($0 == letters.count - 1 ? whole - own : 0) }
+            // What is left over goes to the first one with words in it: numbers stay together.
+            let roomy = columns.firstIndex { $0.text("align") != "end" && !$0["mono"].flag } ?? columns.count - 1
+            let wide = letters.indices.map { CGFloat(letters[$0]) * 8 + 24 + ($0 == roomy ? whole - own : 0) }
             ScrollView(.horizontal, showsIndicators: false) {
                 VStack(spacing: 0) {
                     HStack(spacing: 0) { ForEach(columns.indices, id: \.self) { head(columns[$0], wide[$0]) } }.frame(height: Self.high)
@@ -203,7 +205,8 @@ struct PartTable: View {
                 }.frame(width: whole)
             }
         }
-        .frame(maxHeight: part.grow ? .infinity : min(CGFloat(max(rows.count, 2)) * Self.high + Self.high + 2, 480)).lit(.card, 16)
+        // Without a height, there would be none in a page that scrolls.
+        .frame(height: part.grow ? nil : min(CGFloat(max(rows.count, 2)) * Self.high + Self.high + 2, 480)).lit(.card, 16)
         .modifier(Wanting(part: part, isLong: rows.sent == nil, near: $near))
     }
 

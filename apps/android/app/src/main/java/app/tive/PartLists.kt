@@ -207,13 +207,15 @@ fun Grid(part: Part, at: String, modifier: Modifier) {
     val columns = part.list("columns").map { if (it is JsonObject) Part(it) else Part(JsonObject(mapOf("title" to it))) }
     val titles = columns.map { it.text("title") }
     // They only become wider, as others are scrolled to.
-    val letters = remember(at, titles) { IntArray(columns.size) { maxOf(titles[it].length + 2, columns[it].number("width")?.toInt() ?: 4) } }
+    val letters = remember(at, titles) { IntArray(columns.size) { maxOf(titles[it].length + (if (part["sort"] != null) 3 else 1), columns[it].number("width")?.toInt() ?: 4) } }
     val first = list.firstVisibleItemIndex
     for (ix in first until minOf(first + 30, rows.count)) for (nth in columns.indices) letters[nth] = maxOf(letters[nth], cell(rows[ix], nth).first.length.coerceAtMost(40))
     BoxWithConstraints((if (part.grow) modifier.fillMaxSize() else modifier.fillMaxWidth().heightIn(max = 480.dp)).lit(Lit.Card, RoundedCornerShape(16.dp))) {
         val own = letters.sumOf { it * 8 + 24 }.dp
         val whole = maxOf(own, maxWidth)
-        fun wide(nth: Int) = (letters[nth] * 8 + 24).dp + if (nth == columns.lastIndex) whole - own else 0.dp
+        // What is left over goes to the first one with words in it: numbers stay together.
+        val roomy = columns.indexOfFirst { it.text("align") != "end" && !it.flag("mono") }.let { if (it < 0) columns.lastIndex else it }
+        fun wide(nth: Int) = (letters[nth] * 8 + 24).dp + if (nth == roomy) whole - own else 0.dp
         Column(Modifier.horizontalScroll(rememberScrollState()).width(whole)) {
             Row(Modifier.height(40.dp), verticalAlignment = Alignment.CenterVertically) {
                 columns.forEachIndexed { nth, column ->

@@ -148,13 +148,20 @@ fun PluginSettings(store: Store) = Card(Modifier.fillMaxWidth()) {
 
 /** What an item offers, from the bottom. */
 @Composable
-fun MenuSheet(sheet: Sheet.Menu, close: () -> Unit) = LazyColumn(Modifier.padding(horizontal = 8.dp)) {
-    if (sheet.title.isNotEmpty()) item { SheetTitle(sheet.title) }
-    items(sheet.items) { item ->
-        val danger = item.flag("danger")
-        Option(item.text("title"), item.text("detail"), item.some("icon"), item.flag("chosen"), if (danger) colors.removed else null) {
-            close()
-            sheet.pick(item)
+fun MenuSheet(sheet: Sheet.Menu, close: () -> Unit) {
+    // The one that asked whether it is meant.
+    var asked by remember { mutableStateOf<Part?>(null) }
+    LazyColumn(Modifier.padding(horizontal = 8.dp)) {
+        if (sheet.title.isNotEmpty()) item { SheetTitle(sheet.title) }
+        items(sheet.items) { item ->
+            val asks = asked === item
+            val tint = if (item.flag("danger") || asks) colors.removed else null
+            Option(item.text(if (asks) "confirm" else "title"), item.text("detail"), item.some("icon"), item.flag("chosen"), tint) {
+                if (item.some("confirm") != null && !asks) asked = item else {
+                    close()
+                    sheet.pick(item)
+                }
+            }
         }
     }
 }

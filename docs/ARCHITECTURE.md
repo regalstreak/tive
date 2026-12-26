@@ -32,6 +32,7 @@ No server of ours sees a chat. See §5a for how a phone gets through.
 | `crates/tive-mobile/` | The core for phones: `tive-core` behind two functions, JSON in and out. `android.rs` and `apple.rs` are the doors to Kotlin and Swift, `tools.rs` terminals and tunnels. |
 | `apps/android/` | The Android app, Kotlin and Compose. Draws what the core tells and holds no logic about chats. |
 | `apps/ios/` | The iPhone and iPad app, SwiftUI, for iOS 18 and later. The same as the Android app, file by file. `project.yml` makes the Xcode project; `Drive/` plays taps from a file, for testing. |
+| `plugins/` | Plugins of our own that one can get, written with the kits. See §5o. |
 | `apps/pi-extension/tivecode-live/` | pi extension that attaches a terminal session to the bridge. See §4. |
 | `scripts/` | `install-bridge.sh` (launchd service), `build-mac-app.sh` (`/Applications/Tive.app`), `build-linux.sh` (`.deb` and `.tar.gz`), `look-windows.ps1` and `try-windows.ps1` (use the app on a Windows machine and take pictures), `build-android.sh` (core and APK), `build-ios.sh` (core and app), `share-icons.py` (the Mac app's icons for the phones). |
 | `crates/tive-bridge/tests/` | Drive a real bridge over its socket against `support/fakepi.rs`, a stand-in for pi. |
@@ -444,8 +445,8 @@ What opens is uncovered like a curtain: it stands still and at most a screen of 
 
 ## 5l. Blocks (`hub/blocks.rs`, `Block` in the core)
 
-Whatever runs is one kind of thing: a `Block` has an id, a kind (chat or terminal, and one
-day a plugin), a state (working, waiting for the user, done, failed) and the chat that
+Whatever runs is one kind of thing: a `Block` has an id, a kind (chat, terminal, page or the
+view of a plugin), a state (working, waiting for the user, done, failed) and the chat that
 started it. `Replica::blocks` tells those of the open chat, and every app shows them as cards
 above the message box. `blocks`, `block_text`, `block_tell` and `block_close` work on any;
 the last stops what works and puts away the card of what does not.
@@ -503,6 +504,24 @@ bridge writes it down, so there is one choice of model for all devices, and one 
   16 kHz that models want.
 - `TIVE_MIC=/file.wav` speaks for the microphone in the app for computers. A debug build on Android
   takes `files/mic.m4a`, the iPhone's simulator `Documents/mic.m4a`.
+
+## 5o. Plugins (`plugins/` in the bridge)
+
+A plugin is a program that says what to show, in parts, and every app draws those with its own
+controls. `PLUGINS.md` has the design and the frames, and `tive plugin guide` prints what an
+author needs. What matters elsewhere:
+
+- **The bridge owns the views** and sends them to whoever looks (`view_look`): all of it first, then
+  only what changed. `Seen` in the core keeps a view and asks for rows of long lists as they come
+  into sight.
+- **Files go to whoever says they can show them** (`openers`). A client asks with `open_file` for
+  those, and shows all others itself: text, pictures, films, sounds and PDFs. On a Mac those
+  are AVKit and PDFKit (`Viewer` in `panes.rs`); Windows and Linux show what it looks like and
+  open it with the system's program.
+- **Our own have no other way in.** Files and Viewer are processes of the bridge's own program
+  (`tive-bridge plugin files`), which speak the same protocol.
+- **The first run is asked for**, by the folder it is in, and agents with limits have to ask before
+  they change a plugin (`RUNS`).
 
 ## 5e. An answer as it is written (`stream.rs` in `tive-core`)
 

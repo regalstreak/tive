@@ -106,6 +106,24 @@ fn distance(a: &str, b: &str) -> usize {
     row[b.len()]
 }
 
+/// What lies in a card, a section or a form is as high as it is. Nothing in there can take the
+/// height that is left on the page, though a plugin may well ask for that.
+pub fn settle(part: &mut Value, is_inside: bool) {
+    let kind = part["type"].as_str().unwrap_or_default();
+    let inside = is_inside || matches!(kind, "card" | "section" | "form");
+    if is_inside && matches!(kind, "list" | "table" | "code" | "diff" | "picture") {
+        part.as_object_mut().map(|part| part.remove("grow"));
+    }
+    for child in part.get_mut("children").and_then(Value::as_array_mut).into_iter().flatten() {
+        settle(child, inside);
+    }
+    for name in ["list", "detail"] {
+        if let Some(child) = part.get_mut(name).filter(|child| child.is_object()) {
+            settle(child, inside);
+        }
+    }
+}
+
 /// What is on a view, in words: for agents, who then know what they made without a picture of it.
 pub fn outline(tree: &Value) -> String {
     let mut out = String::new();
@@ -212,6 +230,17 @@ mod tests {
         let found: Vec<_> = found.into_iter().collect();
         assert_eq!(found.len(), 3, "{found:?}");
         assert!(found.iter().any(|why| why.contains("did you mean “list”")));
+    }
+
+    #[test]
+    fn nothing_in_a_card_takes_what_is_left() {
+        let table = || json!({"type": "table", "grow": true});
+        let mut tree = json!({"type": "column", "children": [table(), {"type": "card", "children": [
+            {"type": "row", "children": [{"type": "column", "grow": true, "children": [table()]}]}]}]});
+        settle(&mut tree, false);
+        assert_eq!(tree["children"][0]["grow"], true);
+        let column = &tree["children"][1]["children"][0]["children"][0];
+        assert_eq!((&column["grow"], column["children"][0].get("grow")), (&json!(true), None));
     }
 
     #[test]

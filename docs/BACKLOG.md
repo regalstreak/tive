@@ -2,24 +2,14 @@
 
 Wanted, not started.
 
-## Plugins
+## Plugins, further
 
-After blocks, parallel agents and the browser as a block, all of which are built with this in
-mind. The point is to ask for a small app and have it appear: "make me a board for these
-bugs", written by any agent, beside the chat and on the phone.
+They are there (`PLUGINS.md`). What could follow:
 
-- A plugin is a program on the computer, in any language, that talks JSON with the bridge. It
-  describes what to show and each app draws that with its own parts; no web pages, and
-  nothing of it is installed on a phone. A kit for TypeScript comes first.
-- Parts: lists, text, code, changes of files, forms, buttons, progress, tables, pictures,
-  simple charts. Later an area to draw in, and perhaps a web page for what needs one (3D).
-- It shows up as a block, a card in a chat or a command in the search, and cannot restyle or
-  move what is Tive's. Its actions are commands of `tive` too, so agents can use it.
-- It keeps data of its own, and changes in place when an agent rewrites it.
-- It can do whatever its user can, so ask before it first runs and say who made it. No store
-  until plugins can be held to limits.
-- First two of our own: pull requests, and local servers. The format is published once those
-  are good. Later, what is built in (files, changes, ...) may become plugins as well.
+- An area to draw in, and perhaps a web page for what needs one (3D, maps).
+- A place to find those of others. Not before they can be held to limits: today, one can do
+  whatever its user can.
+- What is built in (changes, terminal, browser) as plugins as well.
 
 ## Cloud agents
 

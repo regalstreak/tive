@@ -153,13 +153,19 @@ struct PluginSettings: View {
 struct MenuSheet: View {
     @Environment(\.dismiss) private var dismiss
     let menu: ItemMenu
+    /// The one that asked whether it is meant.
+    @State private var asked: Int?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             if !menu.title.isEmpty { SheetTitle(menu.title) }
             ForEach(menu.items.indices, id: \.self) { ix in
-                let item = menu.items[ix]
-                Option(item.text("title"), item.text("detail"), icon: item.some("icon"), chosen: item["chosen"].flag, tint: item["danger"].flag ? .removed : nil) { dismiss(); menu.pick(item) }
+                let item = menu.items[ix], asks = asked == ix
+                Option(item.text(asks ? "confirm" : "title"), item.text("detail"), icon: item.some("icon"), chosen: item["chosen"].flag, tint: item["danger"].flag || asks ? .removed : nil) {
+                    if item.some("confirm") != nil && !asks { return asked = ix }
+                    dismiss()
+                    menu.pick(item)
+                }
             }
         }.padding(.horizontal, 8)
     }

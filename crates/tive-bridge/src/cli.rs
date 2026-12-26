@@ -65,7 +65,7 @@ Files and plugins
   tive plugin look NAME|ID                 what a view shows, in words
   tive plugin guide                        how to write one. Read it before you do
   tive plugin new NAME [--python] [--project]   makes a first one to go on from; prints where
-  tive plugin log NAME                     what it printed, and what is wrong with it
+  tive plugin log NAME [--all]             what it printed since it last changed, and what is wrong with it
   tive plugin restart NAME
 
 Browser (acts on the tab in front, or on --tab N)
@@ -557,8 +557,9 @@ async fn plugin(mut bridge: Bridge, action: &str, mut words: Words) -> anyhow::R
             );
         }
         "log" => {
+            let all = words.flag("--all");
             let name = words.next("which plugin")?;
-            let text = bridge.ask("plugin_log", json!({"plugin": name})).await?;
+            let text = bridge.ask("plugin_log", json!({"plugin": name, "all": all})).await?;
             let text = plain(text["text"].as_str().unwrap_or_default());
             println!("{}", if text.is_empty() { "Nothing yet" } else { &text });
         }

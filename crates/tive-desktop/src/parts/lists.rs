@@ -335,8 +335,10 @@ impl Parts {
         let titles: Vec<_> = columns.iter().map(title).collect();
         if fits.0 != titles {
             let least = |column: &Value| column["width"].as_u64().unwrap_or(4) as usize;
+            // With room for the arrow of the one it is sorted by.
+            let arrow = if part["sort"].is_null() { 1 } else { 3 };
             let letters =
-                columns.iter().zip(&titles).map(|(column, title)| least(column).max(title.chars().count() + 1));
+                columns.iter().zip(&titles).map(|(column, title)| least(column).max(title.chars().count() + arrow));
             *fits = (titles.clone(), letters.collect());
         }
         for (ix, letters) in fits.1.iter_mut().enumerate() {
@@ -348,7 +350,9 @@ impl Parts {
         let whole: f32 = widths.iter().sum();
         let scroll = self.lists.entry(key.to_owned()).or_default().clone();
         let aside = scroll.0.borrow().base_handle.offset().x;
-        let last = columns.len().saturating_sub(1);
+        // What is left over goes to the first one with words in it: numbers stay together.
+        let has_words = |column: &Value| text(column, "align") != "end" && column["mono"] != true;
+        let roomy = columns.iter().position(has_words).unwrap_or(columns.len().saturating_sub(1));
         let heads = columns.iter().enumerate().map(|(ix, column)| {
             let by = if column["id"].is_null() { title(column).into() } else { column["id"].clone() };
             let (sort, sorted) = (part["sort"].clone(), text(column, "sorted"));
@@ -357,7 +361,7 @@ impl Parts {
                 .id(element("head", &format!("{key}/{ix}")))
                 .flex_none()
                 .w(px(widths[ix]))
-                .when(ix == last, |d| d.flex_1())
+                .when(ix == roomy, |d| d.flex_1())
                 .h_full()
                 .px(px(11.))
                 .flex()
@@ -402,7 +406,7 @@ impl Parts {
                     div()
                         .flex_none()
                         .w(px(*width))
-                        .when(nth == last, |d| d.flex_1())
+                        .when(nth == roomy, |d| d.flex_1())
                         .px(px(11.))
                         .flex()
                         .items_center()

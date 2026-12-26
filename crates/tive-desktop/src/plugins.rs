@@ -28,7 +28,7 @@ pub struct Views {
     /// What draws it, which stays while the panel is closed.
     shown: Option<Shown>,
     /// What the bridge was told we look at, and over which connection.
-    looked: Option<(String, EntityId)>,
+    looked: Option<(String, EntityId, bool)>,
     strip: ui::Strip,
     /// Ours that one could get were asked for.
     has_asked: bool,
@@ -97,7 +97,7 @@ impl Workspace {
     }
 
     /// Before each frame: the bridge only sends what someone sees.
-    pub fn prepare_views(&mut self, is_seen: bool, window: &mut Window, cx: &mut Context<Self>) {
+    pub fn prepare_views(&mut self, is_seen: bool, width: f32, window: &mut Window, cx: &mut Context<Self>) {
         let wanted = if is_seen { self.chosen_view(cx) } else { None };
         let shown = self.views.shown.as_ref();
         // Keys must not go to what is gone.
@@ -115,7 +115,8 @@ impl Workspace {
         } else if wanted.is_none() && had_keyboard {
             window.focus(&self.focus, cx);
         }
-        let looks = wanted.clone().map(|id| (id, self.transcript.entity_id()));
+        let is_wide = width >= crate::parts::WIDE;
+        let looks = wanted.clone().map(|id| (id, self.transcript.entity_id(), is_wide));
         if self.views.looked == looks {
             return;
         }
@@ -127,7 +128,7 @@ impl Workspace {
         let columns: Vec<_> = self.columns.iter().map(|column| (column.id, column.transcript.clone())).collect();
         for (id, transcript) in columns {
             let view = wanted.as_deref().filter(|_| id == self.active);
-            transcript.update(cx, |transcript, _| transcript.replica.look(view, true));
+            transcript.update(cx, |transcript, _| transcript.replica.look(view, is_wide));
             self.flush_column(id, cx);
         }
     }

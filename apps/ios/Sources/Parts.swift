@@ -261,7 +261,7 @@ private struct Beside: View {
             HStack(alignment: align == "start" ? .top : .center, spacing: gap) {
                 if align == "end" { Spacer(minLength: 0) }
                 ForEach(all) { child in
-                    let wide = child.part.grow || child.part.grows
+                    let wide = child.part.grow || child.part.grows || ["search", "input"].contains(child.part.type)
                     PartView(part: child.part, at: child.at)
                         .frame(maxWidth: wide ? .infinity : nil, maxHeight: child.part.grows ? .infinity : nil, alignment: .leading)
                         // Texts give way to what is beside them, rather than push that out.

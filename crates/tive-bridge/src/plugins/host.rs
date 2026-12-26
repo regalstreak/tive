@@ -851,7 +851,8 @@ impl Plugins {
     }
 
     fn show(&self, id: &str, mut params: Value) {
-        let tree = params["tree"].take();
+        let mut tree = params["tree"].take();
+        parts::settle(&mut tree, false);
         for why in parts::problems(&tree) {
             self.object(id, why);
         }
@@ -1160,7 +1161,11 @@ impl Plugins {
         Some(match problem {
             Some(why) => format!("{} does not run:\n{why}", view.title),
             None if view.tree.is_null() => format!("{} shows nothing yet", view.title),
-            None => format!("{}\n{}", view.title, parts::outline(view.next.as_ref().unwrap_or(&view.tree))),
+            None => {
+                let about = [&view.state, &view.note].into_iter().filter(|text| !text.is_empty() && *text != "open");
+                let about = about.fold(view.title.clone(), |all, text| format!("{all} · {text}"));
+                format!("{about}\n{}", parts::outline(view.next.as_ref().unwrap_or(&view.tree)))
+            }
         })
     }
 
@@ -1172,7 +1177,11 @@ impl Plugins {
                 let names: Vec<_> = manifest.methods.iter().map(|method| &*method.name).collect();
                 match names.is_empty() {
                     true => format!("{} has no methods", manifest.name),
-                    false => format!("{} has no method “{method}”; it has: {}", manifest.name, names.join(", ")),
+                    false => format!(
+                        "{} has no method “{method}” in its plugin.json; it has: {}",
+                        manifest.name,
+                        names.join(", ")
+                    ),
                 }
             })
         };
@@ -1330,7 +1339,10 @@ impl Plugins {
                 let plugin = state.find(&wanted_plugin, folder.as_deref())?;
                 let plugin = state.plugins.get(&plugin).ok_or("the plugin is not there any more")?;
                 let mut lines: Vec<_> = plugin.manifest.as_ref().err().cloned().into_iter().collect();
-                lines.extend(plugin.log.iter().cloned());
+                // Of earlier runs, only if all of it is wanted.
+                let is_start = |line: &String| line.starts_with("— changed") && command["all"] != true;
+                let start = plugin.log.iter().rposition(is_start).unwrap_or(0);
+                lines.extend(plugin.log.iter().skip(start).cloned());
                 Ok(json!({"type": "plugin_log", "text": lines.join("\n")}))
             }
             "plugin_gallery" => Ok(json!({"type": "plugin_gallery", "plugins": kit::gallery(&self.folder())})),

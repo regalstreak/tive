@@ -28,7 +28,7 @@ use crate::ui::{self, Reachable as _};
 pub use lists::DraggedFile;
 
 /// From here on, a list and what is chosen in it are side by side.
-const WIDE: f32 = 600.;
+pub const WIDE: f32 = 600.;
 
 pub enum PartsEvent {
     /// Someone used a part: what it said to do, and with what.
@@ -44,6 +44,8 @@ pub enum PartsEvent {
 struct Menu {
     at: Point<Pixels>,
     items: Vec<Value>,
+    /// The one that asked whether it is meant.
+    asked: Option<usize>,
 }
 
 pub struct Parts {
@@ -228,7 +230,7 @@ impl Parts {
     }
 
     fn open_menu(&mut self, items: Vec<Value>, at: Point<Pixels>, cx: &mut Context<Self>) {
-        self.menu = Some(Menu { at: at - self.origin.get(), items });
+        self.menu = Some(Menu { at: at - self.origin.get(), items, asked: None });
         cx.notify();
     }
 
@@ -339,6 +341,7 @@ impl Parts {
     ) -> AnyElement {
         let made = self.children(part, key, form, theme, window, cx);
         let made = made.into_iter().zip(children(part)).map(|(child, (_, kind))| match text(kind, "type") {
+            "search" | "input" => div().flex_1().min_w(px(120.)).child(child).into_any_element(),
             _ if kind["grow"] == true || grows(kind) => div().flex_1().min_w_0().child(child).into_any_element(),
             "space" => child,
             // Gives way to what is beside it, rather than push that out.
@@ -572,7 +575,9 @@ impl Parts {
         let items = menu.items.iter().enumerate().map(|(ix, item)| {
             let (action, value, form) = (item["do"].clone(), item["value"].clone(), item["form"] == true);
             let field = item["choose"].as_str().map(str::to_owned);
-            let color = if item["danger"] == true { theme.removed } else { theme.text };
+            let question = some(item, "confirm").filter(|_| menu.asked != Some(ix)).is_some();
+            let title = if menu.asked == Some(ix) { text(item, "confirm") } else { text(item, "title") };
+            let color = if item["danger"] == true || menu.asked == Some(ix) { theme.removed } else { theme.text };
             let icon = some(item, "icon")
                 .map(|icon| ui::icon(ui::known_icon(icon), theme).size(px(14.)).text_color(color.opacity(0.8)));
             div()
@@ -589,8 +594,12 @@ impl Parts {
                 .text_color(color)
                 .hover(move |s| s.bg(hover))
                 .child(div().flex_none().size(px(14.)).children(icon))
-                .child(div().min_w_0().truncate().child(text(item, "title").to_owned()))
+                .child(div().min_w_0().truncate().child(title.to_owned()))
                 .on_click(cx.listener(move |this, _, _, cx| match &field {
+                    _ if question => {
+                        this.menu.iter_mut().for_each(|menu| menu.asked = Some(ix));
+                        cx.notify();
+                    }
                     Some(field) => this.choose(field, form, &action, value.clone(), cx),
                     None => this.act(&action, value.clone(), cx),
                 }))

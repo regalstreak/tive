@@ -13,7 +13,12 @@ methods that agents call.
     tive plugin log todo            # what it printed, and what is wrong with it
 
 Save a file and what is on screen changes: the plugin starts again, and what it had `keep` is there
-again. So write a little, `look`, read the `log`, and go on. Nothing has to be installed or built.
+again. So write a little, `look`, read the `log`, and go on. Nothing has to be built.
+
+`main.ts` and `main.mjs` are run by the Node of the computer (or Bun) and `main.py` by its Python 3, as the user:
+`node:fs`, `node:os`, `node:child_process`, `fetch` and all the rest are there. The kits are found by themselves. Packages
+of others work once installed in the plugin's folder, but a plugin without any is easier to share. `look` shows a view as
+it is on screen right now: narrow while a phone or a narrow panel has it open, and else wide.
 
 ## All of one
 
@@ -60,7 +65,7 @@ again. So write a little, `look`, read the `log`, and go on. Nothing has to be i
 - `render` returns everything as it should look *now*, and is called again after whatever a part
   does. Do not change parts afterwards. Tive sends only what is different.
 - Give what is in lists an `id`, so that a row stays the same row.
-- Functions in parts just work. An error in one shows as a toast and is in the log.
+- Functions in parts just work, and may be `async`. An error in one shows as a toast and is in the log.
 - `print` and `console.log` go to the log.
 
 In Python it is the same: `from tive import ui, serve`, `serve(render=.., open=.., methods={..})`,
@@ -75,7 +80,7 @@ leave out arguments they do not need.
 | `run` | `main.ts`, `main.mjs`, `main.py`, a program in the folder, or `["program", "argument"]` |
 | `views` | `[{"name": "main", "title", "icon", "single": true, "hidden": true}]`. Only needed for more than one. `single`: opening it again shows the new thing in the same place. `hidden`: only opened by others |
 | `opens` | `["csv", "tsv"]`: files it can show. A view `file`, or else the first, is opened with `params.path` |
-| `methods` | `[{"name", "description", "params": {"name": "what it is"}, "reads": true}]`. With `reads`, agents need not ask before |
+| `methods` | `[{"name", "description", "params": {"name": "what it is"}, "reads": true}]`. Only those named here can be called, by agents and by other plugins. `params` is for them to read, and is not checked. With `reads`, agents need not ask before |
 | `commands` | `[{"method": "refresh", "title": "Refresh the board", "icon"}]`: for the search of the app |
 | `background` | `true` if it has to go on while nobody looks. Otherwise it ends a minute and a half after |
 
@@ -89,8 +94,8 @@ project, in `.tive/plugins` of a project for whoever works on that.
 that survives restarts and changes of the code · `view.title`, `view.icon`,
 `view.status` (`working`, `waiting`, `done`, `failed`) and `view.note` how it appears on its card ·
 `view.wide` false on a phone or in a narrow panel · `view.update()` draws again after something that
-happened by itself · `view.every(5000, load)` does something regularly while someone looks (seconds in
-Python).
+happened by itself · `view.every(5000, load)` does something regularly while someone looks, and draws after it
+(seconds in Python).
 
 `open(view)` runs before the first `render`; it may be `async`, and what `render` returns meanwhile is
 shown. Load slowly there: set `view.state.loading = true`, start loading, and draw `ui.progress()`.
@@ -112,10 +117,31 @@ In Python: `open_file`, `open_view`, `open_link`. For data of its own there is t
 (given to `start(tive)`, and in `TIVE_DATA`). Data that belongs to a project is best kept in a file of it,
 where agents and git see it too.
 
+Something live, whole:
+
+    import os from "node:os";
+    import { serve, ui } from "tive";
+
+    serve({
+      open(view) {
+        view.state.load = [];
+        view.every(2000, () => {
+          view.state.load = [...view.state.load, os.loadavg()[0]].slice(-60);
+          view.note = `Load ${view.state.load.at(-1).toFixed(1)}`;
+        });
+      },
+      render: ({ state }) => ui.chart({ kind: "area", series: [{ name: "Load", values: state.load }] }),
+    });
+
+A plugin does things to a computer that somebody works on. What only looks can run unseen (`execFile`); what the
+user should be able to follow goes into a terminal with `view.run`. Before anything that cannot be undone, ask with
+`confirm`.
+
 ## Parts
 
 Plain text is a part too, and `null` and `false` are left out. Any part can have `id` and `grow: true`
-(takes the room that is left). Do not nest `card` in `card`. Prefer a `list` over many cards, and
+(takes the room that is left; a list, table or `code` that grows fills the page and scrolls by itself, and within a card
+it is as high as it needs, up to a point). Do not nest `card` in `card`. Prefer a `list` over many cards, and
 one `primary` button over several.
 
 **To arrange:** `ui.column(..)`, `ui.row(..)`, each also with `{gap: "none"|"small"|"medium"|"large", pad}` first, and
@@ -129,23 +155,27 @@ after the other. Without a `detail` only the list shows; `back` has to take the 
 `ui.note` small and quiet · `ui.markdown(text)` · `ui.code(text, "ts", {start, follow})` · `ui.diff(text, {path})` ·
 `ui.picture(path, {height, round, alt, do})` and `ui.media(path)` with files of the computer ·
 `ui.icon(name, {tone, size})` · `ui.badge(text, tone)` · `ui.progress(0.4, {label})`, without a value it just moves ·
-`ui.chart({kind: "line"|"bar"|"area", series: [{name, values, tone}], labels, unit, height})` ·
+`ui.chart({kind: "line"|"bar"|"area", series: [{name, values, tone}], labels, unit, height})`: `values` are numbers, as many
+in each series; `labels` stand below them and can be left out; the scale starts at 0 ·
 `ui.facts({Size: "3 MB"})` · `ui.empty(title, detail, {icon, action})` for when there is nothing: say what to do.
 
 **To use:** `ui.button(label, work, {icon, primary, tone, confirm, disabled})`; `confirm` asks that question first ·
 `ui.input({label, value, hint, lines, secret, do, change})`: `do` with return or when it is left, `change` with every
-letter · `ui.search({value, hint, do})` · `ui.toggle({label, detail, value, do})` · `ui.choice({label, options, value, do})` ·
+letter · `ui.search({value, hint, do})`: `do` a moment after each letter · `ui.toggle({label, detail, value, do})` · `ui.choice({label, options, value, do})` ·
 `ui.form({submit: "Create", do: (values) => ..}, fields with an id each)` sends all values at once.
 
 **Lists:** `ui.list({items, chosen, do, empty, drop})`. An item: `{id, title, detail, note, icon, file, picture, tone, badge,
-state, done, onDone, dim, depth, open, do, menu: [{title, icon, danger, do}], drag}`. `do` of the list gets the `id`.
+state, done, onDone, dim, depth, open, do, menu: [{title, detail, icon, danger, confirm, do}], drag}`. `do` of the list gets the `id`.
+A `confirm` in a menu is asked first, as with buttons: `{title: "End it", danger: true, confirm: "Really end it?", do}`.
 `file: "a.ts"` gives it the icon of such a file, `drag: "/path"` lets it be dragged into other apps, and `drop` gets the
 paths of files that are dropped on the list. A tree is a list whose items have `depth` and `open`.
 
 **Tables:** `ui.table({columns: ["Name", {title: "Size", align: "end", mono: true, id: "size", sorted: "up"}], rows,
 do, sort})`. A row is a list of cells, or `{id, cells, do, menu}`; a cell is a text, a number, or `{text, tone, icon, strong}`.
+Columns are as wide as what is in them. `sort` gets the `id` of the column whose title was pressed; you decide on the direction,
+sort the rows, and say so with `sorted` on that column. For numbers, `align: "end"` and `mono` look best.
 
-**A lot of rows:** give a `count` and make `rows` a function: `ui.table({columns, count: 150000, version, rows: ({from, count}) => ..})`.
+**A lot of rows:** up to some hundreds, just give them all. For more, give a `count` and make `rows` a function: `ui.table({columns, count: 150000, version, rows: ({from, count}) => ..})`.
 Only what comes into sight is asked for. Change `version` when the rows are others, as after sorting. Lists can do the same.
 
 **Boards:** `ui.board({columns: [{id, title, tone, items}], move: ({id, to, at}) => .., add: (column) => .., do})`.
