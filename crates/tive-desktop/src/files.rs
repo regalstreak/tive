@@ -21,6 +21,7 @@ use crate::input::{InputEvent, TextInput};
 use crate::motion::{self, FADE, SHIFT};
 use crate::panel::Tool;
 use crate::panes::Editor;
+use crate::prefs::Prefs;
 use crate::theme::{MONO, Theme};
 use crate::transcript::{Transcript, decode_picture};
 use crate::ui;
@@ -30,7 +31,6 @@ use crate::workspace::Workspace;
 const WIDE: f32 = 720.;
 const TREE: f32 = 240.;
 const ROW: f32 = 26.;
-const LINE: f32 = 18.;
 
 #[derive(Clone, Debug, Default, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
@@ -450,6 +450,10 @@ impl Workspace {
 
     pub fn render_files(&mut self, width: f32, theme: Theme, cx: &mut Context<Self>) -> AnyElement {
         let Some(files) = &self.files else { return div().into_any_element() };
+        // The editor is AppKit's, so it takes the size each frame.
+        if let Some(editor) = files.editor.as_ref() {
+            editor.set_text_size(cx.global::<Prefs>().editor_size() as f64);
+        }
         let has_file = files.shown.is_some();
         let wide = width >= WIDE;
         let tree = (wide || !has_file).then(|| {
@@ -735,6 +739,8 @@ impl Workspace {
         cx: &Context<Self>,
     ) -> impl IntoElement + use<> {
         let selected = shown.selected.map(|(a, b)| a.min(b)..=a.max(b));
+        let size = cx.global::<Prefs>().code_size();
+        let line = (size * 1.565).round();
         let digits = lines.len().to_string().len().max(3) as f32;
         let longest = lines.iter().enumerate().max_by_key(|(_, (text, _))| text.len()).map(|(ix, _)| ix);
         uniform_list(
@@ -749,7 +755,7 @@ impl Workspace {
                     let text: SharedString = if text.is_empty() { " ".into() } else { text.clone() };
                     div()
                         .id(ix)
-                        .h(px(LINE))
+                        .h(px(line))
                         .min_w_full()
                         .flex()
                         .when(is_selected, |d| d.bg(theme.selection))
@@ -782,8 +788,8 @@ impl Workspace {
         .with_horizontal_sizing_behavior(gpui::ListHorizontalSizingBehavior::Unconstrained)
         .track_scroll(&shown.scroll)
         .font_family(MONO)
-        .text_size(px(11.5))
-        .line_height(px(LINE))
+        .text_size(px(size))
+        .line_height(px(line))
         .text_color(theme.soft)
     }
 }

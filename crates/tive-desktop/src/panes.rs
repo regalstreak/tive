@@ -100,6 +100,8 @@ impl Drop for Pane {
 pub struct Editor {
     pane: Pane,
     text: Retained<NSTextView>,
+    /// The text size last applied, from the settings.
+    size: Cell<f64>,
 }
 
 impl Editor {
@@ -120,7 +122,16 @@ impl Editor {
         text.setContinuousSpellCheckingEnabled(false);
         scroll.setDrawsBackground(false);
         let view: Retained<NSScrollView> = scroll;
-        Some(Self { pane: Pane::new(Retained::into_super(view), window)?, text })
+        Some(Self { pane: Pane::new(Retained::into_super(view), window)?, text, size: Cell::new(12.) })
+    }
+
+    /// Follows the text size setting for the file being read or written.
+    pub fn set_text_size(&self, size: f64) {
+        if self.size.get() == size {
+            return;
+        }
+        self.size.set(size);
+        self.text.setFont(NSFont::userFixedPitchFontOfSize(size).as_deref());
     }
 
     pub fn text(&self) -> String {

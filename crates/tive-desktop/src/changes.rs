@@ -644,7 +644,7 @@ impl Workspace {
                 let Some(line) = lines.get(line) else { return div().into_any_element() };
                 let language = kind::language(&file.path);
                 let (path, number) = (file.path.clone(), line.number);
-                let line = render_line(line, &language, &theme)
+                let line = render_line(line, &language, &theme, cx.global::<Prefs>().code_size())
                     .id(("line", ix))
                     .when(is_last, |d| d.mb(px(8.)))
                     .on_mouse_down(
@@ -766,7 +766,7 @@ fn counts(added: u32, removed: u32, theme: &Theme) -> Vec<gpui::Div> {
     [count(added, "+", theme.added), count(removed, "−", theme.removed)].into_iter().flatten().collect()
 }
 
-fn render_line(line: &Line, language: &str, theme: &Theme) -> gpui::Div {
+fn render_line(line: &Line, language: &str, theme: &Theme, size: f32) -> gpui::Div {
     if line.kind == Kind::Gap {
         let hidden = if line.number == 1 { "1 line".into() } else { format!("{} lines", line.number) };
         let rule = || div().flex_1().h(px(1.)).bg(theme.hairline);
@@ -776,7 +776,7 @@ fn render_line(line: &Line, language: &str, theme: &Theme) -> gpui::Div {
             .flex()
             .items_center()
             .gap(px(8.))
-            .text_size(px(11.))
+            .text_size(px(size))
             .text_color(theme.faint)
             .child(rule())
             .child(hidden)
@@ -799,8 +799,8 @@ fn render_line(line: &Line, language: &str, theme: &Theme) -> gpui::Div {
         .flex()
         .bg(tint)
         .font_family(MONO)
-        .text_size(px(11.5))
-        .line_height(px(18.))
+        .text_size(px(size))
+        .line_height(px((size * 1.565).round()))
         .text_color(theme.soft)
         .child(
             div().flex_none().w(px(44.)).pr(px(6.)).text_right().text_color(theme.faint).child(line.number.to_string()),

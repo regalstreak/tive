@@ -121,6 +121,21 @@ impl Prefs {
         cx.refresh_windows();
     }
 
+    /// A terminal's text, a little below the chat's own.
+    pub fn terminal_size(&self) -> f32 {
+        (self.text_size - 2.).max(9.)
+    }
+
+    /// Code and diffs, a touch smaller still.
+    pub fn code_size(&self) -> f32 {
+        (self.text_size - 2.5).max(9.)
+    }
+
+    /// The file editor, which AppKit draws.
+    pub fn editor_size(&self) -> f32 {
+        (self.text_size - 2.).max(10.)
+    }
+
     pub fn used_model(&mut self, model: String) {
         self.recent_models.retain(|m| *m != model);
         self.recent_models.insert(0, model);

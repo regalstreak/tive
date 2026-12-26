@@ -1402,6 +1402,7 @@ impl Render for Workspace {
         let mut below = MARGIN;
         if let Some(composer) = &self.composer {
             composer.set_dark(theme.dark);
+            composer.set_text_size(cx.global::<Prefs>().text_size as f64);
             // It is always on top, so it makes room for a list in the middle.
             let covered =
                 welcome && self.palette.as_ref().is_some_and(|p| matches!(p.kind, Kind::Commands | Kind::Rename(_)));
