@@ -12,7 +12,6 @@ use tokio::sync::{mpsc, oneshot};
 use tokio::task::JoinHandle;
 
 use crate::held::{self, Link};
-use crate::shared::{Line, Shared};
 use crate::transcript::string;
 use crate::translate::{Out, Translate};
 
@@ -408,36 +407,6 @@ impl Agent {
             on_output(Output::Exited(status, complaint));
         });
         Ok(Self { input, _kill: kill })
-    }
-
-    /// A chat in a process that others use as well.
-    pub fn join(
-        shared: &Shared,
-        mut translator: Box<dyn Translate>,
-        mut on_output: impl FnMut(Output) + Send + 'static,
-    ) -> Self {
-        let mut seat = shared.join();
-        let (input, mut commands) = mpsc::unbounded_channel::<Value>();
-        let (kill, mut killed) = oneshot::channel::<()>();
-        tokio::spawn(async move {
-            let mut out = Out::default();
-            out.events.push(json!({"type": "ready"}));
-            translator.start(&mut out);
-            loop {
-                out.write.drain(..).for_each(|line| seat.say(line));
-                out.events.drain(..).for_each(|event| on_output(Output::Event(event)));
-                tokio::select! {
-                    _ = &mut killed => return,
-                    Some(command) = commands.recv() => translator.command(&command, &mut out),
-                    line = seat.lines.recv() => match line {
-                        Some(Line::Said(line)) => translator.output(&line, &mut out),
-                        Some(Line::Exited(status, complaint)) => return on_output(Output::Exited(status, complaint)),
-                        None => return on_output(Output::Exited("it was gone".into(), String::new())),
-                    },
-                }
-            }
-        });
-        Self { input, _kill: kill }
     }
 
     /// Has everything so far written down.

@@ -12,7 +12,7 @@ use serde_json::{Value, json};
 use tive_proto::{Attachment, ChatMessage, Role};
 use tokio::sync::{mpsc, watch};
 
-use crate::agent::{Agent, Child, Output, Spawn, find_program};
+use crate::agent::{Agent, Output, Spawn, find_program};
 use crate::chats::{self, Chats, Head};
 use crate::config::{Config, write_private};
 use crate::connection::{self, Frame, Health};
@@ -23,7 +23,6 @@ use crate::lock::Lock;
 use crate::remote::Remote;
 use crate::schedules::{Reason, Schedule, Schedules};
 use crate::search;
-use crate::shared::{Handle, Shared};
 use crate::transcript::{SessionMeta, Transcript, branch_session, failure, read_session, string};
 use crate::translate::{self, Access, KINDS, Kind, Launch, Protocol};
 use crate::worktrees::{self, Worktree, Worktrees};
@@ -183,28 +182,6 @@ struct Connection {
     paged: bool,
     /// Agents may use the browser in it.
     has_browser: bool,
-}
-
-/// Takes a place in the process of an agent, which the first chat starts.
-fn shared(
-    running: &mut HashMap<&'static str, Handle>,
-    mut spawn: Spawn,
-    kind: &'static Kind,
-    on_output: impl FnMut(Output) + Send + 'static,
-) -> std::io::Result<Agent> {
-    let translator = spawn.translator.take().expect("pi is not shared");
-    let process = match running.get(kind.id).and_then(Handle::get) {
-        Some(process) => process,
-        None => {
-            // Not a project: that could be removed while others go on.
-            let home = std::env::home_dir().filter(|home| home.is_dir());
-            let cwd = home.as_deref().unwrap_or(spawn.cwd);
-            let process = Shared::start(Child::start(&Spawn { cwd, ..spawn }, true)?);
-            running.insert(kind.id, process.handle());
-            process
-        }
-    };
-    Ok(Agent::join(&process, translator, on_output))
 }
 
 struct Process {
@@ -534,7 +511,6 @@ struct State {
     /// Installed agents, and where.
     programs: HashMap<&'static str, PathBuf>,
     /// Processes that serve all chats of their agent.
-    shared: HashMap<&'static str, Handle>,
     probe: Option<(&'static str, Agent)>,
     to_probe: Vec<&'static str>,
     schedules: Schedules,
@@ -638,7 +614,6 @@ pub async fn run(config: Config) -> anyhow::Result<()> {
         hidden,
         chats: Chats::load(config.state_dir.join("chats")),
         catalogs: load_catalogs(&config),
-        shared: HashMap::new(),
         programs: KINDS.iter().filter_map(|kind| Some((kind.id, program(&config, kind)?))).collect(),
         probe: None,
         to_probe: Vec::new(),
@@ -689,7 +664,7 @@ pub async fn run(config: Config) -> anyhow::Result<()> {
     }
     // Agents and terminals go on in the holder. But if this is the computer
     // going off, what they said until now is all there will be.
-    let busy = state.sessions.values().filter(|session| session.busy && !session.kind.is_shared());
+    let busy = state.sessions.values().filter(|session| session.busy);
     busy.filter_map(|session| session.process.as_ref()).for_each(|process| process.agent.mark());
     let last = tokio::time::Instant::now() + Duration::from_millis(200);
     while let Ok(Some(message)) = tokio::time::timeout_at(last, messages.recv()).await {
@@ -1559,6 +1534,12 @@ impl State {
         let on_output = move |output| hub.send(Msg::Agent { sid: id.clone(), run, output });
         let shown = args.iter().filter(|arg| *arg != crate::cli::GUIDE).cloned().collect::<Vec<_>>().join(" ");
         log!("spawn {} {} ({shown}) cwd={}", kind.id, short(sid), session.cwd.display());
+        // One that serves many chats is spoken to by way of a seat for each.
+        let myself = std::env::current_exe().ok().filter(|_| kind.is_shared());
+        let (program, args) = match myself {
+            Some(myself) => (myself, crate::shared::words(&self.config.state_dir, kind.id, &program, &args)),
+            None => (program, args),
+        };
         let spawn = Spawn {
             program: &program,
             args: &args,
@@ -1567,17 +1548,7 @@ impl State {
             state: &self.config.state_dir,
             translator: launch.translator(),
         };
-        let agent = match kind.is_shared() {
-            true => shared(&mut self.shared, spawn, kind, on_output),
-            false => Ok(Agent::hold(&self.link, spawn, None, on_output)),
-        };
-        let agent = match agent {
-            Ok(agent) => agent,
-            Err(error) => {
-                log!("spawn failed for {}: {error}", short(sid));
-                return false;
-            }
-        };
+        let agent = Agent::hold(&self.link, spawn, None, on_output);
         session.outdated = false;
         session.pending_model = None;
         session.pending_thinking = None;
@@ -3592,7 +3563,9 @@ impl State {
             } else {
                 self.kill(sid);
                 // The next message starts a new process, whoever still uses the old one.
-                self.shared.clear();
+                for kind in translate::KINDS.iter().filter(|kind| kind.is_shared()) {
+                    crate::shared::renew(&self.config.state_dir, kind.id);
+                }
                 self.toast(sid, "Reloaded");
             }
             return self.send(conn, &ack);

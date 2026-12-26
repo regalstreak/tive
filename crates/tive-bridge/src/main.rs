@@ -8,6 +8,12 @@ async fn main() -> anyhow::Result<()> {
     {
         return tive_bridge::hold(state.as_ref()).await;
     }
+    let words: Vec<_> = std::env::args().skip(2).collect();
+    match std::env::args().nth(1).as_deref() {
+        Some("seat") => return tive_bridge::shared::seat(words).await,
+        Some("share") => return tive_bridge::shared::share(words).await,
+        _ => {}
+    }
     if cli::is_wanted() {
         if let Err(why) = cli::run().await {
             eprintln!("tive: {why:#}");

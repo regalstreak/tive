@@ -2,18 +2,32 @@
 //! memory is not for a chat. Every chat has a translator of its own and thinks
 //! it is alone: its calls are numbered anew here, and what the agent says goes
 //! to the chat whose session it names.
+//!
+//! Neither belongs to the bridge, so that both go on without it. The holder has
+//! a *seat* for each chat (`tive-bridge seat ..`), which to the bridge is an agent
+//! like any other: it passes lines on to the one process that has the agent
+//! (`tive-bridge share ..`), which the first seat starts and the last one ends.
 
 use std::collections::HashMap;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::path::{Path, PathBuf};
+use std::process::Stdio;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+use std::time::Duration;
 
+use anyhow::Context as _;
 use serde_json::{Value, json};
-use tokio::io::{AsyncBufReadExt as _, BufReader};
+use tokio::io::{AsyncBufReadExt as _, AsyncWriteExt as _, BufReader};
+use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::mpsc;
 
-use crate::agent::{Child, DRAIN, exit_of};
+use crate::agent::{Child, DRAIN, Spawn, exit_of};
 use crate::transcript::string;
 
-pub enum Line {
+/// How long it stays without a chat, as one that starts over comes right back.
+const EMPTY: Duration = Duration::from_secs(10);
+
+enum Line {
     Said(Value),
     Exited(String, String),
 }
@@ -24,55 +38,177 @@ enum Msg {
     Leave(u64),
 }
 
-/// The process ends with the last of its chats.
-#[derive(Clone)]
-pub struct Shared(mpsc::UnboundedSender<Msg>);
-
-/// Finds the process again as long as a chat uses it.
-pub struct Handle(mpsc::WeakUnboundedSender<Msg>);
-
-impl Handle {
-    pub fn get(&self) -> Option<Shared> {
-        self.0.upgrade().filter(|sender| !sender.is_closed()).map(Shared)
-    }
+/// Says where the process of an agent is, and what lets one in.
+fn card(state: &Path, kind: &str) -> PathBuf {
+    state.join(format!("shared-{kind}.json"))
 }
 
-/// The place of one chat.
-pub struct Seat {
-    id: u64,
-    shared: Shared,
-    pub lines: mpsc::UnboundedReceiver<Line>,
+/// The next chat starts a new process, whoever still uses the old one.
+pub fn renew(state: &Path, kind: &str) {
+    std::fs::remove_file(card(state, kind)).ok();
 }
 
-impl Seat {
-    pub fn say(&self, line: Value) {
-        self.shared.0.send(Msg::Say(self.id, line)).ok();
-    }
+/// What the holder runs for a chat, to be followed by the agent and its words.
+pub fn words(state: &Path, kind: &str, program: &Path, args: &[String]) -> Vec<String> {
+    let text = |path: &Path| path.to_string_lossy().into_owned();
+    let first = ["seat".to_owned(), text(state), kind.to_owned(), text(program)];
+    first.into_iter().chain(args.iter().cloned()).collect()
 }
 
-impl Drop for Seat {
-    fn drop(&mut self) {
-        self.shared.0.send(Msg::Leave(self.id)).ok();
-    }
+async fn greet(state: &Path, kind: &str) -> anyhow::Result<BufReader<TcpStream>> {
+    let card: Value = serde_json::from_slice(&std::fs::read(card(state, kind))?)?;
+    let port = card["port"].as_u64().context("no port")? as u16;
+    let mut stream = TcpStream::connect(("127.0.0.1", port)).await?;
+    stream.set_nodelay(true)?;
+    stream.write_all(format!("{}\n", card["token"].as_str().unwrap_or_default()).as_bytes()).await?;
+    let mut stream = BufReader::new(stream);
+    let mut answer = String::new();
+    tokio::time::timeout(Duration::from_secs(3), stream.read_line(&mut answer)).await??;
+    anyhow::ensure!(answer.trim() == "welcome", "it is not the one");
+    Ok(stream)
 }
 
-impl Shared {
-    pub fn start(child: Child) -> Self {
-        let (sender, messages) = mpsc::unbounded_channel();
-        tokio::spawn(run(child, messages));
-        Self(sender)
+/// The place of one chat: its input and output are those of the agent.
+pub async fn seat(words: Vec<String>) -> anyhow::Result<()> {
+    let [state, kind, ..] = &words[..] else { anyhow::bail!("it says too little") };
+    let state = PathBuf::from(state);
+    let stream = match greet(&state, kind).await {
+        Ok(stream) => stream,
+        Err(_) => {
+            let mut command = std::process::Command::new(std::env::current_exe()?);
+            command.arg("share").args(&words).current_dir(&state);
+            command.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
+            #[cfg(unix)]
+            std::os::unix::process::CommandExt::process_group(&mut command, 0);
+            #[cfg(windows)]
+            std::os::windows::process::CommandExt::creation_flags(&mut command, 0x0800_0200);
+            command.spawn()?;
+            let started = std::time::Instant::now();
+            loop {
+                tokio::time::sleep(Duration::from_millis(50)).await;
+                match greet(&state, kind).await {
+                    Ok(stream) => break stream,
+                    Err(error) if started.elapsed() > Duration::from_secs(10) => return Err(error),
+                    Err(_) => {}
+                }
+            }
+        }
+    };
+    // As it was before the greeting: nothing of it may be lost in between.
+    let (reader, mut writer) = tokio::io::split(stream);
+    let mut reader = BufReader::new(reader);
+    let says = tokio::spawn(async move { tokio::io::copy(&mut tokio::io::stdin(), &mut writer).await });
+    let mut out = tokio::io::stdout();
+    let mut line = Vec::new();
+    while !says.is_finished() || !line.is_empty() {
+        line.clear();
+        let read = tokio::select! {
+            read = reader.read_until(b'\n', &mut line) => read?,
+            // The holder has let go of it.
+            () = async { while !says.is_finished() { tokio::time::sleep(Duration::from_millis(500)).await } } => 0,
+        };
+        if read == 0 {
+            break;
+        }
+        // Nothing an agent says has a field of that name at the top.
+        if line.len() < 16384
+            && let Ok(exited) = serde_json::from_slice::<Value>(&line)
+            && exited["tive_exited"] == true
+        {
+            eprintln!("{}", exited["complaint"].as_str().unwrap_or_default());
+            std::process::exit(1);
+        }
+        out.write_all(&line).await?;
+        out.flush().await?;
     }
+    std::process::exit(0);
+}
 
-    pub fn handle(&self) -> Handle {
-        Handle(self.0.downgrade())
+/// Has the agent, and lets seats in.
+pub async fn share(words: Vec<String>) -> anyhow::Result<()> {
+    let [state, kind, program, args @ ..] = &words[..] else { anyhow::bail!("it says too little") };
+    let state = PathBuf::from(state);
+    let listener = TcpListener::bind(("127.0.0.1", 0)).await?;
+    let token = uuid::Uuid::new_v4().simple().to_string();
+    // Not a project: that could be removed while others go on.
+    let home = std::env::home_dir().filter(|home| home.is_dir()).unwrap_or_else(|| state.clone());
+    let spawn = Spawn { program: program.as_ref(), args, env: Vec::new(), cwd: &home, state: &state, translator: None };
+    let child = Child::start(&spawn, true)?;
+    let about = json!({"port": listener.local_addr()?.port(), "token": token}).to_string();
+    crate::config::write_private(&card(&state, kind), about.as_bytes())?;
+    let (messages, heard) = mpsc::unbounded_channel();
+    let mut running = tokio::spawn(run(child, heard));
+    let (seats, last) = (Arc::new(AtomicUsize::new(0)), AtomicU64::new(0));
+    let mut empty_since = std::time::Instant::now();
+    loop {
+        tokio::select! {
+            Ok((stream, _)) = listener.accept() => {
+                let id = last.fetch_add(1, Ordering::Relaxed);
+                let (messages, seats, token) = (messages.clone(), seats.clone(), token.clone());
+                tokio::spawn(async move {
+                    seats.fetch_add(1, Ordering::SeqCst);
+                    serve(stream, id, &token, &messages).await.ok();
+                    messages.send(Msg::Leave(id)).ok();
+                    seats.fetch_sub(1, Ordering::SeqCst);
+                });
+            }
+            _ = &mut running => {
+                // Time for the seats to hear of it.
+                tokio::time::sleep(DRAIN).await;
+                break;
+            }
+            () = tokio::time::sleep(Duration::from_secs(1)) => {
+                if seats.load(Ordering::SeqCst) > 0 {
+                    empty_since = std::time::Instant::now();
+                }
+                if empty_since.elapsed() > EMPTY {
+                    break;
+                }
+            }
+        }
     }
+    // Unless another one has taken over.
+    if std::fs::read_to_string(card(&state, kind)).is_ok_and(|now| now == about) {
+        std::fs::remove_file(card(&state, kind)).ok();
+    }
+    std::process::exit(0);
+}
 
-    pub fn join(&self) -> Seat {
-        static NEXT: AtomicU64 = AtomicU64::new(0);
-        let id = NEXT.fetch_add(1, Ordering::Relaxed);
-        let (sender, lines) = mpsc::unbounded_channel();
-        self.0.send(Msg::Join(id, sender)).ok();
-        Seat { id, shared: self.clone(), lines }
+async fn serve(stream: TcpStream, id: u64, token: &str, messages: &mpsc::UnboundedSender<Msg>) -> anyhow::Result<()> {
+    stream.set_nodelay(true)?;
+    let mut stream = BufReader::new(stream);
+    let mut said = String::new();
+    // Whoever does not know the token learns nothing.
+    tokio::time::timeout(Duration::from_secs(3), stream.read_line(&mut said)).await??;
+    anyhow::ensure!(crate::config::same_token(said.trim(), token), "not let in");
+    stream.write_all(b"welcome\n").await?;
+    let (sender, mut lines) = mpsc::unbounded_channel();
+    messages.send(Msg::Join(id, sender)).ok();
+    let (reader, mut writer) = tokio::io::split(stream);
+    let mut reader = BufReader::new(reader);
+    let mut line = Vec::new();
+    loop {
+        tokio::select! {
+            read = reader.read_until(b'\n', &mut line) => {
+                if read? == 0 {
+                    return Ok(());
+                }
+                if let Ok(said) = serde_json::from_slice(&line) {
+                    messages.send(Msg::Say(id, said)).ok();
+                }
+                line.clear();
+            }
+            told = lines.recv() => match told {
+                Some(Line::Said(said)) => writer.write_all(format!("{said}\n").as_bytes()).await?,
+                Some(Line::Exited(status, complaint)) => {
+                    let complaint = if complaint.is_empty() { status } else { complaint };
+                    writer.write_all(format!("{}\n", json!({"tive_exited": true, "complaint": complaint})).as_bytes()).await?;
+                    writer.shutdown().await?;
+                    return Ok(());
+                }
+                None => return Ok(()),
+            },
+        }
     }
 }
 

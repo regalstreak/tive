@@ -27,7 +27,7 @@ mod remote;
 mod schedules;
 mod search;
 mod servers;
-mod shared;
+pub mod shared;
 mod shells;
 pub mod transcript;
 pub mod translate;

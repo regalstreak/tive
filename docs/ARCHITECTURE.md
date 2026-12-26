@@ -328,8 +328,10 @@ leaves when it has nothing to hold and no bridge.
   its end before the mark of that was written.
 - With no holder left, as after a reboot, a chat that was busy gets
   `meta.problem.interrupted` until it goes on (`cut_off` in `marks.json`). It is not continued by itself: a step may be half done.
-- OpenCode is not in it yet, as one process has many chats (`shared.rs`). It ends with the
-  bridge.
+- **OpenCode** has one process for all its chats (`shared.rs`). The holder has a *seat* for
+  each chat, a small process that is an agent like any other to the bridge. Seats speak to
+  the one that has OpenCode (`tive-bridge share`), found by `shared-opencode.json` (port,
+  token, mode 600), which the first starts and which ends ten seconds after the last.
 
 ## 5i. What an agent runs in the background
 

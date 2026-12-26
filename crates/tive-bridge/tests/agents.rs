@@ -61,11 +61,18 @@ fn a_chat_is_kept_and_goes_on_after_a_restart() {
 #[test]
 #[cfg(unix)]
 fn an_agent_goes_on_without_the_bridge_and_a_cut_is_told_until_it_goes_on() {
-    // One with a process for each chat.
+    // One has a process for each chat, the other one for all.
+    for (agent, variable) in [("gemini", "TIVE_GEMINI_BIN"), ("opencode", "TIVE_OPENCODE_BIN")] {
+        goes_on_without_the_bridge(agent, variable);
+    }
+}
+
+#[cfg(unix)]
+fn goes_on_without_the_bridge(agent: &str, variable: &str) {
     let fake = env!("CARGO_BIN_EXE_fakeacp");
-    let mut bridge = Bridge::start_with(vec![("TIVE_GEMINI_BIN".into(), fake.into())]);
+    let mut bridge = Bridge::start_with(vec![(variable.into(), fake.into())]);
     let mut app = bridge.connect();
-    let sid = new_chat(&mut app, json!({"agent": "gemini"}));
+    let sid = new_chat(&mut app, json!({"agent": agent}));
     assert_eq!(ask(&mut app, &sid, "hello"), "small: hello");
     let from = app.prompt(&sid, "ASK", "a1");
     app.wait_meta(from, &sid, "a question", |meta| meta["dialog"].is_object());

@@ -30,11 +30,6 @@ Codex and Cursor as chats in the same list, marked as such, paid by the user's o
 - Start with Claude Code (`claude --cloud`, `--teleport`) or Codex (`codex exec --cloud`), and
   find out first how much of a running task they let others see, and whether it can be stopped.
 
-## OpenCode in the holder
-
-It ends with the bridge, as one process has many chats (`shared.rs`). The process, the
-switch and all translators have to be marked as one.
-
 ## Polish that is left
 
 From a review of every screen on 2026-12-26: moving through the Mac app by keyboard alone
