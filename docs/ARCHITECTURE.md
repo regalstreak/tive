@@ -286,6 +286,13 @@ shell command, it falls under whatever the agent has to ask for before it runs o
 - **Pages** cannot change what an agent reads: scripts of ours run in a world of their own.
   Only `eval` runs in that of the page.
 
+## 5h. Copies of a project (`worktrees.rs`)
+
+A copy is a git worktree on a branch of its own. On a Mac it starts with what was built
+in the project (`target`, `node_modules`, `Pods`), cloned so that the disk holds it once:
+for this project 3 seconds and 70 MB instead of 40 GB, and a first build that takes
+seconds. Never copied for real, and nothing that only works where it was made.
+
 ## 5g. Kinds of files (`kind.rs` in `tive-core`)
 
 One table says which icon and color a file gets, by its whole name or its ending, and what

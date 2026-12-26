@@ -44,6 +44,38 @@ fn name(taken: impl Fn(&str) -> bool) -> String {
     names.find(|name| !taken(name)).unwrap_or_default()
 }
 
+/// What takes long to build or fetch and still works in another place. Others
+/// hold on to where they were made, such as Python's environments.
+const BUILT: [&str; 3] = ["target", "node_modules", "Pods"];
+
+/// Gives a copy what was built in the project, so that it does not start from
+/// nothing. The disk holds both once, until one of them changes.
+fn share_builds(repo: &Repo, copy: &Path) {
+    for folder in repo.ignored_folders() {
+        let is_built = folder.file_name().is_some_and(|name| BUILT.iter().any(|built| name == *built));
+        let to = copy.join(&folder);
+        if is_built && !to.exists() && to.parent().is_some_and(Path::is_dir) {
+            clone_folder(&repo.root().join(&folder), &to);
+        }
+    }
+}
+
+/// Only where the disk can share: a real copy could take minutes and fill it.
+#[cfg(target_os = "macos")]
+fn clone_folder(from: &Path, to: &Path) {
+    use std::os::unix::ffi::OsStrExt as _;
+    let name = |path: &Path| std::ffi::CString::new(path.as_os_str().as_bytes());
+    let (Ok(source), Ok(target)) = (name(from), name(to)) else { return };
+    // SAFETY: both are strings that end, and live until it returns.
+    if unsafe { libc::clonefile(source.as_ptr(), target.as_ptr(), 0) } != 0 {
+        // Half of it is worse than nothing.
+        std::fs::remove_dir_all(to).ok();
+    }
+}
+
+#[cfg(not(target_os = "macos"))]
+fn clone_folder(_: &Path, _: &Path) {}
+
 /// Makes a copy of the project at its last commit, under `folder`. This can
 /// take a while, so it is no method: the bridge goes on meanwhile.
 pub fn create(folder: &Path, project: &Path) -> Result<(PathBuf, Worktree), String> {
@@ -62,6 +94,7 @@ pub fn create(folder: &Path, project: &Path) -> Result<(PathBuf, Worktree), Stri
             std::fs::copy(entry.path(), copy.join(&name)).ok();
         }
     }
+    share_builds(&repo, &copy);
     // The chat may start in a folder further down.
     let inside = project.canonicalize().ok();
     let inside = inside.and_then(|project| Some(project.strip_prefix(repo.root()).ok()?.to_owned()));
@@ -157,6 +190,41 @@ mod tests {
         trees.remove(&copy).unwrap();
         assert!(!copy.exists() && trees.get(&copy).is_none());
         std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    #[cfg(target_os = "macos")]
+    fn a_copy_starts_with_what_was_built() {
+        let root = std::env::temp_dir().join(format!("tive-built-{}", uuid::Uuid::new_v4()));
+        let project = root.join("shop");
+        for folder in ["target/debug", "web/node_modules/a", ".venv/bin", "src"] {
+            std::fs::create_dir_all(project.join(folder)).unwrap();
+            std::fs::write(project.join(folder).join("x"), "x").unwrap();
+        }
+        std::fs::write(project.join("web/a.txt"), "a").unwrap();
+        std::fs::write(project.join(".gitignore"), "target\nnode_modules\n.venv\n").unwrap();
+        git(&project, &["init", "-q", "-b", "main"]);
+        git(&project, &["add", "."]);
+        git(&project, &["commit", "-qm", "first"]);
+        let mut trees = Worktrees::load(&root.join("state"));
+        let copy = trees.create(&project).unwrap();
+        assert!(copy.join("target/debug/x").exists() && copy.join("web/node_modules/a/x").exists());
+        assert!(!copy.join(".venv").exists(), "it only works where it was made");
+        std::fs::write(copy.join("target/debug/x"), "other").unwrap();
+        assert_eq!(std::fs::read(project.join("target/debug/x")).unwrap(), b"x");
+        trees.remove(&copy).unwrap();
+        assert!(!copy.exists() && project.join("target/debug/x").exists());
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    /// `TIVE_COPY=/a/project cargo test -p tive-bridge copy_a_real -- --ignored --nocapture`
+    #[test]
+    #[ignore = "for measuring"]
+    fn copy_a_real_project() {
+        let project = PathBuf::from(std::env::var("TIVE_COPY").unwrap());
+        let started = std::time::Instant::now();
+        let (copy, tree) = create(&std::env::temp_dir().join("tive-real"), &project).unwrap();
+        println!("COPY {} {} {:?}", copy.display(), tree.branch, started.elapsed());
     }
 
     #[test]

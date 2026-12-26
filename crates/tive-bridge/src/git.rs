@@ -72,6 +72,13 @@ impl Repo {
         self.line(&["rev-parse", "-q", "--verify", &format!("refs/heads/{name}")]).is_some()
     }
 
+    /// Folders that git leaves out, from the top of the project.
+    pub fn ignored_folders(&self) -> Vec<PathBuf> {
+        let args = ["ls-files", "--others", "--ignored", "--exclude-standard", "--directory", "-z"];
+        let listed = self.git(&args).unwrap_or_default();
+        listed.split('\0').filter_map(|path| path.strip_suffix('/')).map(PathBuf::from).collect()
+    }
+
     pub fn add_worktree(&self, folder: &Path, branch: &str) -> Outcome<()> {
         let folder = folder.to_str().ok_or("the folder has an odd name")?;
         self.git(&["worktree", "add", "-q", "-b", branch, folder]).map(drop)
