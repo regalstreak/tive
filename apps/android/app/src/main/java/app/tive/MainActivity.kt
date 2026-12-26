@@ -13,11 +13,15 @@ import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalView
 import androidx.core.content.IntentCompat
 
@@ -38,6 +42,9 @@ class MainActivity : ComponentActivity() {
     private var locked by mutableStateOf(false)
     private var left = 0L
 
+    /** An opaque sheet over the app while it is off screen, so that no picture of it is kept. */
+    private var covered by mutableStateOf(false)
+
     /**
      * Coming back to a network is the moment to try again, not some seconds later.
      * Off screen that is for nobody, unless the app stays connected to tell.
@@ -51,6 +58,7 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         locked = store.prefs.lock && canLock(this)
+        hideFromRecents()
         handle(intent)
         getSystemService(ConnectivityManager::class.java).registerDefaultNetworkCallback(network)
         setContent {
@@ -73,6 +81,7 @@ class MainActivity : ComponentActivity() {
                 } else {
                     Shell(store, shared, { shared = null }, ::askToNotify)
                     Questions(store)
+                    if (covered) Box(Modifier.fillMaxSize().background(colors.canvas).solid())
                 }
             }
         }
@@ -99,6 +108,23 @@ class MainActivity : ComponentActivity() {
 
     private fun askToNotify() {
         if (Build.VERSION.SDK_INT >= 33) asks.launch(Manifest.permission.POST_NOTIFICATIONS)
+    }
+
+    /** The app switcher's picture of the app would show the chat, the files and the terminal. */
+    private fun hideFromRecents() {
+        if (Build.VERSION.SDK_INT >= 33) setRecentsScreenshotEnabled(!(store.prefs.lock && canLock(this)))
+    }
+
+    override fun onPause() {
+        super.onPause()
+        if (store.prefs.lock && canLock(this)) covered = true
+        hideFromRecents()
+    }
+
+    /** Back on screen, the cover is of no use (a dialog that paused the app included). */
+    override fun onResume() {
+        super.onResume()
+        covered = false
     }
 
     override fun onStart() {
