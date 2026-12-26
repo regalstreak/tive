@@ -93,7 +93,7 @@ private struct Tappable: ViewModifier {
 
     func body(content: Content) -> some View {
         let button = Button { if held { held = false } else { onTap() } } label: { content.contentShape(Rectangle()) }
-            .buttonStyle(Giving(shrink: shrink, corner: corner))
+            .buttonStyle(Giving(shrink: shrink, corner: corner, onPress: { held = false }))
         if let onHold {
             // No timer clears `held`: the button's own action does, when the finger leaves, so a hold never also taps.
             named(button.simultaneousGesture(LongPressGesture(minimumDuration: 0.45).onEnded { _ in
@@ -113,6 +113,8 @@ private struct Tappable: ViewModifier {
 
 private struct Giving: ButtonStyle {
     let shrink: CGFloat, corner: CGFloat?
+    /// A press always starts with nothing held, also after a hold whose finger left the row.
+    var onPress: (() -> Void)?
 
     func makeBody(configuration: Configuration) -> some View {
         let down = configuration.isPressed
@@ -120,6 +122,7 @@ private struct Giving: ButtonStyle {
             .background { if let corner { RoundedRectangle(cornerRadius: corner).fill(down ? Color.active : .clear) } }
             .scaleEffect(down ? shrink : 1).opacity(down && corner == nil ? 0.75 : 1)
             .animation(.glide, value: down)
+            .onChange(of: down) { _, now in if now { onPress?() } }
     }
 }
 
