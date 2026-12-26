@@ -2,6 +2,7 @@
 
 use alacritty_terminal::grid::Scroll;
 use serde_json::{Value, json};
+use tive_core::gate::{Gate, Way};
 use tive_core::terminal::{Cursor, Ink, Key, Screen, Size, Terminal, input};
 use tokio::task::JoinHandle;
 
@@ -211,6 +212,16 @@ impl App {
         let here = state.forwards.entry(port).or_insert(new).here;
         self.guard.opened(here);
         Some(here)
+    }
+
+    /// Where players, pictures and downloads find a file of the computer.
+    pub fn address(&self, path: &str, more: &[(&str, &str)]) -> Option<String> {
+        let mut state = self.lock();
+        if state.gate.is_none() {
+            let way = Way::There(state.tunnels.clone()?);
+            state.gate = self.runtime.block_on(Gate::open(way)).ok();
+        }
+        state.gate.as_ref().map(|gate| gate.address(path, more))
     }
 
     pub fn stop_forwarding(&self) {

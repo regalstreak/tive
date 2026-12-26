@@ -6,8 +6,9 @@ mod support;
 use std::time::Duration;
 
 use serde_json::{Value, json};
-use support::{Bridge, text};
+use support::{Bridge, http, text};
 use tive_core::client::{Client, Event};
+use tive_core::gate::{Gate, Way};
 use tive_core::remote::{self, Bridge as Place};
 use tive_proto::link::Link;
 use tive_proto::seal;
@@ -113,6 +114,23 @@ async fn a_phone_pairs_chats_and_is_removed() {
         stream.read_to_end(&mut answer).await.unwrap();
         assert_eq!((&answer[..4], answer.len()), (&asked[..], 300_004));
     }
+
+    // And its files, from any place in them, as a player does; and gives it some.
+    let film = std::env::temp_dir().join(format!("tive film {}.mp4", std::process::id()));
+    let bytes: Vec<u8> = (0..3_000_000_u32).map(|n| (n % 251) as u8).collect();
+    std::fs::write(&film, &bytes).unwrap();
+    let gate = Gate::open(Way::There(tunnels.clone())).await.unwrap();
+    let address = gate.address(&film.to_string_lossy(), &[]);
+    let (head, body) = http(&address, "GET", "Range: bytes=2000000-\r\n", b"").await;
+    assert!(head.starts_with("HTTP/1.1 206") && head.contains("content-type: video/mp4"), "{head}");
+    assert_eq!(body, &bytes[2_000_000..]);
+    let (head, body) = http(&address, "PUT", "Content-Length: 5\r\n", b"hello").await;
+    assert!(head.starts_with("HTTP/1.1 201"), "{head}");
+    let saved: Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(std::fs::read(text(&saved, "path")).unwrap(), b"hello");
+    assert_eq!(std::fs::read(&film).unwrap(), bytes, "never over another");
+    std::fs::remove_file(text(&saved, "path")).unwrap();
+    std::fs::remove_file(&film).unwrap();
     forwarding.abort();
     forwarding.await.ok();
     assert!(tokio::net::TcpStream::connect(("127.0.0.1", here)).await.is_err());

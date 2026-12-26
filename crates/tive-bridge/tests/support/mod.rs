@@ -44,7 +44,7 @@ fn answers_as(port: u16, pid: u32) -> std::io::Result<bool> {
 
 pub struct Bridge {
     child: Option<Child>,
-    port: u16,
+    pub port: u16,
     pub dir: PathBuf,
     /// For the bridge, on top of what every test needs.
     env: Vec<(String, String)>,
@@ -414,4 +414,20 @@ impl Client {
 /// A string field, empty when missing.
 pub fn text<'a>(value: &'a Value, key: &str) -> &'a str {
     value[key].as_str().unwrap_or_default()
+}
+
+/// Asks an address of ours, and returns the head of the answer and its body.
+#[allow(dead_code, reason = "not every test does")]
+pub async fn http(address: &str, method: &str, lines: &str, body: &[u8]) -> (String, Vec<u8>) {
+    use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
+    let (host, path) = address.strip_prefix("http://").unwrap().split_once('/').unwrap();
+    let mut stream = tokio::net::TcpStream::connect(host).await.unwrap();
+    let head = format!("{method} /{path} HTTP/1.1\r\nHost: {host}\r\n{lines}\r\n");
+    stream.write_all(head.as_bytes()).await.unwrap();
+    stream.write_all(body).await.unwrap();
+    let mut answer = Vec::new();
+    stream.read_to_end(&mut answer).await.unwrap();
+    let end = answer.windows(4).position(|part| part == b"\r\n\r\n").expect("an answer");
+    let body = answer.split_off(end + 4);
+    (String::from_utf8(answer).unwrap(), body)
 }

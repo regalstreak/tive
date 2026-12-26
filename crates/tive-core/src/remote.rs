@@ -386,6 +386,15 @@ async fn answers_in_time(answers: &mut watch::Receiver<()>, quiet: Duration, arr
 pub struct Tunnels(watch::Sender<Option<Connection>>);
 
 impl Tunnels {
+    /// A stream on which the bridge answers one request about a file.
+    pub async fn files(&self) -> std::io::Result<(RecvStream, SendStream)> {
+        let connection = self.0.borrow().clone();
+        let connection = connection.ok_or_else(|| std::io::Error::other("not connected"))?;
+        let (mut send, receive) = connection.open_bi().await.map_err(std::io::Error::other)?;
+        write(&mut send, &json!({"http": true})).await?;
+        Ok((receive, send))
+    }
+
     /// Makes a port of that machine a port of this one: the same if it is free,
     /// as pages link to themselves with it. Closed when the task is aborted.
     /// Whoever finds the port can use it; see [`Tunnels::open_for`].

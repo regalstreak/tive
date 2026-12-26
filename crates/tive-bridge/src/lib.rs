@@ -5,6 +5,7 @@
 //! so there are no locks and no interleavings to reason about.
 
 mod agent;
+mod archive;
 #[cfg(unix)]
 mod attach;
 mod chats;
@@ -22,6 +23,7 @@ mod hub;
 mod live;
 mod lock;
 mod mcp;
+mod media;
 mod pages;
 mod problems;
 mod remote;

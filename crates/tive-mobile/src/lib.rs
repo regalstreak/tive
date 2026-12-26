@@ -18,6 +18,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use tive_core::client::Event;
+use tive_core::gate::Gate;
 use tive_core::remote::{self, Bridge, Tunnels};
 use tive_core::replica::{Change, Model, Replica, Start};
 use tive_core::stream::{Live, seconds};
@@ -78,6 +79,8 @@ struct State {
     tunnels: Option<Tunnels>,
     /// By the port on the computer.
     forwards: HashMap<u16, Forward>,
+    /// The way to its files, once one was wanted.
+    gate: Option<Gate>,
 }
 
 pub struct App {
@@ -201,7 +204,7 @@ impl App {
             state.replica.restore(serde_json::from_slice(&kept).unwrap_or_default());
         }
         (state.commands, state.wake) = (None, None);
-        (state.viewed, state.tunnels) = (None, None);
+        (state.viewed, state.tunnels, state.gate) = (None, None, None);
         (state.checking, state.refused, state.gone) = (false, false, false);
         state.forwards.clear();
         self.guard.forget();
@@ -471,6 +474,12 @@ impl App {
                 let port = call["port"].as_u64().and_then(|port| u16::try_from(port).ok());
                 let here = port.and_then(|port| self.forward(port, call["foreign"] == true));
                 return json!({"port": here}).to_string();
+            }
+            "address" => {
+                let more: Vec<_> =
+                    ["entry", "thumb"].into_iter().filter_map(|key| Some((key, optional(key)?))).collect();
+                let more: Vec<_> = more.iter().map(|(key, value)| (*key, &**value)).collect();
+                return json!({"address": self.address(&text("path"), &more)}).to_string();
             }
             "reach" => self.guard.answer(call["id"].as_u64().unwrap_or(0), call["allow"] == true),
             "browser_key" => return json!(self.browser_key).to_string(),

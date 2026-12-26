@@ -39,12 +39,14 @@ pub struct Health {
     pub instance: String,
 }
 
+#[derive(Clone)]
 pub struct Request {
+    pub method: String,
     pub path: String,
     query: HashMap<String, String>,
     headers: HashMap<String, String>,
     /// Bytes that arrived behind the head.
-    rest: Vec<u8>,
+    pub rest: Vec<u8>,
 }
 
 impl Request {
@@ -54,6 +56,14 @@ impl Request {
         let ours = ["127.0.0.1", "localhost", "[::1]"].map(|host| format!("{host}:{port}"));
         let is_ours = self.headers.get("host").is_some_and(|host| ours.contains(&host.to_lowercase()));
         !is_ours || self.headers.contains_key("origin")
+    }
+
+    pub fn field(&self, name: &str) -> &str {
+        self.query.get(name).map_or("", String::as_str)
+    }
+
+    pub fn header(&self, name: &str) -> Option<&str> {
+        self.headers.get(name).map(String::as_str)
     }
 
     fn token(&self) -> &str {
@@ -81,13 +91,15 @@ async fn read_head<S: AsyncRead + Unpin>(stream: &mut S) -> io::Result<(String, 
     tokio::time::timeout(HEAD_TIMEOUT, read).await?
 }
 
-async fn read_request<S: AsyncRead + Unpin>(stream: &mut S) -> io::Result<Request> {
+pub async fn read_request<S: AsyncRead + Unpin>(stream: &mut S) -> io::Result<Request> {
     let (head, rest) = read_head(stream).await?;
     let mut lines = head.split("\r\n");
-    let target = lines.next().and_then(|l| l.split(' ').nth(1)).unwrap_or("/");
-    let (path, query) = target.split_once('?').unwrap_or((target, ""));
+    let mut first = lines.next().unwrap_or_default().split(' ').map(str::to_owned);
+    let (method, target) = (first.next().unwrap_or_default(), first.next().unwrap_or_else(|| "/".into()));
+    let (path, query) = target.split_once('?').unwrap_or((&target, ""));
     let decode = |s: &str| percent_decode_str(&s.replace('+', " ")).decode_utf8_lossy().into_owned();
     Ok(Request {
+        method,
         path: format!("/{}", path.trim_matches('/')),
         query: query.split('&').filter_map(|p| p.split_once('=')).map(|(k, v)| (decode(k), decode(v))).collect(),
         headers: lines
@@ -149,6 +161,11 @@ pub async fn listen(config: Arc<Config>, hub: Hub, health: watch::Receiver<Healt
                 if upgrading && !state.held {
                     let body = json!({"error": "standby: another bridge holds the lock", "owner": state.owner});
                     return respond(&mut stream, "409 Conflict", &body).await;
+                }
+                if !upgrading && request.path == "/file" && state.held {
+                    crate::media::answer(&mut stream, request, config.state_dir.clone()).await.ok();
+                    stream.shutdown().await.ok();
+                    return;
                 }
                 if !upgrading {
                     return respond(&mut stream, "404 Not Found", &json!({"error": "not found"})).await;

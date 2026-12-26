@@ -3148,7 +3148,7 @@ impl State {
                     let path = text_of(&command, "path");
                     let done = match &*kind {
                         "list_files" => crate::files::entries(&cwd, path, trusted),
-                        "read_file" => crate::files::read(&cwd, path),
+                        "read_file" => crate::files::read(&cwd, path, command["byAddress"] == true),
                         "fetch_file" => crate::files::part(&cwd, path, command["from"].as_u64().unwrap_or(0)),
                         _ => {
                             let read_at = command["modified"].as_u64().unwrap_or(0);

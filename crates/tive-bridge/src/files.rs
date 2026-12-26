@@ -35,6 +35,16 @@ pub fn all(folder: &Path, trusted: bool) -> Vec<String> {
     if trusted { list(folder) } else { walk(folder) }
 }
 
+/// Where something is: in the project, or anywhere if the path says so itself.
+/// Whoever asks is the user, who can look at anything in a terminal as well; but
+/// what looks like a file of the project must be one.
+fn find_place(folder: &Path, path: &str) -> Result<PathBuf> {
+    match Path::new(path).is_absolute() || path.starts_with("~/") {
+        true => crate::config::real(&crate::media::place(path)?).context("it is not there any more"),
+        false => inside(folder, path),
+    }
+}
+
 /// A path below `folder`, wherever links in it lead.
 fn inside(folder: &Path, path: &str) -> Result<PathBuf> {
     let folder = crate::config::real(&folder)?;
@@ -173,11 +183,18 @@ pub fn picture_part(path: &Path) -> Option<Value> {
 }
 
 /// A file to look at: `text`, or `data` and `mime` of a picture, or neither.
-pub fn read(folder: &Path, path: &str) -> Result<Value> {
-    let at = inside(folder, path)?;
+///
+/// With `by_address`, whoever asks gets pictures and all else that is no text by HTTP.
+pub fn read(folder: &Path, path: &str, by_address: bool) -> Result<Value> {
+    let at = find_place(folder, path)?;
     ensure!(at.is_file(), "it is not a file");
     let size = at.metadata()?.len();
-    let mut file = json!({"path": path, "size": size, "modified": modified(&at)?});
+    let mime = crate::media::mime(&at.to_string_lossy());
+    let mut file = json!({"path": path, "at": at, "kind": mime, "size": size, "modified": modified(&at)?});
+    let is_shown = ["image/", "video/", "audio/", "application/pdf"].iter().any(|kind| mime.starts_with(kind));
+    if by_address && is_shown && mime != "image/svg+xml" {
+        return Ok(file);
+    }
     if let Some(mime) = picture(&at).filter(|_| size <= LARGEST_PICTURE) {
         file["mime"] = mime.into();
         file["data"] = BASE64_STANDARD.encode(std::fs::read(&at)?).into();
@@ -192,7 +209,7 @@ pub fn read(folder: &Path, path: &str) -> Result<Value> {
 
 /// One part of a file, for whoever wants all of it; the next starts where it ends.
 pub fn part(folder: &Path, path: &str, from: u64) -> Result<Value> {
-    let at = inside(folder, path)?;
+    let at = find_place(folder, path)?;
     ensure!(at.is_file(), "it is not a file");
     let mut file = std::fs::File::open(&at)?;
     file.seek(SeekFrom::Start(from))?;
@@ -204,7 +221,7 @@ pub fn part(folder: &Path, path: &str, from: u64) -> Result<Value> {
 
 /// Saves a file that is as it was when read, so that nobody's work is lost.
 pub fn write(folder: &Path, path: &str, text: &str, read_at: u64) -> Result<Value> {
-    let at = inside(folder, path)?;
+    let at = find_place(folder, path)?;
     ensure!(modified(&at)? == read_at, "it was changed by someone else meanwhile");
     // In place, which keeps its permissions and links to it.
     std::fs::write(&at, text)?;
@@ -305,11 +322,17 @@ mod tests {
 
         let listed = entries(&project, "", true).unwrap();
         assert_eq!(listed["entries"][0], json!({"name": "src", "isDir": true, "ignored": false}));
-        for path in ["../secret", "link", "/etc/hosts"] {
-            assert!(read(&project, path).is_err(), "{path}");
+        for path in ["../secret", "link"] {
+            assert!(read(&project, path, false).is_err(), "{path}");
             assert!(write(&project, path, "x", 0).is_err(), "{path}");
         }
-        assert!(read(&project, "b.bin").unwrap()["text"].is_null());
+        assert!(read(&project, "b.bin", false).unwrap()["text"].is_null());
+        // What says itself that it is elsewhere is meant to be.
+        let elsewhere = root.join("secret").to_string_lossy().into_owned();
+        assert_eq!(read(&project, &elsewhere, false).unwrap()["text"], "no");
+        std::fs::write(project.join("c.png"), "x").unwrap();
+        let about = read(&project, "c.png", true).unwrap();
+        assert_eq!((&about["kind"], &about["data"]), (&json!("image/png"), &Value::Null));
 
         let large: Vec<u8> = (0..PART + 10).map(|n| n as u8).collect();
         std::fs::write(project.join("large"), &large).unwrap();
@@ -317,7 +340,7 @@ mod tests {
             |from| BASE64_STANDARD.decode(part(&project, "large", from).unwrap()["data"].as_str().unwrap()).unwrap();
         assert_eq!([bytes(0), bytes(PART)].concat(), large);
         assert!(bytes(PART + 10).is_empty() && part(&project, "../secret", 0).is_err());
-        let file = read(&project, "a.txt").unwrap();
+        let file = read(&project, "a.txt", false).unwrap();
         assert_eq!(file["text"], "one");
         let read_at = file["modified"].as_u64().unwrap();
         assert!(write(&project, "a.txt", "two", read_at - 1).is_err());

@@ -308,10 +308,10 @@ impl Remote {
         // Every further stream leads to a server on this machine, for the
         // browser of the phone.
         let tunnels = connection.clone();
-        let own_port = self.own_port;
+        let (own_port, state) = (self.own_port, self.folder.clone());
         let tunnels = tokio::spawn(async move {
             while let Ok((send, receive)) = tunnels.accept_bi().await {
-                tokio::spawn(tunnel(send, receive, own_port));
+                tokio::spawn(tunnel(send, receive, own_port, state.clone()));
             }
         });
         let ended = self.exchange(id, &device, send, receive, frames).await;
@@ -369,10 +369,17 @@ fn relay_mode(ours: &str) -> RelayMode {
     RelayMode::custom(ours.into_iter().chain(public))
 }
 
-/// Joins a stream with the port it names first.
-async fn tunnel(mut send: SendStream, mut receive: RecvStream, own_port: u16) -> anyhow::Result<()> {
+/// Joins a stream with the port it names first, or answers what it asks about files.
+async fn tunnel(mut send: SendStream, mut receive: RecvStream, own_port: u16, state: PathBuf) -> anyhow::Result<()> {
     let wanted = tokio::time::timeout(HELLO_TIMEOUT, read_first(&mut receive)).await??;
     let wanted: Value = serde_json::from_slice(&wanted)?;
+    if wanted["http"] == true {
+        let mut stream = tokio::io::join(&mut receive, &mut send);
+        let request = crate::connection::read_request(&mut stream).await?;
+        crate::media::answer(&mut stream, request, state).await?;
+        send.finish()?;
+        return Ok(());
+    }
     let port = wanted["port"].as_u64().and_then(|port| u16::try_from(port).ok()).context("no port")?;
     anyhow::ensure!(port != own_port, "that is the bridge itself");
     // Many development servers listen on only one of the two.

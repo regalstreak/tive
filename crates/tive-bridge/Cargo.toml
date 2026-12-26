@@ -11,10 +11,11 @@ anyhow.workspace = true
 base64 = "0.22"
 chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
 chrono-tz = "0.10"
+flate2 = "1"
 futures-util = { version = "0.3", default-features = false, features = ["sink"] }
 gethostname = "1"
 iana-time-zone = "0.1"
-image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp"] }
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp", "gif", "bmp", "tiff", "ico"] }
 memmap2 = "0.9"
 notify = "8"
 percent-encoding = "2"
@@ -22,11 +23,13 @@ serde.workspace = true
 serde_json.workspace = true
 sha1 = "0.10"
 sha2 = "0.10"
+tar = { version = "0.4", default-features = false }
 symphonia = { version = "0.5", default-features = false, features = ["aac", "isomp4"] }
 transcribe-cpp = "0.6"
 tokio = { version = "1", features = ["fs", "io-util", "macros", "net", "process", "rt-multi-thread", "signal", "sync", "time"] }
 tokio-tungstenite = { version = "0.30", default-features = false, features = ["handshake"] }
 uuid = { version = "1", features = ["v4"] }
+zip = { version = "4", default-features = false, features = ["deflate"] }
 iroh = { version = "1.7", default-features = false, features = ["tls-ring", "portmapper"] }
 portable-pty = "0.9.0"
 reqwest = { version = "0.13", default-features = false, features = ["json", "rustls-no-provider"] }
