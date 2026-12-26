@@ -26,6 +26,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.sizeIn
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicText
@@ -131,6 +132,9 @@ fun <T> glide(): SpringSpec<T> = spring(dampingRatio = Spring.DampingRatioNoBoun
 fun bounded(start: Float) = Animatable(start).apply { updateBounds(0f, 1f) }
 
 val Mono = FontFamily.Monospace
+
+/** On a tablet or a foldable, no wider than is good to read. Put it first, and centre it in the parent. */
+fun Modifier.readable() = widthIn(max = 780.dp)
 
 @Composable
 fun Txt(
@@ -258,9 +262,10 @@ fun RoundButton(
     color: Color = colors.soft,
     onTap: () -> Unit,
 ) = Box(
-    modifier.size(size).tap(label = label, shrink = 0.9f, onTap = onTap).clip(CircleShape).background(background),
+    // Drawn at the size asked for, but touched over at least 48dp, as Android wants.
+    modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp).tap(label = label, shrink = 0.9f, onTap = onTap),
     Alignment.Center,
-) { Icon(icon, size = glyph, color = color) }
+) { Box(Modifier.size(size).clip(CircleShape).background(background), Alignment.Center) { Icon(icon, size = glyph, color = color) } }
 
 @Composable
 fun Pill(

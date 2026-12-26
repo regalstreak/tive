@@ -104,7 +104,7 @@ fun ChatPage(store: Store, nav: Navigator, shared: Intent?, onShared: () -> Unit
 
     val isNew = store.messages.isEmpty() && !store.loading
     val beneath = rememberHazeState()
-    Box(Modifier.fillMaxSize()) {
+    Box(Modifier.fillMaxSize(), Alignment.TopCenter) {
         if (isNew && store.defaultCwd.isEmpty()) {
             // Never connected yet.
             Box(Modifier.fillMaxSize(), Alignment.Center) { if (store.refused == null) Working() }
@@ -116,7 +116,7 @@ fun ChatPage(store: Store, nav: Navigator, shared: Intent?, onShared: () -> Unit
         } else {
             val top = WindowInsets.statusBars.asPaddingValues().calculateTopPadding() + 64.dp
             LazyColumn(
-                Modifier.fillMaxSize().hazeSource(beneath), list, reverseLayout = true, verticalArrangement = Arrangement.Top,
+                Modifier.readable().fillMaxHeight().hazeSource(beneath), list, reverseLayout = true, verticalArrangement = Arrangement.Top,
                 contentPadding = PaddingValues(18.dp, top, 18.dp, with(density) { below.toDp() } + 10.dp),
             ) {
                 item("tail") { Tail(store) }
@@ -213,7 +213,7 @@ private fun Header(
                 val changes = meta.changes
                 if (changes != null && changes.files > 0) {
                     Box(
-                        Modifier.tap(label = "Changes") { nav.show(Tool.Changes) }.height(34.dp).clip(CircleShape)
+                        Modifier.tap(label = "Changes") { nav.show(Tool.Changes) }.heightIn(min = 34.dp).clip(CircleShape)
                             .background(colors.raised).padding(horizontal = 12.dp),
                         Alignment.Center,
                     ) { Counts(changes.additions, changes.deletions) }
@@ -346,7 +346,7 @@ private fun Welcome(store: Store, nav: Navigator, below: Dp) = Column(
         val copy = meta.worktree != null
         val color = if (copy) colors.text else colors.muted
         Row(
-            Modifier.padding(top = 8.dp).tap { store.command("set_worktree", "on" to JsonPrimitive(!copy)) }.height(34.dp)
+            Modifier.padding(top = 8.dp).tap { store.command("set_worktree", "on" to JsonPrimitive(!copy)) }.heightIn(min = 34.dp)
                 .clip(CircleShape).background(if (copy) colors.active else Color.Transparent).padding(horizontal = 14.dp),
             Arrangement.spacedBy(7.dp), Alignment.CenterVertically,
         ) {

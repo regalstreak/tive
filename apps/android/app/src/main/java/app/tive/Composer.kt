@@ -160,7 +160,7 @@ fun Composer(store: Store, nav: Navigator, shared: Intent?, onShared: () -> Unit
     // What passes beneath can still be seen, and ends at the edge of the screen.
     val fade = Brush.verticalGradient(0f to colors.canvas.copy(alpha = 0f), 1f to colors.canvas.copy(alpha = 0.85f))
     Column(
-        Modifier.fillMaxWidth().background(fade).navigationBarsPadding().imePadding()
+        Modifier.readable().fillMaxWidth().background(fade).navigationBarsPadding().imePadding()
             .padding(start = 12.dp, end = 12.dp, top = 14.dp, bottom = 8.dp),
     ) {
         Column(Modifier.grows(), Arrangement.spacedBy(8.dp)) {

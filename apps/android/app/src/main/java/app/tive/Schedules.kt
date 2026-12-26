@@ -79,7 +79,7 @@ fun SchedulesPage(store: Store, onBack: () -> Unit, onOpened: () -> Unit) {
             return@Column
         }
         Column(
-            Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 16.dp).navigationBarsPadding(),
+            Modifier.readable().align(Alignment.CenterHorizontally).verticalScroll(rememberScrollState()).padding(horizontal = 16.dp).navigationBarsPadding(),
             Arrangement.spacedBy(10.dp),
         ) { store.schedules.forEach { schedule -> Row(store, schedule, { form = schedule }, onOpened) } }
     }

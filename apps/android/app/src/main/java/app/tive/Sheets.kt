@@ -114,7 +114,7 @@ private fun Models(store: Store, close: () -> Unit) {
                 val chosen = one.id == agent
                 val color = if (chosen) colors.text else if (one.problem != null) colors.faint else colors.muted
                 Row(
-                    Modifier.tap { agent = one.id; query = "" }.height(40.dp).clip(RoundedCornerShape(13.dp))
+                    Modifier.tap { agent = one.id; query = "" }.heightIn(min = 40.dp).clip(RoundedCornerShape(13.dp))
                         .background(if (chosen) colors.active else Color.Transparent).padding(horizontal = 13.dp),
                     Arrangement.spacedBy(8.dp), Alignment.CenterVertically,
                 ) {

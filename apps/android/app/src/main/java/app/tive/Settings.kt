@@ -48,7 +48,7 @@ private val INSET = 65.dp
 @Composable
 fun SettingsPage(store: Store, nav: Navigator, askToNotify: () -> Unit, onBack: () -> Unit) = Column(Modifier.fillMaxSize()) {
     PageHead("Settings", onBack)
-    Column(Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 16.dp).navigationBarsPadding().padding(bottom = 24.dp)) {
+    Column(Modifier.readable().align(Alignment.CenterHorizontally).verticalScroll(rememberScrollState()).padding(horizontal = 16.dp).navigationBarsPadding().padding(bottom = 24.dp)) {
         Computers(store, nav)
 
         Heading("New chats start with")
