@@ -1075,6 +1075,12 @@ impl Workspace {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_line_grows_with_the_text() {
+        assert_eq!(super::line(12.), 17.);
+        assert!(super::line(20.) > super::line(12.));
+    }
+
     use super::{Pane, divide};
     use serde_json::json;
 

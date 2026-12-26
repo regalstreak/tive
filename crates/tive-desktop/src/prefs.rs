@@ -143,6 +143,19 @@ impl Prefs {
     }
 }
 
+#[cfg(test)]
+mod tests {
+    use super::Prefs;
+
+    #[test]
+    fn the_other_sizes_follow_the_setting() {
+        let default = Prefs::default();
+        assert_eq!((default.terminal_size(), default.code_size(), default.editor_size()), (12., 11.5, 12.));
+        let large = Prefs { text_size: 20., ..default };
+        assert!(large.terminal_size() > 12. && large.code_size() > 11.5 && large.editor_size() > 12.);
+    }
+}
+
 fn drafts_path() -> PathBuf {
     path().with_file_name("drafts.json")
 }
