@@ -449,8 +449,9 @@ impl Workspace {
     /// Tells the bridge whether agents may use the browser of this window.
     pub fn offer_browser(&mut self, cx: &mut Context<Self>) {
         // Elsewhere, pages open in a browser that is not ours.
-        let on = cfg!(target_os = "macos") && cx.global::<crate::prefs::Prefs>().agents_browse;
-        self.request_home(json!({"type": "browser_host", "on": on}));
+        let allowed = cx.global::<crate::prefs::Prefs>().agents_browse;
+        let on = cfg!(target_os = "macos") && allowed;
+        self.request_home(json!({"type": "browser_host", "on": on, "allowed": allowed}));
     }
 }
 

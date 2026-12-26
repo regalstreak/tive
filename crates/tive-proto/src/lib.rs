@@ -4,6 +4,7 @@
 //! is replaced or patched by what the bridge sends; nothing here lets a client
 //! invent identity or ordering.
 
+pub mod address;
 pub mod link;
 mod message;
 pub mod seal;

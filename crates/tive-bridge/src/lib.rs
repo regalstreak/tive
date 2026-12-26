@@ -21,6 +21,7 @@ mod hub;
 mod live;
 mod lock;
 mod mcp;
+mod pages;
 mod problems;
 mod remote;
 mod schedules;

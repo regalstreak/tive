@@ -129,6 +129,8 @@ pub enum Msg {
         prompt: Value,
         copy: Result<(PathBuf, Worktree), String>,
     },
+    /// For every app.
+    Tell(Value),
     /// A picture for a terminal was written down, or not.
     Pasted {
         conn: u64,
@@ -538,6 +540,7 @@ struct State {
     schedules: Schedules,
     link: crate::held::Link,
     shells: crate::shells::Shells,
+    pages: crate::pages::Pages,
     remote: Remote,
     marks: Marks,
     worktrees: Worktrees,
@@ -558,6 +561,8 @@ struct Marks {
     cut_off: HashSet<String>,
     /// Chats that were started from another, by their id.
     children: HashMap<String, blocks::Child>,
+    /// The user does not let agents use a browser.
+    no_browsing: bool,
 }
 
 fn cut_off() -> Value {
@@ -619,6 +624,7 @@ pub async fn run(config: Config) -> anyhow::Result<()> {
             .unwrap_or_default(),
         schedules: Schedules::load(config.schedules.clone()),
         shells: crate::shells::Shells::restore(link.clone(), &config.state_dir, &held),
+        pages: crate::pages::Pages::new(&config.state_dir, hub.clone()),
         link,
         config: config.clone(),
         hub: hub.clone(),
@@ -758,6 +764,7 @@ impl State {
                 self.set_viewing(conn, None);
                 self.connections.remove(&conn);
                 self.shells.disconnected(conn);
+                self.pages.disconnected(conn);
             }
             Msg::Held(Some(frame)) => self.held(&frame),
             Msg::Holding(link, held) => {
@@ -856,6 +863,7 @@ impl State {
                 }
             }
             Msg::Reply { conn, frame } => self.send(conn, &frame),
+            Msg::Tell(frame) => self.broadcast(&frame),
             Msg::Pasted { conn, command, path } => match path {
                 Ok(path) => {
                     // Programs take a pasted path to a picture for the picture.
@@ -3173,21 +3181,34 @@ impl State {
             // An app that has a browser, and lets agents use it or not.
             "browser_host" => {
                 let on = command["on"] == true;
-                if let Some(connection) = self.connections.get_mut(&conn).filter(|connection| connection.local) {
-                    connection.has_browser = on;
+                let Some(connection) = self.connections.get_mut(&conn).filter(|connection| connection.local) else {
+                    return;
+                };
+                connection.has_browser = on;
+                // An app without a browser of its own still says what is wanted.
+                let allowed = command["allowed"].as_bool().unwrap_or(on);
+                if self.marks.no_browsing == allowed {
+                    self.marks.no_browsing = !allowed;
+                    self.save_marks();
                 }
             }
             // From `tive`, for the app; and its answer.
             "browser" => {
                 let is_local = self.connections.get(&conn).is_some_and(|connection| connection.local);
                 let host = self.connections.iter().filter(|(_, c)| c.has_browser).map(|(id, _)| *id).max();
-                let (Some(host), true) = (host, is_local) else {
-                    return self.send(
-                        conn,
-                        &error("the Tive app is not open on this computer, or its settings do not let agents use the browser"),
-                    );
-                };
+                if !is_local {
+                    return self.send(conn, &error("only on the computer itself"));
+                }
+                if self.marks.no_browsing {
+                    return self.send(conn, &error("the settings of Tive do not let agents use the browser"));
+                }
                 let folder = self.project_of(&sid, &command);
+                let Some(host) = host else {
+                    // No app has one: ours does it.
+                    let folder = folder.map(|folder| folder.to_string_lossy().into_owned());
+                    let by = Some(sid.clone()).filter(|sid| !sid.is_empty());
+                    return self.pages.ask(crate::pages::Ask { conn, folder, by, command });
+                };
                 let mut ask = command.clone();
                 (ask["type"], ask["from"], ask["folder"]) = ("browser_ask".into(), conn.into(), json!(folder));
                 self.send(host, &ask);
@@ -3197,6 +3218,12 @@ impl State {
                 if let Some(from) = command["from"].as_u64().filter(|_| asked) {
                     self.send(from, &command);
                 }
+            }
+            "pages" => self.send(conn, &self.pages.wire()),
+            "page_open" | "page_view" | "page_got" | "page_leave" | "page_go" | "page_input" | "page_close" => {
+                let folder = (kind == "page_open").then(|| self.project_of(&sid, &command)).flatten();
+                let folder = folder.map(|folder| folder.to_string_lossy().into_owned());
+                self.pages.ask(crate::pages::Ask { conn, folder, by: None, command });
             }
             "terminal_new" => {
                 let Some(cwd) = self.project_of(&sid, &command) else {
