@@ -1,0 +1,13 @@
+{
+  "name": "Viewer",
+  "description": "Tables, spreadsheets, archives, JSON, and what is in any other file",
+  "icon": "eye",
+  "by": "Tive",
+  "views": [{"name": "file", "title": "Viewer", "icon": "eye", "single": true, "hidden": true}],
+  "run": "viewer",
+  "opens": ["csv", "tsv", "tab", "jsonl", "ndjson", "xlsx", "xls", "xlsb", "ods", "zip", "tar", "tar.gz", "tgz", "gz", "jar", "apk", "ipa", "aab", "whl", "vsix", "json?", "log?", "*?"],
+  "methods": [
+    {"name": "shown", "description": "Which file the user looks at, of what kind, and what is chosen in it", "reads": true},
+    {"name": "rows", "description": "Rows of the table as it is sorted and filtered on screen", "params": {"from": "the first, from 0", "count": "how many, at most 200"}, "reads": true}
+  ]
+}

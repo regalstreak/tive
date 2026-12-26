@@ -7,6 +7,7 @@
 pub mod address;
 pub mod link;
 mod message;
+pub mod patch;
 pub mod seal;
 
 pub use message::{Attachment, ChatMessage, Role};

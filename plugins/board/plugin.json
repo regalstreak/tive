@@ -1,0 +1,15 @@
+{
+  "name": "Board",
+  "description": "What is to be done in this project, as cards. Agents can add, move and take them",
+  "icon": "board",
+  "by": "Tive",
+  "version": "1.0",
+  "run": "main.ts",
+  "views": [{ "name": "main", "title": "Board", "icon": "board", "single": true }],
+  "methods": [
+    { "name": "list", "description": "All cards by column, with their ids", "reads": true },
+    { "name": "add", "description": "Adds a card", "params": { "title": "in a few words", "detail": "more about it, if needed", "column": "todo unless given: todo, doing, review, done" } },
+    { "name": "move", "description": "Moves a card to another column, as when you start or finish it", "params": { "id": "of the card", "to": "todo, doing, review or done" } },
+    { "name": "remove", "description": "Takes a card off the board", "params": { "id": "of the card" } }
+  ]
+}

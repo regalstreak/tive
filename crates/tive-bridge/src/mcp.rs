@@ -91,6 +91,49 @@ fn tools() -> Value {
                 "enter": {"type": "boolean", "description": "Press return after it"}}),
             &["number", "text"]
         ),
+        tool(
+            "file_open",
+            "Shows a file to the user, in whatever shows such files.",
+            json!({"path": text("The file")}),
+            &["path"]
+        ),
+        tool(
+            "plugin_list",
+            "The plugins of the user and the methods you can call: boards, viewers and whatever else they have.",
+            json!({}),
+            &[]
+        ),
+        tool(
+            "plugin_call",
+            "Calls a method of a plugin and returns what it answers.",
+            json!({"name": text("Of the plugin"), "method": text("From plugin_list"), "params": {"type": "object", "description": "What the method takes"}}),
+            &["name", "method"]
+        ),
+        tool(
+            "plugin_guide",
+            "How to write a plugin: a small app of the user beside the chat, such as a board, a dashboard or a viewer. Read it before you do.",
+            json!({}),
+            &[]
+        ),
+        tool(
+            "plugin_new",
+            "Makes a first plugin to go on from; returns where it is.",
+            json!({"name": text("What it is called")}),
+            &["name"]
+        ),
+        tool("plugin_open", "Shows a view of a plugin to the user.", json!({"name": text("Of the plugin")}), &["name"]),
+        tool(
+            "plugin_look",
+            "What a view of a plugin shows, in words.",
+            json!({"name": text("Of the plugin")}),
+            &["name"]
+        ),
+        tool(
+            "plugin_log",
+            "What a plugin printed, and what is wrong with it.",
+            json!({"name": text("Of the plugin")}),
+            &["name"]
+        ),
         tool("browser_picture", "Saves what is in sight as PNG; returns where.", json!({}), &[]),
     ])
 }
@@ -110,10 +153,18 @@ fn command(name: &str, given: &Value) -> Option<Vec<String>> {
         words.extend(["--".to_owned(), word("command")?]);
         return Some(words);
     }
+    if name == "file_open" {
+        return Some(vec!["open".into(), word("path")?]);
+    }
     let (tool, action) = name.split_once('_')?;
     let mut words = vec![tool.to_owned(), action.to_owned()];
     match name {
-        "terminal_list" | "browser_picture" => {}
+        "terminal_list" | "browser_picture" | "plugin_list" | "plugin_guide" => {}
+        "plugin_new" | "plugin_open" | "plugin_look" | "plugin_log" => words.push(word("name")?),
+        "plugin_call" => {
+            words.extend([word("name")?, word("method")?]);
+            words.extend(given["params"].is_object().then(|| given["params"].to_string()));
+        }
         "terminal_new" => words.extend(option("--beside", "beside")),
         "terminal_send" => words.extend([word("id")?, word("text")?]),
         "terminal_key" => words.extend([word("id")?, word("key")?]),
@@ -194,7 +245,7 @@ mod tests {
 
     #[test]
     fn every_tool_is_a_command() {
-        let given = json!({"command": "make", "id": "ab", "text": "npm run dev", "key": "enter", "address": "a.b", "number": 3});
+        let given = json!({"command": "make", "id": "ab", "text": "npm run dev", "key": "enter", "address": "a.b", "number": 3, "path": "a", "name": "board", "method": "add"});
         for tool in tools().as_array().unwrap() {
             let name = tool["name"].as_str().unwrap();
             assert!(command(name, &given).is_some(), "{name}");

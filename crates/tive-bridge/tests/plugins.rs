@@ -1,0 +1,341 @@
+//! Plugins against a real bridge: ours, and some written with the kits as anyone would.
+
+mod support;
+
+use std::path::Path;
+
+use serde_json::{Value, json};
+use support::{Bridge, Client, text};
+use tive_proto::patch;
+
+/// What a view shows, as an app keeps it.
+struct Seen {
+    view: String,
+    tree: Value,
+    seq: u64,
+    /// How far the frames were read.
+    at: usize,
+}
+
+impl Seen {
+    fn look(app: &mut Client, view: &str) -> Self {
+        let at = app.mark();
+        app.send(json!({"type": "view_look", "view": view, "wide": true}));
+        Self { view: view.to_owned(), tree: Value::Null, seq: 0, at }
+    }
+
+    /// Applies what comes until it shows what is wanted.
+    fn until(&mut self, app: &mut Client, what: &str, fits: impl Fn(&Value) -> bool) {
+        while !fits(&self.tree) {
+            let (view, at) = (self.view.clone(), self.at);
+            let is_ours = |frame: &Value| {
+                matches!(text(frame, "type"), "view_shown" | "view_changed") && text(frame, "view") == view
+            };
+            let frame = app.wait(at, what, is_ours);
+            self.at = app.position(at, is_ours) + 1;
+            let seq = frame["seq"].as_u64().unwrap();
+            if frame["type"] == "view_shown" {
+                self.tree = frame["tree"].clone();
+            } else {
+                assert_eq!(seq, self.seq + 1, "nothing is left out");
+                assert!(patch::apply(&mut self.tree, frame["changes"].as_array().unwrap()), "{frame}");
+            }
+            self.seq = seq;
+        }
+    }
+
+    /// A part by its type, wherever it is.
+    fn part(&self, kind: &str) -> &Value {
+        find(&self.tree, &|part| part["type"] == kind).unwrap_or_else(|| panic!("no {kind} in {}", self.tree))
+    }
+
+    fn act(&self, app: &mut Client, action: &Value, value: Value) {
+        assert!(!action.is_null(), "{}", self.tree);
+        app.send(json!({"type": "view_event", "view": self.view, "action": action, "value": value}));
+    }
+}
+
+fn find<'a>(value: &'a Value, fits: &dyn Fn(&Value) -> bool) -> Option<&'a Value> {
+    if fits(value) {
+        return Some(value);
+    }
+    match value {
+        Value::Array(list) => list.iter().find_map(|one| find(one, fits)),
+        Value::Object(map) => map.values().find_map(|one| find(one, fits)),
+        _ => None,
+    }
+}
+
+fn says(tree: &Value, words: &str) -> bool {
+    tree.to_string().contains(words)
+}
+
+fn has(program: &str) -> bool {
+    std::process::Command::new(program).arg("--version").output().is_ok_and(|ran| ran.status.success())
+}
+
+#[test]
+fn files_and_the_viewer_are_plugins_like_any() {
+    let bridge = Bridge::start();
+    let folder = bridge.project("a");
+    std::fs::write(folder.join("notes.txt"), "hello").unwrap();
+    let rows: String = (0..5000).map(|ix| format!("{ix},city {ix},{}\n", (ix * 37) % 1000)).collect();
+    std::fs::write(folder.join("cities.csv"), format!("id,name,people\n{rows}")).unwrap();
+    let mut app = bridge.connect();
+    let sid = app.new_chat(&folder).0;
+
+    let from = app.mark();
+    app.send(json!({"type": "view_open", "id": 1, "sid": sid, "plugin": "files"}));
+    let view = text(&app.wait_type(from, "view_opened"), "view").to_owned();
+    let mut files = Seen::look(&mut app, &view);
+    files.until(&mut app, "the files", |tree| says(tree, "cities.csv") && says(tree, "notes.txt"));
+
+    // Files does not know who shows a table. The bridge does.
+    let from = app.mark();
+    files.act(&mut app, &files.part("list")["do"], "cities.csv".into());
+    let opened = app.wait_type(from, "file_opened");
+    assert_eq!((text(&opened, "with"), &opened["from"]), ("viewer", &json!(view)));
+    let mut table = Seen::look(&mut app, text(&opened, "view"));
+    table.until(&mut app, "the table", |tree| says(tree, "5,000 rows"));
+    let part = table.part("table").clone();
+    assert_eq!((&part["count"], &part["columns"][2]["title"]), (&json!(5000), &json!("people")));
+    let ask = |app: &mut Client, part: &Value, from: usize| {
+        let mark = app.mark();
+        app.send(json!({"type": "view_rows", "view": opened["view"], "list": part["id"], "from": from, "count": 2, "version": part["version"]}));
+        app.wait_type(mark, "view_rows")["rows"].clone()
+    };
+    assert_eq!(ask(&mut app, &part, 4999), json!([{"id": 4999, "cells": ["4999", "city 4999", "963"]}]));
+    table.act(&mut app, &part["sort"], "2".into());
+    table.until(&mut app, "it sorted", |tree| says(tree, "\"sorted\":\"up\""));
+    assert_eq!(ask(&mut app, table.part("table"), 0)[0]["cells"][2], "0");
+
+    // An agent asks what is looked at, without a picture of it.
+    let from = app.mark();
+    app.send(json!({"type": "plugin_call", "id": 5, "sid": sid, "plugin": "viewer", "method": "rows", "params": {"count": 1}}));
+    let answer = app.wait_type(from, "plugin_answer")["result"].clone();
+    assert_eq!((&answer["columns"], &answer["count"]), (&json!(["id", "name", "people"]), &json!(5000)));
+    app.send(json!({"type": "plugin_call", "id": 6, "sid": sid, "plugin": "files", "method": "selected"}));
+    let chosen = app.wait(from, "what is chosen", |frame| frame["id"] == 6)["result"]["selected"].clone();
+    assert_eq!(chosen["name"], "cities.csv");
+    // Which can go wrong, and says how.
+    app.send(json!({"type": "plugin_call", "id": 7, "sid": sid, "plugin": "files", "method": "explode"}));
+    let why = app.wait(from, "an error", |frame| frame["id"] == 7);
+    assert!(text(&why, "message").contains("it has: selected, list, go"), "{why}");
+
+    // What the app shows itself stays with it, unless someone wants otherwise.
+    let from = app.mark();
+    app.send(json!({"type": "open_file", "id": 8, "sid": sid, "path": "notes.txt"}));
+    let shown = app.wait(from, "the file", |frame| frame["id"] == 8);
+    assert_eq!((text(&shown, "with"), &shown["view"]), ("tive", &Value::Null));
+    app.send(json!({"type": "opener_set", "ext": ".CSV", "plugin": "tive"}));
+    app.wait(from, "the choice", |frame| frame["type"] == "plugins" && frame["openers"]["csv"].is_null());
+    app.send(json!({"type": "open_file", "id": 9, "sid": sid, "path": "cities.csv"}));
+    assert_eq!(text(&app.wait(from, "the file", |frame| frame["id"] == 9), "with"), "tive");
+}
+
+const COUNTER: &str = r#"import { serve, ui } from "tive";
+serve({
+  render(view) {
+    console.log("drawn");
+    return ui.column(
+      ui.text(`WORDS ${view.kept ?? 0}`),
+      ui.button("More", () => view.keep((view.kept ?? 0) + 1)),
+      ui.button("Break", () => { throw new Error("broken on purpose"); }),
+      ui.list({ count: 1000, rows: ({ from, count }) => Array.from({ length: count }, (_, ix) => ({ id: from + ix, title: `Row ${from + ix}` })) }),
+      { type: "lst" },
+    );
+  },
+  methods: { add: ({ by }, { view }) => { view.keep((view.kept ?? 0) + by); return { now: view.kept }; } },
+});
+"#;
+
+#[test]
+fn a_plugin_is_written_allowed_used_and_changed_while_it_shows() {
+    if !has("node") {
+        return eprintln!("no Node here");
+    }
+    let mut bridge = Bridge::start();
+    let folder = bridge.project("a");
+    let mut app = bridge.connect();
+    let sid = app.new_chat(&folder).0;
+    let from = app.mark();
+    app.send(json!({"type": "plugin_new", "id": 1, "sid": sid, "name": "My counter"}));
+    let place = app.wait_type(from, "plugin_made");
+    let place = Path::new(text(&place, "folder"));
+    assert!(place.ends_with("plugins/my-counter"), "{place:?}");
+    std::fs::write(place.join("main.ts"), COUNTER.replace("WORDS", "Pressed")).unwrap();
+    let manifest =
+        json!({"name": "My counter", "run": "main.ts", "methods": [{"name": "add", "params": {"by": "how many"}}]});
+    std::fs::write(place.join("plugin.json"), manifest.to_string()).unwrap();
+
+    // It is there, but nothing of it runs before the user agrees.
+    let stands = |app: &mut Client, from: usize, state: &str| {
+        app.wait(from, state, |frame| {
+            let plugins = frame["plugins"].as_array().into_iter().flatten();
+            frame["type"] == "plugins"
+                && plugins.into_iter().any(|one| one["id"] == "my-counter" && one["state"] == state)
+        })
+    };
+    stands(&mut app, from, "new");
+    app.send(json!({"type": "view_open", "id": 2, "sid": sid, "plugin": "my-counter"}));
+    let view = text(&app.wait(from, "the view", |frame| frame["id"] == 2), "view").to_owned();
+    let mut seen = Seen::look(&mut app, &view);
+    app.send(json!({"type": "plugin_call", "id": 3, "sid": sid, "plugin": "My Counter", "method": "add", "params": {"by": 1}}));
+    let why = app.wait(from, "a refusal", |frame| frame["id"] == 3);
+    assert!(text(&why, "message").contains("not allowed"), "{why}");
+    app.send(json!({"type": "plugin_set", "sid": sid, "plugin": "my-counter", "allowed": true}));
+    seen.until(&mut app, "it to show", |tree| says(tree, "Pressed 0"));
+
+    let button = |seen: &Seen, label: &str| find(&seen.tree, &|part| part["label"] == label).unwrap()["do"].clone();
+    seen.act(&mut app, &button(&seen, "More"), Value::Null);
+    seen.until(&mut app, "it to count", |tree| says(tree, "Pressed 1"));
+    app.send(json!({"type": "plugin_call", "id": 4, "sid": sid, "plugin": "my-counter", "method": "add", "params": {"by": 5}}));
+    assert_eq!(app.wait(from, "the answer", |frame| frame["id"] == 4)["result"], json!({"now": 6}));
+    seen.until(&mut app, "that it was called", |tree| says(tree, "Pressed 6"));
+    let mark = app.mark();
+    let list = seen.part("list").clone();
+    app.send(json!({"type": "view_rows", "view": view, "list": list["id"], "from": 990, "count": 2}));
+    assert_eq!(app.wait_type(mark, "view_rows")["rows"][1]["title"], "Row 991");
+
+    // An error is told to who caused it, and is in the log with what is wrong with the parts.
+    seen.act(&mut app, &button(&seen, "Break"), Value::Null);
+    let said = app.wait_type(mark, "view_says");
+    assert_eq!((text(&said, "do"), text(&said, "text")), ("toast", "broken on purpose"));
+    app.send(json!({"type": "plugin_log", "id": 5, "sid": sid, "plugin": "my-counter"}));
+    let log = app.wait(mark, "the log", |frame| frame["id"] == 5);
+    for words in ["drawn", "did you mean “list”", "main.ts"] {
+        assert!(text(&log, "text").contains(words), "{log}");
+    }
+
+    // Saved in an editor: what is on screen changes, and goes on where it was.
+    std::fs::write(place.join("main.ts"), COUNTER.replace("WORDS", "Counted")).unwrap();
+    seen.until(&mut app, "the change", |tree| says(tree, "Counted 6"));
+
+    // Something is wrong with it: said where one looks, and gone once it is right again.
+    let mark = app.mark();
+    std::fs::write(place.join("main.ts"), "import { serve } from \"tive\";\nserve(;\n").unwrap();
+    let failed = |frame: &Value| {
+        let views = frame["views"].as_array().into_iter().flatten();
+        frame["type"] == "views" && views.into_iter().any(|view| text(view, "problem").contains("main.ts"))
+    };
+    let said = app.wait(mark, "the problem", failed);
+    println!("{}", text(&said["views"][0], "problem"));
+    std::fs::write(place.join("main.ts"), COUNTER.replace("WORDS", "Again")).unwrap();
+    seen.until(&mut app, "it to be right again", |tree| says(tree, "Again 6"));
+
+    // The bridge goes, and comes back.
+    std::thread::sleep(std::time::Duration::from_millis(900));
+    bridge.restart();
+    let mut app = bridge.connect();
+    let views = app.wait_type(0, "views");
+    assert_eq!((&views["views"][0]["id"], &views["views"][0]["title"]), (&json!(view), &json!("My counter")));
+    let mut seen = Seen::look(&mut app, &view);
+    seen.until(&mut app, "all of it", |tree| says(tree, "Again 6"));
+    let mark = app.mark();
+    app.send(json!({"type": "view_close", "view": view}));
+    app.wait(mark, "it closed", |frame| frame["type"] == "views" && frame["views"] == json!([]));
+}
+
+#[test]
+fn those_of_a_project_wait_for_its_trust_and_python_is_as_good() {
+    if !has("python3") {
+        return eprintln!("no Python here");
+    }
+    let bridge = Bridge::start_with(vec![("TIVE_TRUSTED".into(), String::new())]);
+    let folder = bridge.project("b");
+    let place = folder.join(".tive/plugins/hello");
+    std::fs::create_dir_all(&place).unwrap();
+    std::fs::write(
+        place.join("plugin.json"),
+        r#"{"name": "Hello", "run": "main.py", "methods": [{"name": "greet", "reads": true}]}"#,
+    )
+    .unwrap();
+    let code = "from tive import serve, ui\n\
+        def press(value, view):\n    view.state['said'] = view.call('files', 'list')['entries'][0]['name']\n\
+        serve(render=lambda view: ui.column(ui.title('Hello'), view.state.get('said'), ui.button('Ask', press)),\n\
+        \x20     methods={'greet': lambda params: 'Hi ' + params['name']})\n";
+    std::fs::write(place.join("main.py"), code).unwrap();
+    std::fs::write(folder.join("a.txt"), "").unwrap();
+    let mut app = bridge.connect();
+    let sid = app.new_chat(&folder).0;
+    app.send(json!({"type": "plugins", "id": 1, "sid": sid}));
+    let all = app.wait(0, "all of them", |frame| frame["id"] == 1);
+    let found = |frame: &Value| frame["plugins"].as_array().unwrap().iter().find(|one| one["name"] == "Hello").cloned();
+    // Whether the test's folders are trusted is not up to it.
+    if let Some(hello) = found(&all) {
+        assert_eq!((text(&hello, "place"), text(&hello, "state")), ("project", "new"));
+        let mark = app.mark();
+        app.send(json!({"type": "plugin_set", "id": 2, "sid": sid, "plugin": "hello", "allowed": true}));
+        app.wait(mark, "it allowed", |frame| frame["id"] == 2);
+        app.send(json!({"type": "plugin_call", "id": 3, "sid": sid, "plugin": "hello", "method": "greet", "params": {"name": "Ada"}}));
+        assert_eq!(app.wait(mark, "a greeting", |frame| frame["id"] == 3)["result"], "Hi Ada");
+        app.send(json!({"type": "view_open", "id": 4, "sid": sid, "plugin": "hello"}));
+        let view = text(&app.wait(mark, "the view", |frame| frame["id"] == 4), "view").to_owned();
+        let mut seen = Seen::look(&mut app, &view);
+        seen.until(&mut app, "it", |tree| says(tree, "Hello"));
+        // It asks another plugin and waits for the answer, in the middle of what a button does.
+        seen.act(&mut app, &seen.part("button")["do"], Value::Null);
+        seen.until(&mut app, "what the other said", |tree| says(tree, "a.txt"));
+    }
+}
+
+#[test]
+fn ours_from_the_gallery_work() {
+    if !has("node") || !has("python3") {
+        return eprintln!("no Node or Python here");
+    }
+    let bridge = Bridge::start();
+    let folder = bridge.project("a");
+    std::fs::write(folder.join("large.bin"), vec![1; 300_000]).unwrap();
+    let make = "import sqlite3; db = sqlite3.connect('shop.sqlite'); db.execute('create table orders (id integer primary key, who text)'); \
+        db.executemany('insert into orders (who) values (?)', [(f'person {n}',) for n in range(2500)]); db.commit()";
+    assert!(std::process::Command::new("python3").args(["-c", make]).current_dir(&folder).status().unwrap().success());
+    let mut app = bridge.connect();
+    let sid = app.new_chat(&folder).0;
+    let mut number = 100;
+    let mut ask = |app: &mut Client, mut command: Value| {
+        number += 1;
+        (command["id"], command["sid"]) = (number.into(), sid.clone().into());
+        app.send(command);
+        app.wait(0, "an answer", |frame| frame["id"] == number)
+    };
+    let there = ask(&mut app, json!({"type": "plugin_gallery"}));
+    let ids: Vec<_> = there["plugins"].as_array().unwrap().iter().map(|one| text(one, "id").to_owned()).collect();
+    for id in &ids {
+        let got = ask(&mut app, json!({"type": "plugin_get", "plugin": id}));
+        assert!(got["plugins"].as_array().unwrap().iter().any(|one| one["id"] == **id && one["state"] == "on"), "{got}");
+    }
+
+    let call = |method: &str, params: Value| json!({"type": "plugin_call", "plugin": "board", "method": method, "params": params});
+    let view = ask(&mut app, json!({"type": "view_open", "plugin": "board"}));
+    let mut board = Seen::look(&mut app, text(&view, "view"));
+    board.until(&mut app, "the board", |tree| says(tree, "To review"));
+    let card = ask(&mut app, call("add", json!({"title": "Fix the login"})))["result"].clone();
+    board.until(&mut app, "the card", |tree| says(tree, "Fix the login"));
+    board.act(&mut app, &board.part("board")["move"], json!({"id": card["id"], "to": "doing", "at": 0}));
+    board.until(&mut app, "it moved", |tree| find(tree, &|one| one["id"] == "doing").is_some_and(|one| says(one, "Fix the login")));
+    let kept = std::fs::read_to_string(folder.join(".tive/board.json")).unwrap();
+    assert!(kept.contains("Fix the login"), "{kept}");
+
+    // A file of a kind that nobody here knew a moment ago.
+    let opened = ask(&mut app, json!({"type": "open_file", "path": "shop.sqlite"}));
+    assert_eq!(text(&opened, "with"), "database");
+    let mut rows = Seen::look(&mut app, text(&opened, "view"));
+    rows.until(&mut app, "its rows", |tree| says(tree, "2,500 rows"));
+    let list = rows.part("table")["id"].clone();
+    let some = ask(&mut app, json!({"type": "view_rows", "view": opened["view"], "list": list, "from": 2499, "count": 5}));
+    assert_eq!(some["rows"][0]["cells"], json!([2500, "person 2499"]));
+    let asked = json!({"type": "plugin_call", "plugin": "database", "method": "query", "params": {"sql": "DELETE FROM orders"}});
+    assert!(text(&ask(&mut app, asked), "message").contains("readonly"), "it can only look");
+
+    let view = ask(&mut app, json!({"type": "view_open", "plugin": "space"}));
+    let mut space = Seen::look(&mut app, text(&view, "view"));
+    space.until(&mut app, "what is large", |tree| says(tree, "large.bin"));
+    let view = ask(&mut app, json!({"type": "view_open", "plugin": "pulls"}));
+    let mut pulls = Seen::look(&mut app, text(&view, "view"));
+    pulls.until(&mut app, "why there are none", |tree| says(tree, "GitHub cannot be asked"));
+    for id in &ids {
+        let log = ask(&mut app, json!({"type": "plugin_log", "plugin": id}));
+        assert!(!text(&log, "text").contains("tive:"), "{id}: {log}");
+    }
+}

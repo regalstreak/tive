@@ -1,0 +1,178 @@
+//! What whoever writes a plugin starts from: the kits, a first one, and some of ours.
+
+use std::path::{Path, PathBuf};
+
+use anyhow::{Context as _, Result, ensure};
+use serde_json::{Value, json};
+
+use super::manifest::{Manifest, is_id};
+
+pub const GUIDE: &str = include_str!("GUIDE.md");
+const KIT: [(&str, &str); 6] = [
+    ("tive.mjs", include_str!("kit/tive.mjs")),
+    ("register.mjs", include_str!("kit/register.mjs")),
+    ("bun.mjs", include_str!("kit/bun.mjs")),
+    ("tive.d.ts", include_str!("kit/tive.d.ts")),
+    ("tive.py", include_str!("kit/tive.py")),
+    ("GUIDE.md", GUIDE),
+];
+
+/// Written with the kits, as anyone could: by id, the files of each.
+const OURS: [(&str, &[(&str, &str)]); 4] = [
+    (
+        "board",
+        &[
+            ("plugin.json", include_str!("../../../../plugins/board/plugin.json")),
+            ("main.ts", include_str!("../../../../plugins/board/main.ts")),
+        ],
+    ),
+    (
+        "pulls",
+        &[
+            ("plugin.json", include_str!("../../../../plugins/pulls/plugin.json")),
+            ("main.ts", include_str!("../../../../plugins/pulls/main.ts")),
+        ],
+    ),
+    (
+        "database",
+        &[
+            ("plugin.json", include_str!("../../../../plugins/database/plugin.json")),
+            ("main.ts", include_str!("../../../../plugins/database/main.ts")),
+        ],
+    ),
+    (
+        "space",
+        &[
+            ("plugin.json", include_str!("../../../../plugins/space/plugin.json")),
+            ("main.py", include_str!("../../../../plugins/space/main.py")),
+        ],
+    ),
+];
+
+fn put(folder: &Path, files: &[(&str, &str)]) -> std::io::Result<()> {
+    std::fs::create_dir_all(folder)?;
+    for (name, text) in files {
+        let path = folder.join(name);
+        if std::fs::read_to_string(&path).is_ok_and(|there| there == *text) {
+            continue;
+        }
+        std::fs::write(path, text)?;
+    }
+    Ok(())
+}
+
+/// The kits, as they are in this version.
+pub fn write(folder: &Path) -> std::io::Result<()> {
+    put(folder, &KIT)
+}
+
+/// What there is to get, and whether it is there already.
+pub fn gallery(folder: &Path) -> Vec<Value> {
+    let ours = OURS.iter().filter_map(|(id, files)| Some((id, Manifest::parse(files.first()?.1, id).ok()?)));
+    ours.map(|(id, manifest)| {
+        let mut wire = manifest.wire();
+        (wire["id"], wire["there"]) = ((*id).into(), folder.join(id).join("plugin.json").is_file().into());
+        wire
+    })
+    .collect()
+}
+
+/// Puts one of ours in the folder of the user, who can then change it.
+pub fn get(folder: &Path, id: &str) -> Result<PathBuf> {
+    let (_, files) = OURS.iter().find(|(known, _)| *known == id).context("there is no such plugin to get")?;
+    let place = folder.join(id);
+    ensure!(!place.exists(), "it is there already");
+    put(&place, files)?;
+    Ok(place)
+}
+
+const FIRST: &str = r#"import { serve, ui } from "tive";
+
+// `tive plugin guide` explains all there is. Save this file, and what is on screen changes.
+serve({
+  open(view) {
+    view.state.count = view.kept ?? 0;
+  },
+  render(view) {
+    return ui.column(
+      ui.heading(`Hello from NAME`),
+      ui.text(`Pressed ${view.state.count} times`, { tone: "muted" }),
+      ui.button("Press me", () => view.keep(++view.state.count), { primary: true }),
+    );
+  },
+  methods: {
+    count: (_, { view }) => view?.kept ?? 0,
+  },
+});
+"#;
+
+const FIRST_PYTHON: &str = r#"from tive import serve, ui
+
+
+# `tive plugin guide` explains all there is. Save this file, and what is on screen changes.
+def press(view):
+    view.keep((view.kept or 0) + 1)
+
+
+def render(view):
+    return ui.column(
+        ui.heading("Hello from NAME"),
+        ui.text(f"Pressed {view.kept or 0} times", tone="muted"),
+        ui.button("Press me", lambda: press(view), primary=True),
+    )
+
+
+serve(render=render, methods={"count": lambda params, view: view.kept or 0 if view else 0})
+"#;
+
+/// A first one to go on from. Says where it is.
+pub fn new(folder: &Path, name: &str, python: bool, kit: &Path) -> Result<PathBuf> {
+    let id: String =
+        name.trim().to_lowercase().chars().map(|c| if c.is_ascii_alphanumeric() { c } else { '-' }).collect();
+    let id = id.split('-').filter(|part| !part.is_empty()).collect::<Vec<_>>().join("-");
+    ensure!(is_id(&id), "it needs a name");
+    let place = folder.join(&id);
+    ensure!(!place.exists(), "{} is there already", place.display());
+    let file = if python { "main.py" } else { "main.ts" };
+    let manifest = json!({"name": name.trim(), "description": "", "icon": "puzzle", "version": "0.1", "run": file,
+        "methods": [{"name": "count", "description": "How often it was pressed", "reads": true}]});
+    let manifest = serde_json::to_string_pretty(&manifest)?;
+    let main =
+        if python { FIRST_PYTHON } else { FIRST }.replace("NAME", &name.trim().replace(['`', '"', '\\', '$'], ""));
+    // For whoever opens it in an editor: where the kit is, and what it has.
+    let paths = if python {
+        ("pyrightconfig.json", json!({"extraPaths": [kit]}))
+    } else {
+        (
+            "jsconfig.json",
+            json!({"compilerOptions": {"target": "esnext", "module": "nodenext", "strict": false}, "files": ["main.ts", kit.join("tive.d.ts")]}),
+        )
+    };
+    let paths = (paths.0, serde_json::to_string_pretty(&paths.1)?);
+    // The one that says it is a plugin goes last, so that nobody finds half of it.
+    put(&place, &[(file, &main), (paths.0, &paths.1), ("plugin.json", &manifest)])?;
+    Ok(place)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_first_one_is_whole_and_nothing_is_replaced() {
+        let folder = std::env::temp_dir().join(format!("tive-kit-{}", uuid::Uuid::new_v4()));
+        let place = new(&folder, "My Bugs!", false, Path::new("/kit")).unwrap();
+        assert!(place.ends_with("my-bugs") && Manifest::read(&place).unwrap().name == "My Bugs!");
+        assert!(
+            new(&folder, "my bugs", true, Path::new("/kit")).is_err()
+                && new(&folder, " ! ", true, Path::new("/kit")).is_err()
+        );
+        assert!(gallery(&folder).iter().all(|one| one["there"] == false));
+        for (id, _) in OURS {
+            get(&folder, id).unwrap();
+            assert!(get(&folder, id).is_err());
+        }
+        assert!(gallery(&folder).iter().all(|one| one["there"] == true));
+        std::fs::remove_dir_all(folder).unwrap();
+    }
+}

@@ -156,6 +156,57 @@ pub fn read(path: &Path, entry: &str, most: u64) -> Result<(Vec<u8>, bool)> {
     extract(source, &name, wanted, most)
 }
 
+/// Of everything in one, so that nobody fills the disk of someone who only looked.
+const MOST_WRITTEN: u64 = 20 << 30;
+
+/// Puts everything into a new folder, and says how many files that were. Links stay behind, as
+/// they can lead anywhere.
+pub fn unpack(path: &Path, to: &Path) -> Result<usize> {
+    let name = path.to_string_lossy().into_owned();
+    let source: Box<dyn Source> = Box::new(std::io::BufReader::new(File::open(path)?));
+    std::fs::create_dir(to).context("the folder cannot be made")?;
+    let (mut count, mut left) = (0, MOST_WRITTEN);
+    let mut put = |entry: &str, is_dir: bool, from: &mut dyn Read| -> Result<()> {
+        let place = to.join(tidy(entry));
+        if is_dir {
+            return Ok(std::fs::create_dir_all(place)?);
+        }
+        std::fs::create_dir_all(place.parent().unwrap_or(to))?;
+        let mut file = File::create_new(&place).with_context(|| format!("{entry} is in it twice"))?;
+        let written = std::io::copy(&mut from.take(left), &mut file)?;
+        left -= written;
+        ensure!(left > 0, "there is more in it than fits here");
+        count += 1;
+        Ok(())
+    };
+    match kind(&name).context("it is no archive that can be read here")? {
+        Kind::Zip => {
+            let mut zip = zip::ZipArchive::new(source).context("the archive is damaged")?;
+            for at in 0..zip.len() {
+                let mut file = zip.by_index(at).context("something in it is locked or damaged")?;
+                if !file.is_symlink() {
+                    let (name, is_dir) = (file.name().to_owned(), file.is_dir());
+                    put(&name, is_dir, &mut file)?;
+                }
+            }
+        }
+        kind @ (Kind::Tar | Kind::PackedTar) => {
+            let unpacked: Box<dyn Read> =
+                if kind == Kind::Tar { Box::new(source) } else { Box::new(MultiGzDecoder::new(source)) };
+            for entry in tar::Archive::new(unpacked).entries()? {
+                let mut entry = entry.context("the archive is damaged")?;
+                let (name, about) =
+                    (String::from_utf8_lossy(&entry.path_bytes()).into_owned(), entry.header().entry_type());
+                if about.is_dir() || about.is_file() {
+                    put(&name, about.is_dir(), &mut entry)?;
+                }
+            }
+        }
+        Kind::Gzip => put(&unpacked(&name), false, &mut MultiGzDecoder::new(source))?,
+    }
+    Ok(count)
+}
+
 #[cfg(test)]
 mod tests {
     use std::io::Write as _;
@@ -186,6 +237,10 @@ mod tests {
         // No more than what was asked for.
         let (start, is_all) = read(&path, "zeros", 1000).unwrap();
         assert_eq!((start.len(), is_all), (1000, false));
+        let to = folder.join("out");
+        assert_eq!(unpack(&path, &to).unwrap(), 3);
+        assert_eq!(std::fs::read(to.join("etc/x")).unwrap(), b"no", "never above where it goes");
+        assert!(unpack(&path, &to).is_err(), "never into something that is there");
         assert!(read(&path, "nothing", 10).is_err() && list(&folder.join("b.zip"), "").is_err());
 
         let mut tar = tar::Builder::new(flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::fast()));

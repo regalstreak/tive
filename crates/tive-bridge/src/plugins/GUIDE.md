@@ -1,0 +1,184 @@
+# Writing a plugin for Tive
+
+A plugin is a small program on the computer that says *what* to show. Tive draws it with real
+buttons, lists and tables of the app: on the Mac, Windows, Linux, Android and the iPhone, all from
+the same code. It can show views, open kinds of files, add commands to the search, and have
+methods that agents call.
+
+## The quickest way
+
+    tive plugin new todo            # makes ~/.tivecode/plugins/todo (--python, --project)
+    tive plugin open todo           # shows it to the user, who is asked once whether it may run
+    tive plugin look todo           # what it shows, in words
+    tive plugin log todo            # what it printed, and what is wrong with it
+
+Save a file and what is on screen changes: the plugin starts again, and what it had `keep` is there
+again. So write a little, `look`, read the `log`, and go on. Nothing has to be installed or built.
+
+## All of one
+
+`plugin.json`
+
+    {"name": "Todo", "description": "What is left to do in this project", "icon": "check-circle",
+     "by": "Ada", "run": "main.ts",
+     "methods": [
+       {"name": "add", "description": "Adds something to do", "params": {"title": "what it is"}},
+       {"name": "list", "description": "All there is to do", "reads": true}]}
+
+`main.ts`
+
+    import { serve, ui } from "tive";
+
+    const todos = (view) => view.kept ?? [];
+    const add = (view, title) => title.trim() && view.keep([...todos(view), { id: Date.now(), title, done: false }]);
+
+    serve({
+      render(view) {
+        const left = todos(view).filter((todo) => !todo.done).length;
+        view.note = `${left} left`;
+        return ui.column(
+          ui.input({ hint: "What is to be done?", do: (title) => add(view, title) }),
+          ui.list({
+            empty: "Nothing to do",
+            items: todos(view).map((todo) => ({
+              ...todo,
+              onDone: (done) => view.keep(todos(view).map((one) => (one.id === todo.id ? { ...one, done } : one))),
+              menu: [
+                { title: "Give it to an agent", icon: "sparkle", do: () => view.agent(todo.title) },
+                { title: "Remove", danger: true, do: () => view.keep(todos(view).filter((one) => one.id !== todo.id)) },
+              ],
+            })),
+          }),
+        );
+      },
+      methods: {
+        add: ({ title }, { view }) => add(view, title),
+        list: (_, { view }) => todos(view),
+      },
+    });
+
+- `render` returns everything as it should look *now*, and is called again after whatever a part
+  does. Do not change parts afterwards. Tive sends only what is different.
+- Give what is in lists an `id`, so that a row stays the same row.
+- Functions in parts just work. An error in one shows as a toast and is in the log.
+- `print` and `console.log` go to the log.
+
+In Python it is the same: `from tive import ui, serve`, `serve(render=.., open=.., methods={..})`,
+parts as `ui.list(items=[{"id": 1, "title": "One", "do": lambda: ..}])`. Methods and what parts do may
+leave out arguments they do not need.
+
+## plugin.json
+
+| | |
+|---|---|
+| `name`, `description`, `icon`, `by`, `version` | How it is introduced |
+| `run` | `main.ts`, `main.mjs`, `main.py`, a program in the folder, or `["program", "argument"]` |
+| `views` | `[{"name": "main", "title", "icon", "single": true, "hidden": true}]`. Only needed for more than one. `single`: opening it again shows the new thing in the same place. `hidden`: only opened by others |
+| `opens` | `["csv", "tsv"]`: files it can show. A view `file`, or else the first, is opened with `params.path` |
+| `methods` | `[{"name", "description", "params": {"name": "what it is"}, "reads": true}]`. With `reads`, agents need not ask before |
+| `commands` | `[{"method": "refresh", "title": "Refresh the board", "icon"}]`: for the search of the app |
+| `background` | `true` if it has to go on while nobody looks. Otherwise it ends a minute and a half after |
+
+Its folder is its name: small letters, digits and `-`. In `~/.tivecode/plugins` it is there for every
+project, in `.tive/plugins` of a project for whoever works on that.
+
+## A view
+
+`view.params` what it was opened with · `view.project` the folder of the project ·
+`view.state` an object of your own while it runs · `view.kept` and `view.keep(value)` something small
+that survives restarts and changes of the code · `view.title`, `view.icon`,
+`view.status` (`working`, `waiting`, `done`, `failed`) and `view.note` how it appears on its card ·
+`view.wide` false on a phone or in a narrow panel · `view.update()` draws again after something that
+happened by itself · `view.every(5000, load)` does something regularly while someone looks (seconds in
+Python).
+
+`open(view)` runs before the first `render`; it may be `async`, and what `render` returns meanwhile is
+shown. Load slowly there: set `view.state.loading = true`, start loading, and draw `ui.progress()`.
+
+What can be asked of Tive, all of it `await`able:
+
+| | |
+|---|---|
+| `view.toast(text)` | A few words for a moment |
+| `view.compose(text)` | Puts text into the message box, for the user to send |
+| `view.agent(task, {new, name, agent, copy, fresh})` | Starts an agent on it, beside the chat or with `new` in one of its own |
+| `view.run(command, {name})` | A command in a terminal the user can watch |
+| `view.openFile(path, {with})` | Shows a file in whatever shows such files |
+| `view.openView(name, params, plugin)` | Another view, also of another plugin |
+| `view.call(plugin, method, params)` | A method of another plugin |
+| `view.openLink(url)`, `view.copy(text)`, `view.trash(path)` | |
+
+In Python: `open_file`, `open_view`, `open_link`. For data of its own there is the folder `tive.data`
+(given to `start(tive)`, and in `TIVE_DATA`). Data that belongs to a project is best kept in a file of it,
+where agents and git see it too.
+
+## Parts
+
+Plain text is a part too, and `null` and `false` are left out. Any part can have `id` and `grow: true`
+(takes the room that is left). Do not nest `card` in `card`. Prefer a `list` over many cards, and
+one `primary` button over several.
+
+**To arrange:** `ui.column(..)`, `ui.row(..)`, each also with `{gap: "none"|"small"|"medium"|"large", pad}` first, and
+`align: "start"|"center"|"end"|"between"`, `wrap` for a row · `ui.card({title, do}, ..)` ·
+`ui.section(title, {detail, action, folded}, ..)` · `ui.divider()` · `ui.space()` pushes the rest to the end ·
+`ui.tabs({options: [{id, title, icon, badge}], value, do})` ·
+`ui.split({list, detail, back, ratio})` a list and what was chosen in it: side by side, or on a phone one
+after the other. Without a `detail` only the list shows; `back` has to take the choice away.
+
+**To read:** `ui.title`, `ui.heading`, `ui.text(text, {size: "small"|"body"|"heading"|"title"|"large", tone, strong, mono, lines, align})`,
+`ui.note` small and quiet · `ui.markdown(text)` · `ui.code(text, "ts", {start, follow})` · `ui.diff(text, {path})` ·
+`ui.picture(path, {height, round, alt, do})` and `ui.media(path)` with files of the computer ·
+`ui.icon(name, {tone, size})` · `ui.badge(text, tone)` · `ui.progress(0.4, {label})`, without a value it just moves ·
+`ui.chart({kind: "line"|"bar"|"area", series: [{name, values, tone}], labels, unit, height})` ·
+`ui.facts({Size: "3 MB"})` · `ui.empty(title, detail, {icon, action})` for when there is nothing: say what to do.
+
+**To use:** `ui.button(label, work, {icon, primary, tone, confirm, disabled})`; `confirm` asks that question first ·
+`ui.input({label, value, hint, lines, secret, do, change})`: `do` with return or when it is left, `change` with every
+letter · `ui.search({value, hint, do})` · `ui.toggle({label, detail, value, do})` · `ui.choice({label, options, value, do})` ·
+`ui.form({submit: "Create", do: (values) => ..}, fields with an id each)` sends all values at once.
+
+**Lists:** `ui.list({items, chosen, do, empty, drop})`. An item: `{id, title, detail, note, icon, file, picture, tone, badge,
+state, done, onDone, dim, depth, open, do, menu: [{title, icon, danger, do}], drag}`. `do` of the list gets the `id`.
+`file: "a.ts"` gives it the icon of such a file, `drag: "/path"` lets it be dragged into other apps, and `drop` gets the
+paths of files that are dropped on the list. A tree is a list whose items have `depth` and `open`.
+
+**Tables:** `ui.table({columns: ["Name", {title: "Size", width: 8, align: "end", mono: true, id: "size", sorted: "up"}], rows,
+do, sort})`. A row is a list of cells, or `{id, cells, do, menu}`; a cell is a text, a number, or `{text, tone, icon, strong}`.
+
+**A lot of rows:** give a `count` and make `rows` a function: `ui.table({columns, count: 150000, version, rows: ({from, count}) => ..})`.
+Only what comes into sight is asked for. Change `version` when the rows are others, as after sorting. Lists can do the same.
+
+**Boards:** `ui.board({columns: [{id, title, tone, items}], move: ({id, to, at}) => .., add: (column) => .., do})`.
+
+**Tones** have a meaning: `good`, `bad`, `busy`, `accent`, `muted`. For telling things apart there are `blue`, `sky`, `green`,
+`yellow`, `orange`, `red`, `pink`, `purple`, `grey`. No other colours, so that it looks right in the dark and in the light.
+
+**Icons:** plus search clock settings copy clip down right folder folder-open folder-plus sliders command spark question
+close check check-circle circle file download arrow-down arrow-up terminal stop edit globe tool thought code home chat
+chart pie cart camera music changes branch pull fork send mic pin archive phone play pause trash keyboard info warning back
+undo open share shield star heart bolt image at laptop reload rotate link filter sort eye eye-off user users calendar tag
+flag bell mail cloud cpu bug board list grid percent money map key target sparkle coffee move volume puzzle.
+
+## For agents
+
+What a plugin can do for the user, it can do for you: `tive plugin list` says which there are,
+`tive plugin call NAME METHOD '{"title": "Fix the login"}'` calls a method and prints what it returns, and
+`tive open FILE` shows a file to the user. Do not read a view with `look` for data that a method gives.
+
+## Without a kit
+
+A program in any language gets lines of JSON-RPC 2.0 on stdin and writes some to stdout. stderr is the log.
+
+    → {"id": 0, "method": "initialize", "params": {"protocol": 1, "plugin", "data", "tive", "system"}}
+    → {"method": "open", "params": {"view", "name", "params", "project", "chat", "kept", "wide", "visible"}}
+    ← {"method": "show", "params": {"view", "tree", "title", "icon", "state", "note", "kept"}}
+    → {"method": "event", "params": {"view", "action", "value"}}
+    → {"id": 5, "method": "rows", "params": {"view", "list", "from", "count"}}      ← {"id": 5, "result": {"rows": [..]}}
+    → {"id": 6, "method": "call", "params": {"method", "params", "view", "project"}}  ← {"id": 6, "result": ..}
+    → {"method": "visible", "params": {"view", "visible", "wide"}}
+    → {"method": "close", "params": {"view"}}
+    ← {"id": 1, "method": "agent", "params": {"view", "text"}}                         → {"id": 1, "result": {"chat"}}
+
+`tree` is a part: `{"type": "list", "items": [..]}`. Where the kits take a function, put any value: it comes back as the
+`action` of an `event`. The list or table with `rows` of its own has a `count` and an `id`, and no `rows`. What can be asked of
+Tive is called `toast`, `compose`, `link`, `copy`, `open_file`, `open_view`, `agent`, `run`, `call`, `trash`, `close_view`.

@@ -1,0 +1,14 @@
+{
+  "name": "Pull requests",
+  "description": "Those of this project on GitHub: what they change, how their checks stand, and merging them",
+  "icon": "pull",
+  "by": "Tive",
+  "version": "1.0",
+  "run": "main.ts",
+  "views": [{ "name": "main", "title": "Pull requests", "icon": "pull", "single": true }],
+  "methods": [
+    { "name": "list", "description": "The open ones, with how their checks and reviews stand", "reads": true },
+    { "name": "failed", "description": "What the failed checks of one printed at their end", "params": { "number": "of the pull request" }, "reads": true }
+  ],
+  "commands": [{ "method": "refresh", "title": "Refresh pull requests" }]
+}

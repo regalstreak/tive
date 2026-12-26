@@ -1,0 +1,12 @@
+{
+  "name": "Space",
+  "description": "What takes up room on this computer, folder by folder",
+  "icon": "pie",
+  "by": "Tive",
+  "version": "1.0",
+  "run": "main.py",
+  "views": [{ "name": "main", "title": "Space", "icon": "pie", "single": true }],
+  "methods": [
+    { "name": "largest", "description": "The largest things in a folder, in bytes", "params": { "path": "a whole path; the project unless given" }, "reads": true }
+  ]
+}

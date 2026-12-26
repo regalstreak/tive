@@ -81,6 +81,12 @@ impl State {
             json!({"id": page["id"], "kind": "page", "title": page["title"], "state": "open", "by": page["by"],
                 "folder": page["folder"], "activity": page["address"]})
         }));
+        let views = self.plugins.views()["views"].take();
+        let views = views.as_array().into_iter().flatten().filter(|view| Some(text_of(view, "folder")) == here);
+        all.extend(views.map(|view| {
+            json!({"id": view["id"], "kind": "view", "title": view["title"], "state": view["state"], "by": view["by"],
+                "folder": view["folder"], "activity": view["note"], "agent": view["plugin"]})
+        }));
         let chats = self.marks.children.iter().filter(|(_, child)| !child.closed);
         let chats = chats.filter_map(|(id, child)| Some((id, child, self.sessions.get(id)?)));
         all.extend(chats.filter(|(_, child, _)| child.by == sid).map(|(id, child, session)| {
@@ -156,6 +162,9 @@ impl State {
         if self.pages.has(block) {
             return self.command(conn, json!({"type": "page_close", "page": block}), false);
         }
+        if self.plugins.has(block) {
+            return self.command(conn, json!({"type": "view_close", "view": block}), false);
+        }
         let Some(session) = self.sessions.get(block) else {
             return self.command(conn, json!({"type": "terminal_close", "terminal": block}), false);
         };
@@ -191,6 +200,9 @@ impl State {
             "block_text" if is_chat => {
                 let text = self.sessions.get(block).map(Session::last_words);
                 json!({"type": "block_text", "id": id, "text": text})
+            }
+            "block_text" if self.plugins.has(block) => {
+                json!({"type": "block_text", "id": id, "text": self.plugins.outline(block)})
             }
             "block_text" => match self.shells.text(block, command["lines"].as_u64().unwrap_or(100) as usize) {
                 Some(text) => json!({"type": "block_text", "id": id, "text": text}),

@@ -25,6 +25,7 @@ mod lock;
 mod mcp;
 mod media;
 mod pages;
+mod plugins;
 mod problems;
 mod remote;
 mod schedules;

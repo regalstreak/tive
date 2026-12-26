@@ -522,6 +522,7 @@ struct State {
     link: crate::held::Link,
     shells: crate::shells::Shells,
     pages: crate::pages::Pages,
+    plugins: crate::plugins::Plugins,
     remote: Remote,
     speech: crate::speech::Speech,
     marks: Marks,
@@ -614,6 +615,7 @@ pub async fn run(config: Config) -> anyhow::Result<()> {
         schedules: Schedules::load(config.schedules.clone()),
         shells: crate::shells::Shells::restore(link.clone(), &config.state_dir, &held),
         pages: crate::pages::Pages::new(&config.state_dir, hub.clone()),
+        plugins: crate::plugins::Plugins::load(&config.state_dir, hub.clone()),
         link,
         config: config.clone(),
         hub: hub.clone(),
@@ -686,6 +688,7 @@ pub async fn run(config: Config) -> anyhow::Result<()> {
         }
     }
     state.shells.save_output();
+    state.plugins.write_views();
     state.link.leave();
     tokio::time::sleep(Duration::from_millis(100)).await;
     state.lock.release();
@@ -746,6 +749,8 @@ impl State {
                 self.send(id, &self.hello());
                 self.send(id, &json!({"type": "schedules", "schedules": self.schedules.wire()}));
                 self.send(id, &self.pages.wire());
+                self.send(id, &self.plugins.wire());
+                self.send(id, &self.plugins.views());
                 self.send(id, &self.session_list());
             }
             Msg::Command { conn, command } => self.command(conn, command, false),
@@ -754,6 +759,7 @@ impl State {
                 self.connections.remove(&conn);
                 self.shells.disconnected(conn);
                 self.pages.disconnected(conn);
+                self.plugins.disconnected(conn);
             }
             Msg::Held(Some(frame)) => self.held(&frame),
             Msg::Holding(link, held) => {
@@ -1439,6 +1445,10 @@ impl State {
             "block_tell" => !self.sessions.contains_key(text_of(command, "block")),
             "terminal_new" => command["run"].is_string(),
             "browser" => matches!(text_of(command, "action"), "eval" | "click" | "type" | "key"),
+            "plugin_call" => {
+                let folder = self.sessions.get(sid).and_then(|session| session.cwd.to_str());
+                self.plugins.acts(text_of(command, "plugin"), text_of(command, "method"), folder)
+            }
             _ => false,
         };
         let Some(session) = self.sessions.get_mut(sid).filter(|_| acts) else { return false };
@@ -1448,10 +1458,12 @@ impl State {
         }
         session.tool_asks.push((conn, command.clone()));
         if session.dialog.is_null() {
-            let wanted =
-                ["text", "run", "script", "key"].iter().find_map(|key| string(command, key)).unwrap_or_default();
+            let wanted = ["text", "run", "script", "key", "method"]
+                .iter()
+                .find_map(|key| string(command, key))
+                .unwrap_or_default();
             session.dialog = json!({"id": TOOLS, "method": "select",
-                "title": "Let this chat act in your terminals and browser?",
+                "title": "Let this chat act in your terminals, browser and plugins?",
                 "message": wanted.trim(), "options": [YES_TOOLS, "No"], "prefill": ""});
             self.emit_meta(sid);
             self.announce(sid);
@@ -3228,6 +3240,15 @@ impl State {
                 let folder = (kind == "page_open").then(|| self.project_of(&sid, &command)).flatten();
                 let folder = folder.map(|folder| folder.to_string_lossy().into_owned());
                 self.pages.ask(crate::pages::Ask { conn, folder, by: None, command });
+            }
+            "plugins" | "views" | "plugin_set" | "plugin_restart" | "plugin_remove" | "plugin_get" | "plugin_new"
+            | "plugin_log" | "plugin_gallery" | "plugin_call" | "opener_set" | "view_open" | "open_file"
+            | "view_look" | "view_leave" | "view_close" | "view_text" | "view_event" | "view_rows" => {
+                let folder = self.project_of(&sid, &command);
+                let is_trusted = folder.as_ref().is_some_and(|folder| self.is_trusted(folder));
+                let folder = folder.map(|folder| folder.to_string_lossy().into_owned());
+                let by = Some(sid.clone()).filter(|sid| !sid.is_empty());
+                self.plugins.ask(crate::plugins::Ask { conn, folder, is_trusted, by, command });
             }
             "terminal_new" => {
                 let Some(cwd) = self.project_of(&sid, &command) else {

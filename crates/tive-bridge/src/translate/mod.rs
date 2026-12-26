@@ -182,7 +182,8 @@ impl Default for Launch {
 }
 
 /// Changing these makes something run later, without being asked again.
-const RUNS: [&str; 17] = [
+const RUNS: [&str; 18] = [
+    ".tive",
     ".git",
     ".claude",
     ".codex",

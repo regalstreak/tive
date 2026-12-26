@@ -1,0 +1,14 @@
+{
+  "name": "Files",
+  "description": "All files of this computer: look, open, move, rename, throw away",
+  "icon": "folder",
+  "by": "Tive",
+  "views": [{"name": "main", "title": "Files", "icon": "folder", "single": true}],
+  "run": "files",
+  "opens": ["/"],
+  "methods": [
+    {"name": "selected", "description": "The file the user chose last, with its path, size and when it was changed", "reads": true},
+    {"name": "list", "description": "What is in a folder; the one on screen unless given", "params": {"path": "a whole path"}, "reads": true},
+    {"name": "go", "description": "Shows a folder to the user", "params": {"path": "a whole path"}}
+  ]
+}
