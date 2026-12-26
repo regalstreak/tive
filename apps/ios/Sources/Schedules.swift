@@ -129,7 +129,7 @@ private struct Form: View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 7) {
                 ForEach(names.indices, id: \.self) { ix in
-                    Text(names[ix]).type(14, ix == chosen ? .white : .soft).padding(.horizontal, 14).frame(height: 36)
+                    Text(names[ix]).type(14, ix == chosen ? .white : .soft).padding(.horizontal, 14).frame(height: 44)
                         .background(ix == chosen ? Color.accent : .raised, in: Capsule()).tap { onChoose(ix) }
                 }
             }

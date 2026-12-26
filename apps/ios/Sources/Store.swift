@@ -368,7 +368,12 @@ enum Mark: Int { case blocked, working, unseen }
     }
 
     func loadBackTo(_ at: Int) { Core.call("back_to", ["at": at]) }
-    func copy(_ text: String) { UIPasteboard.general.string = text }
+    func copy(_ text: String) {
+        guard !text.isEmpty else { return }
+        UIPasteboard.general.string = text
+        toast = "Copied"
+        feel(.step)
+    }
 
     // MARK: Next to the chat
 
@@ -482,7 +487,7 @@ enum Mark: Int { case blocked, working, unseen }
 
 /// What can be felt. Only what means something: a phone that buzzes at every tap says nothing.
 enum Feel {
-    case sent, done, asked, yes, no, stopped, edge, step
+    case sent, done, asked, yes, no, stopped, edge, step, hold
 
     func play() {
         switch self {
@@ -492,7 +497,7 @@ enum Feel {
         case .asked: twice(.medium, .rigid)
         case .yes: UINotificationFeedbackGenerator().notificationOccurred(.success)
         case .no: UINotificationFeedbackGenerator().notificationOccurred(.error)
-        case .stopped: UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+        case .stopped, .hold: UIImpactFeedbackGenerator(style: .medium).impactOccurred()
         case .edge, .step: UISelectionFeedbackGenerator().selectionChanged()
         }
     }

@@ -209,7 +209,7 @@ struct TerminalPage: View {
     }
 
     private func button(_ name: String, on: Bool = false, onTap: @escaping () -> Void) -> some View {
-        Text(name).type(14, on ? .white : .soft, .medium).padding(.horizontal, 11).frame(minWidth: 42).frame(height: 38)
+        Text(name).type(14, on ? .white : .soft, .medium).padding(.horizontal, 11).frame(minWidth: 44).frame(height: 44)
             .background(on ? Color.accent : .raised, in: RoundedRectangle(cornerRadius: 11)).tap(name, shrink: 0.92, onTap: onTap)
     }
 }
