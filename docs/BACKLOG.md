@@ -7,6 +7,8 @@ Wanted, not started.
 Researched, not decided. What the others have in common: a task gets a chat and a copy of
 the project (worktree) of its own, and the list shows which one waits for you.
 
+- The user and the agent can both choose for each task: the same folder, or a copy. A copy
+  shares what was built, so it costs about 1 GB here and not 30 (5h of the architecture).
 - Send while an agent works: next to waiting in line, "do it in parallel". It starts a chat
   below this one, in a copy of its own, that knows what was said so far.
 - The agent can split work the same way, through `tive`.
@@ -15,15 +17,11 @@ the project (worktree) of its own, and the list shows which one waits for you.
 - State lives in the bridge, so that phones see the same. A limit on how many run at once.
 - Runs an agent starts by itself (`pi -p ...`) belong under the chat that started them.
 
-## Terminals and the browser of the app first
+## Background tasks of Codex and pi
 
-Agents should run what keeps running where the user can see it. Researched, not decided.
+Shown and stopped as those of Claude Code are (section 5i of the architecture).
 
-- `terminal` and `browser` as real tools (MCP) for all agents. OpenCode, Cursor, Gemini and
-  Copilot are told nothing of `tive` today. They go through the same consent as `tive`.
 - Codex: show and stop its own background terminals, if its protocol proves to have them.
-- Claude Code: its background commands say where they write, but maybe not live, and give
-  no way to stop them. Try it, or send them to a terminal of the app instead.
 - pi: `bg_start` runs in tmux, which can be shown and stopped.
 
 ## A name

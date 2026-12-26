@@ -88,6 +88,8 @@ pub enum Msg {
         taken: std::sync::mpsc::Sender<()>,
     },
     ShellEnded(String),
+    /// What a terminal followed is over, and how.
+    FollowedEnded(String, String),
     Agent {
         sid: String,
         run: u64,
@@ -245,6 +247,8 @@ struct Session {
     wants_copy: bool,
     /// The branch and project, if it works in a copy.
     worktree: Value,
+    /// What its agent runs in the background, and the terminals that show it.
+    tasks: HashMap<String, String>,
     /// The working tree when the current turn started.
     began: Option<String>,
     /// Files and lines that are not committed.
@@ -323,6 +327,7 @@ impl Session {
             carried_from: None,
             wants_copy: false,
             worktree: Value::Null,
+            tasks: HashMap::new(),
             began: None,
             changes: Value::Null,
             queue: Vec::new(),
@@ -672,6 +677,10 @@ impl State {
                 let frames = self.shells.output(&id, &bytes);
                 self.send_all(frames);
                 taken.send(()).ok();
+            }
+            Msg::FollowedEnded(id, how) => {
+                let frames = self.shells.finish(&id, &how);
+                self.send_all(frames);
             }
             Msg::ShellEnded(id) => {
                 self.shells.ended(&id);
@@ -1385,7 +1394,7 @@ impl State {
                 .sessions
                 .iter()
                 // Others would keep a shared one running.
-                .filter(|(_, s)| !s.kind.is_shared())
+                .filter(|(_, s)| !s.kind.is_shared() && s.tasks.is_empty())
                 .filter(|(_, s)| !s.busy && s.process.as_ref().is_some_and(|p| p.queued.is_empty()));
             let Some(sid) = idle.min_by_key(|(_, s)| (s.viewers.len(), s.used)).map(|(sid, _)| sid.clone()) else {
                 break;
@@ -1461,7 +1470,42 @@ impl State {
         if let Some(session) = self.sessions.get_mut(sid) {
             session.process = None;
         }
+        self.end_tasks(sid);
         self.publish_health();
+    }
+
+    /// They end with the agent that started them.
+    fn end_tasks(&mut self, sid: &str) {
+        let tasks = self.sessions.get_mut(sid).map(|session| std::mem::take(&mut session.tasks));
+        for terminal in tasks.unwrap_or_default().into_values() {
+            self.hub.send(Msg::FollowedEnded(terminal, "stopped".into()));
+        }
+    }
+
+    /// The agent runs something in the background: it gets a terminal, where
+    /// the user can watch and end it.
+    fn task_started(&mut self, sid: &str, event: &Value) {
+        let Some(session) = self.sessions.get_mut(sid) else { return };
+        let (task, file) = (text_of(event, "task").to_owned(), text_of(event, "file"));
+        let started = self.shells.follow(&session.cwd, file, text_of(event, "name"), &self.config.state_dir, &self.hub);
+        match started {
+            Ok(terminal) => {
+                session.tasks.insert(task, terminal);
+                self.broadcast(&self.shells.wire());
+            }
+            Err(why) => log!("cannot show a task of {}: {why}", short(sid)),
+        }
+    }
+
+    fn task_ended(&mut self, sid: &str, event: &Value) {
+        let task = self.sessions.get_mut(sid).and_then(|session| session.tasks.remove(text_of(event, "task")));
+        let Some(terminal) = task else { return };
+        let (hub, how) = (self.hub.clone(), text_of(event, "how").to_owned());
+        tokio::spawn(async move {
+            // Its last lines may still be on their way.
+            tokio::time::sleep(Duration::from_millis(500)).await;
+            hub.send(Msg::FollowedEnded(terminal, how));
+        });
     }
 
     fn first_output(&mut self, sid: &str) {
@@ -1483,6 +1527,8 @@ impl State {
         session.outstanding.clear();
         // With nothing live, the file is the truth again.
         session.loaded = !session.is_pi();
+        self.end_tasks(sid);
+        let Some(session) = self.sessions.get_mut(sid) else { return };
         for op in session.messages.apply(&json!({"type": "agent_settled"})) {
             self.emit(sid, op);
         }
@@ -1760,6 +1806,8 @@ impl State {
         let Some(session) = self.sessions.get_mut(sid) else { return };
         match kind {
             "ready" => return,
+            "task_started" => return self.task_started(sid, &event),
+            "task_ended" => return self.task_ended(sid, &event),
             "agent_failed" => {
                 let error = text_of(&event, "error").to_owned();
                 log!("{} {}: {}", session.kind.id, short(sid), brief(&error));
@@ -2026,6 +2074,8 @@ impl State {
             {
                 abandoned.push(sid.clone());
             } else if !session.busy
+                // They would end with it.
+                && session.tasks.is_empty()
                 && unused > self.config.process_idle
                 && session.process.as_ref().is_some_and(|p| p.queued.is_empty())
             {
@@ -2900,7 +2950,19 @@ impl State {
                         }
                         return self.send(conn, &json!({"type": "typed", "id": id}));
                     }
-                    _ => self.shells.close(terminal),
+                    _ => {
+                        // The agent hears of it, and ends what is shown there.
+                        for session in self.sessions.values_mut() {
+                            let task = session.tasks.iter().find(|(_, shown)| *shown == terminal);
+                            if let Some(task) = task.map(|(task, _)| task.clone()) {
+                                session.tasks.remove(&task);
+                                if let Some(process) = &session.process {
+                                    process.agent.write(&json!({"type": "stop_task", "task": task}));
+                                }
+                            }
+                        }
+                        self.shells.close(terminal);
+                    }
                 }
                 self.send_all(frames);
             }

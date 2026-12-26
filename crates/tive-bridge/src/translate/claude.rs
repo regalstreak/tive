@@ -33,6 +33,8 @@ pub struct Claude {
     asks: HashMap<String, Ask>,
     /// Commands waiting for their control response.
     waiting: HashMap<String, Value>,
+    /// Commands in the background, by the tool that started them: name and task.
+    background: HashMap<String, (String, String)>,
     /// This message's text already came in pieces.
     streamed: bool,
 }
@@ -50,6 +52,7 @@ impl Claude {
             tools: HashMap::new(),
             asks: HashMap::new(),
             waiting: HashMap::new(),
+            background: HashMap::new(),
             streamed: false,
         }
     }
@@ -178,6 +181,15 @@ impl Claude {
             let hunks = line["tool_use_result"]["structuredPatch"].as_array().into_iter().flatten();
             let lines = hunks.flat_map(|hunk| hunk["lines"].as_array()).flatten().filter_map(Value::as_str);
             tool.diff = lines.collect::<Vec<_>>().join("\n");
+            // It only says there where the output goes.
+            const OUTPUT: &str = "Output is being written to: ";
+            if let Some((task, name)) = self.background.get(&tool.id)
+                && let Some((_, rest)) = tool.result.split_once(OUTPUT)
+                && let Some((file, _)) = rest.split_once(".output")
+            {
+                let file = format!("{file}.output");
+                out.event(json!({"type": "task_started", "task": task, "name": name, "file": file}));
+            }
             out.end_tool(&tool, part["is_error"] == true);
         }
     }
@@ -381,6 +393,10 @@ impl Translate for Claude {
                 out.write.push(json!({"type": "user", "message": {"role": "user", "content": content},
                     "parent_tool_use_id": null, "session_id": self.native()}));
             }
+            "stop_task" => {
+                let request = json!({"subtype": "stop_task", "task_id": command["task"]});
+                self.control(request, command.clone(), out);
+            }
             "list_chats" => out.event(json!({"type": "chats", "chats": stored_chats()})),
             "extension_ui_response" => self.answer(command, out),
             _ => out.respond(command, Value::Null),
@@ -425,6 +441,19 @@ impl Translate for Claude {
                 Some("init") if self.model.is_none() => {
                     self.model = string(line, "model").map(str::to_owned);
                     out.event(json!({"type": "state_changed", "data": {"model": self.model_value()}}));
+                }
+                Some("task_started") if line["is_backgrounded"] == true && line["task_type"] == "local_bash" => {
+                    if let (Some(tool), Some(task)) = (string(line, "tool_use_id"), string(line, "task_id")) {
+                        let name = string(line, "description").unwrap_or("Background task");
+                        self.background.insert(tool.to_owned(), (task.to_owned(), name.to_owned()));
+                    }
+                }
+                Some("task_notification") => {
+                    let ended = |(task, _): &(String, String)| line["task_id"] == **task;
+                    if self.background.values().any(ended) {
+                        self.background.retain(|_, one| !ended(one));
+                        out.event(json!({"type": "task_ended", "task": line["task_id"], "how": line["status"]}));
+                    }
                 }
                 Some("compact_boundary") => out.event(json!({"type": "compaction_end"})),
                 _ => {}

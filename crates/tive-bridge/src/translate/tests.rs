@@ -292,3 +292,29 @@ fn a_chat_in_which_nothing_was_said_is_started_again() {
     assert_eq!(out.write.last().unwrap()["method"], "thread/start");
     assert!(out.events.iter().all(|event| event["type"] != "agent_failed" && event["method"] != "notify"));
 }
+
+#[test]
+fn claude_tells_of_commands_in_the_background() {
+    let mut claude = launch("claude", Access::Full).translator().unwrap();
+    let mut out = Out::default();
+    let call = json!({"type": "tool_use", "id": "t", "name": "Bash", "input": {"command": "npm run dev"}});
+    let result =
+        "Command running in background with ID: b1. Output is being written to: /tmp/x y/b1.output. You will be";
+    for line in [
+        json!({"type": "assistant", "message": {"content": [call]}}),
+        json!({"type": "system", "subtype": "task_started", "task_id": "b1", "tool_use_id": "t",
+            "description": "Server", "is_backgrounded": true, "task_type": "local_bash"}),
+        json!({"type": "user", "message": {"content": [{"type": "tool_result", "tool_use_id": "t", "content": result}]}}),
+        json!({"type": "system", "subtype": "task_notification", "task_id": "other", "status": "completed"}),
+        json!({"type": "system", "subtype": "task_notification", "task_id": "b1", "status": "completed"}),
+    ] {
+        claude.output(&line, &mut out);
+    }
+    let tasks: Vec<_> = out.events.iter().filter(|e| e["type"].as_str().unwrap().starts_with("task_")).collect();
+    assert_eq!(
+        *tasks[0],
+        json!({"type": "task_started", "task": "b1", "name": "Server", "file": "/tmp/x y/b1.output"})
+    );
+    assert_eq!(*tasks[1], json!({"type": "task_ended", "task": "b1", "how": "completed"}));
+    assert_eq!(tasks.len(), 2);
+}

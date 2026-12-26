@@ -287,6 +287,14 @@ shell command, it falls under whatever the agent has to ask for before it runs o
 - **Pages** cannot change what an agent reads: scripts of ours run in a world of their own.
   Only `eval` runs in that of the page.
 
+## 5i. What an agent runs in the background
+
+Claude Code writes the output of such a command to a file as it comes, and says where
+(`task_started` in `translate/claude.rs`). The bridge follows the file in a terminal with
+the name of the task, so every app shows it. Closing the terminal stops the task
+(`stop_task`); one that ends goes away unless someone is looking. An agent with tasks is
+not stopped for being idle, as they would end with it. Not for Codex and pi yet.
+
 ## 5h. Copies of a project (`worktrees.rs`)
 
 A copy is a git worktree on a branch of its own. On a Mac it starts with what was built

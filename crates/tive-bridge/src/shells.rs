@@ -232,13 +232,47 @@ impl Shells {
     }
 
     pub fn start(&mut self, folder: &Path, command: &Value, state: &Path, hub: &Hub) -> anyhow::Result<String> {
-        anyhow::ensure!(self.all.len() < MOST, "{MOST} terminals are open; close one first");
-        let size = size(command);
-        let pair = native_pty_system().openpty(size)?;
         let mut program = CommandBuilder::new(shell());
         // As a login shell: a service has none of the PATH set up for one.
         #[cfg(unix)]
         program.arg("-l");
+        self.run(program, folder, command, state, hub)
+    }
+
+    /// Shows what a program writes to a file, as if it ran here.
+    pub fn follow(&mut self, folder: &Path, file: &str, name: &str, state: &Path, hub: &Hub) -> anyhow::Result<String> {
+        anyhow::ensure!(cfg!(unix), "only where there is `tail`");
+        let mut program = CommandBuilder::new("/usr/bin/tail");
+        program.args(["-n", "+1", "-f", file]);
+        let id = self.run(program, folder, &Value::Null, state, hub)?;
+        self.rename(&id, name);
+        Ok(id)
+    }
+
+    /// What it followed is over. It stays for whoever is looking.
+    pub fn finish(&mut self, id: &str, how: &str) -> Outgoing {
+        if self.all.get(id).is_some_and(|shell| shell.viewers.is_empty()) {
+            self.close(id);
+            return Vec::new();
+        }
+        // The agent wrote how it ended by itself.
+        if how == "completed" {
+            return Vec::new();
+        }
+        self.output(id, format!("\r\n\x1b[2m[{how}]\x1b[0m\r\n").as_bytes())
+    }
+
+    fn run(
+        &mut self,
+        mut program: CommandBuilder,
+        folder: &Path,
+        command: &Value,
+        state: &Path,
+        hub: &Hub,
+    ) -> anyhow::Result<String> {
+        anyhow::ensure!(self.all.len() < MOST, "{MOST} terminals are open; close one first");
+        let size = size(command);
+        let pair = native_pty_system().openpty(size)?;
         program.cwd(folder);
         for (name, value) in [("TERM", "xterm-256color"), ("COLORTERM", "truecolor"), ("TERM_PROGRAM", "Tive")] {
             program.env(name, value);
