@@ -83,6 +83,19 @@ pub fn hostname() -> String {
 /// Ours, and nothing for what is run from here.
 pub const SECRETS: [&str; 2] = ["PI_TOKEN", "TIVECODE_LIVE_TOKEN"];
 
+/// Where a path really is, as programs write it. What Windows says of itself
+/// (`\\\\?\\C:\\..`) is something that git and many others do not take.
+pub fn real(path: &Path) -> std::io::Result<PathBuf> {
+    let real = path.canonicalize()?;
+    #[cfg(windows)]
+    if let Some(plain) =
+        real.to_str().and_then(|path| path.strip_prefix(r"\\?\")).filter(|path| !path.starts_with("UNC"))
+    {
+        return Ok(plain.into());
+    }
+    Ok(real)
+}
+
 /// A folder only its owner can look into.
 pub fn private_folder(folder: &Path) -> std::io::Result<()> {
     std::fs::create_dir_all(folder)?;

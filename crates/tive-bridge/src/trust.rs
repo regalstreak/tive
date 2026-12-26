@@ -21,7 +21,7 @@ pub struct Trust {
 }
 
 fn real(folder: &Path) -> PathBuf {
-    folder.canonicalize().unwrap_or_else(|_| folder.to_owned())
+    crate::config::real(&folder).unwrap_or_else(|_| folder.to_owned())
 }
 
 impl Trust {

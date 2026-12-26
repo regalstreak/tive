@@ -1114,7 +1114,7 @@ impl State {
         if !sid.is_empty() && self.ensure_session(sid) {
             return self.sessions.get(sid).map(|session| session.cwd.clone());
         }
-        let cwd = Path::new(string(command, "cwd")?).canonicalize().ok().filter(|cwd| cwd.is_dir())?;
+        let cwd = crate::config::real(Path::new(string(command, "cwd")?)).ok().filter(|cwd| cwd.is_dir())?;
         let known = self.sessions.values().map(|session| &*session.cwd).chain(self.shells.folders());
         let holding = known.filter(|folder| cwd.starts_with(folder));
         let innermost = holding.max_by_key(|folder| folder.components().count()).map(Path::to_owned);
@@ -2452,7 +2452,7 @@ impl State {
                 agent: agent.into(),
                 native: Some(native.into()),
                 // The same folder by one name, however it was reached.
-                cwd: Path::new(cwd).canonicalize().unwrap_or_else(|_| cwd.into()),
+                cwd: crate::config::real(Path::new(cwd)).unwrap_or_else(|_| cwd.into()),
                 preview: Some(title),
                 mtime,
                 is_listed_only: true,
@@ -3843,7 +3843,7 @@ fn read_range(path: &Path, image: &Attachment) -> Option<String> {
 }
 
 fn list_dir(path: &Path, id: &Value) -> Value {
-    let path = path.canonicalize().unwrap_or_else(|_| path.to_owned());
+    let path = crate::config::real(&path).unwrap_or_else(|_| path.to_owned());
     let entries = std::fs::read_dir(&path).into_iter().flatten().flatten();
     let mut names: Vec<_> = entries
         .filter(|e| e.path().is_dir())

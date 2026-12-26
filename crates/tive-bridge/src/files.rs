@@ -34,8 +34,8 @@ pub fn find(folder: &Path, query: &str, trusted: bool) -> Vec<String> {
 
 /// A path below `folder`, wherever links in it lead.
 fn inside(folder: &Path, path: &str) -> Result<PathBuf> {
-    let folder = folder.canonicalize()?;
-    let path = folder.join(path).canonicalize().context("it is not there any more")?;
+    let folder = crate::config::real(&folder)?;
+    let path = crate::config::real(&folder.join(path)).context("it is not there any more")?;
     ensure!(path.starts_with(&folder), "it is outside of the project");
     Ok(path)
 }

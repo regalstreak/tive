@@ -210,7 +210,7 @@ fn leads_to(path: &Path) -> Option<PathBuf> {
     let mut rest = Vec::new();
     let mut at = path;
     loop {
-        if let Ok(real) = at.canonicalize() {
+        if let Ok(real) = crate::config::real(&at) {
             return Some(rest.iter().rev().fold(real, |path, name| path.join(name)));
         }
         // A link to nowhere: it would be made there.
@@ -234,7 +234,7 @@ impl Launch {
     }
 
     fn is_harmless(&self, is_read: bool, file: &str) -> bool {
-        let Ok(project) = Path::new(&self.cwd).canonicalize() else { return false };
+        let Ok(project) = crate::config::real(Path::new(&self.cwd)) else { return false };
         // `join` takes an absolute path as it is; `~` is for a shell.
         let Some(file) = leads_to(&project.join(file)).filter(|_| !file.starts_with('~')) else { return false };
         let Ok(inside) = file.strip_prefix(&project) else { return false };

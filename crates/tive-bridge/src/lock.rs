@@ -76,8 +76,21 @@ pub fn process_exists(pid: i64) -> bool {
         && (unsafe { libc::kill(pid, 0) } == 0 || std::io::Error::last_os_error().raw_os_error() == Some(libc::EPERM))
 }
 
-/// Without a cheap check, a stale heartbeat alone decides.
-#[cfg(not(unix))]
-pub fn process_exists(_: i64) -> bool {
-    true
+#[cfg(windows)]
+pub fn process_exists(pid: i64) -> bool {
+    use windows_sys::Win32::Foundation::{CloseHandle, STILL_ACTIVE};
+    use windows_sys::Win32::System::Threading::{GetExitCodeProcess, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION};
+    let Ok(pid) = u32::try_from(pid) else { return false };
+    // SAFETY: The handle is checked before it is used, and closed once.
+    unsafe {
+        let process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
+        if process.is_null() {
+            return false;
+        }
+        // One that has ended is still there as long as someone holds on to it.
+        let mut code = 0;
+        let is_known = GetExitCodeProcess(process, &mut code) != 0;
+        CloseHandle(process);
+        !is_known || code == STILL_ACTIVE as u32
+    }
 }

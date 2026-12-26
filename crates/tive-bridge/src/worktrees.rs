@@ -83,7 +83,7 @@ pub fn create(folder: &Path, project: &Path) -> Result<(PathBuf, Worktree), Stri
     let title = repo.root().file_name().unwrap_or_default().to_string_lossy().into_owned();
     std::fs::create_dir_all(folder.join(&title)).map_err(|error| error.to_string())?;
     // Agents say where they are by the real path.
-    let parent = folder.canonicalize().map_err(|error| error.to_string())?.join(&title);
+    let parent = crate::config::real(&folder).map_err(|error| error.to_string())?.join(&title);
     let name = name(|name| parent.join(name).exists() || repo.has_branch(&format!("tive/{name}")));
     let (copy, branch) = (parent.join(&name), format!("tive/{name}"));
     repo.add_worktree(&copy, &branch)?;
@@ -96,7 +96,7 @@ pub fn create(folder: &Path, project: &Path) -> Result<(PathBuf, Worktree), Stri
     }
     share_builds(&repo, &copy);
     // The chat may start in a folder further down.
-    let inside = project.canonicalize().ok();
+    let inside = crate::config::real(&project).ok();
     let inside = inside.and_then(|project| Some(project.strip_prefix(repo.root()).ok()?.to_owned()));
     let folder = inside.map(|inside| copy.join(inside)).filter(|folder| folder.is_dir()).unwrap_or(copy);
     Ok((folder, Worktree { project: project.to_owned(), branch }))
@@ -107,7 +107,7 @@ impl Worktrees {
         let raw = std::fs::read(state.join("worktrees.json")).unwrap_or_default();
         let folder = state.join("worktrees");
         // Agents say where they are by the real path.
-        let folder = folder.canonicalize().unwrap_or(folder);
+        let folder = crate::config::real(&folder).unwrap_or(folder);
         Self { folder, all: serde_json::from_slice(&raw).unwrap_or_default() }
     }
 
@@ -170,6 +170,7 @@ mod tests {
         git(&project, &["init", "-q", "-b", "main"]);
         git(&project, &["config", "user.name", "t"]);
         git(&project, &["config", "user.email", "t@t"]);
+        git(&project, &["config", "core.autocrlf", "false"]);
         git(&project, &["add", "."]);
         git(&project, &["commit", "-qm", "first"]);
         let mut trees = Worktrees::load(&root.join("state"));

@@ -15,7 +15,6 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - name: Test the bridge
         run: cargo test --locked --no-fail-fast -p tive-bridge -p tive-core -p tive-proto
-        continue-on-error: true
       - run: cargo build --release --locked -p tive-desktop -p tive-bridge
       - name: Look at it
         shell: pwsh

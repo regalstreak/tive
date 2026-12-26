@@ -440,7 +440,9 @@ mod tests {
             let folder = std::env::temp_dir().join(format!("tive-git-{}", uuid::Uuid::new_v4()));
             std::fs::create_dir_all(&folder).unwrap();
             run(&folder, &["init", "-q", "-b", "main"], &[]).unwrap();
-            for (key, value) in [("user.name", "t"), ("user.email", "t@t"), ("commit.gpgsign", "false")] {
+            for (key, value) in
+                [("user.name", "t"), ("user.email", "t@t"), ("commit.gpgsign", "false"), ("core.autocrlf", "false")]
+            {
                 run(&folder, &["config", key, value], &[]).unwrap();
             }
             let scratch = Self(folder);
