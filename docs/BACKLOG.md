@@ -17,6 +17,15 @@ the project (worktree) of its own, and the list shows which one waits for you.
 - State lives in the bridge, so that phones see the same. A limit on how many run at once.
 - Runs an agent starts by itself (`pi -p ...`) belong under the chat that started them.
 
+## Cloud agents
+
+After parallel agents, whose cards and states it needs. Tasks in the clouds of Claude Code,
+Codex and Cursor as chats in the same list, marked as such, paid by the user's own plans.
+
+- Moving work between the computer and a cloud is what would make it worth having.
+- Start with Claude Code (`claude --cloud`, `--teleport`) or Codex (`codex exec --cloud`), and
+  find out first how much of a running task they let others see, and whether it can be stopped.
+
 ## OpenCode in the holder
 
 It ends with the bridge, as one process has many chats (`shared.rs`). The process, the
