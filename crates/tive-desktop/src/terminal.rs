@@ -29,13 +29,13 @@ use crate::workspace::{Page, Workspace};
 
 const TEXT: f32 = 12.;
 const PADDING: f32 = 12.;
+/// Between terminals that share a tab.
+const APART: f32 = 6.;
 
 /// The line between rows, which follows the text size.
 fn line(size: f32) -> f32 {
     (size * 1.42).round()
 }
-/// Between terminals that share a tab.
-const APART: f32 = 6.;
 
 /// A part of the room: left, top, width and height, each of 1.
 type Part = [f32; 4];
