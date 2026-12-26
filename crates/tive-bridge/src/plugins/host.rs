@@ -180,6 +180,11 @@ fn wanted<'a>(value: &'a Value, key: &str) -> Option<&'a str> {
 }
 
 impl View {
+    /// Whether someone looks at it, and whether all who do have room for two things side by side.
+    fn seen(&self) -> (bool, bool) {
+        (!self.lookers.is_empty(), self.lookers.values().all(|looker| looker.wide))
+    }
+
     fn wire(&self, id: &str, plugin: Option<&Plugin>) -> Value {
         let problem = plugin.and_then(|plugin| plugin.problem.as_ref());
         json!({"id": id, "plugin": self.plugin, "name": self.name, "title": self.title, "icon": self.icon,
@@ -263,6 +268,17 @@ impl State {
     fn views_wire(&self) -> Value {
         let views = self.views.iter().map(|(id, view)| view.wire(id, self.plugins.get(&view.plugin)));
         json!({"type": "views", "views": views.collect::<Vec<_>>()})
+    }
+
+    /// Tells the program who looks at a view, if that is not what it was.
+    fn say_seen(&mut self, id: &str, before: (bool, bool)) {
+        let Some(view) = self.views.get(id).filter(|view| view.seen() != before) else { return };
+        let ((visible, wide), plugin, opened) = (view.seen(), view.plugin.clone(), view.opened);
+        let program = self.plugins.get(&plugin).and_then(|plugin| plugin.program.as_ref());
+        if program.is_some_and(|program| Some(program.run) == opened) {
+            let about = json!({"view": id, "visible": visible, "wide": wide});
+            self.say(&plugin, &json!({"jsonrpc": "2.0", "method": "visible", "params": about}));
+        }
     }
 
     /// The views of a plugin that someone looks at.
@@ -1091,32 +1107,21 @@ impl Plugins {
         let mut state = self.lock();
         let Some(view) = state.views.get_mut(id).filter(|view| view.opened != Some(run)) else { return };
         view.opened = Some(run);
-        let wide = view.lookers.values().next().is_none_or(|looker| looker.wide);
+        let (visible, wide) = view.seen();
         let frame = json!({"jsonrpc": "2.0", "method": "open", "params": {"view": id, "name": view.name,
             "params": view.params, "project": view.folder, "chat": view.by, "kept": view.kept,
-            "wide": wide, "visible": !view.lookers.is_empty()}});
+            "wide": wide, "visible": visible}});
         state.say(&plugin, &frame);
     }
 
     fn look(&self, id: &str, conn: u64, wide: bool) -> Result<(), String> {
         let mut state = self.lock();
         let view = state.views.get_mut(id).ok_or("it was closed")?;
-        let is_first = view.lookers.is_empty();
+        let before = view.seen();
         view.lookers.insert(conn, Looker { wide });
         view.used = Instant::now();
-        let (plugin, opened) = (view.plugin.clone(), view.opened);
         let shown = json!({"type": "view_shown", "view": id, "seq": view.seq, "tree": view.tree});
-        let runs = state
-            .plugins
-            .get(&plugin)
-            .and_then(|plugin| plugin.program.as_ref())
-            .is_some_and(|p| Some(p.run) == opened);
-        if runs && is_first {
-            state.say(
-                &plugin,
-                &json!({"jsonrpc": "2.0", "method": "visible", "params": {"view": id, "visible": true, "wide": wide}}),
-            );
-        }
+        state.say_seen(id, before);
         drop(state);
         self.tell(conn, shown);
         self.wake(id);
@@ -1127,16 +1132,12 @@ impl Plugins {
         let mut state = self.lock();
         let Some(view) = state.views.get_mut(id) else { return };
         view.used = Instant::now();
-        let was_there = view.lookers.remove(&conn).is_some();
-        let (is_last, plugin) = (was_there && view.lookers.is_empty(), view.plugin.clone());
-        if is_last {
-            state.say(
-                &plugin,
-                &json!({"jsonrpc": "2.0", "method": "visible", "params": {"view": id, "visible": false}}),
-            );
-            if let Some(plugin) = state.plugins.get_mut(&plugin) {
-                plugin.used = Instant::now();
-            }
+        let before = view.seen();
+        view.lookers.remove(&conn);
+        let plugin = view.plugin.clone();
+        state.say_seen(id, before);
+        if let Some(plugin) = state.plugins.get_mut(&plugin) {
+            plugin.used = Instant::now();
         }
     }
 
@@ -1404,6 +1405,8 @@ impl Plugins {
                 Ok(Value::Null)
             }
             "view_rows" => {
+                // What someone sees can be from before the program rested.
+                self.wake(&view);
                 let plugin = self.lock().views.get(&view).ok_or("it was closed")?.plugin.clone();
                 let count = command["count"].as_u64().unwrap_or(100).min(1000);
                 let asked = json!({"view": view, "list": command["list"], "from": command["from"], "count": count});

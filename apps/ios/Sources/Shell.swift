@@ -2,10 +2,10 @@ import SwiftUI
 
 /// The tabs of the Mac app's side panel.
 enum Tool: Int, CaseIterable, Identifiable {
-    case changes, files, browser, terminal
+    case changes, files, browser, terminal, plugins
     var id: Int { rawValue }
-    var icon: String { ["changes", "folder", "globe", "terminal"][rawValue] }
-    var title: String { ["Changes", "Files", "Browser", "Terminal"][rawValue] }
+    var icon: String { ["changes", "folder", "globe", "terminal", "puzzle"][rawValue] }
+    var title: String { ["Changes", "Files", "Browser", "Terminal", "Plugins"][rawValue] }
 }
 
 /// Full pages that slide over the chat.
@@ -13,7 +13,7 @@ enum Place: Equatable { case tools, settings, schedules, pair }
 
 /// What rises from the bottom.
 enum Sheet: Identifiable {
-    case models, thinking, access, add, folders, usage, dictation, chat(Session), said(Message), project(String), queued(Queued), live(String)
+    case models, thinking, access, add, folders, usage, dictation, chat(Session), said(Message), project(String), queued(Queued), live(String), menu(ItemMenu)
 
     var id: String {
         switch self {
@@ -22,6 +22,7 @@ enum Sheet: Identifiable {
         case .project(let folder): "project " + folder
         case .queued(let message): "queued " + message.id
         case .live(let page): "live " + page
+        case .menu(let menu): "menu " + menu.id
         default: "\(self)"
         }
     }
@@ -123,6 +124,10 @@ struct Main: View {
             nav.leave()
             nav.showSidebar(false)
         }
+        // Something was just opened, by the user or by the agent of this chat.
+        .onChange(of: store.viewsCalled) { nav.show(.plugins) }
+        .onChange(of: store.filesCalled) { nav.show(.files) }
+        .onChange(of: store.composeCalled) { nav.leave() }
         .onChange(of: nav.sidebar) { if nav.sidebar { putKeyboardAway() } }
         .onChange(of: nav.place) { putKeyboardAway() }
     }

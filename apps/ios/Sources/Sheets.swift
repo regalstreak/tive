@@ -25,6 +25,7 @@ struct Sheets: ViewModifier {
                 case .project(let folder): ProjectMenu(folder: folder).modifier(Fitted())
                 case .queued(let message): QueuedMenu(queued: message).modifier(Fitted())
                 case .live(let page): LiveSheet(id: page).presentationDetents([.fraction(0.9)])
+                case .menu(let menu): MenuSheet(menu: menu).modifier(Fitted())
                 }
             }
             .environment(store).environment(nav).preferredColorScheme(store.prefs.scheme)
@@ -50,7 +51,7 @@ struct SheetBack: ViewModifier {
     }
 }
 
-private struct SheetTitle: View {
+struct SheetTitle: View {
     let text: String
 
     init(_ text: String) { self.text = text }
@@ -61,20 +62,20 @@ private struct SheetTitle: View {
     }
 }
 
-private struct Option: View {
+struct Option: View {
     let name: String
-    var detail = "", icon: String?, chosen = false
+    var detail = "", icon: String?, chosen = false, tint: Color?
     let onTap: () -> Void
 
-    init(_ name: String, _ detail: String = "", icon: String? = nil, chosen: Bool = false, onTap: @escaping () -> Void) {
-        (self.name, self.detail, self.icon, self.chosen, self.onTap) = (name, detail, icon, chosen, onTap)
+    init(_ name: String, _ detail: String = "", icon: String? = nil, chosen: Bool = false, tint: Color? = nil, onTap: @escaping () -> Void) {
+        (self.name, self.detail, self.icon, self.chosen, self.tint, self.onTap) = (name, detail, icon, chosen, tint, onTap)
     }
 
     var body: some View {
         HStack(spacing: 14) {
-            if let icon { Icon(icon, 20, .soft) }
+            if let icon { Icon(icon, 20, tint ?? .soft) }
             VStack(alignment: .leading, spacing: 1) {
-                Text(name).type(16, .ink, chosen ? .medium : .regular).lineLimit(1)
+                Text(name).type(16, tint ?? .ink, chosen ? .medium : .regular).lineLimit(1)
                 if !detail.isEmpty { Text(detail).type(13.5, .muted).lineLimit(1) }
             }.frame(maxWidth: .infinity, alignment: .leading)
             if chosen { Icon("check", 20, .accent) }

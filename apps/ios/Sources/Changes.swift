@@ -168,7 +168,7 @@ private struct Late<Content: View>: View {
     }
 }
 
-private struct DiffRow: View {
+struct DiffRow: View {
     let line: DiffLine
 
     var body: some View {

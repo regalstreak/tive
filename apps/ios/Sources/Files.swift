@@ -68,7 +68,7 @@ struct FilesPage: View {
             .press(onHold: { store.draft.put("\(store.draft.text)@\(row.id) "); nav.leave() }) {
                 if !row.entry.isDir {
                     let beside = rows.filter { !$0.entry.isDir && folderName($0.id) == folderName(row.id) }.map(\.id)
-                    if !store.look(row.id, among: beside) { store.readFile(row.id) }
+                    if !store.look(row.id, among: beside) && !store.openByPlugin(row.id) { store.readFile(row.id) }
                 } else if store.openFolders.remove(row.id) == nil { store.openFolders.insert(row.id); store.listFolder(row.id) }
             }
     }

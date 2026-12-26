@@ -60,6 +60,24 @@ enum Mark: Int { case blocked, working, unseen }
     private(set) var parent: Parent?
     private(set) var pages: [LivePage] = []
     var sight: Sight?
+    private(set) var plugins: [Plugin] = []
+    /// Those of ours that one can get.
+    private(set) var gallery: [Plugin] = []
+    @ObservationIgnored private var openers: Set<String> = []
+    private(set) var views: [PluginView] = []
+    /// What views show, and rows of their long lists by where they start.
+    private(set) var trees: [String: Part] = [:]
+    private(set) var rows: [String: [Int: [J]]] = [:]
+    @ObservationIgnored private var held: [String: Held] = [:]
+    /// By folder; without one, it is what there is to open. Until one chooses, it is the view that was opened last.
+    private var chosenView: [String: String?] = [:]
+    @ObservationIgnored private var watched: String?
+    /// How often something wanted to be on screen.
+    private(set) var viewsCalled = 0
+    private(set) var filesCalled = 0
+    private(set) var composeCalled = 0
+    /// For other apps, from a list.
+    var sharing: URL?
     private(set) var screen: Screen?
     var chosenShell: [String: String] = [:]
 
@@ -106,7 +124,7 @@ enum Mark: Int { case blocked, working, unseen }
         case "computers":
             let list = u["computers"].list.map(Computer.init), next = u["current"].text
             return { [self] in
-                if current != nil && current != next { saves.cancelAll(); speech = nil }
+                if current != nil && current != next { saves.cancelAll(); speech = nil; trees = [:]; rows = [:]; held = [:]; plugins = []; views = [] }
                 // The first list is of those from before.
                 if knowsComputers && list.count > computers.count { feel(.yes) }
                 knowsComputers = true
@@ -220,6 +238,29 @@ enum Mark: Int { case blocked, working, unseen }
         case "servers":
             let list = u["servers"].list.map { Server(port: $0["port"].int, name: $0["name"].str, ours: $0["ours"].flag) }
             return { [self] in servers = list }
+        case "plugins":
+            let list = u["plugins"].list.map(Plugin.init), more = u["gallery"].list.map(Plugin.init), kinds = Set((u["openers"].any as? [String: Any] ?? [:]).keys)
+            return { [self] in (plugins, gallery, openers) = (list, more, kinds) }
+        case "views":
+            let started = u["blocks"].list.map(Started.init), list = u["views"].list.map(PluginView.init)
+            return { [self] in
+                if started != blocks { blocks = started }
+                if list != views { views = list }
+                for gone in trees.keys where !list.contains(where: { $0.id == gone }) {
+                    trees[gone] = nil
+                    held[gone] = nil
+                    for key in rows.keys where key.hasPrefix(gone + "/") { rows[key] = nil }
+                }
+            }
+        case "view": return { [self] in trees[u["view"].str] = Part(u["tree"]) }
+        case "rows":
+            let list = u["rows"].list, key = "\(u["view"].str)/\(said(u["list"]))", from = u["from"].int
+            return { [self] in
+                rows[key, default: [:]][from] = list
+                // As many as one could look at; the furthest go first.
+                if let all = rows[key], all.count > 40, let far = all.keys.max(by: { abs($0 - from) < abs($1 - from) }) { rows[key]?[far] = nil }
+            }
+        case "plugin": return { [self] in pluginSaid(u["frame"]) }
         case "matches": return { [self] in matches = (u["query"].str, u["at"].list.map(\.int)) }
         case "toast": return { [self] in toast = u["text"].text; gitBusy = false }
         case "files": return { [self] in files = (u["query"].str, u["files"].list.map(\.str)) }
@@ -445,6 +486,110 @@ enum Mark: Int { case blocked, working, unseen }
         let some = among.filter { sortOf($0) != nil }, all = some.isEmpty ? [path] : some
         viewing = Viewing(all: all.map(thing), at: all.firstIndex(of: path) ?? 0)
         return true
+    }
+
+    // MARK: Plugins
+
+    private var place: String { meta.cwd ?? defaultCwd }
+    /// Those of this project, and of this chat wherever it works.
+    var ownViews: [PluginView] { views.filter { $0.folder == place || ($0.by != nil && $0.by == open) || $0.id == chosenView[place] ?? nil } }
+    var view: PluginView? {
+        guard let chosen = chosenView[place] else { return ownViews.last }
+        return ownViews.first { $0.id == chosen }
+    }
+
+    func chooseView(_ id: String?) { chosenView.updateValue(id, forKey: place) }
+
+    func showView(_ id: String) {
+        chooseView(id)
+        viewsCalled += 1
+    }
+
+    func held(_ view: String, _ nav: Navigator) -> Held {
+        if let known = held[view] { return known }
+        let made = Held(self, nav, view)
+        held[view] = made
+        return made
+    }
+
+    /// With `instead`, only if that is what is looked at.
+    func watch(_ view: String?, instead: String? = nil) {
+        if instead != nil && watched != instead { return }
+        watched = view
+        Core.call("look", ["view": view])
+    }
+
+    func want(_ view: String, _ list: String, _ from: Int, _ to: Int) { Core.call("want", ["view": view, "list": list, "from": from, "to": to]) }
+
+    /// Shows a file by the plugin that is there for such files.
+    func openByPlugin(_ path: String) -> Bool {
+        let name = fileName(path).lowercased()
+        let isShown = path.hasSuffix("/") || name.indices.contains { name[$0] == "." && openers.contains(String(name[name.index(after: $0)...])) }
+        if isShown { command("open_file", ["path": path]) }
+        return isShown
+    }
+
+    /// Adds to the message, for the user to finish and send.
+    func compose(_ text: String) {
+        let before = draft.text
+        draft.put((before.isEmpty || before.last?.isWhitespace == true ? before : before + "\n") + text)
+    }
+
+    private func pluginSaid(_ frame: J) {
+        // What an agent shows goes to its own chat, and not over another one.
+        if frame["show"].flag && frame["sid"].text != open { return }
+        switch frame["type"].str {
+        case "view_opened": showView(frame["view"].str)
+        case "file_opened":
+            if let view = frame["view"].text { showView(view) } else if !look(frame["path"].str) {
+                readFile(frame["path"].str)
+                filesCalled += 1
+            }
+        case "view_says":
+            switch frame["do"].str {
+            case "toast": toast = frame["text"].text
+            case "copy": copy(frame["text"].str)
+            case "link": if let link = WebLink(frame["url"].str) { UIApplication.shared.open(link.url) }
+            case "compose": compose(frame["text"].str); composeCalled += 1
+            default: break
+            }
+        default: break
+        }
+    }
+
+    func share(_ thing: Thing) {
+        toast = "Getting \(thing.name)…"
+        Task { @MainActor in
+            do { sharing = try await saves.copy(thing) } catch { toast = "Could not get \(thing.name): \(error.localizedDescription)" }
+        }
+    }
+
+    /// Puts files of this phone on the computer, for a plugin to do something with.
+    func send(_ files: [URL], _ onSent: @escaping ([String]) -> Void) {
+        let what = files.count == 1 ? "1 file" : "\(files.count) files"
+        toast = "Sending \(what)…"
+        Task { @MainActor in
+            do {
+                var there: [String] = []
+                for file in files { there.append(try await Self.send(file)) }
+                toast = "Sent \(what)"
+                onSent(there)
+            } catch { toast = "Not sent: \(error.localizedDescription)" }
+        }
+    }
+
+    private static func send(_ file: URL) async throws -> String {
+        let opened = file.startAccessingSecurityScopedResource()
+        defer { if opened { file.stopAccessingSecurityScopedResource() } }
+        let name = file.lastPathComponent
+        let address = await Task.detached { Core.call("address", ["path": "", "dropped": name])["address"].text.flatMap(URL.init(string:)) }.value
+        guard let address else { throw Unreadable("your computer cannot be reached") }
+        var asked = URLRequest(url: address, timeoutInterval: 120)
+        asked.httpMethod = "PUT"
+        let (bytes, _) = try await URLSession.shared.upload(for: asked, fromFile: file)
+        let said = J.parse(String(decoding: bytes, as: UTF8.self))
+        guard let path = said["path"].text else { throw Unreadable(said["error"].text ?? "it broke off") }
+        return path
     }
 
     // MARK: Next to the chat

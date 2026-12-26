@@ -58,7 +58,7 @@ struct Following: ViewModifier {
             let items = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems
             let to = items?.first?.value ?? ""
             switch url.host() {
-            case "file" where url.scheme == "tive-inner": if !store.look(to) { store.readFile(to); nav.show(.files) }
+            case "file" where url.scheme == "tive-inner": if !store.look(to) && !store.openByPlugin(to) { store.readFile(to); nav.show(.files) }
             case "follow" where url.scheme == "tive-inner": store.follow(to, said: items?.last?.value ?? "")
             default: break
             }

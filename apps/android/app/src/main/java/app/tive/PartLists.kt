@@ -77,7 +77,7 @@ private fun Held.press(part: Part, row: Part?, ix: Int): (() -> Unit)? {
 /** On a phone, a file of a list can also be taken along. */
 private fun taken(item: Part): List<Part> {
     if (item["drag"] == null || item["file"] == null) return emptyList()
-    val ways = listOf(Triple("save", "Save to this phone", "download"), Triple("share", "Share", "share"), Triple("mention", "Add to the message", "at"))
+    val ways = listOf(Triple("save", "Save to this phone", "download"), Triple("share", "Share", "share"))
     return ways.map { (own, title, icon) -> Part(JsonObject(mapOf("own" to own, "title" to title, "icon" to icon).mapValues { JsonPrimitive(it.value) })) }
 }
 
@@ -93,10 +93,6 @@ private fun menuOf(item: Part): (() -> Unit)? {
             when (pick.text("own")) {
                 "save" -> held.store.saves.start(thing)
                 "share" -> held.store.saves.hand(context, thing, true)
-                "mention" -> {
-                    draft.put("${draft.text}@${thing.path} ")
-                    held.nav.place = null
-                }
                 else -> held.act(pick["do"])
             }
         }

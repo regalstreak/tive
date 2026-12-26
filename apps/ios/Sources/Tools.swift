@@ -16,6 +16,7 @@ struct ToolsPage: View {
                 case .files: FilesPage()
                 case .browser: WebPage()
                 case .terminal: TerminalPage()
+                case .plugins: ViewsPage()
                 }
             }.frame(maxWidth: .infinity, maxHeight: .infinity).transition(.opacity)
         }

@@ -613,6 +613,8 @@ pub struct Replica {
     pub views: Vec<OpenView>,
     /// Those that are looked at, by id.
     pub seen: HashMap<String, Seen>,
+    /// There is room here for two things side by side.
+    is_wide: bool,
     pub terminal_tabs: Vec<Pane>,
     pub default_cwd: String,
     pub open: Option<String>,
@@ -832,6 +834,7 @@ impl Replica {
 
     /// Starts to look at a view, and stops with any other.
     pub fn look(&mut self, view: Option<&str>, wide: bool) {
+        self.is_wide = wide;
         let others: Vec<_> = self.seen.keys().filter(|id| Some(&***id) != view).cloned().collect();
         for id in others {
             self.seen.remove(&id);
@@ -909,7 +912,8 @@ impl Replica {
             self.outbox.push(json!({"type": "terminals"}));
             // The bridge knows nothing of who looked at what before.
             self.outbox.retain(|c| c["type"] != "view_look");
-            self.outbox.extend(self.seen.keys().map(|view| json!({"type": "view_look", "view": view, "wide": true})));
+            let wide = self.is_wide;
+            self.outbox.extend(self.seen.keys().map(|view| json!({"type": "view_look", "view": view, "wide": wide})));
             self.outbox.extend(self.unsent.iter().filter(|p| p["sid"].is_string()).cloned());
         }
         vec![Change::Status]
@@ -989,7 +993,7 @@ impl Replica {
                 let Some(seen) = self.seen.get_mut(&id) else { return Vec::new() };
                 if !seen.hear(&frame) {
                     // Something is missing in between.
-                    self.outbox.push(json!({"type": "view_look", "view": id, "wide": true}));
+                    self.outbox.push(json!({"type": "view_look", "view": id, "wide": self.is_wide}));
                     return Vec::new();
                 }
                 vec![Change::View(id)]

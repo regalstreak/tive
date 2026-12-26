@@ -93,6 +93,8 @@ class View {
   #plugin;
   #handlers = new Map();
   #rows = new Map();
+  // Of rows, which stay on screen over many a drawing.
+  #ofRows = new Map();
   #timers = [];
   #due = false;
   #kept;
@@ -152,13 +154,14 @@ class View {
   async #draw() {
     this.#due = false;
     if (this.#isClosed) return;
-    this.#handlers.clear();
-    this.#rows.clear();
     let tree;
+    // What is on screen works until there is something else.
+    const [handlers, rows] = [new Map(), new Map()];
     try {
       tree = await this.#plugin.render(this);
       if (Array.isArray(tree)) tree = ui.column(tree);
-      tree = this.#plain(tree ?? ui.empty("Nothing to show"), "");
+      tree = this.#plain(tree ?? ui.empty("Nothing to show"), "", handlers, rows);
+      [this.#handlers, this.#rows] = [handlers, rows];
     } catch (error) {
       console.error(error?.stack ?? error);
       tree = ui.empty("This could not be drawn", String(error?.message ?? error), { icon: "warning" });
@@ -167,13 +170,13 @@ class View {
   }
 
   /** Functions stay here, and are known by where they are. What has an `id` is known by that. */
-  #plain(value, at) {
+  #plain(value, at, handlers, rows) {
     if (typeof value === "function") {
-      this.#handlers.set(at, value);
+      handlers.set(at, value);
       return at;
     }
     if (Array.isArray(value)) {
-      return value.map((one, ix) => this.#plain(one, `${at}/${one && typeof one === "object" && one.id !== undefined ? "#" + one.id : ix}`));
+      return value.map((one, ix) => this.#plain(one, `${at}/${one && typeof one === "object" && one.id !== undefined ? "#" + one.id : ix}`, handlers, rows));
     }
     if (value && typeof value === "object") {
       const plain = {};
@@ -181,11 +184,11 @@ class View {
         if (one === undefined) continue;
         if (name === "rows" && typeof one === "function") {
           const list = value.id ?? at;
-          this.#rows.set(list, one);
+          rows.set(list, one);
           plain.id = list;
           continue;
         }
-        plain[name] = this.#plain(one, `${at}/${name}`);
+        plain[name] = this.#plain(one, `${at}/${name}`, handlers, rows);
       }
       return plain;
     }
@@ -193,16 +196,19 @@ class View {
   }
 
   event(action, value) {
-    const work = this.#handlers.get(action);
+    const work = this.#handlers.get(action) ?? this.#ofRows.get(action);
     if (work) return this.run_(work, value, this);
     if (this.#plugin.event) return this.run_(this.#plugin.event, this, action, value);
   }
 
   async rows(list, from, count) {
+    // It may still be opening what these are rows of.
+    for (let tries = 0; !this.#rows.has(list) && !this.#isClosed && tries < 200; tries++) await new Promise((done) => setTimeout(done, 25));
     const work = this.#rows.get(list);
     if (!work) return { rows: [] };
     const rows = await work({ from, count, view: this });
-    return { rows: this.#plain(rows, `${list}/rows`) };
+    if (this.#ofRows.size > 50_000) this.#ofRows.clear();
+    return { rows: this.#plain(rows, `${list}/rows/${from}`, this.#ofRows, new Map()) };
   }
 
   show(on, wide) {

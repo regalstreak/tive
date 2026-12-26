@@ -165,7 +165,9 @@ class Tive:
 class View(Tive):
     def __init__(self, about, plugin):
         self._plugin = plugin
-        self._handlers, self._rows, self._timers, self._closed = {}, {}, [], False
+        self._handlers, self._rows, self._closed = {}, {}, False
+        # Of rows, which stay on screen over many a drawing.
+        self._of_rows = {}
         self.id, self.name = about["view"], about.get("name")
         self.params, self.project, self.chat = about.get("params") or {}, about.get("project"), about.get("chat")
         self.kept, self.visible, self.wide = about.get("kept"), about.get("visible"), about.get("wide")
@@ -291,15 +293,25 @@ def serve(render=None, open=None, close=None, views=None, methods=None, start=No
 
     def on_event(about):
         view = opened.get(about["view"])
-        work = view and view._handlers.get(about.get("action"))
+        action = about.get("action")
+        work = view and (view._handlers.get(action) or view._of_rows.get(action))
         if work:
             view._run(_given, work, about.get("value"), view)
 
     def on_rows(about):
         view = opened.get(about["view"])
         work = view and view._rows.get(about.get("list"))
-        rows = work(about.get("from", 0), about.get("count", 100)) if work else []
-        return {"rows": view._plain(list(rows), f"{about.get('list')}/rows") if view else []}
+        if not work:
+            return {"rows": []}
+        start = about.get("from", 0)
+        rows = list(work(start, about.get("count", 100)))
+        if len(view._of_rows) > 50_000:
+            view._of_rows.clear()
+        drawn, view._handlers = view._handlers, view._of_rows
+        try:
+            return {"rows": view._plain(rows, f"{about.get('list')}/rows/{start}")}
+        finally:
+            view._handlers = drawn
 
     def on_call(about):
         work = (methods or {}).get(about["method"])

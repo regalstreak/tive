@@ -116,7 +116,7 @@ struct Meta: Equatable {
 /// Where something in a text starts and ends, in UTF-16, and what is special there.
 struct Span: Equatable { let start: Int, end: Int, style: String, link: String? }
 
-private func spans(_ j: J) -> [Span] {
+func spans(_ j: J) -> [Span] {
     j.list.map { Span(start: $0[0].int, end: $0[1].int, style: $0[2].str, link: $0[3].text) }
 }
 
@@ -217,12 +217,35 @@ struct Shell: Identifiable, Equatable {
 /// Something that was started from the open chat, an agent or a command.
 struct Started: Identifiable, Equatable {
     /// `state`: working, waiting for an answer, done or failed.
-    let id: String, title: String, detail: String, state: String, agent: String, branch: String?, isChat: Bool, isPage: Bool
+    let id: String, title: String, detail: String, state: String, agent: String, branch: String?, isChat: Bool, isPage: Bool, isView: Bool
     var runs: Bool { state == "working" || state == "waiting" }
 
     init(_ j: J) {
         id = j["id"].str; title = j["title"].str; detail = j["detail"].str; state = j["state"].str
         agent = j["agent"].str; branch = j["branch"].text; isChat = j["kind"].str == "chat"; isPage = j["kind"].str == "page"
+        isView = j["kind"].str == "view"
+    }
+}
+
+/// A view of a plugin that is open, whether someone looks at it or not.
+struct PluginView: Identifiable, Equatable {
+    let id: String, plugin: String, title: String, state: String, folder: String, by: String?, problem: String?
+
+    init(_ j: J) {
+        id = j["id"].str; plugin = j["plugin"].str; title = j["title"].str; state = j["state"].str
+        folder = j["folder"].str; by = j["by"].text; problem = j["problem"].text
+    }
+}
+
+struct Plugin: Identifiable {
+    struct Kind { let name: String, title: String, icon: String, hidden: Bool }
+    /// `state`: `on`, `off`, `new` until the user allows it, or `broken`.
+    let id: String, name: String, description: String, icon: String, by: String, state: String, folder: String?, project: String?, problem: String?, views: [Kind]
+
+    init(_ j: J) {
+        id = j["id"].str; name = j["name"].str; description = j["description"].str; icon = j["icon"].str; by = j["by"].str; state = j["state"].str
+        folder = j["folder"].text; project = j["project"].text; problem = j["problem"].text
+        views = j["views"].list.map { Kind(name: $0["name"].str, title: $0["title"].str, icon: $0["icon"].str, hidden: $0["hidden"].flag) }
     }
 }
 
