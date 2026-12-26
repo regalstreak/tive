@@ -23,13 +23,16 @@ const WALKED: usize = 20_000;
 /// Git is only asked in a folder that is trusted.
 pub fn find(folder: &Path, query: &str, trusted: bool) -> Vec<String> {
     let query = query.to_lowercase();
-    let mut found: Vec<_> = (if trusted { list(folder) } else { walk(folder) })
-        .into_iter()
-        .filter_map(|path| Some((rank(&path, &query)?, path)))
-        .collect();
+    let mut found: Vec<_> =
+        all(folder, trusted).into_iter().filter_map(|path| Some((rank(&path, &query)?, path))).collect();
     found.sort();
     found.truncate(MOST);
     found.into_iter().map(|(_, path)| path).collect()
+}
+
+/// Every file of a project, as far as it was looked at.
+pub fn all(folder: &Path, trusted: bool) -> Vec<String> {
+    if trusted { list(folder) } else { walk(folder) }
 }
 
 /// A path below `folder`, wherever links in it lead.

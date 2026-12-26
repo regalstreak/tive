@@ -13,6 +13,7 @@ pub mod config;
 mod connection;
 mod cron;
 mod disk;
+mod ears;
 mod files;
 mod git;
 mod held;
@@ -29,11 +30,13 @@ mod search;
 mod servers;
 pub mod shared;
 mod shells;
+mod speech;
 pub mod transcript;
 pub mod translate;
 mod trust;
 mod worktrees;
 
+pub use ears::run as hear;
 pub use held::hold;
 pub use hub::run;
 

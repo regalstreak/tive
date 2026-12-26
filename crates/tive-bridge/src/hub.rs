@@ -523,6 +523,7 @@ struct State {
     shells: crate::shells::Shells,
     pages: crate::pages::Pages,
     remote: Remote,
+    speech: crate::speech::Speech,
     marks: Marks,
     worktrees: Worktrees,
     trust: crate::trust::Trust,
@@ -599,6 +600,7 @@ pub async fn run(config: Config) -> anyhow::Result<()> {
     };
     let mut state = State {
         remote: Remote::load(&config, hub.clone()),
+        speech: crate::speech::Speech::load(&config.state_dir, hub.clone()),
         worktrees: Worktrees::load(&config.state_dir),
         trust: crate::trust::Trust::load(&config.state_dir),
         marks: std::fs::read(config.state_dir.join("marks.json"))
@@ -2927,7 +2929,8 @@ impl State {
                     let (mime, data) = found.unwrap_or_default();
                     let small = most.and_then(|most| crate::files::shrunk(&mime, &data, most));
                     let (mime, data) = small.unwrap_or((mime, data));
-                    let frame = json!({"type": "blob", "id": id, "sid": sid, "blob": blob, "mimeType": mime, "data": data});
+                    let frame =
+                        json!({"type": "blob", "id": id, "sid": sid, "blob": blob, "mimeType": mime, "data": data});
                     hub.send(Msg::Reply { conn, frame });
                 });
             }
@@ -3046,7 +3049,10 @@ impl State {
                 if let Some(process) = &mut session.process {
                     let change = format!("model_{}", now_ms());
                     process.model_changes.insert(change.clone(), (before, choice));
-                    self.write(&sid, json!({"type": "set_model", "provider": provider, "modelId": model, "id": change}));
+                    self.write(
+                        &sid,
+                        json!({"type": "set_model", "provider": provider, "modelId": model, "id": change}),
+                    );
                 } else {
                     session.pending_model = Some(model_argument(provider, model));
                 }
@@ -3230,7 +3236,10 @@ impl State {
                 match self.shells.start(&cwd, &command, &sid) {
                     Ok(terminal) => {
                         self.terminals_changed();
-                        self.send(conn, &json!({"type": "terminal_started", "id": id, "sid": sid, "terminal": terminal}));
+                        self.send(
+                            conn,
+                            &json!({"type": "terminal_started", "id": id, "sid": sid, "terminal": terminal}),
+                        );
                     }
                     Err(why) => self.send(conn, &error(&format!("Could not start a terminal: {why}"))),
                 }
@@ -3239,8 +3248,12 @@ impl State {
                 let (folder, hub) = (self.config.state_dir.join("pasted"), self.hub.clone());
                 tokio::task::spawn_blocking(move || {
                     let path = crate::files::keep_picture(&folder, &command).map_err(|why| why.to_string());
-                    hub.send(Msg::Pasted { conn, command: json!({"id": command["id"], "terminal": command["terminal"],
-                        "marked": command["marked"]}), path });
+                    hub.send(Msg::Pasted {
+                        conn,
+                        command: json!({"id": command["id"], "terminal": command["terminal"],
+                        "marked": command["marked"]}),
+                        path,
+                    });
                 });
             }
             "terminal_view" | "terminal_leave" | "terminal_got" | "terminal_input" | "terminal_resize"
@@ -3397,7 +3410,9 @@ impl State {
                 self.schedule_scan();
             }
             // Who may come in is decided on this machine, not by a phone.
-            "devices" | "pair" | "unpair" | "remove_device" if !self.connections.get(&conn).is_some_and(|c| c.local) => {
+            "devices" | "pair" | "unpair" | "remove_device"
+                if !self.connections.get(&conn).is_some_and(|c| c.local) =>
+            {
                 self.send(conn, &error("only on the computer itself"));
             }
             "devices" => self.send(conn, &self.remote.wire()),
@@ -3510,13 +3525,34 @@ impl State {
                 let base = self.sessions.get(&sid).map_or(&self.config.cwd, |s| &s.cwd);
                 self.send(conn, &list_dir(&base.join(text_of(&command, "path")), &id));
             }
-            "transcribe" => self.send(
-                conn,
-                &json!({"type": "transcription_result", "id": id, "error": "Voice input isn't available on this bridge yet"}),
-            ),
+            "speech" | "speech_set" | "speech_download" | "speech_stop" | "speech_remove" | "speech_warm" => {
+                tokio::spawn(self.speech.clone().command(conn, command));
+            }
+            // It lasts, and nobody waits for it here.
+            "transcribe" => {
+                let trusted = self.sessions.contains_key(&sid) && self.trusts(&sid);
+                let project = self.sessions.get(&sid).map(|session| (session.cwd.clone(), trusted));
+                let (hub, speech) = (self.hub.clone(), self.speech.clone());
+                tokio::spawn(async move {
+                    let mut frame = json!({"type": "transcribed", "id": id});
+                    match speech.transcribe(&command, project).await {
+                        Ok(text) => frame["text"] = text.into(),
+                        Err(error) => frame["problem"] = format!("{error:#}").into(),
+                    }
+                    hub.send(Msg::Reply { conn, frame });
+                });
+            }
             // Sent by app versions from before the bridge owned chat state.
-            "get_state" | "get_messages" | "switch_session" | "new_session" | "get_available_models"
-            | "get_available_thinking_levels" | "get_commands" | "resume" | "park_session" | "restart_pi"
+            "get_state"
+            | "get_messages"
+            | "switch_session"
+            | "new_session"
+            | "get_available_models"
+            | "get_available_thinking_levels"
+            | "get_commands"
+            | "resume"
+            | "park_session"
+            | "restart_pi"
             | "transcribe_audio" => {}
             _ => self.send(conn, &error("unknown command")),
         }

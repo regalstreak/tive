@@ -10,6 +10,7 @@ async fn main() -> anyhow::Result<()> {
     }
     let words: Vec<_> = std::env::args().skip(2).collect();
     match std::env::args().nth(1).as_deref() {
+        Some("hear") if words.len() == 1 => return tive_bridge::hear(words[0].as_ref()),
         Some("seat") => return tive_bridge::shared::seat(words).await,
         Some("share") => return tive_bridge::shared::share(words).await,
         _ => {}

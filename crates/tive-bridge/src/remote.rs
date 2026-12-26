@@ -7,7 +7,7 @@
 use std::net::{Ipv4Addr, Ipv6Addr};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use anyhow::Context as _;
@@ -193,17 +193,12 @@ impl Remote {
     }
 
     async fn wake(&self, token: &str, sealed: &str) {
-        static HTTP: OnceLock<Option<reqwest::Client>> = OnceLock::new();
-        let http = HTTP.get_or_init(|| {
-            #[allow(deprecated)] // iroh uses the same one.
-            rustls::crypto::ring::default_provider().install_default().ok();
-            reqwest::Client::builder().timeout(Duration::from_secs(20)).build().ok()
-        });
-        let Some(http) = http else { return log!("cannot wake phones: no HTTP") };
+        let Ok(http) = crate::speech::http() else { return log!("cannot wake phones: no HTTP") };
         // The network may just be coming back, as after sleep.
         for wait in [0, 5, 30] {
             tokio::time::sleep(Duration::from_secs(wait)).await;
             let asked = http.post(format!("{}/send", self.push)).json(&json!({"token": token, "sealed": sealed}));
+            let asked = asked.timeout(Duration::from_secs(20));
             match asked.send().await.map(|answer| answer.status().as_u16()) {
                 Ok(204) => return,
                 Ok(410) => {
