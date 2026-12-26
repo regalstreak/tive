@@ -176,7 +176,7 @@ struct TerminalPage: View {
                 TabStrip(all: store.ownShells, chosen: shell?.id, name: \.title, closing: "End this terminal", onChoose: { store.chosenShell[$0.folder] = $0.id }, onClose: close) { store.command("terminal_new") }
                 Spacer(minLength: 0)
                 Text("Add to message").type(13.5, .soft, .medium).lineLimit(1).fixedSize().padding(8).tap { store.draft.quote("From the terminal:", "", store.terminalText()); nav.leave() }
-            }.padding(.trailing, 8).background(Color.strip)
+            }.padding(.trailing, 8)
             VStack(spacing: 0) {
             ZStack {
                 TerminalScreen(screen: store.screen?.terminal == shell?.id ? store.screen : nil, onMade: { view = $0 }) { view in
@@ -186,7 +186,7 @@ struct TerminalPage: View {
                     view.onScroll = { store.terminal("scroll", ["lines": $0]) }
                 }
                 if shell == nil { Working() }
-            }.padding(.top, 8)
+            }.padding(.top, 4)
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 6) {
                     button("esc") { key("escape") }

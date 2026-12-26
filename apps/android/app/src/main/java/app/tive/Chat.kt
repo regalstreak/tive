@@ -362,8 +362,8 @@ private fun Said(store: Store, nav: Navigator, message: Message) {
             if (message.text.isNotEmpty()) {
                 Box(
                     Modifier.widthIn(max = 320.dp).tap(shrink = 0.985f, onHold = { nav.sheet = Sheet.Said(message) }, felt = false) {}
-                        .lit(Lit.Row, Bubble)
-                        .padding(start = 16.dp, end = 16.dp + TAIL, top = 10.dp, bottom = 10.dp),
+                        .lit(Lit.Row, RoundedCornerShape(18.dp))
+                        .padding(horizontal = 15.dp, vertical = 10.dp),
                 ) { Txt(message.text, size = 16.sp) }
             }
         }

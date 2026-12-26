@@ -21,6 +21,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
@@ -45,6 +46,7 @@ import androidx.compose.ui.composed
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -86,8 +88,6 @@ data class Colors(
     val popover: Color,
     /** What rises from the bottom. */
     val sheet: Color,
-    /** Behind tabs, of which the chosen one is as black as its page. */
-    val strip: Color,
     val text: Color,
     val soft: Color,
     val muted: Color,
@@ -104,7 +104,7 @@ data class Colors(
 )
 
 private val Dark = Colors(
-    dark = true, canvas = Color.Black, frame = Color(0xFF0A0A0B), popover = Color(0xFF141416), sheet = Color(0xFF19191C), strip = Color(0xFF1C1C1F),
+    dark = true, canvas = Color.Black, frame = Color(0xFF0A0A0B), popover = Color(0xFF141416), sheet = Color(0xFF19191C),
     text = Color(0xFFEDEDF0), soft = Color(0xFFB8B8BE), muted = Color(0xFF8E8E96), faint = Color(0xFF65656C),
     hairline = Color(0x1CFFFFFF), raised = Color(0xFF1A1A1C), code = Color(0xFF0C0C0E), hover = Color(0x0DFFFFFF),
     active = Color(0x1AFFFFFF), accent = Color(0xFF3B93FF), working = Color(0xFFF0713F), added = Color(0xFF5FD38D),
@@ -112,7 +112,7 @@ private val Dark = Colors(
 )
 
 private val Light = Colors(
-    dark = false, canvas = Color.White, frame = Color(0xFFF4F4F6), popover = Color.White, sheet = Color.White, strip = Color(0xFFE6E6EA), text = Color(0xFF1D1D1F),
+    dark = false, canvas = Color.White, frame = Color(0xFFF4F4F6), popover = Color.White, sheet = Color.White, text = Color(0xFF1D1D1F),
     soft = Color(0xFF48484D), muted = Color(0xFF6E6E73), faint = Color(0xFF9A9AA0), hairline = Color(0x14000000),
     raised = Color(0xFFF2F2F4), code = Color(0xFFF6F6F8), hover = Color(0x0A000000), active = Color(0x14000000),
     accent = Color(0xFF0A6CFF), working = Color(0xFFE5602C), added = Color(0xFF1A8F4C), removed = Color(0xFFD1383D),
@@ -341,20 +341,43 @@ fun initials(name: String): String {
     return words.take(2).joinToString("") { it.take(1).uppercase() }.ifEmpty { "#" }
 }
 
+/** A folder: a black card, wider than high, with a little of its colour rising from below, and one more behind it. */
 @Composable
 fun ProjectTile(folder: String, prefs: Prefs, size: Dp = 22.dp) {
     val (light, deep) = TILES[(prefs.colors[folder] ?: GREY).coerceIn(0, GREY)]
     val text = initials(projectName(folder))
-    // The colour is in the tile, so that what is written on it can stay plain.
-    val (top, bottom) = if (colors.dark) lerp(colors.sheet, deep, 0.62f) to lerp(colors.sheet, deep, 0.42f)
-    else lerp(Color.White, light, 0.42f) to lerp(Color.White, light, 0.58f)
-    val ink = if (colors.dark) lerp(light, Color.White, 0.72f) else lerp(deep, Color.Black, 0.38f)
-    Box(
-        Modifier.size(size).clip(RoundedCornerShape(size * 0.29f)).background(Brush.verticalGradient(listOf(top, bottom))),
-        Alignment.Center,
-    ) {
-        val share = if (text.length > 1) 0.44f else 0.58f
-        Txt(text, size = (size.value * share).sp, color = ink, weight = FontWeight.SemiBold, lines = 1)
+    val wide = size * 1.09f
+    val high = size * 0.82f
+    val dark = colors.dark
+    Box(Modifier.size(wide, high + size * 0.13f)) {
+        Canvas(Modifier.fillMaxSize()) {
+            val line = 1.dp.toPx()
+            fun card(at: Rect, round: Float, fill: Brush, rim: Brush) {
+                val corner = CornerRadius(round)
+                drawRoundRect(fill, at.topLeft, at.size, corner)
+                val edge = at.deflate(line / 2)
+                drawRoundRect(rim, edge.topLeft, edge.size, CornerRadius(round - line / 2), style = Stroke(line))
+            }
+            fun falling(at: Rect, top: Color, bottom: Color, middle: Color = lerp(top, bottom, 0.5f)) = Brush.verticalGradient(listOf(top, middle, bottom), at.top, at.bottom)
+            val round = high.toPx() * 0.33f
+            val face = Rect(0f, this.size.height - high.toPx(), this.size.width, this.size.height)
+            val inset = this.size.width * 0.12f
+            val back = Rect(inset, 0f, this.size.width - inset, high.toPx())
+            if (dark) {
+                val night = Color(0xFF111113)
+                card(back, round, falling(back, lerp(night, deep, 0.45f), night), falling(back, lerp(light, Color.White, 0.3f).copy(alpha = 0.5f), Color.Transparent))
+                drawRoundRect(Color.Black, face.topLeft - Offset(0f, line), face.size, CornerRadius(round))
+                card(face, round, falling(face, Color(0xFF1A1A1D), lerp(night, deep, 0.34f), lerp(night, deep, 0.09f)), falling(face, Color.White.copy(alpha = 0.26f), Color.White.copy(alpha = 0.07f)))
+            } else {
+                card(back, round, falling(back, lerp(Color.White, light, 0.55f), Color.White), falling(back, deep.copy(alpha = 0.35f), Color.Transparent))
+                drawRoundRect(Color.White, face.topLeft - Offset(0f, line), face.size, CornerRadius(round))
+                card(face, round, falling(face, Color.White, lerp(Color.White, light, 0.34f), lerp(Color.White, light, 0.1f)), falling(face, Color.Black.copy(alpha = 0.10f), Color.Black.copy(alpha = 0.18f)))
+            }
+        }
+        Box(Modifier.align(Alignment.BottomCenter).size(wide, high), Alignment.Center) {
+            val share = if (text.length > 1) 0.5f else 0.62f
+            Txt(text, size = (high.value * share).sp, color = if (dark) Color(0xFFE9E9EC) else Color(0xFF2A2A2D), weight = FontWeight.SemiBold, lines = 1)
+        }
     }
 }
 

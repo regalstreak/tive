@@ -43,7 +43,7 @@ struct Sidebar: View {
             Search(query: $query).padding(.horizontal, 14).padding(.vertical, 8)
             if query.isEmpty && waiting + working > 0 {
                 HStack(spacing: 8) {
-                    if waiting > 0 { count(waiting == 1 ? "1 needs you" : "\(waiting) need you", .working, .blocked, loud: true) }
+                    if waiting > 0 { count(waiting == 1 ? "1 needs you" : "\(waiting) need you", .working, .blocked) }
                     if working > 0 { count("\(working) working", .muted, .working) }
                     Spacer()
                 }.padding(.leading, 14).padding(.bottom, 2)
@@ -88,12 +88,13 @@ struct Sidebar: View {
 
     private func show(_ place: Place) { withAnimation(nav.still ? nil : .glide) { nav.place = place } }
 
-    private func count(_ text: String, _ color: Color, _ mark: Mark, loud: Bool = false) -> some View {
+    private func count(_ text: String, _ color: Color, _ mark: Mark) -> some View {
         let on = filter == mark
         return HStack(spacing: 7) {
-            Dot(color)
-            Text(text).type(13, on || loud ? .ink : .soft, loud ? .medium : .regular)
-        }.padding(.horizontal, 12).frame(height: 32).background(loud ? color.opacity(on ? 0.34 : 0.16) : Color.ink.opacity(on ? 0.18 : 0.07), in: Capsule())
+            Dot(color, 6)
+            Text(text).type(13, on ? .ink : .soft)
+        }.padding(.horizontal, 12).frame(height: 32)
+            .lit(on ? .row : .quiet, 16)
             // Easier to hit than it looks.
             .frame(height: 44)
             .tap { filter = filter == mark ? nil : mark }

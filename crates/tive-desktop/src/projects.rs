@@ -50,15 +50,41 @@ fn mixed(color: u32, other: u32, share: f32) -> gpui::Rgba {
     gpui::Rgba { r: mix(a.r, b.r), g: mix(a.g, b.g), b: mix(a.b, b.b), a: 1. }
 }
 
-/// A tile and what is written on it. The color is in the tile, so that the writing can stay plain.
-fn tile_of(color: usize, dark: bool) -> (gpui::Background, gpui::Hsla) {
+/// So high is the card of an icon, for each point it is wide; and so much of the
+/// one behind it shows.
+const CARD: (f32, f32) = (0.75, 0.12);
+
+/// A folder: a black card, wider than high, with a little of its color rising from
+/// below, and one more behind it.
+fn cards(color: usize, wide: f32, plate: Option<gpui::Hsla>, dark: bool) -> impl IntoElement + use<> {
     let (light, deep) = COLORS[color.min(GREY)];
-    let (top, bottom, ink) = match dark {
-        true => (mixed(0x19191c, deep, 0.62), mixed(0x19191c, deep, 0.42), mixed(light, 0xffffff, 0.72)),
-        false => (mixed(0xffffff, light, 0.42), mixed(0xffffff, light, 0.58), mixed(deep, 0x000000, 0.38)),
-    };
     let stop = gpui::linear_color_stop;
-    (gpui::linear_gradient(180., stop(top, 0.), stop(bottom, 1.)), ink.into())
+    let falling = |top: gpui::Hsla, bottom: gpui::Hsla| gpui::linear_gradient(180., stop(top, 0.), stop(bottom, 1.));
+    let (high, behind) = (wide * CARD.0, wide * CARD.1);
+    let round = px(high * 0.33);
+    let white = |alpha: f32| gpui::hsla(0., 0., 1., alpha);
+    let black = |alpha: f32| gpui::hsla(0., 0., 0., alpha);
+    let (back, face, rims) = match dark {
+        true => (
+            falling(mixed(0x111113, deep, 0.36).into(), rgb(0x111113).into()),
+            falling(rgb(0x19191c).into(), mixed(0x111113, deep, 0.27).into()),
+            (gpui::Hsla::from(mixed(light, 0xffffff, 0.3)).opacity(0.26), white(0.15)),
+        ),
+        false => (
+            falling(mixed(0xffffff, light, 0.55).into(), white(1.)),
+            falling(white(1.), mixed(0xffffff, light, 0.26).into()),
+            (gpui::Hsla::from(rgb(deep)).opacity(0.3), black(0.14)),
+        ),
+    };
+    let page = if dark { black(1.) } else { white(1.) };
+    let card =
+        |fill: gpui::Background, rim: gpui::Hsla| div().absolute().rounded(round).border_1().border_color(rim).bg(fill);
+    div()
+        .absolute()
+        .inset_0()
+        .child(card(back, rims.0).top_0().left(px(wide * 0.12)).right(px(wide * 0.12)).h(px(high)))
+        .child(div().absolute().top(px(behind - 1.)).left_0().right_0().h(px(high)).rounded(round).bg(page))
+        .child(card(plate.map_or(face, Into::into), rims.1).top(px(behind)).left_0().right_0().h(px(high)))
 }
 
 /// For what is no project of its own.
@@ -303,31 +329,36 @@ impl Workspace {
         let key = key(path);
         let look = cx.global::<Prefs>().projects.get(key).cloned();
         let look = look.unwrap_or(Look { color: GREY, face: Face::Auto });
-        let tile = div()
-            .flex_none()
-            .size(px(size))
-            .flex()
-            .items_center()
-            .justify_center()
-            .overflow_hidden()
-            .rounded(px(size * 0.27));
+        let wide = size * 1.1;
+        let high = wide * CARD.0;
+        let tile = |plate| {
+            div()
+                .relative()
+                .flex_none()
+                .w(px(wide))
+                .h(px(high + wide * CARD.1))
+                .pt(px(wide * CARD.1))
+                .flex()
+                .items_center()
+                .justify_center()
+                .child(cards(look.color, wide, plate, theme.dark))
+        };
         let logo = match &look.face {
             Face::Auto => self.logos.0.get(key),
             Face::Picture(path) => self.logos.0.get(&*path.to_string_lossy()),
             _ => None,
         };
         if let Some(Some(logo)) = logo {
-            let inner = if logo.plate.is_some() { size * 0.78 } else { size };
-            let picture = img(logo.image.clone()).size(px(inner)).object_fit(ObjectFit::Contain);
-            let picture = picture.when(logo.plate.is_none(), |d| d.rounded(px(size * 0.27)));
-            return tile.when_some(logo.plate, |d, plate| d.bg(plate)).child(picture).into_any_element();
+            let picture =
+                img(logo.image.clone()).size(px(high * 0.8)).object_fit(ObjectFit::Contain).rounded(px(high * 0.2));
+            return tile(logo.plate.map(Into::into)).child(picture).into_any_element();
         }
-        let (fill, ink) = tile_of(look.color, theme.dark);
-        let tile = tile.bg(fill).text_color(ink);
+        let ink: gpui::Hsla = rgb(if theme.dark { 0xe9e9ec } else { 0x2a2a2d }).into();
+        let tile = tile(None).text_color(ink);
         if let Face::Symbol(name) = &look.face
             && let Some(name) = SYMBOLS.iter().find(|symbol| *symbol == name)
         {
-            let symbol = gpui::svg().path(*name).size(px(size * 0.62)).text_color(ink);
+            let symbol = gpui::svg().path(*name).size(px(high * 0.72)).text_color(ink);
             return tile.child(symbol).into_any_element();
         }
         let text = match look.face {
@@ -335,12 +366,12 @@ impl Workspace {
             _ => initials(project(path)),
         };
         let share = match text.chars().filter(|c| c.is_alphanumeric()).count() {
-            0 => 0.7,
-            1 => 0.58,
-            _ => 0.45,
+            0 => 0.78,
+            1 => 0.66,
+            _ => 0.52,
         };
-        tile.text_size(px(size * share))
-            .line_height(px(size))
+        tile.text_size(px(high * share))
+            .line_height(px(high))
             .font_weight(FontWeight::SEMIBOLD)
             .child(text)
             .into_any_element()

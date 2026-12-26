@@ -542,10 +542,10 @@ fun WebPage(store: Store, nav: Navigator) {
     Column(Modifier.fillMaxSize()) {
         TabStrip(
             tabs.all, tab, { it.id }, { it.name }, "Close this tab", { tabs.chosen = it }, { tabs.close(it) },
-            { if (tab.address.isNotEmpty()) tabs.add() }, Modifier.fillMaxWidth().background(colors.strip),
+            { if (tab.address.isNotEmpty()) tabs.add() }, Modifier.fillMaxWidth(),
         )
         Column(Modifier.weight(1f).background(colors.canvas).imePadding()) {
-        Row(Modifier.padding(start = 2.dp, end = 10.dp, top = 5.dp), Arrangement.spacedBy(0.dp), Alignment.CenterVertically) {
+        Row(Modifier.padding(start = 2.dp, end = 10.dp), Arrangement.spacedBy(0.dp), Alignment.CenterVertically) {
             if (tab.back) RoundButton("back", "Back") { back() } else Spacer(Modifier.width(8.dp))
             Box(
                 Modifier.weight(1f).height(38.dp).lit(if (writing) Lit.Typing else Lit.Well, CircleShape).padding(horizontal = 15.dp),

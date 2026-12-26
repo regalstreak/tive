@@ -1177,11 +1177,9 @@ impl Transcript {
                         d.child(
                             div()
                                 .max_w(px(COLUMN * 0.8))
-                                .relative()
-                                .pl_4()
-                                .pr(px(16. + crate::glass::TAIL))
+                                .px_4()
                                 .py(px(9.))
-                                .child(crate::glass::bubble(theme))
+                                .glass(Glass::Row, 16., theme)
                                 .child(self.text((ix, 0), &text, theme)),
                         )
                     })

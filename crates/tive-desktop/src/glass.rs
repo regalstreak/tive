@@ -1,12 +1,12 @@
-//! What the app is made of. Only what matters most is near-black glass with light on
-//! its rim, which comes from above: the message box, what floats, the button to press.
-//! All else is flat, and the brighter the more it says: a field is a hollow, and what
-//! is chosen in a list or among tabs is brighter than that.
+//! What the app is made of: near-black glass under light from above. The message box,
+//! what floats and the button to press catch most of it. What is chosen stands out only
+//! a little, with a dim rim. What is typed into is carved in: dark inside, and the light
+//! falls on its lower lip.
 
 use gpui::{
     App, Background, BorderStyle, Bounds, BoxShadow, ContentMask, Corners, Edges, Entity, Focusable as _, Hsla,
-    ParentElement, PathBuilder, Pixels, Styled, UniformListScrollHandle, Window, canvas, hsla, linear_color_stop,
-    linear_gradient, point, px, quad, rgb,
+    ParentElement, Pixels, Styled, UniformListScrollHandle, Window, canvas, hsla, linear_color_stop, linear_gradient,
+    point, px, quad, rgb,
 };
 
 use crate::input::TextInput;
@@ -18,12 +18,14 @@ pub enum Glass {
     Menu,
     /// Lies on the page: strips, cards, chips.
     Card,
-    /// Can be typed into: a flat hollow, with a line around it while it is.
+    /// Can be typed into: carved in, and lit while it is.
     Well { typing: bool },
     /// The one that is chosen, among others.
     Chosen,
-    /// Chosen in a list or among tabs: flat, and brighter than a field.
+    /// Chosen in a list or among tabs, the brightest of what is dim.
     Row,
+    /// Can be pressed, beside what matters more.
+    Quiet,
     /// Can be pressed.
     Button,
 }
@@ -46,10 +48,11 @@ impl Glass {
             let (fill, top, side) = match self {
                 Glass::Menu => (falling(rgb(0x161618), rgb(0x0b0b0d)), 0.22, 0.07),
                 Glass::Card => (falling(rgb(0x111113), rgb(0x09090b)), 0.16, 0.055),
-                Glass::Well { typing: false } => (white(0.06).into(), 0., 0.),
-                Glass::Well { typing: true } => (white(0.06).into(), 0.16, 0.16),
+                Glass::Well { typing: false } => (falling(rgb(0x060607), rgb(0x0f0f11)), 0.03, 0.13),
+                Glass::Well { typing: true } => (falling(rgb(0x08080a), rgb(0x131316)), 0.09, 0.3),
                 Glass::Chosen => (falling(rgb(0x1f1f22), rgb(0x0e0e10)), 0.27, 0.06),
-                Glass::Row => (white(0.12).into(), 0., 0.),
+                Glass::Row => (falling(white(0.114), white(0.055)), 0.17, 0.05),
+                Glass::Quiet => (falling(white(0.06), white(0.03)), 0.1, 0.035),
                 Glass::Button => (falling(rgb(0x1c1c1f), rgb(0x101012)), 0.2, 0.06),
             };
             Look { fill, rim: (white(top), white(side)) }
@@ -57,10 +60,11 @@ impl Glass {
             let (fill, top, side) = match self {
                 Glass::Menu => (falling(rgb(0xffffff), rgb(0xfbfbfc)), 0.07, 0.11),
                 Glass::Card => (falling(rgb(0xffffff), rgb(0xfafafb)), 0.06, 0.1),
-                Glass::Well { typing: false } => (black(0.045).into(), 0., 0.),
-                Glass::Well { typing: true } => (black(0.045).into(), 0.18, 0.18),
+                Glass::Well { typing: false } => (falling(black(0.063), black(0.027)), 0.11, 0.04),
+                Glass::Well { typing: true } => (falling(black(0.047), black(0.016)), 0.28, 0.18),
                 Glass::Chosen => (falling(rgb(0xffffff), rgb(0xf7f7f9)), 0.05, 0.11),
-                Glass::Row => (black(0.085).into(), 0., 0.),
+                Glass::Row => (falling(black(0.04), black(0.07)), 0.04, 0.12),
+                Glass::Quiet => (falling(black(0.02), black(0.043)), 0.04, 0.09),
                 Glass::Button => (falling(rgb(0xffffff), rgb(0xf6f6f8)), 0.08, 0.15),
             };
             Look { fill, rim: (black(top), black(side)) }
@@ -99,9 +103,6 @@ pub fn more_below(list: &UniformListScrollHandle, theme: &Theme) -> gpui::Div {
 
 /// Paints a rim whose light falls off from `top` to `side` on its way down.
 fn paint_rim(bounds: Bounds<Pixels>, radius: Pixels, (top, side): (Hsla, Hsla), window: &mut Window) {
-    if top.a == 0. && side.a == 0. {
-        return;
-    }
     let height = f32::from(bounds.size.height);
     // A border has one color, so it is painted in slices, each a little darker.
     let lit = (height * 0.7).min(56.);
@@ -169,40 +170,3 @@ pub trait Material: Styled + ParentElement + Sized {
 }
 
 impl<T: Styled + ParentElement + Sized> Material for T {}
-
-/// How far the tail of what was said by the user stands out.
-pub const TAIL: f32 = 6.;
-
-/// Lies behind what was said by the user: round, with a tail at the lower right that points to who said it.
-pub fn bubble(theme: &Theme) -> impl gpui::IntoElement + use<> {
-    let color: Hsla = if theme.dark { rgb(0x222224) } else { rgb(0xe9e9ec) }.into();
-    gpui::canvas(
-        |_, _, _| (),
-        move |bounds: Bounds<Pixels>, (), window, _| {
-            let (wide, low) = (f32::from(bounds.size.width), f32::from(bounds.size.height));
-            let (right, round) = (wide - TAIL, (low / 2.).min(18.));
-            let at = |x: f32, y: f32| bounds.origin + point(px(x), px(y));
-            // Of a circle, for a curve with two handles.
-            let bend = round * 0.448;
-            let mut path = PathBuilder::fill();
-            path.move_to(at(round, 0.));
-            path.line_to(at(right - round, 0.));
-            path.cubic_bezier_to(at(right, round), at(right - bend, 0.), at(right, bend));
-            path.line_to(at(right, low - 12.));
-            // Out to the tip, and back beneath it.
-            path.cubic_bezier_to(at(wide, low - 0.4), at(right, low - 6.), at(right + 1.8, low - 2.2));
-            path.cubic_bezier_to(at(right - 6.4, low - 3.8), at(right + 1.5, low + 0.2), at(right - 3.4, low - 1.2));
-            path.cubic_bezier_to(at(right - round, low), at(right - 9., low - 1.4), at(right - 12.5, low));
-            path.line_to(at(round, low));
-            path.cubic_bezier_to(at(0., low - round), at(bend, low), at(0., low - bend));
-            path.line_to(at(0., round));
-            path.cubic_bezier_to(at(round, 0.), at(0., bend), at(bend, 0.));
-            path.close();
-            if let Ok(path) = path.build() {
-                window.paint_path(path, color);
-            }
-        },
-    )
-    .absolute()
-    .inset_0()
-}

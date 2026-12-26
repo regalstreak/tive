@@ -14,8 +14,6 @@ extension Color {
     static let canvas = Color(Color(0x000000), Color(0xFFFFFF))
     static let frame = Color(Color(0x0A0A0B), Color(0xF4F4F6))
     static let popover = Color(Color(0x141416), Color(0xFFFFFF))
-    /// Behind tabs, of which the chosen one is as black as its page.
-    static let strip = Color(Color(0x1C1C1F), Color(0xE6E6EA))
     static let ink = Color(Color(0xEDEDF0), Color(0x1D1D1F))
     static let soft = Color(Color(0xB8B8BE), Color(0x48484D))
     static let muted = Color(Color(0x8E8E96), Color(0x6E6E73))
@@ -343,8 +341,10 @@ func tileInk(_ ix: Int) -> Color {
     return Color(tile.0, tile.1)
 }
 
+/// A folder: a black card, wider than high, with a little of its colour rising from below, and one more behind it.
 struct ProjectTile: View {
     @Environment(Store.self) private var store
+    @Environment(\.colorScheme) private var scheme
     let folder: String
     var size: CGFloat = 22
 
@@ -352,13 +352,23 @@ struct ProjectTile: View {
         let words = projectName(folder).split { !$0.isLetter && !$0.isNumber }
         let text = words.isEmpty ? "#" : words.prefix(2).map { $0.prefix(1).uppercased() }.joined()
         let (light, deep) = tiles[min(max(store.prefs.colors[folder] ?? tiles.count - 1, 0), tiles.count - 1)]
-        // The colour is in the tile, so that what is written on it can stay plain.
-        let night = Color(0x19191C)
-        let fill = [Color(night.mix(with: deep, by: 0.62), Color.white.mix(with: light, by: 0.42)), Color(night.mix(with: deep, by: 0.42), Color.white.mix(with: light, by: 0.58))]
-        Text(text).font(.system(size: size * (text.count > 1 ? 0.44 : 0.58), weight: .semibold)).foregroundStyle(Color(light.mix(with: .white, by: 0.72), deep.mix(with: .black, by: 0.38))).lineLimit(1)
-            .frame(width: size, height: size)
-            .background(LinearGradient(colors: fill, startPoint: .top, endPoint: .bottom), in: RoundedRectangle(cornerRadius: size * 0.29, style: .continuous))
-            .accessibilityHidden(true)
+        let wide = size * 1.09, high = size * 0.82, night = Color(0x111113), dark = scheme != .light
+        ZStack(alignment: .bottom) {
+            card(dark ? [night.mix(with: deep, by: 0.45), night] : [Color.white.mix(with: light, by: 0.55), .white],
+                 dark ? [light.mix(with: .white, by: 0.3).opacity(0.5), .clear] : [deep.opacity(0.35), .clear])
+                .frame(width: wide * 0.76, height: high).frame(maxHeight: .infinity, alignment: .top)
+            RoundedRectangle(cornerRadius: high * 0.33, style: .continuous).fill(dark ? .black : .white).frame(width: wide, height: high).offset(y: -1)
+            card(dark ? [Color(0x1A1A1D), night.mix(with: deep, by: 0.09), night.mix(with: deep, by: 0.34)] : [.white, Color.white.mix(with: light, by: 0.1), Color.white.mix(with: light, by: 0.34)],
+                 dark ? [.white.opacity(0.26), .white.opacity(0.07)] : [.black.opacity(0.10), .black.opacity(0.18)])
+                .overlay { Text(text).font(.system(size: high * (text.count > 1 ? 0.5 : 0.62), weight: .semibold)).foregroundStyle(dark ? Color(0xE9E9EC) : Color(0x2A2A2D)).lineLimit(1) }
+                .frame(width: wide, height: high)
+        }.frame(width: wide, height: high + size * 0.13).accessibilityHidden(true)
+    }
+
+    private func card(_ fill: [Color], _ rim: [Color]) -> some View {
+        let shape = RoundedRectangle(cornerRadius: size * 0.82 * 0.33, style: .continuous)
+        return shape.fill(LinearGradient(colors: fill, startPoint: .top, endPoint: .bottom))
+            .overlay(shape.strokeBorder(LinearGradient(colors: rim, startPoint: .top, endPoint: .bottom), lineWidth: 1))
     }
 }
 

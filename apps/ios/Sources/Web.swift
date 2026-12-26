@@ -370,7 +370,7 @@ struct WebPage: View {
             HStack(spacing: 0) {
                 TabStrip(all: tabs.all, chosen: tab.id, name: \.name, closing: "Close this tab", onChoose: { tabs.chosen = $0.id }, onClose: tabs.close) { if !tab.address.isEmpty { tabs.add() } }
                 Spacer(minLength: 0)
-            }.background(Color.strip)
+            }
             VStack(spacing: 0) {
             HStack(spacing: 0) {
                 if tab.canGoBack { RoundButton("back", "Back", onTap: tab.back) } else { Color.clear.frame(width: 8, height: 44) }
@@ -382,7 +382,7 @@ struct WebPage: View {
                     else { RoundButton("reload", "Reload", onTap: tab.again) }
                     RoundButton("camera", "Add a picture of it to the message") { picture(tab) }
                 }
-            }.padding(.leading, 2).padding(.trailing, 10).padding(.top, 5)
+            }.padding(.leading, 2).padding(.trailing, 10)
             GeometryReader { room in if tab.progress < 1 && tab.web != nil && tab.problem == nil { Color.accent.frame(width: room.size.width * tab.progress) } }.frame(height: 2).padding(.top, 6)
             ZStack {
                 if let web = tab.web { WebScreen(web: web).id(tab.id).transition(.opacity) }

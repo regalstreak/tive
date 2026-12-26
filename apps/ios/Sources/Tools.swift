@@ -45,7 +45,7 @@ struct MarkTabs<Tab: Identifiable>: View {
     }
 }
 
-/// Several things open in one tool, and a button for another. What is below is as black as the chosen tab.
+/// Several things open in one tool, and a button for another.
 struct TabStrip<Tab: Identifiable>: View {
     let all: [Tab], chosen: Tab.ID?, name: (Tab) -> String, closing: String
     let onChoose: (Tab) -> Void, onClose: (Tab) -> Void, onNew: () -> Void
@@ -61,8 +61,8 @@ struct TabStrip<Tab: Identifiable>: View {
                         .onChange(of: chosen, initial: true) { if let chosen { withAnimation(.glide) { reader.scrollTo(chosen) } } }
                 }
             }.animation(.glide, value: all.map(\.id)).animation(.glide, value: chosen)
-            Icon("plus", 16, .soft).frame(width: 44, height: 38).tap("New tab", shrink: 0.9, onTap: onNew)
-        }.frame(height: 38)
+            Icon("plus", 16, .soft).frame(width: 44, height: 40).tap("New tab", shrink: 0.9, onTap: onNew)
+        }.frame(height: 40)
     }
 
     private var tabs: some View {
@@ -70,11 +70,11 @@ struct TabStrip<Tab: Identifiable>: View {
             ForEach(all) { one in
                 let isChosen = one.id == chosen
                 HStack(spacing: 0) {
-                    Text(name(one)).type(13.5, isChosen ? .ink : .muted, .medium).lineLimit(1).frame(maxWidth: 140).fixedSize()
-                    if isChosen { Icon("close", 11, .muted).frame(width: 32, height: 38).tap(closing) { onClose(one) } }
-                }.padding(.leading, 14).padding(.trailing, isChosen ? 4 : 14).frame(height: 38)
-                    .background { if isChosen { Flared().fill(Color.canvas).matchedGeometryEffect(id: "chosen", in: room) } }
-                    .tap(shrink: 1) { onChoose(one) }.id(one.id)
+                    Text(name(one)).type(13, isChosen ? .ink : .muted, .medium).lineLimit(1).frame(maxWidth: 140).fixedSize()
+                    if isChosen { Icon("close", 10, .muted).frame(width: 30, height: 30).tap(closing) { onClose(one) } }
+                }.padding(.leading, 12).padding(.trailing, isChosen ? 2 : 12).frame(height: 30)
+                    .background { if isChosen { Pane(lit: .quiet, corner: 10).matchedGeometryEffect(id: "chosen", in: room) } }
+                    .frame(height: 40).tap { onChoose(one) }.id(one.id)
             }
         }.padding(.horizontal, 12)
     }

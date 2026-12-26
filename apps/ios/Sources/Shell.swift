@@ -80,7 +80,7 @@ struct Main: View {
                     let under: CGFloat = beneath ? 1.0 - away : 0.0
                     if beneath && away < 1 {
                         // It barely moves while the chat slides off it.
-                        ToolsPage().frame(maxWidth: .infinity, maxHeight: .infinity).background(Color.frame.ignoresSafeArea())
+                        ToolsPage().frame(maxWidth: .infinity, maxHeight: .infinity).background(Color.canvas.ignoresSafeArea())
                             .offset(x: wide * 0.22 * away).opacity(1.0 - 0.7 * Double(away))
                             .transition(nav.still ? .opacity : .offset(x: wide * 0.22).combined(with: .opacity))
                     }
@@ -120,7 +120,7 @@ struct Main: View {
                 }
             }
             .background(Color.canvas.ignoresSafeArea())
-            .mask { RoundedRectangle(cornerRadius: open > 0 || under > 0 ? 50 : 0, style: .continuous).ignoresSafeArea() }
+            .mask { RoundedRectangle(cornerRadius: open > 0 || under > 0 ? 26 : 0, style: .continuous).ignoresSafeArea() }
             .shadow(color: .black.opacity(0.3 * lifted), radius: 24)
     }
 

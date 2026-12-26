@@ -267,7 +267,7 @@ fun TerminalPage(store: Store, nav: Navigator) = Column(Modifier.fillMaxSize()) 
         control = false
     }
 
-    Row(Modifier.fillMaxWidth().background(colors.strip).padding(end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+    Row(Modifier.fillMaxWidth().padding(end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
         TabStrip(
             store.ownShells, shell, { it.id }, { it.name ?: if (it.number == 1) "Terminal" else "Terminal ${it.number}" },
             "End this terminal", { store.chosenShell[it.folder] = it.id },
@@ -314,7 +314,7 @@ fun TerminalPage(store: Store, nav: Navigator) = Column(Modifier.fillMaxSize()) 
     val at = remember(id) { bounded(if (before == null) 1f else 0f) }
     LaunchedEffect(id, screen != null) { if (screen != null) at.animateTo(1f, glide()) }
     SideEffect { if (screen != null) latest.value = screen }
-    Box(Modifier.weight(1f).fillMaxWidth().padding(top = 8.dp)) {
+    Box(Modifier.weight(1f).fillMaxWidth().padding(top = 4.dp)) {
         if (at.value < 1f && before != null) {
             AndroidView({ TerminalView(it) }, Modifier.fillMaxSize().graphicsLayer { alpha = 1f - at.value; translationX = -14.dp.toPx() * at.value }) {
                 it.show(before)

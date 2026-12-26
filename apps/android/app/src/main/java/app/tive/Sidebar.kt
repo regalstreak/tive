@@ -1,6 +1,5 @@
 package app.tive
 
-import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -31,7 +30,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.focus.focusRequester
@@ -116,12 +114,12 @@ fun Sidebar(store: Store, nav: Navigator, onOpened: () -> Unit) {
         if (query.isEmpty() && waiting + working > 0) {
             Row(Modifier.padding(start = 14.dp, bottom = 2.dp), Arrangement.spacedBy(8.dp)) {
                 if (waiting > 0) {
-                    Count(if (waiting == 1) "1 needs you" else "$waiting need you", colors.working, filter == Mark.Blocked, true) {
+                    Count(if (waiting == 1) "1 needs you" else "$waiting need you", colors.working, filter == Mark.Blocked) {
                         filter = if (filter == Mark.Blocked) null else Mark.Blocked
                     }
                 }
                 if (working > 0) {
-                    Count("$working working", colors.muted, filter == Mark.Working, false) {
+                    Count("$working working", colors.muted, filter == Mark.Working) {
                         filter = if (filter == Mark.Working) null else Mark.Working
                     }
                 }
@@ -280,14 +278,13 @@ fun Search(
 }
 
 @Composable
-private fun Count(text: String, color: androidx.compose.ui.graphics.Color, on: Boolean, loud: Boolean, onTap: () -> Unit) = Row(
-    Modifier.tap(onTap = onTap).heightIn(min = 48.dp).padding(vertical = 8.dp).heightIn(min = 32.dp).clip(CircleShape)
-        .background(if (loud) color.copy(alpha = if (on) 0.34f else 0.16f) else colors.text.copy(alpha = if (on) 0.18f else 0.07f))
+private fun Count(text: String, color: androidx.compose.ui.graphics.Color, on: Boolean, onTap: () -> Unit) = Row(
+    Modifier.tap(onTap = onTap).heightIn(min = 48.dp).padding(vertical = 8.dp).heightIn(min = 32.dp).lit(if (on) Lit.Row else Lit.Quiet, CircleShape)
         .padding(horizontal = 12.dp),
     Arrangement.spacedBy(7.dp), Alignment.CenterVertically,
 ) {
-    Dot(color)
-    Txt(text, size = 13.sp, color = if (on || loud) colors.text else colors.soft, weight = if (loud) FontWeight.Medium else FontWeight.Normal)
+    Dot(color, 6.dp)
+    Txt(text, size = 13.sp, color = if (on) colors.text else colors.soft)
 }
 
 @Composable

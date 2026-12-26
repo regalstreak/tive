@@ -411,8 +411,8 @@ private struct Said: View, Equatable {
             VStack(alignment: .trailing, spacing: 8) {
                 ForEach(message.files.indices, id: \.self) { Picture(file: message.files[$0]) }
                 if !message.text.isEmpty {
-                    Text(message.text).type(16).lineSpacing(3).padding(.leading, 16).padding(.trailing, 16 + tail).padding(.vertical, 10)
-                        .background(Color(Color(0xFFFFFF, 0.14), Color(0x000000, 0.094)), in: Bubble())
+                    Text(message.text).type(16).lineSpacing(3).padding(.horizontal, 15).padding(.vertical, 10)
+                        .lit(.row, 18)
                         .tap(shrink: 0.985, felt: false, onHold: { nav.sheet = .said(message) }) { putKeyboardAway() }
                         .accessibilityAction(named: "Copy or edit") { nav.sheet = .said(message) }
                 }

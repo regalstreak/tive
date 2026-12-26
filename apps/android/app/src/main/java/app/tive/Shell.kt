@@ -226,7 +226,7 @@ fun Shell(store: Store, shared: Intent?, onShared: () -> Unit, askToNotify: () -
             val away = if (side.shown is Place.Tools) 1f - side.at.value else 0f
             // Halfway it is the most of a thing of its own.
             val lifted = if (away > 0f) (4f * away).coerceAtMost(1f) else open.value
-            val corner = RoundedCornerShape(34.dp * lifted)
+            val corner = RoundedCornerShape(CORNER * lifted)
             Box(
                 Modifier
                     .offset { IntOffset((travel * open.value - (wide + 1f) * away).roundToInt(), 0) }
@@ -260,6 +260,9 @@ fun Shell(store: Store, shared: Intent?, onShared: () -> Unit, askToNotify: () -
         Offered(store)
     }
 }
+
+/** Of the chat while it is pushed aside: a page, and no bubble. */
+private val CORNER = 18.dp
 
 /** Far enough towards the sidebar, or the tools, to go there when let go. */
 private fun opensFrom(spot: Float) = abs(spot) > if (spot < 0f) 0.35f else 0.5f
@@ -310,7 +313,7 @@ private fun Aside(side: Side, isHere: Boolean, onClose: () -> Unit, content: @Co
                     if (beneath) alpha = 1f - 0.7f * at.value
                 }
                 .fillMaxSize()
-                .background(if (beneath) colors.frame else colors.canvas)
+                .background(colors.canvas)
                 .solid()
                 .draggable(
                     drag, Orientation.Horizontal,

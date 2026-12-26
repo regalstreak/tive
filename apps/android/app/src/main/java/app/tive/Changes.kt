@@ -269,7 +269,7 @@ private fun Foot(store: Store, standing: Standing) {
     val text = JsonPrimitive(message.trim().ifEmpty { title })
     fun propose() = store.git("pull_request", "title" to text, "body" to JsonPrimitive(""))
     Column(
-        Modifier.fillMaxWidth().background(colors.frame).navigationBarsPadding().imePadding()
+        Modifier.fillMaxWidth().background(colors.canvas).navigationBarsPadding().imePadding()
             .padding(horizontal = 16.dp, vertical = 10.dp),
         Arrangement.spacedBy(10.dp),
     ) {
