@@ -1,20 +1,24 @@
 package app.tive
 
 import android.annotation.SuppressLint
+import android.app.Activity
 import android.app.DownloadManager
 import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
-import android.graphics.Canvas
+import android.graphics.Rect
 import android.net.Uri
 import android.net.http.SslError
 import android.os.Build
 import android.os.Environment
+import android.os.Handler
+import android.os.Looper
 import android.os.Message
 import android.os.SystemClock
 import android.provider.MediaStore
 import android.view.MotionEvent
+import android.view.PixelCopy
 import android.view.ViewConfiguration
 import android.view.ViewGroup
 import android.webkit.CookieManager
@@ -47,6 +51,8 @@ import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -485,7 +491,12 @@ fun WebPage(store: Store, nav: Navigator) {
     val tabs = remember(folder) { projects.getOrPut(folder) { Tabs() } }
     val tab = tabs.chosen
     val web = tab.web
-    var typed by remember(tab, tab.address) { mutableStateOf(TextFieldValue(tab.address)) }
+    var typed by remember(tab) { mutableStateOf(TextFieldValue(tab.address)) }
+    var writing by remember(tab) { mutableStateOf(false) }
+    // A page that loads, redirects or commits must not rewrite an address being typed.
+    LaunchedEffect(tab.address, writing) {
+        if (!writing && typed.text != tab.address) typed = TextFieldValue(tab.address)
+    }
     fun visit(tab: Tab, to: String) {
         focus.clearFocus()
         val view = tab.web ?: view(context, Client(store), tabs, tab)
@@ -536,13 +547,15 @@ fun WebPage(store: Store, nav: Navigator) {
                 Modifier.weight(1f).height(42.dp).clip(RoundedCornerShape(14.dp)).background(colors.raised).padding(horizontal = 14.dp),
                 Alignment.CenterStart,
             ) {
-                if (typed.text.isEmpty()) Txt("Port, address or search", color = colors.faint, lines = 1)
+                val hint = "Port, address or search"
+                if (typed.text.isEmpty()) Txt(hint, color = colors.faint, lines = 1)
                 BasicTextField(
                     typed, { typed = it },
                     Modifier.fillMaxWidth().onFocusChanged {
+                        writing = it.isFocused
                         // After the tap has put the cursor somewhere.
                         if (it.isFocused) scope.launch { delay(80); typed = typed.copy(selection = TextRange(0, typed.text.length)) }
-                    }, singleLine = true, cursorBrush = SolidColor(colors.accent),
+                    }.semantics { contentDescription = hint }, singleLine = true, cursorBrush = SolidColor(colors.accent),
                     textStyle = TextStyle(color = colors.text, fontSize = 15.sp),
                     keyboardOptions = KeyboardOptions(autoCorrectEnabled = false, keyboardType = KeyboardType.Uri, imeAction = ImeAction.Go),
                     keyboardActions = KeyboardActions { address(typed.text)?.let { visit(tab, it) } },
@@ -551,11 +564,23 @@ fun WebPage(store: Store, nav: Navigator) {
             if (web != null) {
                 RoundButton("reload", "Reload") { if (tab.problem != null) visit(tab, tab.address) else web.reload() }
                 RoundButton("camera", "Add a picture of it to the message") {
+                    // Chromium draws the page on the GPU, so it is copied from the window rather than drawn.
+                    val window = (context as? Activity)?.window
                     val picture = Bitmap.createBitmap(web.width.coerceAtLeast(1), web.height.coerceAtLeast(1), Bitmap.Config.ARGB_8888)
-                    web.draw(Canvas(picture).apply { translate(-web.scrollX.toFloat(), -web.scrollY.toFloat()) })
-                    draft.files += outgoing("page.jpg", picture)
-                    draft.put("${draft.value.text.trimEnd()} ${tab.address} ".trimStart())
-                    nav.place = null
+                    val at = IntArray(2).also { web.getLocationInWindow(it) }
+                    val spot = Rect(at[0], at[1], at[0] + web.width, at[1] + web.height)
+                    if (window == null) store.toast = "Could not take a picture of the page"
+                    else PixelCopy.request(
+                        window, spot, picture, { result ->
+                            if (result != PixelCopy.SUCCESS) {
+                                store.toast = "Could not take a picture of the page"
+                            } else {
+                                draft.files += outgoing("page.jpg", picture)
+                                draft.put("${draft.value.text.trimEnd()} ${tab.address} ".trimStart())
+                                nav.place = null
+                            }
+                        }, Handler(Looper.getMainLooper()),
+                    )
                 }
             }
         }

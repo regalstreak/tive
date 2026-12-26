@@ -7,6 +7,7 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -18,6 +19,8 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.ClipEntry
 import androidx.compose.ui.platform.LocalClipboard
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -61,7 +64,7 @@ fun Sheets(store: Store, nav: Navigator, pickers: Pickers, sheet: Sheet) {
 
 @Composable
 private fun SheetTitle(text: String) {
-    val edge = Modifier.padding(start = 14.dp, end = 14.dp, top = 4.dp, bottom = 8.dp)
+    val edge = Modifier.padding(start = 14.dp, end = 14.dp, top = 4.dp, bottom = 8.dp).semantics { heading() }
     Txt(text, edge, size = 18.sp, weight = FontWeight.SemiBold, lines = 1)
 }
 
@@ -111,7 +114,7 @@ private fun Models(store: Store, close: () -> Unit) {
                 val chosen = one.id == agent
                 val color = if (chosen) colors.text else if (one.problem != null) colors.faint else colors.muted
                 Row(
-                    Modifier.tap { agent = one.id; query = "" }.height(40.dp).clip(RoundedCornerShape(13.dp))
+                    Modifier.tap { agent = one.id; query = "" }.heightIn(min = 40.dp).clip(RoundedCornerShape(13.dp))
                         .background(if (chosen) colors.active else Color.Transparent).padding(horizontal = 13.dp),
                     Arrangement.spacedBy(8.dp), Alignment.CenterVertically,
                 ) {
@@ -142,7 +145,8 @@ private fun Models(store: Store, close: () -> Unit) {
         val models = offered?.models.orEmpty()
             .filter { model -> words.all { it in model.label.lowercase() || it in model.provider.lowercase() } }
             .sortedByDescending { chosen(it) }
-        LazyColumn(Modifier.padding(top = 6.dp)) {
+        val list = rememberLazyListState()
+        LazyColumn(Modifier.padding(top = 6.dp).dismissKeyboardOnScroll(list), list) {
             items(models, { "${it.provider}/${it.modelId}" }) { model ->
                 val detail = if (model.provider == model.agent) "" else model.provider
                 Option(model.label.substringAfterLast(": "), detail, chosen = chosen(model)) { store.choose(model); close() }
@@ -185,7 +189,8 @@ private fun Add(store: Store, nav: Navigator, pickers: Pickers, close: () -> Uni
         val wanted = query.lowercase()
         val found = commands.filter { wanted in it.name.lowercase() || wanted in it.description.lowercase() }
             .sortedBy { !isSkill(it) }
-        LazyColumn(Modifier.heightIn(max = 340.dp)) {
+        val list = rememberLazyListState()
+        LazyColumn(Modifier.heightIn(max = 340.dp).dismissKeyboardOnScroll(list), list) {
             items(found, { it.name }) { command ->
                 val icon = if (isSkill(command)) "spark" else "terminal"
                 Option(command.name.removePrefix("skill:"), command.description.lineSequence().first(), icon) {
@@ -212,7 +217,8 @@ private fun Folders(store: Store, close: () -> Unit) {
         SheetTitle("Work in")
         Search(query, Modifier.padding(6.dp), "Search folders, or type a path") { query = it }
         val typed = query.trim().takeIf { it.startsWith("/") }
-        LazyColumn {
+        val list = rememberLazyListState()
+        LazyColumn(Modifier.dismissKeyboardOnScroll(list), list) {
             if (typed != null) item { Option(projectName(typed), typed, "folder") { choose(typed) } }
             items(folders, { it }) { folder ->
                 Row(

@@ -104,16 +104,19 @@ fun ChatPage(store: Store, nav: Navigator, shared: Intent?, onShared: () -> Unit
 
     val isNew = store.messages.isEmpty() && !store.loading
     val beneath = rememberHazeState()
-    Box(Modifier.fillMaxSize()) {
+    Box(Modifier.fillMaxSize(), Alignment.TopCenter) {
         if (isNew && store.defaultCwd.isEmpty()) {
             // Never connected yet.
             Box(Modifier.fillMaxSize(), Alignment.Center) { if (store.refused == null) Working() }
         } else if (isNew) {
             Box(Modifier.hazeSource(beneath)) { Welcome(store, nav, with(density) { below.toDp() }) }
+        } else if (store.messages.isEmpty()) {
+            // A chat that is being opened; its messages are on their way.
+            Box(Modifier.fillMaxSize(), Alignment.Center) { Working() }
         } else {
             val top = WindowInsets.statusBars.asPaddingValues().calculateTopPadding() + 64.dp
             LazyColumn(
-                Modifier.fillMaxSize().hazeSource(beneath), list, reverseLayout = true, verticalArrangement = Arrangement.Top,
+                Modifier.readable().fillMaxHeight().hazeSource(beneath), list, reverseLayout = true, verticalArrangement = Arrangement.Top,
                 contentPadding = PaddingValues(18.dp, top, 18.dp, with(density) { below.toDp() } + 10.dp),
             ) {
                 item("tail") { Tail(store) }
@@ -172,7 +175,7 @@ private fun Header(
             val urgent = store.sessions.any { it.sid != store.open && store.markOf(it) in listOf(Mark.Blocked, Mark.Unseen) }
             Box {
                 RoundButton("sidebar", "Chats", size = 44.dp, color = colors.text, onTap = onSidebar)
-                if (urgent) Box(Modifier.align(Alignment.TopEnd).padding(9.dp)) { Dot(colors.working, 8.dp) }
+                if (urgent) Box(Modifier.align(Alignment.TopEnd).padding(9.dp)) { Dot(colors.working, 8.dp, "A chat needs you") }
             }
             // What is quick needs no telling.
             var behind by remember { mutableStateOf(false) }
@@ -210,7 +213,7 @@ private fun Header(
                 val changes = meta.changes
                 if (changes != null && changes.files > 0) {
                     Box(
-                        Modifier.tap(label = "Changes") { nav.show(Tool.Changes) }.height(34.dp).clip(CircleShape)
+                        Modifier.tap(label = "Changes") { nav.show(Tool.Changes) }.heightIn(min = 34.dp).clip(CircleShape)
                             .background(colors.raised).padding(horizontal = 12.dp),
                         Alignment.Center,
                     ) { Counts(changes.additions, changes.deletions) }
@@ -282,7 +285,8 @@ private fun FindBar(store: Store, nav: Navigator, items: List<Item>, list: LazyL
 private fun Lost(store: Store, nav: Navigator) {
     val refused = store.refused
     var late by remember { mutableStateOf(false) }
-    LaunchedEffect(store.connected) {
+    var tried by remember { mutableIntStateOf(0) }
+    LaunchedEffect(store.connected, tried) {
         late = false
         delay(3500)
         late = true
@@ -301,6 +305,7 @@ private fun Lost(store: Store, nav: Navigator) {
             Txt(refused ?: "Is it awake and online? Trying again…", size = 13.sp, color = colors.muted)
         }
         if (refused != null) Pill("Pair", height = 36.dp) { nav.place = Place.Pair }
+        else Pill("Try again", height = 36.dp) { store.wake(); tried++ }
     }
 }
 
@@ -341,7 +346,7 @@ private fun Welcome(store: Store, nav: Navigator, below: Dp) = Column(
         val copy = meta.worktree != null
         val color = if (copy) colors.text else colors.muted
         Row(
-            Modifier.padding(top = 8.dp).tap { store.command("set_worktree", "on" to JsonPrimitive(!copy)) }.height(34.dp)
+            Modifier.padding(top = 8.dp).tap { store.command("set_worktree", "on" to JsonPrimitive(!copy)) }.heightIn(min = 34.dp)
                 .clip(CircleShape).background(if (copy) colors.active else Color.Transparent).padding(horizontal = 14.dp),
             Arrangement.spacedBy(7.dp), Alignment.CenterVertically,
         ) {
@@ -489,14 +494,17 @@ private fun Step(step: Message, isOpen: Boolean, onToggle: () -> Unit, onFile: (
                 Txt(step.command, edge, size = 12.5.sp, family = Mono, color = colors.soft)
             }
             val wide = if (step.tool == null) Modifier else Modifier.horizontalScroll(rememberScrollState())
-            Column(wide.padding(14.dp)) {
-                body.lineSequence().take(200).forEach { line ->
-                    val color = when {
-                        step.diff.isNotEmpty() && line.startsWith("+") -> colors.added
-                        step.diff.isNotEmpty() && line.startsWith("-") -> colors.removed
-                        else -> colors.muted
+            // What a tool ran or changed can be selected, like the answer around it.
+            SelectionContainer {
+                Column(wide.padding(14.dp)) {
+                    body.lineSequence().take(200).forEach { line ->
+                        val color = when {
+                            step.diff.isNotEmpty() && line.startsWith("+") -> colors.added
+                            step.diff.isNotEmpty() && line.startsWith("-") -> colors.removed
+                            else -> colors.muted
+                        }
+                        Txt(line.ifEmpty { " " }, size = if (step.tool == null) 14.sp else 12.5.sp, family = family, color = color)
                     }
-                    Txt(line.ifEmpty { " " }, size = if (step.tool == null) 14.sp else 12.5.sp, family = family, color = color)
                 }
             }
         }
@@ -536,7 +544,8 @@ private fun Question(store: Store, dialog: Dialog) = Card(Modifier.fillMaxWidth(
         if (dialog.message.isNotEmpty()) {
             val isCommand = dialog.title.startsWith("Run this")
             val family = if (isCommand) Mono else FontFamily.Default
-            Txt(dialog.message, size = if (isCommand) 13.5.sp else 15.sp, color = colors.soft, family = family)
+            // A command is worth copying before it is allowed.
+            SelectionContainer { Txt(dialog.message, size = if (isCommand) 13.5.sp else 15.sp, color = colors.soft, family = family) }
         }
         if (dialog.method == "input") {
             var text by remember(dialog.id) { mutableStateOf(dialog.prefill) }

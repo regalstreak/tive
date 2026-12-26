@@ -10,13 +10,15 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
 @Composable
 private fun Heading(text: String) {
-    val edge = Modifier.padding(start = 6.dp, top = 24.dp, bottom = 9.dp)
+    val edge = Modifier.padding(start = 6.dp, top = 24.dp, bottom = 9.dp).semantics { heading() }
     Txt(text, edge, size = 14.sp, color = colors.muted, weight = FontWeight.Medium)
 }
 
@@ -46,7 +48,7 @@ private val INSET = 65.dp
 @Composable
 fun SettingsPage(store: Store, nav: Navigator, askToNotify: () -> Unit, onBack: () -> Unit) = Column(Modifier.fillMaxSize()) {
     PageHead("Settings", onBack)
-    Column(Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 16.dp).navigationBarsPadding().padding(bottom = 24.dp)) {
+    Column(Modifier.readable().align(Alignment.CenterHorizontally).verticalScroll(rememberScrollState()).padding(horizontal = 16.dp).navigationBarsPadding().padding(bottom = 24.dp)) {
         Computers(store, nav)
 
         Heading("New chats start with")

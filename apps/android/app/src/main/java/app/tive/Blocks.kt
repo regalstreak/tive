@@ -20,6 +20,8 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.ClipEntry
 import androidx.compose.ui.platform.LocalClipboard
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.LinkAnnotation
 import androidx.compose.ui.text.SpanStyle
@@ -102,7 +104,8 @@ fun BlockView(block: Block) {
         "p" -> Told(block)
         "h" -> {
             val size = listOf(23, 20, 18, 16)[block.level.coerceIn(1, 4) - 1].sp
-            Told(block, Modifier.padding(top = 6.dp), size = size, weight = FontWeight.SemiBold, height = 1.3.em)
+            // So that a long answer can be walked by its headings.
+            Told(block, Modifier.padding(top = 6.dp).semantics { heading() }, size = size, weight = FontWeight.SemiBold, height = 1.3.em)
         }
         "item" -> Row(Modifier.padding(start = (block.depth * 18).dp)) {
             val marker = Modifier.widthIn(min = 22.dp).padding(end = 6.dp)
@@ -183,6 +186,11 @@ private fun Table(block: Block) = Card {
     }
 }
 
+/** Decoded pictures, newest last, so that a chat scrolled back does not decode them again. */
+private val decoded = object : LinkedHashMap<String, ImageBitmap>(6, 0.75f, true) {
+    override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, ImageBitmap>) = size > 6
+}
+
 @Composable
 fun Picture(store: Store, file: Attached, about: String = "") {
     val data = file.data.ifEmpty { store.pictures[file.blob] }
@@ -199,10 +207,15 @@ fun Picture(store: Store, file: Attached, about: String = "") {
         return
     }
     LaunchedEffect(file.blob, data == null) { if (data == null) store.picture(file.blob) }
-    val image by produceState<ImageBitmap?>(null, data) {
-        if (data != null) {
-            value = decode(data)
-            isMissing = value == null
+    // By blob, or by the data itself when it came inline; only what has a blob is kept.
+    val key = file.blob.ifEmpty { data.orEmpty() }
+    var image by remember(key) { mutableStateOf(decoded[file.blob]) }
+    LaunchedEffect(key, data) {
+        if (image != null || data == null) return@LaunchedEffect
+        val made = decode(data)
+        if (made == null) isMissing = true else {
+            if (file.blob.isNotEmpty()) decoded[file.blob] = made
+            image = made
         }
     }
     val shape = RoundedCornerShape(18.dp)

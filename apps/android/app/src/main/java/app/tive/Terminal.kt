@@ -341,7 +341,7 @@ fun TerminalPage(store: Store, nav: Navigator) = Column(Modifier.fillMaxSize().n
 
 @Composable
 private fun Key(name: String, on: Boolean = false, onTap: () -> Unit) = Box(
-    Modifier.tap(label = name, shrink = 0.92f, onTap = onTap).height(38.dp).widthIn(min = 42.dp).clip(RoundedCornerShape(11.dp))
+    Modifier.tap(label = name, shrink = 0.92f, onTap = onTap).heightIn(min = 38.dp).widthIn(min = 42.dp).clip(RoundedCornerShape(11.dp))
         .background(if (on) colors.accent else colors.raised).padding(horizontal = 11.dp),
     Alignment.Center,
 ) { Txt(name, size = 14.sp, color = if (on) Color.White else colors.soft, weight = FontWeight.Medium) }

@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -14,6 +15,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardCapitalization
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -59,6 +62,10 @@ fun SchedulesPage(store: Store, onBack: () -> Unit, onOpened: () -> Unit) {
         PageHead("Schedules", onBack) {
             if (store.schedules.isNotEmpty()) RoundButton("plus", "New schedule", size = 44.dp, color = colors.text, onTap = new)
         }
+        if (store.schedules.isEmpty() && !store.connected) {
+            Offline(store, Modifier.weight(1f))
+            return@Column
+        }
         if (store.schedules.isEmpty()) {
             Column(Modifier.fillMaxSize().padding(36.dp), Arrangement.Center, Alignment.CenterHorizontally) {
                 Box(Modifier.size(60.dp).clip(RoundedCornerShape(19.dp)).background(colors.raised), Alignment.Center) {
@@ -72,7 +79,7 @@ fun SchedulesPage(store: Store, onBack: () -> Unit, onOpened: () -> Unit) {
             return@Column
         }
         Column(
-            Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 16.dp).navigationBarsPadding(),
+            Modifier.readable().align(Alignment.CenterHorizontally).verticalScroll(rememberScrollState()).padding(horizontal = 16.dp).navigationBarsPadding(),
             Arrangement.spacedBy(10.dp),
         ) { store.schedules.forEach { schedule -> Row(store, schedule, { form = schedule }, onOpened) } }
     }
@@ -138,7 +145,12 @@ private fun Form(store: Store, schedule: Schedule, onDone: () -> Unit) = Column(
         Field(prompt, "Every run starts a new chat with this", single = false) { prompt = it }
         Label("When")
         Chips(PRESETS.map { it.first }, PRESETS.indexOfFirst { it.second == time }) { time = PRESETS[it].second }
-        Field(time, "daily@09:00, 2h, or cron") { time = it }
+        Field(
+            time, "daily@09:00, 2h, or cron",
+            keys = KeyboardOptions(
+                autoCorrectEnabled = false, capitalization = KeyboardCapitalization.None, keyboardType = KeyboardType.Ascii,
+            ),
+        ) { time = it }
         Label("Where")
         val folders = (listOf(cwd) + store.sessions.map { it.folder }).distinct().filter { "/." !in it }.take(8)
         Chips(folders.map { projectName(it) }, folders.indexOf(cwd)) { cwd = folders[it] }
@@ -166,7 +178,7 @@ private fun Chips(names: List<String>, chosen: Int, onChoose: (Int) -> Unit) =
         names.forEachIndexed { ix, name ->
             val on = ix == chosen
             Box(
-                Modifier.tap { onChoose(ix) }.height(36.dp).clip(CircleShape).background(if (on) colors.accent else colors.raised)
+                Modifier.tap { onChoose(ix) }.heightIn(min = 36.dp).clip(CircleShape).background(if (on) colors.accent else colors.raised)
                     .padding(horizontal = 14.dp),
                 Alignment.Center,
             ) { Txt(name, size = 14.sp, color = if (on) Color.White else colors.soft) }

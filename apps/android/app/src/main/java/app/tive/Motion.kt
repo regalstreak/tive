@@ -7,11 +7,13 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.composed
@@ -27,6 +29,7 @@ import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onPlaced
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import kotlin.math.roundToInt
@@ -100,4 +103,13 @@ fun Modifier.appears() = composed {
     val at = remember { bounded(0f) }
     LaunchedEffect(at) { at.animateTo(1f, glide()) }
     graphicsLayer { alpha = at.value; translationY = 10.dp.toPx() * (1f - at.value) }
+}
+
+/** A keyboard has no business staying up while a list is thrown. */
+fun Modifier.dismissKeyboardOnScroll(list: LazyListState) = composed {
+    val focus = LocalFocusManager.current
+    LaunchedEffect(list) {
+        snapshotFlow { list.isScrollInProgress }.collect { if (it) focus.clearFocus() }
+    }
+    this
 }

@@ -16,9 +16,11 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
@@ -33,8 +35,12 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.delay
@@ -120,7 +126,8 @@ fun Sidebar(store: Store, nav: Navigator, onOpened: () -> Unit) {
                 }
             }
         }
-        LazyColumn(Modifier.weight(1f).padding(horizontal = 8.dp)) {
+        val list = rememberLazyListState()
+        LazyColumn(Modifier.weight(1f).padding(horizontal = 8.dp).dismissKeyboardOnScroll(list), list) {
             items(rows, { it.key }) { row ->
                 Box(Modifier.animateItem(placementSpec = glide(), fadeInSpec = glide(), fadeOutSpec = glide())) {
                     when (row) {
@@ -247,8 +254,15 @@ fun Search(
     Box(Modifier.weight(1f)) {
         if (query.isEmpty()) Txt(hint, color = colors.faint, size = 15.sp)
         BasicTextField(
-            query, onChange, Modifier.fillMaxWidth().then(if (focus != null) Modifier.focusRequester(focus) else Modifier), singleLine = true,
+            query, onChange,
+            Modifier.fillMaxWidth().then(if (focus != null) Modifier.focusRequester(focus) else Modifier)
+                .semantics { contentDescription = hint },
+            singleLine = true,
             textStyle = TextStyle(color = colors.text, fontSize = 15.sp), cursorBrush = SolidColor(colors.accent),
+            // A search box neither corrects nor capitalises, and its key says so.
+            keyboardOptions = KeyboardOptions(
+                autoCorrectEnabled = false, capitalization = KeyboardCapitalization.None, imeAction = ImeAction.Search,
+            ),
         )
     }
     if (query.isNotEmpty()) RoundButton("close", "Clear", size = 36.dp, glyph = 16.dp) { onChange("") }
@@ -256,7 +270,7 @@ fun Search(
 
 @Composable
 private fun Count(text: String, color: androidx.compose.ui.graphics.Color, on: Boolean, onTap: () -> Unit) = Row(
-    Modifier.tap(onTap = onTap).height(30.dp).clip(CircleShape).background(if (on) colors.active else colors.hover)
+    Modifier.tap(onTap = onTap).heightIn(min = 30.dp).clip(CircleShape).background(if (on) colors.active else colors.hover)
         .padding(horizontal = 12.dp),
     Arrangement.spacedBy(7.dp), Alignment.CenterVertically,
 ) {
@@ -320,9 +334,9 @@ private fun ChatRow(store: Store, nav: Navigator, row: Row.Chat, onTap: () -> Un
 
 @Composable
 fun MarkView(mark: Mark) = when (mark) {
-    Mark.Blocked -> Dot(colors.working, 8.dp)
+    Mark.Blocked -> Dot(colors.working, 8.dp, "Needs you")
     Mark.Working -> Working(dot = 4.dp)
-    Mark.Unseen -> Dot(colors.accent, 8.dp)
+    Mark.Unseen -> Dot(colors.accent, 8.dp, "New")
 }
 
 /** Commands tend to start by going somewhere, which says nothing about what they do. */

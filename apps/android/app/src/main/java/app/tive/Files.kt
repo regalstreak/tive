@@ -93,7 +93,13 @@ private fun Tree(
     }
     Column(Modifier.fillMaxSize().imePadding()) {
         Search(query, Modifier.padding(horizontal = 14.dp, vertical = 4.dp), "Find a file", onChange = onQuery)
-        LazyColumn(Modifier.weight(1f), place, contentPadding = PaddingValues(8.dp, 4.dp, 8.dp, 40.dp)) {
+        // Nothing has arrived: either it is on its way, or the computer is out of reach.
+        if (query.isBlank() && store.folders[""] == null) {
+            if (store.connected) Box(Modifier.weight(1f).fillMaxWidth(), Alignment.Center) { Working() }
+            else Offline(store, Modifier.weight(1f))
+            return@Column
+        }
+        LazyColumn(Modifier.weight(1f).dismissKeyboardOnScroll(place), place, contentPadding = PaddingValues(8.dp, 4.dp, 8.dp, 40.dp)) {
             items(rows, { it.first }) { (path, entry, depth) ->
                 val moves = if (query.isBlank()) Modifier.animateItem(glide(), glide(), glide()) else Modifier
                 Row(
