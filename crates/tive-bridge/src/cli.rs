@@ -231,6 +231,9 @@ fn short(id: &str) -> &str {
 pub async fn run() -> anyhow::Result<()> {
     let mut words = Words(std::env::args().skip(1).collect());
     let tool = words.0.first().cloned().unwrap_or_default();
+    if tool == "mcp" {
+        return crate::mcp::serve().await;
+    }
     if words.0.len() < 2 || matches!(&*tool, "help" | "--help" | "-h") {
         println!("{HELP}");
         return Ok(());

@@ -18,6 +18,7 @@ mod git;
 mod hub;
 mod live;
 mod lock;
+mod mcp;
 mod problems;
 mod remote;
 mod schedules;

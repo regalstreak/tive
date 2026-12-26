@@ -17,6 +17,7 @@ fn launch(id: &str, access: Access) -> Launch {
         access,
         was_answered: false,
         replay: false,
+        tools: serde_json::json!([]),
     }
 }
 

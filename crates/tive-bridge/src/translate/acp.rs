@@ -80,7 +80,7 @@ impl Acp {
     fn open(&mut self, out: &mut Out) {
         let cwd = self.launch.cwd.clone();
         let Some(native) = self.launch.native.clone() else {
-            return self.call("session/new", json!({"cwd": cwd, "mcpServers": []}), Waiting::Open, out);
+            return self.call("session/new", json!({"cwd": cwd, "mcpServers": self.launch.tools}), Waiting::Open, out);
         };
         let resume = self.can_resume && !self.launch.replay;
         if !resume && !self.can_load {
@@ -88,7 +88,12 @@ impl Acp {
         }
         self.replaying = !resume;
         let method = if resume { "session/resume" } else { "session/load" };
-        self.call(method, json!({"sessionId": native, "cwd": cwd, "mcpServers": []}), Waiting::Open, out);
+        self.call(
+            method,
+            json!({"sessionId": native, "cwd": cwd, "mcpServers": self.launch.tools}),
+            Waiting::Open,
+            out,
+        );
     }
 
     fn opened(&mut self, result: &Value, out: &mut Out) {
@@ -493,7 +498,7 @@ impl Translate for Acp {
                 // The agent has forgotten the chat. Better a new start with the
                 // old messages above it than a chat that cannot go on.
                 self.replaying = false;
-                let params = json!({"cwd": self.launch.cwd, "mcpServers": []});
+                let params = json!({"cwd": self.launch.cwd, "mcpServers": self.launch.tools});
                 self.call("session/new", params, Waiting::OpenInstead, out);
             }
             (Waiting::Initialize | Waiting::Open | Waiting::OpenInstead, Some(error)) => {

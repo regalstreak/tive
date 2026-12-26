@@ -1412,6 +1412,7 @@ impl State {
             access: session.access,
             was_answered: session.messages.all().iter().any(|m| m.role == Role::Assistant),
             replay: self.chats.get(sid).is_some_and(|head| head.is_listed_only) && session.messages.all().is_empty(),
+            tools: json!([crate::mcp::server(&self.config.state_dir, sid)]),
         };
         let args = if session.is_pi() { agent_args(&self.config, sid, session) } else { launch.args() };
         let (hub, id) = (self.hub.clone(), sid.to_owned());
@@ -2084,6 +2085,7 @@ impl State {
             thinking: None,
             access: Access::default(),
             replay: false,
+            tools: json!([]),
         };
         let is_pi = launch.kind.protocol == Protocol::Pi;
         let args = if is_pi { ["--mode", "rpc", "--no-session"].map(String::from).to_vec() } else { launch.args() };

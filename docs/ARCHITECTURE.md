@@ -268,8 +268,9 @@ and asks the running bridge over its socket with the token of `config.json`. Bei
 shell command, it falls under whatever the agent has to ask for before it runs one.
 
 - **Who knows of it.** `GUIDE` is added to the system prompt of pi, Claude Code and Codex,
-  by `tivecode-live` for a pi in a terminal. ACP has no place for it, so with those agents
-  the user has to mention `tive`. `TIVE_CHAT` says which chat asks (`shared` in a process
+  by `tivecode-live` for a pi in a terminal. ACP has no place for it, so those agents get
+  the same as tools (`mcp.rs`): `tive mcp`, passed as `mcpServers` when a chat opens. Each
+  tool runs a `tive` command, so there is one way in and one permission. `TIVE_CHAT` says which chat asks (`shared` in a process
   of several, where OpenCode's `OPENCODE_SESSION_ID` says it), `TIVE_HOME` where the
   bridge keeps its state; the folder is on their `PATH`.
 - **Terminals** are the bridge's: `terminal_text`, `terminal_type`, `project`.

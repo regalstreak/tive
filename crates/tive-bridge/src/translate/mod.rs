@@ -159,6 +159,8 @@ pub struct Launch {
     /// The agent is asked to tell the whole chat again, for one that was not
     /// started here.
     pub replay: bool,
+    /// Servers of tools (MCP), for agents that take them when a chat opens.
+    pub tools: Value,
 }
 
 /// Changing these makes something run later, without being asked again.
