@@ -15,6 +15,7 @@ mod cron;
 mod disk;
 mod files;
 mod git;
+mod holder;
 mod hub;
 mod live;
 mod lock;
