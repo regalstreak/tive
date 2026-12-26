@@ -79,8 +79,9 @@ fn main() {
                         ("edit", "edit", json!({"filePath": file}))
                     }
                     () if text.contains("WRITE") => {
-                        // After the bridge has looked at the folder.
-                        std::thread::sleep(std::time::Duration::from_millis(400));
+                        // After the bridge has looked at the folder. Git takes its time on Windows.
+                        let looks = if cfg!(windows) { 3000 } else { 400 };
+                        std::thread::sleep(std::time::Duration::from_millis(looks));
                         std::fs::write(format!("{cwd}/wrote.txt"), "by the agent\n").unwrap();
                         say("wrote it");
                         answer(json!({"stopReason": "end_turn"}));
