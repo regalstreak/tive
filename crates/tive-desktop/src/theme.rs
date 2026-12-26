@@ -103,7 +103,7 @@ impl Theme {
             Self {
                 dark: true,
                 canvas: rgb(0x000000).into(),
-                frame: rgba(0x0a0a0ba6).into(),
+                frame: rgba(0x101011db).into(),
                 popover: rgb(0x141416).into(),
                 text: rgb(0xededf0).into(),
                 soft: rgb(0xb8b8be).into(),
@@ -125,7 +125,7 @@ impl Theme {
             Self {
                 dark: false,
                 canvas: rgb(0xffffff).into(),
-                frame: rgba(0xf4f4f6a6).into(),
+                frame: rgba(0xf4f4f6db).into(),
                 popover: rgb(0xffffff).into(),
                 text: rgb(0x1d1d1f).into(),
                 soft: rgb(0x48484d).into(),
