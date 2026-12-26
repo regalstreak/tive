@@ -299,6 +299,11 @@ pub fn icon(name: &'static str, theme: &Theme) -> Svg {
     svg().path(name).flex_none().size(px(15.)).text_color(theme.muted)
 }
 
+/// The icon a plugin names. One there is not looks like a plugin.
+pub fn known_icon(name: &str) -> &'static str {
+    ICONS.iter().find(|(known, _)| *known == name).map_or("puzzle", |(known, _)| known)
+}
+
 /// The icon of a kind of file, in its color.
 pub fn file_icon(path: &str, theme: &Theme) -> Svg {
     let (name, tint) = tive_core::kind::kind(path);
@@ -365,7 +370,8 @@ fn plain_button(id: impl Into<ElementId>, label: impl Into<SharedString>) -> Sta
         .items_center()
         .text_size(px(12.5))
         .cursor_pointer()
-        .child(label.into())
+        // One with an icon in front has its words from whoever makes it.
+        .children(Some(label.into()).filter(|label: &SharedString| !label.is_empty()))
 }
 
 pub fn icon_button(id: impl Into<ElementId>, name: &'static str, theme: &Theme) -> Stateful<Div> {
@@ -587,7 +593,11 @@ pub fn tab(id: impl Into<ElementId>, name: impl Into<SharedString>, chosen: bool
         .text_color(if chosen { text } else { theme.muted })
         .when(chosen, |d| d.font_weight(FontWeight::MEDIUM))
         .when(!chosen, |d| d.hover(move |s| s.bg(hover)).active(move |s| s.bg(pressed)))
-        .child(div().min_w_0().truncate().child(name.into()))
+        .children(
+            Some(name.into())
+                .filter(|name: &SharedString| !name.is_empty())
+                .map(|name| div().min_w_0().truncate().child(name)),
+        )
 }
 
 /// One of several things open in a tool, with a button to close it.

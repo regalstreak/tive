@@ -142,7 +142,7 @@ state, done, onDone, dim, depth, open, do, menu: [{title, icon, danger, do}], dr
 `file: "a.ts"` gives it the icon of such a file, `drag: "/path"` lets it be dragged into other apps, and `drop` gets the
 paths of files that are dropped on the list. A tree is a list whose items have `depth` and `open`.
 
-**Tables:** `ui.table({columns: ["Name", {title: "Size", width: 8, align: "end", mono: true, id: "size", sorted: "up"}], rows,
+**Tables:** `ui.table({columns: ["Name", {title: "Size", align: "end", mono: true, id: "size", sorted: "up"}], rows,
 do, sort})`. A row is a list of cells, or `{id, cells, do, menu}`; a cell is a text, a number, or `{text, tone, icon, strong}`.
 
 **A lot of rows:** give a `count` and make `rows` a function: `ui.table({columns, count: 150000, version, rows: ({from, count}) => ..})`.

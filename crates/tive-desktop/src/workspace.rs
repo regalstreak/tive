@@ -130,6 +130,9 @@ pub struct Workspace {
     pub changes: Option<Changes>,
     pub files: Option<Files>,
     pub browser: Option<Browser>,
+    /// Of plugins.
+    pub views: crate::plugins::Views,
+    pub gate: Option<Arc<tive_core::gate::Gate>>,
     /// Chat, totals and whether it was busy when they were last asked for.
     changes_seen: (Option<String>, Option<Totals>, bool),
     pub icon_panel: Option<IconPanel>,
@@ -287,6 +290,8 @@ impl Workspace {
             changes: None,
             files: None,
             browser: None,
+            views: Default::default(),
+            gate: None,
             changes_seen: Default::default(),
             icon_panel: None,
             logos: Logos::default(),
@@ -409,7 +414,9 @@ impl Workspace {
                     self.files_found(&query, &files, cx);
                     self.show_files(&query, files, cx);
                 }
-                Change::File(frame) => self.file_answered(&frame, cx),
+                Change::File(frame) => self.file_answered(&frame, window, cx),
+                Change::View(id) => self.view_changed(&id, cx),
+                Change::Plugin(frame) => self.plugin_said(&frame, window, cx),
                 Change::Servers(frame) => self.servers_found(&frame, window, cx),
                 Change::Speech if self.wants_voice => self.start_voice(window, cx),
                 Change::Speech => cx.notify(),
@@ -874,6 +881,7 @@ impl Workspace {
             || self.changes.as_ref().is_some_and(|changes| changes.is_typing(window, cx))
             || self.files.as_ref().is_some_and(|files| files.is_typing(window, cx))
             || self.browser.as_ref().is_some_and(|browser| browser.is_typing(window, cx))
+            || self.is_typing_in_view(window, cx)
             || self.transcript.read(cx).answer_field().is_some()
     }
 
@@ -1313,6 +1321,8 @@ impl Workspace {
             self.end_this_terminal(cx);
         } else if self.is_in_browser(window, cx) {
             self.close_this_page(window, cx);
+        } else if self.is_in_view(window, cx) {
+            self.close_this_view(window, cx);
         } else {
             return false;
         }
@@ -1325,6 +1335,8 @@ impl Workspace {
             self.step_terminal(by, cx);
         } else if self.is_in_browser(window, cx) {
             self.step_page(by, cx);
+        } else if self.is_in_view(window, cx) {
+            self.step_view(by, cx);
         } else {
             self.step_chat(by, window, cx);
         }
@@ -1368,6 +1380,7 @@ impl Workspace {
             .on_action(cx.listener(|this, _: &ShowTerminalPanel, window, cx| {
                 this.toggle_tool(Tool::Terminal, window, cx);
             }))
+            .on_action(cx.listener(|this, _: &ShowPlugins, window, cx| this.toggle_tool(Tool::Plugins, window, cx)))
             .on_action(cx.listener(|this, _: &TogglePanel, window, cx| this.toggle_panel(window, cx)))
             .on_action(cx.listener(|this, _: &SaveFile, _, cx| this.save_file(cx)))
             .on_action(cx.listener(|this, _: &ChooseModel, window, cx| this.show_palette(Kind::Models, window, cx)))
@@ -1493,7 +1506,11 @@ impl Render for Workspace {
         }
         if let Some(files) = &self.files {
             files.show_editor(shows(Tool::Files));
+            if !shows_panel || self.panel != Some(Tool::Files) {
+                files.viewer().into_iter().for_each(|viewer| viewer.rest());
+            }
         }
+        self.prepare_views(shows_panel && self.panel == Some(Tool::Plugins), window, cx);
         let wanted = self.resizing_terminal.unwrap_or(terminal_height);
         let terminal_height = wanted.clamp(100., (f32::from(viewport.height) - 320.).max(100.));
         let shows_terminal = self.terminals.open && self.page == Page::Chat;
@@ -1735,7 +1752,11 @@ impl Render for Workspace {
             .key_context("Workspace")
             .track_focus(&self.focus)
             .on_key_down(cx.listener(Self::key_down))
-            .on_drop(cx.listener(|this, paths: &ExternalPaths, _, cx| this.attach(paths.paths(), cx)));
+            .on_drop(cx.listener(|this, paths: &ExternalPaths, _, cx| this.attach(paths.paths(), cx)))
+            // Out of a list of a plugin: the agent is on the same computer as the file.
+            .on_drop(cx.listener(|this, file: &crate::parts::DraggedFile, window, cx| {
+                this.compose(&format!("@{} ", file.path.display()), window, cx);
+            }));
         // On a Mac it is a view of the system, above the window.
         #[cfg(mac)]
         let composer = None::<gpui::AnyElement>;

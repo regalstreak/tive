@@ -24,6 +24,8 @@ mod palette;
 mod panel;
 #[cfg_attr(not(mac), path = "portable_panes.rs")]
 mod panes;
+mod parts;
+mod plugins;
 mod prefs;
 mod projects;
 mod schedules;

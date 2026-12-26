@@ -77,7 +77,7 @@ serve({
     const grid = (table || query) && ui.table({
       id: "rows", grow: true, count: view.state.count, version: view.state.version, chosen: view.state.row?.at ?? null,
       columns: columns.map((column) => ({
-        id: column.name, title: column.name, width: Math.min(28, Math.max(8, column.name.length + 3)), mono: /INT|REAL|NUM/i.test(column.type ?? ""),
+        id: column.name, title: column.name, align: /INT|REAL|NUM/i.test(column.type ?? "") ? "end" : undefined, mono: /INT|REAL|NUM/i.test(column.type ?? ""),
         sorted: sorted?.column === column.name ? (sorted.down ? "down" : "up") : undefined,
       })),
       rows: ({ from, count }) => {

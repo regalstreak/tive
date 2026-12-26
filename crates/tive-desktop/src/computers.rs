@@ -219,6 +219,7 @@ impl Workspace {
         }
         self.drop_attachments(cx);
         self.forget_terminals();
+        self.forget_views();
         self.logos = Default::default();
         (self.browser, self.changes, self.files, self.find) = (None, None, None, None);
         (self.palette, self.slash, self.row_menu, self.icon_panel, self.form) = (None, None, None, None, None);

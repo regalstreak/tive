@@ -28,6 +28,7 @@ actions!(
         ShowFiles,
         ShowBrowser,
         ShowTerminalPanel,
+        ShowPlugins,
         SaveFile,
         CloseWindow,
         ReloadPage,
@@ -115,6 +116,7 @@ shortcuts! {
     "panel", "Show or hide the side panel", "cmd-b", None, TogglePanel;
     "files", "Show files", "cmd-shift-e", Some("files"), ShowFiles;
     "browser", "Show browser", "cmd-shift-l", Some("browser"), ShowBrowser;
+    "plugins", "Show plugins", "cmd-shift-x", Some("plugins"), ShowPlugins;
     "new-tab", "New browser or terminal tab", "cmd-t", None, NewTab;
     "terminal-panel", "Show terminal beside the chat", "ctrl-shift-`", None, ShowTerminalPanel;
     "terminal", "Show terminal", "ctrl-`", Some("terminal"), ToggleTerminal;
@@ -235,6 +237,7 @@ impl Shortcut {
             "panel" => "panel",
             "files" => "folder",
             "browser" => "globe",
+            "plugins" => "puzzle",
             "terminal-panel" => "terminal",
             "add" | "new-tab" => "plus",
             "stop" => "close",

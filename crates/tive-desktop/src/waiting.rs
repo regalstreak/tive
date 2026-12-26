@@ -51,7 +51,7 @@ impl Workspace {
                 }
                 self.show_toast("A branch: the original chat stays as it is".into(), cx);
             }
-            Asked::File(path) => self.show_file(path, window, cx),
+            Asked::File(path) => self.open_path(path, window, cx),
             Asked::Edit(message) => {
                 let messages = &self.transcript.read(cx).replica.messages;
                 let Some(text) = messages.iter().find(|m| m.id == *message).map(|m| m.text.clone()) else { return };
@@ -160,6 +160,7 @@ impl Workspace {
                 BlockKind::Chat => ui::agent_icon(&block.agent, &theme),
                 BlockKind::Terminal => ui::icon("terminal", &theme),
                 BlockKind::Page => ui::icon("globe", &theme),
+                BlockKind::View => ui::icon("puzzle", &theme),
             };
             let detail = block.detail.split_whitespace().collect::<Vec<_>>().join(" ");
             let (opens, ends) = (block.id.clone(), block.id.clone());
@@ -195,6 +196,7 @@ impl Workspace {
                     BlockKind::Chat => this.open_beside(Some(&opens), window, cx),
                     BlockKind::Terminal => this.open_terminal(&opens, cx),
                     BlockKind::Page => this.show_page_of_bridge(&opens, window, cx),
+                    BlockKind::View => this.show_view(&opens, window, cx),
                 }))
         });
         let blocks: Vec<_> = blocks.collect();

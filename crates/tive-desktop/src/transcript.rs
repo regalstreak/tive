@@ -1565,8 +1565,11 @@ fn file_label(name: String, theme: &Theme) -> AnyElement {
 
 /// A picture no larger than it is shown: a screenshot takes 9 MB as it is.
 pub fn decode_picture(data: &str, most: (f32, f32)) -> Option<Arc<RenderImage>> {
-    let bytes = base64::engine::general_purpose::STANDARD.decode(data).ok()?;
-    let mut picture = image::load_from_memory(&bytes).ok()?;
+    picture_of(&base64::engine::general_purpose::STANDARD.decode(data).ok()?, most)
+}
+
+pub fn picture_of(bytes: &[u8], most: (f32, f32)) -> Option<Arc<RenderImage>> {
+    let mut picture = image::load_from_memory(bytes).ok()?;
     let (width, height) = ((most.0 * 2.) as u32, (most.1 * 2.) as u32);
     if picture.width() > width || picture.height() > height {
         picture = picture.resize(width, height, image::imageops::FilterType::Triangle);

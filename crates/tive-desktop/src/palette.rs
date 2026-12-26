@@ -47,6 +47,10 @@ pub enum Choice {
     Command(&'static str),
     /// Something the agent offers as `/name`.
     Skill(String),
+    /// A view of a plugin.
+    View(String, String),
+    /// A command of a plugin.
+    Method(String, String),
 }
 
 #[derive(Clone)]
@@ -256,17 +260,34 @@ impl Workspace {
         let replica = &self.transcript.read(cx).replica;
         let prefs = cx.global::<Prefs>();
         match kind {
-            Kind::Commands => SHORTCUTS
-                .iter()
-                .filter(|s| s.id != "commands")
-                .map(|s| Item {
+            Kind::Commands => {
+                let own = SHORTCUTS.iter().filter(|s| s.id != "commands").map(|s| Item {
                     label: s.label.into(),
                     detail: s.display(prefs),
                     icon: Some(s.icon()),
                     current: false,
                     choice: Choice::Command(s.id),
-                })
-                .collect(),
+                });
+                let plugins = replica.plugins.iter().filter(|plugin| plugin.state == "on");
+                let offered = plugins.flat_map(|plugin| {
+                    let views = plugin.views.iter().filter(|view| !view.hidden).map(|view| {
+                        let choice = Choice::View(plugin.id.clone(), view.name.clone());
+                        (format!("Open {}", view.title), &view.icon, choice)
+                    });
+                    let commands = plugin.commands.iter().map(|command| {
+                        let choice = Choice::Method(plugin.id.clone(), command.method.clone());
+                        (command.title.clone(), &command.icon, choice)
+                    });
+                    views.chain(commands).map(|(label, icon, choice)| Item {
+                        label,
+                        detail: plugin.name.clone(),
+                        icon: Some(ui::known_icon(if icon.is_empty() { &plugin.icon } else { icon })),
+                        current: false,
+                        choice,
+                    })
+                });
+                own.chain(offered).collect()
+            }
             Kind::Add => {
                 let own = [("attach", "Attach files"), ("folder", "Work in another folder")];
                 let own = own.into_iter().filter_map(|(id, label)| {
@@ -473,6 +494,8 @@ impl Workspace {
                     window.dispatch_action((shortcut.action)(), cx);
                 }
             }
+            Choice::View(plugin, name) => self.open_view_of(&plugin, &name, cx),
+            Choice::Method(plugin, method) => self.call_plugin(&plugin, &method, cx),
             Choice::Model(model) if kind == Kind::ScheduleModel => self.set_schedule_model(model, cx),
             Choice::Model(model) => {
                 Prefs::change(cx, |prefs| {

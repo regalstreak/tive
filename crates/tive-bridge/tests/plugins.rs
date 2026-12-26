@@ -303,7 +303,10 @@ fn ours_from_the_gallery_work() {
     let ids: Vec<_> = there["plugins"].as_array().unwrap().iter().map(|one| text(one, "id").to_owned()).collect();
     for id in &ids {
         let got = ask(&mut app, json!({"type": "plugin_get", "plugin": id}));
-        assert!(got["plugins"].as_array().unwrap().iter().any(|one| one["id"] == **id && one["state"] == "on"), "{got}");
+        assert!(
+            got["plugins"].as_array().unwrap().iter().any(|one| one["id"] == **id && one["state"] == "on"),
+            "{got}"
+        );
     }
 
     let call = |method: &str, params: Value| json!({"type": "plugin_call", "plugin": "board", "method": method, "params": params});
@@ -313,7 +316,9 @@ fn ours_from_the_gallery_work() {
     let card = ask(&mut app, call("add", json!({"title": "Fix the login"})))["result"].clone();
     board.until(&mut app, "the card", |tree| says(tree, "Fix the login"));
     board.act(&mut app, &board.part("board")["move"], json!({"id": card["id"], "to": "doing", "at": 0}));
-    board.until(&mut app, "it moved", |tree| find(tree, &|one| one["id"] == "doing").is_some_and(|one| says(one, "Fix the login")));
+    board.until(&mut app, "it moved", |tree| {
+        find(tree, &|one| one["id"] == "doing").is_some_and(|one| says(one, "Fix the login"))
+    });
     let kept = std::fs::read_to_string(folder.join(".tive/board.json")).unwrap();
     assert!(kept.contains("Fix the login"), "{kept}");
 
@@ -323,7 +328,8 @@ fn ours_from_the_gallery_work() {
     let mut rows = Seen::look(&mut app, text(&opened, "view"));
     rows.until(&mut app, "its rows", |tree| says(tree, "2,500 rows"));
     let list = rows.part("table")["id"].clone();
-    let some = ask(&mut app, json!({"type": "view_rows", "view": opened["view"], "list": list, "from": 2499, "count": 5}));
+    let some =
+        ask(&mut app, json!({"type": "view_rows", "view": opened["view"], "list": list, "from": 2499, "count": 5}));
     assert_eq!(some["rows"][0]["cells"], json!([2500, "person 2499"]));
     let asked = json!({"type": "plugin_call", "plugin": "database", "method": "query", "params": {"sql": "DELETE FROM orders"}});
     assert!(text(&ask(&mut app, asked), "message").contains("readonly"), "it can only look");

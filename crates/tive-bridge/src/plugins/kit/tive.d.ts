@@ -39,7 +39,7 @@ declare module "tive" {
   }
   type Cell = string | number | boolean | null | { text: string; tone?: Tone; icon?: string; strong?: boolean };
   type Row = Cell[] | { id?: string | number; cells: Cell[]; do?: Do; menu?: MenuItem[] };
-  interface Column { title: string; /** In letters. */ width?: number; align?: "end"; mono?: boolean; sorted?: "up" | "down"; id?: string }
+  interface Column { title: string; /** At least so many letters wide; more if there is more in it. */ width?: number; align?: "end"; mono?: boolean; sorted?: "up" | "down"; id?: string }
 
   export const ui: {
     column(...children: Child[]): Part;

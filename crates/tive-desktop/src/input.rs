@@ -171,6 +171,8 @@ pub struct TextInput {
     text: String,
     placeholder: SharedString,
     multiline: bool,
+    /// Shown as stars, and never copied.
+    secret: bool,
     /// `end` is where the cursor is, unless `reversed`.
     selected: Range<usize>,
     reversed: bool,
@@ -205,6 +207,7 @@ impl TextInput {
             text: text.to_owned(),
             placeholder: placeholder.to_owned().into(),
             multiline: false,
+            secret: false,
             selected: text.len()..text.len(),
             reversed: false,
             marked: None,
@@ -221,6 +224,11 @@ impl TextInput {
 
     pub fn multiline(mut self) -> Self {
         self.multiline = true;
+        self
+    }
+
+    pub fn secret(mut self) -> Self {
+        self.secret = true;
         self
     }
 
@@ -408,7 +416,7 @@ impl TextInput {
     }
 
     fn copy(&self, cx: &mut Context<Self>) {
-        if !self.selected.is_empty() {
+        if !self.selected.is_empty() && !self.secret {
             cx.write_to_clipboard(ClipboardItem::new_string(self.text[self.selected.clone()].to_owned()));
         }
     }
@@ -570,6 +578,9 @@ impl TextElement {
         let style = window.text_style();
         let (text, color) = if input.text.is_empty() {
             (input.placeholder.clone(), Theme::new(window.appearance()).faint)
+        } else if input.secret {
+            // One for each byte, so that places in it are those in the text.
+            ("*".repeat(input.text.len()).into(), style.color)
         } else {
             (input.text.clone().into(), style.color)
         };

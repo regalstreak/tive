@@ -85,6 +85,8 @@ def render(view):
     view.note = human(whole)
     view.status = "working" if left > 0 else "open"
     top = found[: len(COLOURS)]
+    units = (("GB", 1e9), ("MB", 1e6), ("KB", 1e3))
+    unit, scale = next((pair for pair in units if top and top[0][1] >= pair[1]), units[-1])
     return ui.column(
         ui.row(
             ui.button("", lambda: go(view, os.path.dirname(folder)), icon="arrow-up", tone="muted", disabled=folder == os.path.dirname(folder)),
@@ -94,8 +96,8 @@ def render(view):
             gap="small",
         ),
         ui.progress(1 - left / max(len(names(folder)), 1), label=f"{left} to go") if left > 0 else None,
-        ui.chart(kind="bar", height=150, labels=[name[:10] for name, _ in top], unit="GB",
-                 series=[{"name": "Size", "values": [round(size / 1e9, 2) for _, size in top], "tone": "accent"}]) if len(top) > 1 else None,
+        ui.chart(kind="bar", height=150, labels=[name[:10] for name, _ in top], unit=unit,
+                 series=[{"name": "Size", "values": [round(size / scale, 2) for _, size in top], "tone": "accent"}]) if len(top) > 1 else None,
         ui.list(id="things", grow=True, empty="This folder is empty",
                 items=[item(view, name, size, whole, COLOURS[min(ix, 7)]) for ix, (name, size) in enumerate(found[:300])]),
     )

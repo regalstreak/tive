@@ -20,6 +20,8 @@ use crate::connection::Request;
 const MOST_UNPACKED: u64 = 256 << 20;
 /// Between two pieces that go out.
 const PIECE: usize = 128 << 10;
+/// Whoever they were for has copied them long before.
+const DROPS_KEPT: Duration = Duration::from_secs(24 * 3600);
 const THUMBS_KEPT: Duration = Duration::from_secs(14 * 24 * 3600);
 
 /// What programs call the kind of a file, by its name.
@@ -136,14 +138,18 @@ fn thumb(state: &Path, path: &Path, entry: &str, side: u32, tag: &str) -> Result
         }
     };
     crate::config::private_folder(&folder)?;
-    for old in std::fs::read_dir(&folder)?.flatten() {
+    forget_old(&folder, THUMBS_KEPT);
+    crate::config::write_private(&kept, &bytes).ok();
+    Ok(bytes)
+}
+
+fn forget_old(folder: &Path, kept: Duration) {
+    for old in std::fs::read_dir(folder).into_iter().flatten().flatten() {
         let age = old.metadata().and_then(|about| about.modified()).ok().and_then(|then| then.elapsed().ok());
-        if age.is_some_and(|age| age > THUMBS_KEPT) {
+        if age.is_some_and(|age| age > kept) {
             std::fs::remove_file(old.path()).ok();
         }
     }
-    crate::config::write_private(&kept, &bytes).ok();
-    Ok(bytes)
 }
 
 fn small(path: &Path, side: u32) -> Result<Vec<u8>> {
@@ -233,7 +239,7 @@ where
 {
     match &*request.method {
         "GET" | "HEAD" => give(stream, request, state).await,
-        "PUT" => take(stream, request).await,
+        "PUT" => take(stream, request, state).await,
         _ => say(stream, "405 Method Not Allowed", &json!({"error": "GET or PUT"})).await,
     }
 }
@@ -264,12 +270,13 @@ async fn give<S: AsyncRead + AsyncWrite + Unpin>(
         ("content-length", (to - from).to_string()),
         ("accept-ranges", "bytes".to_owned()),
         ("etag", tag),
-        // Pages and drawings are to be looked at, not run.
-        (
-            "content-security-policy",
-            "sandbox; default-src 'none'; style-src 'unsafe-inline'; img-src data:; media-src 'self'".to_owned(),
-        ),
     ];
+    // Pages and drawings are to be looked at, not run. A film has nothing to run, and the page
+    // that a browser makes for it would not get at the film.
+    if !["video/", "audio/", "application/pdf"].iter().any(|kind| found.mime.starts_with(kind)) {
+        let policy = "sandbox; default-src 'none'; style-src 'unsafe-inline'; img-src data:";
+        lines.push(("content-security-policy", policy.to_owned()));
+    }
     if part.is_some() {
         lines.push(("content-range", format!("bytes {from}-{}/{size}", to - 1)));
     }
@@ -320,11 +327,26 @@ pub fn free(path: &Path) -> PathBuf {
         .unwrap_or_default()
 }
 
-async fn take<S: AsyncRead + AsyncWrite + Unpin>(stream: &mut S, request: Request) -> std::io::Result<()> {
+async fn take<S: AsyncRead + AsyncWrite + Unpin>(
+    stream: &mut S,
+    request: Request,
+    state: PathBuf,
+) -> std::io::Result<()> {
     let size = request.header("content-length").and_then(|size| size.trim().parse::<u64>().ok());
     let taken = async {
         let size = size.context("say how large it is")?;
-        let wanted = place(request.field("path"))?;
+        // Something dropped on another device, for whoever knows what to do with it.
+        let wanted = match request.field("dropped") {
+            "" => place(request.field("path"))?,
+            name => {
+                let folder = state.join("dropped");
+                crate::config::private_folder(&folder)?;
+                forget_old(&folder, DROPS_KEPT);
+                folder.join(
+                    name.rsplit(['/', '\\']).next().filter(|name| !matches!(*name, "" | "." | "..")).unwrap_or("file"),
+                )
+            }
+        };
         ensure!(wanted.parent().is_some_and(Path::is_dir), "there is no such folder");
         ensure!(wanted.file_name().is_some(), "it needs a name");
         // Nobody sees half of it.

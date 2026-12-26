@@ -142,16 +142,18 @@ pub enum SettingsTab {
     General,
     Agents,
     Dictation,
+    Plugins,
     Devices,
     Shortcuts,
     Bridge,
     About,
 }
 
-const TABS: [(SettingsTab, &str, &str); 7] = [
+const TABS: [(SettingsTab, &str, &str); 8] = [
     (SettingsTab::General, "General", "settings"),
     (SettingsTab::Agents, "Agents", "spark"),
     (SettingsTab::Dictation, "Dictation", "mic"),
+    (SettingsTab::Plugins, "Plugins", "puzzle"),
     (SettingsTab::Devices, "Devices", "laptop"),
     (SettingsTab::Shortcuts, "Shortcuts", "keyboard"),
     (SettingsTab::Bridge, "Bridge", "terminal"),
@@ -189,6 +191,7 @@ const GROUPS: [(&str, &[&str]); 4] = [
             "changes",
             "files",
             "browser",
+            "plugins",
             "new-tab",
             "terminal",
             "terminal-panel",
@@ -225,6 +228,9 @@ impl Workspace {
                     this.recording = None;
                     if tab == SettingsTab::Dictation {
                         this.request(serde_json::json!({"type": "speech"}), cx);
+                    }
+                    if tab == SettingsTab::Plugins {
+                        this.show_plugins(cx);
                     }
                     if tab == SettingsTab::Devices {
                         this.request(serde_json::json!({"type": "devices"}), cx);
@@ -275,6 +281,7 @@ impl Workspace {
             SettingsTab::General => self.render_general(theme, cx),
             SettingsTab::Agents => self.render_agent_settings(theme, cx),
             SettingsTab::Dictation => self.render_dictation(theme, cx),
+            SettingsTab::Plugins => self.render_plugin_settings(theme, cx),
             SettingsTab::Devices => self.render_devices(theme, cx),
             SettingsTab::Shortcuts => self.render_shortcuts(theme, cx),
             SettingsTab::Bridge => self.render_bridge(theme, cx),

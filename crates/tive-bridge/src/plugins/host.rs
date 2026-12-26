@@ -86,6 +86,8 @@ struct View {
     folder: String,
     /// The chat it was opened from.
     by: Option<String>,
+    /// Its agent did that.
+    is_told: bool,
     title: String,
     icon: String,
     state: String,
@@ -182,7 +184,7 @@ impl View {
         let problem = plugin.and_then(|plugin| plugin.problem.as_ref());
         json!({"id": id, "plugin": self.plugin, "name": self.name, "title": self.title, "icon": self.icon,
             "state": if problem.is_some() { "failed" } else { &self.state }, "note": self.note,
-            "folder": self.folder, "by": self.by, "problem": problem})
+            "folder": self.folder, "by": self.by, "agent": self.is_told, "problem": problem})
     }
 }
 
@@ -328,6 +330,7 @@ impl Plugins {
                 params: kept.params,
                 folder: kept.folder,
                 by: kept.by,
+                is_told: false,
                 title: kept.title,
                 icon: kept.icon,
                 state: "open".into(),
@@ -1048,13 +1051,16 @@ impl Plugins {
                 state.views.remove(&oldest);
             }
         }
-        let id = format!("v-{}", &uuid::Uuid::new_v4().simple().to_string()[..12]);
+        // They sort by when they were opened, which is the order of their tabs.
+        let since = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default();
+        let id = format!("v-{:012x}{}", since.as_millis(), &uuid::Uuid::new_v4().simple().to_string()[..4]);
         let view = View {
             plugin,
             name: kind.name.clone(),
             params: if params.is_null() { json!({}) } else { params },
             folder: folder.to_owned(),
             by: by.map(str::to_owned),
+            is_told: false,
             title: kind.title.clone(),
             icon: kind.icon.clone(),
             state: "open".into(),
@@ -1350,6 +1356,10 @@ impl Plugins {
                 let made = self.open(&wanted_plugin, name, command["params"].clone(), &here, by.as_deref())?;
                 // One that an agent opens is shown where the user is.
                 if command["show"] == true {
+                    if let Some(view) = self.lock().views.get_mut(&made) {
+                        view.is_told = by.is_some();
+                    }
+                    self.tell_all(self.views());
                     self.tell_all(json!({"type": "view_opened", "view": made, "sid": by, "show": true}));
                 }
                 Ok(json!({"type": "view_opened", "view": made}))
@@ -1468,6 +1478,7 @@ impl Plugins {
 /// What it said last that means something to whoever wrote it: not how its language works inside.
 fn reason<'a>(log: impl Iterator<Item = &'a str>) -> String {
     let mut lines: Vec<&str> = Vec::new();
+    let mut is_apart = false;
     for line in log {
         // Only what was said since it was last started.
         if line.starts_with("— changed") || line.starts_with("— ended") {
@@ -1477,6 +1488,11 @@ fn reason<'a>(log: impl Iterator<Item = &'a str>) -> String {
             continue;
         }
         let bare = line.trim_start();
+        // Where Node itself was at the time comes first, up to an empty line.
+        is_apart = line.starts_with("node:internal/") || (is_apart && !bare.is_empty());
+        if is_apart {
+            continue;
+        }
         let is_inside = bare.starts_with("at ") && (bare.contains("node:") || bare.contains("/kit/tive.mjs"));
         if !is_inside
             && !bare.starts_with("Node.js v")
@@ -1502,7 +1518,7 @@ mod tests {
 
     #[test]
     fn the_reason_is_what_was_written_wrong() {
-        let log = "old\n— changed, started again —\n/p/main.ts:3\nserve(;\n      ^\n\nSyntaxError: Expression expected\n    \
+        let log = "old\n— changed, started again —\nnode:internal/run_main:107\n    trigger(\n    ^\n\n/p/main.ts:3\nserve(;\n      ^\n\nSyntaxError: Expression expected\n    \
                    at compile (node:internal/x:1:2)\n    at main (/p/main.ts:9:1)\n  code: 'E'\n}\n\nNode.js v24.1.0\n— ended: exit status: 1 —";
         assert_eq!(
             reason(log.lines()),

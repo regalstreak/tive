@@ -48,6 +48,7 @@ cat > "$app/Contents/Info.plist" <<PLIST
   <key>NSAppTransportSecurity</key><dict>
     <key>NSAllowsLocalNetworking</key><true/>
     <key>NSAllowsArbitraryLoadsInWebContent</key><true/>
+    <key>NSAllowsArbitraryLoadsForMedia</key><true/>
   </dict>
 </dict></plist>
 PLIST

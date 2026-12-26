@@ -25,14 +25,16 @@ pub enum Tool {
     Files,
     Browser,
     Terminal,
+    Plugins,
 }
 
 /// Tool, its shortcut and icon, and its name.
-const TOOLS: [(Tool, &str, &str, &str); 4] = [
+const TOOLS: [(Tool, &str, &str, &str); 5] = [
     (Tool::Changes, "changes", "changes", "Changes"),
     (Tool::Files, "files", "folder", "Files"),
     (Tool::Browser, "browser", "globe", "Browser"),
     (Tool::Terminal, "terminal-panel", "terminal", "Terminal"),
+    (Tool::Plugins, "plugins", "puzzle", "Plugins"),
 ];
 
 /// How far a tool comes in from the side its tab is on.
@@ -79,6 +81,7 @@ impl Workspace {
                 self.terminals.open = false;
                 self.show_terminal();
             }
+            Tool::Plugins => self.show_plugins(cx),
         }
         cx.notify();
     }
@@ -132,8 +135,9 @@ impl Workspace {
         }
         let before = turn.before;
         let mark = turn.slide.mark(&theme, window, cx);
-        // Names only where there is room for all of them.
-        let named = width >= 420.;
+        // Names only where there is room for all of them. The last one does without first.
+        let named = |tool| width >= if tool == Tool::Plugins { 500. } else { 420. };
+        let named = |each| named(each) && (tool != Tool::Plugins || named(Tool::Plugins));
         let tabs = TOOLS.map(|(each, shortcut, icon, name)| {
             let chosen = each == tool;
             div()
@@ -153,7 +157,7 @@ impl Workspace {
                 .hover(move |s| s.text_color(theme.text))
                 .tooltip(ui::tip_of(crate::sidebar::tip(shortcut, cx)))
                 .child(ui::icon(icon, &theme).size(px(14.)).when(chosen, |d| d.text_color(theme.text)))
-                .when(named || chosen, |d| d.child(name))
+                .when(named(each) || chosen, |d| d.child(name))
                 .on_click(cx.listener(move |this, _, window, cx| this.show_tool(each, window, cx)))
         });
         let full = self.panel_full;
@@ -183,11 +187,15 @@ impl Workspace {
         if let Some(web) = self.browser.as_ref().and_then(|browser| browser.web()) {
             web.set_opacity(done);
         }
+        if let Some(viewer) = self.files.as_ref().and_then(|files| files.viewer()) {
+            viewer.set_opacity(done);
+        }
         let mut body = |tool| match tool {
             Tool::Changes => self.render_changes(theme, window, cx),
             Tool::Files => self.render_files(width, theme, cx),
             Tool::Browser => self.render_browser(theme, window, cx),
             Tool::Terminal => self.render_terminal(theme, window, cx),
+            Tool::Plugins => self.render_views(width, theme, window, cx),
         };
         let layer = |body, left: f32, opacity: f32| {
             div().absolute().top_0().left(px(left)).w_full().h_full().flex().flex_col().opacity(opacity).child(body)

@@ -21,10 +21,10 @@ use crate::glass::{Glass, Material as _};
 use crate::input::{InputEvent, TextInput};
 use crate::motion::{self, FADE, SHIFT};
 use crate::panel::{EDGE, Tool};
-use crate::panes::Editor;
+use crate::panes::{Editor, Viewer};
 use crate::prefs::Prefs;
 use crate::theme::{MONO, Theme};
-use crate::transcript::{Transcript, decode_picture};
+use crate::transcript::{Transcript, decode_picture, picture_of};
 use crate::ui::{self, Reachable as _};
 use crate::workspace::Workspace;
 
@@ -60,6 +60,9 @@ enum Content {
     Picture(Option<Arc<RenderImage>>),
     /// Why there is nothing to see.
     Nothing(String),
+    /// Films, sounds and PDFs, in a view of the system if it has one for them. Elsewhere, what
+    /// it looks like, and a way to open it.
+    Media(Option<Rc<Viewer>>, Option<Arc<RenderImage>>),
     /// Not text: how many bytes.
     Other(u64),
 }
@@ -79,6 +82,22 @@ struct Shown {
     /// Its text is in the editor.
     editing: bool,
     scroll: UniformListScrollHandle,
+}
+
+impl Shown {
+    fn new(path: &str) -> Self {
+        Self {
+            path: path.to_owned(),
+            modified: 0,
+            text: String::new(),
+            content: Content::Loading,
+            page: None,
+            as_source: false,
+            selected: None,
+            editing: false,
+            scroll: UniformListScrollHandle::new(),
+        }
+    }
 }
 
 enum Page {
@@ -107,6 +126,11 @@ pub struct Files {
 
 fn join(folder: &str, name: &str) -> String {
     if folder.is_empty() { name.into() } else { format!("{folder}/{name}") }
+}
+
+/// What is looked at: a file, or one in an archive.
+fn path_of<'a>(path: &'a str, entry: Option<(&str, &'a str)>) -> &'a str {
+    entry.map_or(path, |(_, entry)| entry)
 }
 
 /// "3.4 MB", or in smaller units.
@@ -176,6 +200,17 @@ impl Files {
         if let Some(editor) = &self.editor {
             editor.set_visible(visible && self.shown.as_ref().is_some_and(|shown| shown.editing));
         }
+        if let Some(viewer) = self.viewer() {
+            viewer.set_visible(visible);
+        }
+    }
+
+    /// What plays a film or shows a PDF.
+    pub fn viewer(&self) -> Option<&Viewer> {
+        match &self.shown.as_ref()?.content {
+            Content::Media(viewer, _) => viewer.as_deref(),
+            _ => None,
+        }
     }
 
     pub fn editor(&self) -> Option<&Editor> {
@@ -244,7 +279,7 @@ impl Workspace {
         asks.push(("list_files", String::new()));
         asks.extend(files.shown.iter().filter(|s| !s.editing).map(|shown| ("read_file", shown.path.clone())));
         for (kind, path) in asks {
-            self.command(kind, json!({"path": path}), cx);
+            self.command(kind, json!({"path": path, "byAddress": true}), cx);
         }
     }
 
@@ -259,7 +294,7 @@ impl Workspace {
         }
     }
 
-    pub fn file_answered(&mut self, frame: &Value, cx: &mut Context<Self>) {
+    pub fn file_answered(&mut self, frame: &Value, window: &mut Window, cx: &mut Context<Self>) {
         let Some(files) = &mut self.files else { return };
         let path = frame["path"].as_str().unwrap_or_default();
         let problem = frame["problem"].as_str();
@@ -301,6 +336,13 @@ impl Workspace {
         shown.modified = modified;
         shown.selected = None;
         shown.text.clear();
+        let kind = frame["kind"].as_str().unwrap_or_default();
+        let is_media = ["video/", "audio/", "application/pdf"].iter().any(|start| kind.starts_with(start));
+        let is_picture = kind.starts_with("image/") && kind != "image/svg+xml";
+        if let Some(at) = frame["at"].as_str().filter(|_| problem.is_none() && (is_media || is_picture)) {
+            let at = at.to_owned();
+            return self.load_media(&at, None, is_picture, window, cx);
+        }
         let page = shown.page.take();
         shown.content = match () {
             () if problem.is_some() => Content::Nothing(format!("Cannot show it: {}", problem.unwrap_or_default())),
@@ -332,7 +374,11 @@ impl Workspace {
     /// Opens a file in the panel, from wherever it was clicked.
     pub fn show_file(&mut self, path: &str, window: &mut Window, cx: &mut Context<Self>) {
         self.show_tool(Tool::Files, window, cx);
-        self.read_file(path, cx);
+        // Those of the project are called as they are in the tree.
+        let folder = self.files.as_ref().and_then(|files| files.folder.clone()).unwrap_or_default();
+        let inside = path.strip_prefix(&folder).filter(|_| !folder.is_empty());
+        let inside = inside.and_then(|path| path.strip_prefix(['/', '\\'])).unwrap_or(path).to_owned();
+        self.read_file(&inside, cx);
     }
 
     fn read_file(&mut self, path: &str, cx: &mut Context<Self>) {
@@ -340,25 +386,89 @@ impl Workspace {
         if files.editor().is_some_and(|editor| files.shown.as_ref().is_some_and(|s| editor.text() != s.text)) {
             return self.show_toast("Save or cancel what you are writing first".into(), cx);
         }
-        files.shown = Some(Shown {
-            path: path.to_owned(),
-            modified: 0,
-            text: String::new(),
-            content: Content::Loading,
-            page: None,
-            as_source: false,
-            selected: None,
-            editing: false,
-            scroll: UniformListScrollHandle::new(),
-        });
-        self.command("read_file", json!({"path": path}), cx);
+        files.shown = Some(Shown::new(path));
+        self.ask_for_file(path, cx);
         cx.notify();
+    }
+
+    fn ask_for_file(&mut self, path: &str, cx: &mut Context<Self>) {
+        // What has an address need not come through here.
+        let by_address = self.gate().is_some();
+        self.command("read_file", json!({"path": path, "byAddress": by_address}), cx);
+    }
+
+    /// Something that a plugin shows only small, or that is in an archive.
+    pub fn look_at_file(
+        &mut self,
+        path: &str,
+        entry: Option<&str>,
+        is_picture: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.show_tool(Tool::Files, window, cx);
+        let Some(files) = &mut self.files else { return };
+        if files.editor().is_some() {
+            return self.show_toast("Save or cancel what you are writing first".into(), cx);
+        }
+        files.shown = Some(Shown::new(entry.unwrap_or(path)));
+        self.load_media(path, entry, is_picture, window, cx);
+        cx.notify();
+    }
+
+    /// Fills what is shown from the address of a file.
+    fn load_media(
+        &mut self,
+        path: &str,
+        entry: Option<&str>,
+        is_picture: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some((gate, shown)) = self.gate().zip(self.files.as_mut().and_then(|files| files.shown.as_mut())) else {
+            return;
+        };
+        let entry = entry.map(|entry| ("entry", entry));
+        let address = gate.address(path, &entry.into_iter().collect::<Vec<_>>());
+        let of = shown.path.clone();
+        let is_pdf = path_of(path, entry).to_lowercase().ends_with(".pdf");
+        if !is_picture
+            && !is_pdf
+            && let Some(viewer) = Viewer::play(&address, window)
+        {
+            shown.content = Content::Media(Some(Rc::new(viewer)), None);
+            return cx.notify();
+        }
+        let small = gate.address(path, &[("thumb", "2400")].into_iter().chain(entry).collect::<Vec<_>>());
+        let loading = cx.background_executor().spawn(async move {
+            // The way there stays open until that is done.
+            let _gate = gate;
+            if cfg!(mac) && is_pdf {
+                return (tive_core::gate::fetch(&address).ok(), None);
+            }
+            (None, tive_core::gate::fetch(&small).ok().and_then(|picture| picture_of(&picture, (1200., 900.))))
+        });
+        cx.spawn_in(window, async move |this, cx| {
+            let (pdf, picture) = loading.await;
+            this.update_in(cx, |this, window, cx| {
+                let shown = this.files.as_mut().and_then(|files| files.shown.as_mut());
+                let Some(shown) = shown.filter(|shown| shown.path == of) else { return };
+                let viewer = pdf.and_then(|pdf| Viewer::read(&pdf, window)).map(Rc::new);
+                shown.content = if is_picture { Content::Picture(picture) } else { Content::Media(viewer, picture) };
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
     }
 
     fn open_row(&mut self, path: &str, cx: &mut Context<Self>) {
         let Some(files) = &mut self.files else { return };
         let Some(row) = files.rows.iter().find(|row| row.path == path) else { return };
         let path = row.path.clone();
+        if !row.is_dir && self.transcript.read(cx).replica.opener(&path).is_some() {
+            return self.command("open_file", json!({"path": path}), cx);
+        }
         if !row.is_dir {
             return self.read_file(&path, cx);
         }
@@ -448,7 +558,7 @@ impl Workspace {
         shown.editing = false;
         shown.modified = 0;
         let path = shown.path.clone();
-        self.command("read_file", json!({"path": path}), cx);
+        self.ask_for_file(&path, cx);
         self.focus_main(window, cx);
         cx.notify();
     }
@@ -732,6 +842,32 @@ impl Workspace {
                     .into_any_element()
             }
             Content::Nothing(why) => note(why.clone()).into_any_element(),
+            Content::Media(Some(viewer), _) => {
+                let viewer = viewer.clone();
+                let place = gpui::canvas(move |bounds, window, _| viewer.place(bounds, window), |_, (), _, _| {});
+                div()
+                    .flex_1()
+                    .min_h_0()
+                    .border_t_1()
+                    .border_color(theme.hairline)
+                    .child(place.size_full())
+                    .into_any_element()
+            }
+            Content::Media(None, picture) => {
+                let path = shown.path.clone();
+                let picture = picture
+                    .clone()
+                    .map(|picture| img(picture).max_h(px(420.)).max_w_full().object_fit(ObjectFit::ScaleDown));
+                let open = self.is_here().then(|| {
+                    ui::button("play-file", "Open", &theme).on_click(cx.listener(move |this, _, _, cx| {
+                        let folder = this.files.as_ref().and_then(|files| files.folder.clone()).unwrap_or_default();
+                        cx.open_with_system(&Path::new(&folder).join(&path));
+                    }))
+                });
+                let body =
+                    div().flex_1().min_h_0().p_4().flex().flex_col().items_center().justify_center().gap(px(14.));
+                body.children(picture).children(open).into_any_element()
+            }
             Content::Picture(None) => note("The picture is damaged".into()).into_any_element(),
             Content::Picture(Some(picture)) => div()
                 .flex_1()

@@ -72,6 +72,51 @@ impl Gate {
     }
 }
 
+/// All of what is at an address of a gate. Waits for it, so not for where one draws.
+pub fn fetch(address: &str) -> std::io::Result<Vec<u8>> {
+    use std::io::{Error, Read as _};
+    let mut stream = knock(address, "GET", "")?;
+    let mut answer = Vec::new();
+    stream.read_to_end(&mut answer)?;
+    let end = answer.windows(4).position(|part| part == b"\r\n\r\n").ok_or_else(|| Error::other("no answer"))?;
+    let first = String::from_utf8_lossy(&answer[..end]).lines().next().unwrap_or_default().to_owned();
+    // A picture made for it can come in part, but never comes empty.
+    match first.split(' ').nth(1) {
+        Some("200" | "201") => Ok(answer.split_off(end + 4)),
+        _ => Err(Error::other(first)),
+    }
+}
+
+/// Puts a file where an address says, and says what it is called there.
+pub fn send(address: &str, file: &std::path::Path) -> std::io::Result<String> {
+    use std::io::{Error, Read as _};
+    let mut from = std::fs::File::open(file)?;
+    let about = from.metadata()?;
+    if !about.is_file() {
+        return Err(Error::other(format!("{} is a folder; only files can be sent", file.display())));
+    }
+    let mut stream = knock(address, "PUT", &format!("content-length: {}\r\n", about.len()))?;
+    std::io::copy(&mut from, &mut stream)?;
+    let mut answer = String::new();
+    stream.read_to_string(&mut answer)?;
+    let said = answer.split_once("\r\n\r\n").map_or("", |(_, said)| said);
+    let said: serde_json::Value = serde_json::from_str(said).unwrap_or_default();
+    match said["path"].as_str() {
+        Some(path) => Ok(path.to_owned()),
+        None => Err(Error::other(said["error"].as_str().unwrap_or("the other computer does not answer").to_owned())),
+    }
+}
+
+fn knock(address: &str, method: &str, more: &str) -> std::io::Result<std::net::TcpStream> {
+    use std::io::Write as _;
+    let split = address.strip_prefix("http://").and_then(|rest| rest.split_once('/'));
+    let (host, target) = split.ok_or_else(|| std::io::Error::other("not an address of a gate"))?;
+    let mut stream = std::net::TcpStream::connect(host)?;
+    stream.set_read_timeout(Some(std::time::Duration::from_secs(60)))?;
+    stream.write_all(format!("{method} /{target} HTTP/1.1\r\nhost: {host}\r\n{more}\r\n").as_bytes())?;
+    Ok(stream)
+}
+
 async fn serve(mut stream: TcpStream, way: Way, secret: &str) -> std::io::Result<()> {
     stream.set_nodelay(true).ok();
     let mut bytes = Vec::new();

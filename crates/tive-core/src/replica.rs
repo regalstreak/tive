@@ -12,6 +12,7 @@ use serde_json::{Value, json};
 use tive_proto::{ChatMessage, Role};
 
 use crate::client::Event;
+use crate::parts::{OpenView, Plugin, Seen};
 
 pub const PAGE: usize = 80;
 
@@ -72,6 +73,15 @@ pub enum Change {
     Listing(Value),
     /// `folder`, `file` or `file_saved`, for the open chat.
     File(Value),
+    /// Which plugins there are, how they stand, and what can be got.
+    Plugins,
+    /// Which views of plugins are open, and how they stand.
+    Views,
+    /// Another look of one that is looked at, or rows of it.
+    View(String),
+    /// Something about plugins that asks for something to be done: `view_opened`,
+    /// `file_opened`, `view_says`.
+    Plugin(Value),
     /// The bridge stored the schedule just sent.
     ScheduleSaved,
     /// An attachment asked for with `blob` arrived: its id, type and base64.
@@ -365,6 +375,8 @@ pub enum BlockKind {
     Chat,
     Terminal,
     Page,
+    /// Of a plugin.
+    View,
 }
 
 /// A page in the browser that belongs to the bridge.
@@ -445,6 +457,24 @@ impl Block {
             kind: BlockKind::Page,
             title: title.to_owned(),
             detail: page.problem.clone().unwrap_or_else(|| address.to_owned()),
+            state,
+            agent: String::new(),
+            branch: None,
+        }
+    }
+
+    fn of_view(view: &OpenView) -> Self {
+        let state = match &*view.state {
+            "working" => BlockState::Working,
+            "waiting" => BlockState::Waiting,
+            "failed" => BlockState::Failed,
+            _ => BlockState::Done,
+        };
+        Self {
+            id: view.id.clone(),
+            kind: BlockKind::View,
+            title: view.title.clone(),
+            detail: view.note.clone(),
             state,
             agent: String::new(),
             branch: None,
@@ -575,6 +605,14 @@ pub struct Replica {
     pub schedules: Vec<Schedule>,
     pub terminals: Vec<Shell>,
     pub pages: Vec<Page>,
+    pub plugins: Vec<Plugin>,
+    /// Those of ours that are not there yet.
+    pub gallery: Vec<Plugin>,
+    /// Which plugin shows files of an ending. The app shows all others itself.
+    pub openers: HashMap<String, String>,
+    pub views: Vec<OpenView>,
+    /// Those that are looked at, by id.
+    pub seen: HashMap<String, Seen>,
     pub terminal_tabs: Vec<Pane>,
     pub default_cwd: String,
     pub open: Option<String>,
@@ -785,7 +823,39 @@ impl Replica {
         all.extend(shells.map(Block::of_shell));
         let pages = self.pages.iter().filter(|page| page.by.is_some() && page.by == self.open);
         all.extend(pages.map(Block::of_page));
+        // One that the user opened needs no card, unless it has something to say.
+        let matters = |view: &&OpenView| view.agent || matches!(&*view.state, "working" | "waiting" | "failed");
+        let views = self.views.iter().filter(|view| view.by.is_some() && view.by == self.open);
+        all.extend(views.filter(matters).map(Block::of_view));
         all
+    }
+
+    /// Starts to look at a view, and stops with any other.
+    pub fn look(&mut self, view: Option<&str>, wide: bool) {
+        let others: Vec<_> = self.seen.keys().filter(|id| Some(&***id) != view).cloned().collect();
+        for id in others {
+            self.seen.remove(&id);
+            self.outbox.push(json!({"type": "view_leave", "view": id}));
+        }
+        if let Some(view) = view.filter(|view| !self.seen.contains_key(*view)) {
+            self.seen.insert(view.to_owned(), Seen::default());
+            self.outbox.push(json!({"type": "view_look", "view": view, "wide": wide}));
+        }
+    }
+
+    /// Whether a file is shown by a plugin rather than by the app.
+    pub fn opener(&self, path: &str) -> Option<&str> {
+        let name = path.rsplit(['/', '\\']).next().unwrap_or(path).to_lowercase();
+        let endings = name.match_indices('.').map(|(at, _)| &name[at + 1..]);
+        endings.into_iter().find_map(|ending| self.openers.get(ending)).map(String::as_str)
+    }
+
+    /// Asks for rows that come into sight and are not there yet.
+    pub fn want_rows(&mut self, view: &str, list: &str, range: std::ops::Range<usize>) {
+        if let Some(seen) = self.seen.get_mut(view) {
+            let asks = seen.wants(view, list, range);
+            self.outbox.extend(asks);
+        }
     }
 
     /// Sends a command that is not about the open chat.
@@ -837,6 +907,9 @@ impl Replica {
             }
             self.outbox.push(json!({"type": "list_schedules"}));
             self.outbox.push(json!({"type": "terminals"}));
+            // The bridge knows nothing of who looked at what before.
+            self.outbox.retain(|c| c["type"] != "view_look");
+            self.outbox.extend(self.seen.keys().map(|view| json!({"type": "view_look", "view": view, "wide": true})));
             self.outbox.extend(self.unsent.iter().filter(|p| p["sid"].is_string()).cloned());
         }
         vec![Change::Status]
@@ -897,6 +970,36 @@ impl Replica {
                 vec![Change::Pages]
             }
             "page_picture" | "page_opened" => vec![Change::Page(frame)],
+            "plugins" => {
+                self.plugins = parse(&frame["plugins"]);
+                self.openers = parse(&frame["openers"]);
+                vec![Change::Plugins]
+            }
+            "plugin_gallery" => {
+                self.gallery = parse(&frame["plugins"]);
+                vec![Change::Plugins]
+            }
+            "views" => {
+                self.views = parse(&frame["views"]);
+                self.seen.retain(|id, _| self.views.iter().any(|view| view.id == *id));
+                vec![Change::Views]
+            }
+            "view_shown" | "view_changed" => {
+                let id: String = parse(&frame["view"]);
+                let Some(seen) = self.seen.get_mut(&id) else { return Vec::new() };
+                if !seen.hear(&frame) {
+                    // Something is missing in between.
+                    self.outbox.push(json!({"type": "view_look", "view": id, "wide": true}));
+                    return Vec::new();
+                }
+                vec![Change::View(id)]
+            }
+            "view_rows" => {
+                let id: String = parse(&frame["view"]);
+                let is_new = self.seen.get_mut(&id).is_some_and(|seen| seen.rows(frame));
+                if is_new { vec![Change::View(id)] } else { Vec::new() }
+            }
+            "view_opened" | "file_opened" | "view_says" | "view_text" => vec![Change::Plugin(frame)],
             "servers" if ours => vec![Change::Servers(frame)],
             "dir_listing" => vec![Change::Listing(frame)],
             "speech" => {
