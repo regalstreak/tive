@@ -81,13 +81,10 @@ pub enum Msg {
     Disconnected {
         conn: u64,
     },
-    /// A terminal of a project printed something. Its thread waits for `taken`.
-    ShellOutput {
-        id: String,
-        bytes: Vec<u8>,
-        taken: std::sync::mpsc::Sender<()>,
-    },
-    ShellEnded(String),
+    /// From the holder, or that it is gone and all in it.
+    Held(Option<Value>),
+    /// The way to the holder and what is in it, for a bridge that takes over.
+    Holding(crate::held::Link, Vec<Value>),
     /// What a terminal followed is over, and how.
     FollowedEnded(String, String),
     Agent {
@@ -535,6 +532,11 @@ pub async fn run(config: Config) -> anyhow::Result<()> {
         .ok()
         .and_then(|raw| serde_json::from_slice(&raw).ok())
         .unwrap_or_default();
+    // One that only stands by must not take it from the bridge that works.
+    let (link, held) = match lock.held {
+        true => crate::held::connect(config.state_dir.clone(), hub.clone()).await,
+        false => (crate::held::Link::none(), Vec::new()),
+    };
     let mut state = State {
         remote: Remote::load(&config, hub.clone()),
         worktrees: Worktrees::load(&config.state_dir),
@@ -548,7 +550,7 @@ pub async fn run(config: Config) -> anyhow::Result<()> {
             .and_then(|raw| serde_json::from_slice(&raw).ok())
             .unwrap_or_default(),
         schedules: Schedules::load(config.schedules.clone()),
-        shells: crate::shells::Shells::default(),
+        shells: crate::shells::Shells::restore(link, &config.state_dir, &held),
         config: config.clone(),
         hub: hub.clone(),
         instance,
@@ -607,7 +609,8 @@ pub async fn run(config: Config) -> anyhow::Result<()> {
             () = &mut stop => break,
         }
     }
-    // Dropping the state kills the agents.
+    // Dropping the state kills the agents. Terminals go on in the holder.
+    state.shells.save_output();
     state.lock.release();
     #[cfg(unix)]
     if state.lock.held {
@@ -673,18 +676,20 @@ impl State {
                 self.connections.remove(&conn);
                 self.shells.disconnected(conn);
             }
-            Msg::ShellOutput { id, bytes, taken } => {
-                let frames = self.shells.output(&id, &bytes);
-                self.send_all(frames);
-                taken.send(()).ok();
+            Msg::Held(Some(frame)) => self.held(&frame),
+            Msg::Holding(link, held) => {
+                self.shells = crate::shells::Shells::restore(link, &self.config.state_dir, &held);
+                self.terminals_changed();
+            }
+            Msg::Held(None) => {
+                for id in self.shells.ids() {
+                    self.shells.ended(&id);
+                }
+                self.terminals_changed();
             }
             Msg::FollowedEnded(id, how) => {
                 let frames = self.shells.finish(&id, &how);
                 self.send_all(frames);
-            }
-            Msg::ShellEnded(id) => {
-                self.shells.ended(&id);
-                self.broadcast(&self.shells.wire());
             }
             Msg::Agent { sid, run, output } => {
                 let current = self.sessions.get(&sid).and_then(|s| s.process.as_ref()).is_some_and(|p| p.run == run);
@@ -808,6 +813,11 @@ impl State {
                     log!("single-instance lock acquired (promoted from standby)");
                     #[cfg(unix)]
                     crate::attach::listen(&self.config, self.hub.clone()).ok();
+                    let (hub, state) = (self.hub.clone(), self.config.state_dir.clone());
+                    tokio::spawn(async move {
+                        let (link, held) = crate::held::connect(state, hub.clone()).await;
+                        hub.send(Msg::Holding(link, held));
+                    });
                 }
                 self.publish_health();
             }
@@ -822,7 +832,10 @@ impl State {
                 let (folder, sources) = (self.config.state_dir.join("search"), self.sources());
                 tokio::task::spawn_blocking(move || search::refresh(&folder, &sources));
             }
-            Msg::Sweep => self.sweep(),
+            Msg::Sweep => {
+                self.sweep();
+                self.shells.save_output();
+            }
         }
         std::ops::ControlFlow::Continue(())
     }
@@ -1474,6 +1487,31 @@ impl State {
         self.publish_health();
     }
 
+    fn held(&mut self, frame: &Value) {
+        let id = text_of(frame, "id");
+        match text_of(frame, "type") {
+            "output" => {
+                let bytes = crate::held::bytes(frame);
+                let at = frame["at"].as_u64().unwrap_or(0) + bytes.len() as u64;
+                let frames = self.shells.output(id, at, &bytes);
+                self.send_all(frames);
+            }
+            kind @ ("exited" | "failed") => {
+                if kind == "failed" {
+                    log!("could not start a terminal: {}", text_of(frame, "error"));
+                }
+                self.shells.ended(id);
+                self.terminals_changed();
+            }
+            _ => {}
+        }
+    }
+
+    fn terminals_changed(&self) {
+        self.broadcast(&self.shells.wire());
+        self.shells.save(|id| self.sessions.values().any(|s| s.tasks.values().any(|shown| shown == id)));
+    }
+
     /// They end with the agent that started them.
     fn end_tasks(&mut self, sid: &str) {
         let tasks = self.sessions.get_mut(sid).map(|session| std::mem::take(&mut session.tasks));
@@ -1487,11 +1525,11 @@ impl State {
     fn task_started(&mut self, sid: &str, event: &Value) {
         let Some(session) = self.sessions.get_mut(sid) else { return };
         let (task, file) = (text_of(event, "task").to_owned(), text_of(event, "file"));
-        let started = self.shells.follow(&session.cwd, file, text_of(event, "name"), &self.config.state_dir, &self.hub);
+        let started = self.shells.follow(&session.cwd, file, text_of(event, "name"));
         match started {
             Ok(terminal) => {
                 session.tasks.insert(task, terminal);
-                self.broadcast(&self.shells.wire());
+                self.terminals_changed();
             }
             Err(why) => log!("cannot show a task of {}: {why}", short(sid)),
         }
@@ -2907,9 +2945,9 @@ impl State {
                 let Some(cwd) = self.project_of(&sid, &command) else {
                     return self.send(conn, &error("no such project"));
                 };
-                match self.shells.start(&cwd, &command, &self.config.state_dir, &self.hub) {
+                match self.shells.start(&cwd, &command) {
                     Ok(terminal) => {
-                        self.broadcast(&self.shells.wire());
+                        self.terminals_changed();
                         self.send(conn, &json!({"type": "terminal_started", "id": id, "sid": sid, "terminal": terminal}));
                     }
                     Err(why) => self.send(conn, &error(&format!("Could not start a terminal: {why}"))),
@@ -2931,11 +2969,11 @@ impl State {
                     "terminal_split" => {
                         let split = command["split"].as_u64().unwrap_or_default() as usize;
                         self.shells.resize_split(split, command["ratio"].as_f64().unwrap_or(0.5));
-                        return self.broadcast(&self.shells.wire());
+                        return self.terminals_changed();
                     }
                     "terminal_rename" => {
                         self.shells.rename(terminal, text_of(&command, "name"));
-                        return self.broadcast(&self.shells.wire());
+                        return self.terminals_changed();
                     }
                     "terminal_text" => {
                         let lines = command["lines"].as_u64().unwrap_or(100) as usize;

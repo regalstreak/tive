@@ -92,6 +92,61 @@ fn a_terminal_is_shared_outlives_its_apps_and_never_floods_them() {
 }
 
 #[test]
+fn a_terminal_goes_on_without_the_bridge_and_comes_back_after_a_restart() {
+    let mut bridge = Bridge::start();
+    let project = bridge.project("shell");
+    let mut app = bridge.connect();
+    let (sid, _) = app.new_chat(&project);
+    let from = app.mark();
+    app.send(json!({"type": "terminal_new", "sid": sid}));
+    let first = text(&app.wait_type(from, "terminal_started"), "terminal").to_owned();
+    app.send(json!({"type": "terminal_rename", "terminal": first, "name": "server"}));
+    app.send(json!({"type": "terminal_new", "sid": sid, "beside": first, "column": true}));
+    let split = |f: &Value| f["type"] == "terminals" && f["tabs"][0]["parts"][1]["terminal"].is_string();
+    let before = app.wait(from, "the split", split);
+    view(&mut app, &first);
+    // Asks the terminal something, which must be answered once and not again.
+    run(
+        &mut app,
+        &first,
+        r"printf '\033[6n'; read -rsd R; echo ready$((40+2)); sleep 2; echo later$((40+2)); read X; echo got-$X",
+    );
+    read_until(&mut app, &first, from, "ready42");
+    let holder = bridge.holder();
+    bridge.kill();
+    std::thread::sleep(Duration::from_millis(2500));
+    bridge.launch();
+    assert_eq!(bridge.holder(), holder, "the same holder");
+
+    let mut app = bridge.connect();
+    app.send(json!({"type": "terminals"}));
+    let after = app.wait_type(0, "terminals");
+    assert_eq!((&after["terminals"], &after["tabs"]), (&before["terminals"], &before["tabs"]));
+    view(&mut app, &first);
+    read_until(&mut app, &first, 0, "later42");
+    let from = app.mark();
+    run(&mut app, &first, "hello");
+    // Had the question been answered again, that would be in front of it.
+    read_until(&mut app, &first, from, "got-hello");
+
+    // The bridge had the time to write down what was said; now all is gone.
+    app.send(json!({"type": "terminal_text", "terminal": first, "id": "x"}));
+    app.wait_type(from, "terminal_text");
+    bridge.stop();
+    bridge.kill_all();
+    bridge.launch();
+    assert_ne!(bridge.holder(), holder);
+    let mut app = bridge.connect();
+    app.send(json!({"type": "terminals"}));
+    let after = app.wait_type(0, "terminals");
+    assert_eq!((&after["terminals"], &after["tabs"]), (&before["terminals"], &before["tabs"]));
+    view(&mut app, &first);
+    read_until(&mut app, &first, 0, "got-hello");
+    run(&mut app, &first, "echo alive$((40+2))");
+    read_until(&mut app, &first, 0, "alive42");
+}
+
+#[test]
 fn files_are_listed_read_and_saved() {
     let bridge = Bridge::start();
     let project = bridge.project("files");

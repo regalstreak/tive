@@ -287,6 +287,22 @@ shell command, it falls under whatever the agent has to ask for before it runs o
 - **Pages** cannot change what an agent reads: scripts of ours run in a world of their own.
   Only `eval` runs in that of the page.
 
+## 5j. The holder (`holder.rs`, and `held.rs` on the bridge's side)
+
+Terminals do not belong to the bridge's process but to a small one beside it, `tive-holder`,
+so that they go on while the bridge is updated, restarted or gone. It is a copy of the
+bridge's program started with `hold`, in a session of its own (services end what they
+started). The bridge finds it by `holder.json` (port, token, mode 600), or starts it. It
+leaves when it has nothing to hold and no bridge.
+
+- It keeps what programs print, counted in bytes, and knows how far the bridge had worked
+  through it. A new bridge gets it again and answers only what was asked after that point:
+  a question answered twice would be typed into the program.
+- **It outlives versions of the bridge.** Its frames may grow but not change.
+- After a restart of the computer there is no holder. `terminals.json` and `terminals/`
+  have the tabs, names and last output, and a new shell starts below that.
+- Agents are not in it yet: they still end with the bridge.
+
 ## 5i. What an agent runs in the background
 
 Claude Code writes the output of such a command to a file as it comes, and says where

@@ -241,7 +241,7 @@ impl Service {
         let program = quoted(&self.program().to_string_lossy()).replace('$', "$$");
         let log = self.log().to_string_lossy().replace('%', "%%");
         format!(
-            "[Unit]\nDescription=Tive\n\n[Service]\nExecStart={program}\nRestart=always\nRestartSec=2\n\
+            "[Unit]\nDescription=Tive\n\n[Service]\nExecStart={program}\nRestart=always\nRestartSec=2\nKillMode=process\n\
              StandardOutput=append:{log}\nStandardError=append:{log}\n{told}\n[Install]\nWantedBy=default.target\n"
         )
     }
@@ -282,7 +282,8 @@ impl Service {
         let Some(pid) = lock["pid"].as_u64() else { return Ok(()) };
         // By name as well: the number may be another program's by now.
         let (pid, name) = (format!("PID eq {pid}"), format!("IMAGENAME eq {PROGRAM}"));
-        hidden("taskkill").args(["/F", "/T", "/FI", &pid, "/FI", &name]).output().map_err(|error| error.to_string())?;
+        // Only the bridge: the holder it started goes on.
+        hidden("taskkill").args(["/F", "/FI", &pid, "/FI", &name]).output().map_err(|error| error.to_string())?;
         std::thread::sleep(std::time::Duration::from_millis(500));
         Ok(())
     }

@@ -4,9 +4,9 @@
 //! that comes from here, once, however many apps are looking.
 
 use std::collections::HashMap;
-use std::io::{Read as _, Write as _};
 use std::path::{Path, PathBuf};
-use std::sync::mpsc;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use alacritty_terminal::event::{Event, EventListener};
 use alacritty_terminal::grid::Dimensions;
@@ -15,10 +15,9 @@ use alacritty_terminal::term::{Config, Term};
 use alacritty_terminal::vte::ansi::Processor;
 use base64::Engine as _;
 use base64::prelude::BASE64_STANDARD;
-use portable_pty::{ChildKiller, CommandBuilder, MasterPty, PtySize, native_pty_system};
 use serde_json::{Value, json};
 
-use crate::hub::{Hub, Msg};
+use crate::held::Link;
 
 /// Output kept for whoever looks next.
 const KEPT: usize = 512 * 1024;
@@ -32,17 +31,33 @@ const MOST: usize = 24;
 const HISTORY: usize = 2000;
 
 /// Passes on what the terminal has to say to the program in it.
-struct Answers(mpsc::Sender<Vec<u8>>);
+struct Answers {
+    id: String,
+    link: Link,
+    /// How much of the output was worked through. While that is less than an
+    /// earlier bridge had, all of it was answered.
+    at: Arc<AtomicU64>,
+    answered: u64,
+}
 
 impl EventListener for Answers {
     fn send_event(&self, event: Event) {
         if let Event::PtyWrite(text) = event {
-            self.0.send(text.into_bytes()).ok();
+            let at = self.at.load(Ordering::Relaxed);
+            if at > self.answered {
+                self.link.input(&self.id, at, Value::Null, text.as_bytes());
+            }
         }
     }
 }
 
-struct Cells(PtySize);
+#[derive(Clone, Copy, PartialEq)]
+struct Size {
+    columns: u16,
+    lines: u16,
+}
+
+struct Cells(Size);
 
 impl Dimensions for Cells {
     fn total_lines(&self) -> usize {
@@ -50,11 +65,11 @@ impl Dimensions for Cells {
     }
 
     fn screen_lines(&self) -> usize {
-        self.0.rows.into()
+        self.0.lines.into()
     }
 
     fn columns(&self) -> usize {
-        self.0.cols.into()
+        self.0.columns.into()
     }
 }
 
@@ -71,16 +86,19 @@ struct Shell {
     number: usize,
     /// Given by the user; all in a tab get the same.
     name: Option<String>,
-    size: PtySize,
-    master: Box<dyn MasterPty + Send>,
-    input: mpsc::Sender<Vec<u8>>,
+    size: Size,
+    /// Worked through, over all it ever printed.
+    at: Arc<AtomicU64>,
+    /// An earlier bridge answered what was asked before this.
+    answered: u64,
     /// Follows along, to know the answers.
     term: Term<Answers>,
     parser: Processor,
-    killer: Box<dyn ChildKiller + Send + Sync>,
     kept: Vec<u8>,
     /// Where `kept` starts.
     start: u64,
+    /// Changed since it was last saved.
+    is_new: bool,
     viewers: HashMap<u64, Viewer>,
 }
 
@@ -139,6 +157,29 @@ impl Pane {
         }
     }
 
+    /// As `wire` made it, without terminals that are gone.
+    fn read(wire: &Value, is_there: &dyn Fn(&str) -> bool) -> Option<Self> {
+        if let Some(id) = wire["terminal"].as_str() {
+            return is_there(id).then(|| Pane::Shell(id.to_owned()));
+        }
+        match (Self::read(&wire["parts"][0], is_there), Self::read(&wire["parts"][1], is_there)) {
+            (Some(a), Some(b)) => Some(Pane::Split {
+                id: wire["split"].as_u64()? as usize,
+                column: wire["column"] == true,
+                ratio: wire["ratio"].as_f64()?.clamp(0.1, 0.9),
+                parts: Box::new([a, b]),
+            }),
+            (first, second) => first.or(second),
+        }
+    }
+
+    fn last_split(&self) -> usize {
+        match self {
+            Pane::Shell(_) => 0,
+            Pane::Split { id, parts, .. } => parts.iter().map(Self::last_split).max().unwrap_or(0).max(*id),
+        }
+    }
+
     fn wire(&self) -> Value {
         match self {
             Pane::Shell(id) => json!({"terminal": id}),
@@ -149,17 +190,18 @@ impl Pane {
     }
 }
 
-#[derive(Default)]
 pub struct Shells {
+    link: Link,
+    state: PathBuf,
     all: HashMap<String, Shell>,
     /// In the order they were opened.
     tabs: Vec<Pane>,
     splits: usize,
 }
 
-fn size(command: &Value) -> PtySize {
+fn size(command: &Value) -> Size {
     let read = |key: &str, usual: u16| command[key].as_u64().map_or(usual, |n| n.clamp(2, 1000) as u16);
-    PtySize { cols: read("columns", 80), rows: read("lines", 24), pixel_width: 0, pixel_height: 0 }
+    Size { columns: read("columns", 80), lines: read("lines", 24) }
 }
 
 impl Shell {
@@ -228,23 +270,23 @@ impl Shells {
 
     /// Types something.
     pub fn write(&self, id: &str, bytes: &[u8]) -> bool {
-        self.all.get(id).is_some_and(|shell| shell.input.send(bytes.to_vec()).is_ok())
+        let shell = self.all.get(id);
+        if let Some(shell) = shell {
+            self.link.input(id, shell.at.load(Ordering::Relaxed), Value::Null, bytes);
+        }
+        shell.is_some()
     }
 
-    pub fn start(&mut self, folder: &Path, command: &Value, state: &Path, hub: &Hub) -> anyhow::Result<String> {
-        let mut program = CommandBuilder::new(shell());
-        // As a login shell: a service has none of the PATH set up for one.
-        #[cfg(unix)]
-        program.arg("-l");
-        self.run(program, folder, command, state, hub)
+    /// A shell for the user.
+    pub fn start(&mut self, folder: &Path, command: &Value) -> anyhow::Result<String> {
+        self.run(&uuid::Uuid::new_v4().to_string(), &shell(), folder, command)
     }
 
     /// Shows what a program writes to a file, as if it ran here.
-    pub fn follow(&mut self, folder: &Path, file: &str, name: &str, state: &Path, hub: &Hub) -> anyhow::Result<String> {
+    pub fn follow(&mut self, folder: &Path, file: &str, name: &str) -> anyhow::Result<String> {
         anyhow::ensure!(cfg!(unix), "only where there is `tail`");
-        let mut program = CommandBuilder::new("/usr/bin/tail");
-        program.args(["-n", "+1", "-f", file]);
-        let id = self.run(program, folder, &Value::Null, state, hub)?;
+        let words = ["/usr/bin/tail", "-n", "+1", "-f", file].map(str::to_owned);
+        let id = self.run(&uuid::Uuid::new_v4().to_string(), &words, folder, &Value::Null)?;
         self.rename(&id, name);
         Ok(id)
     }
@@ -259,83 +301,17 @@ impl Shells {
         if how == "completed" {
             return Vec::new();
         }
-        self.output(id, format!("\r\n\x1b[2m[{how}]\x1b[0m\r\n").as_bytes())
+        self.show(id, format!("\r\n\x1b[2m[{how}]\x1b[0m\r\n").as_bytes())
     }
 
-    fn run(
-        &mut self,
-        mut program: CommandBuilder,
-        folder: &Path,
-        command: &Value,
-        state: &Path,
-        hub: &Hub,
-    ) -> anyhow::Result<String> {
+    fn run(&mut self, id: &str, words: &[String], folder: &Path, command: &Value) -> anyhow::Result<String> {
         anyhow::ensure!(self.all.len() < MOST, "{MOST} terminals are open; close one first");
         let size = size(command);
-        let pair = native_pty_system().openpty(size)?;
-        program.cwd(folder);
-        for (name, value) in [("TERM", "xterm-256color"), ("COLORTERM", "truecolor"), ("TERM_PROGRAM", "Tive")] {
-            program.env(name, value);
-        }
-        program.env("PATH", crate::cli::path(state));
-        program.env("TIVE_HOME", state);
-        for name in crate::config::SECRETS {
-            program.env_remove(name);
-        }
-        let mut child = pair.slave.spawn_command(program)?;
-        drop(pair.slave);
-        let killer = child.clone_killer();
-        let mut reader = pair.master.try_clone_reader()?;
-        let mut writer = pair.master.take_writer()?;
-        let id = uuid::Uuid::new_v4().to_string();
-        let (input, typed) = mpsc::channel::<Vec<u8>>();
-        // Writing blocks while the program does not read.
-        std::thread::spawn(move || {
-            while let Ok(bytes) = typed.recv() {
-                if writer.write_all(&bytes).and_then(|()| writer.flush()).is_err() {
-                    break;
-                }
-            }
-        });
-        let (sender, name) = (hub.clone(), id.clone());
-        std::thread::spawn(move || {
-            let mut buffer = vec![0; PIECE];
-            // One at a time: the program waits while the hub is busy.
-            let (taken, wait) = mpsc::channel();
-            while let Ok(count @ 1..) = reader.read(&mut buffer) {
-                sender.send(Msg::ShellOutput {
-                    id: name.clone(),
-                    bytes: buffer[..count].to_vec(),
-                    taken: taken.clone(),
-                });
-                if wait.recv().is_err() {
-                    break;
-                }
-            }
-            child.wait().ok();
-            sender.send(Msg::ShellEnded(name));
-        });
+        self.launch(id, words, folder, size);
         let taken: Vec<_> = self.all.values().filter(|s| s.folder == folder).map(|s| s.number).collect();
         let number = (1..).find(|n| !taken.contains(n)).unwrap_or(1);
-        let shell = Shell {
-            folder: folder.to_owned(),
-            number,
-            name: None,
-            size,
-            master: pair.master,
-            term: Term::new(
-                Config { scrolling_history: HISTORY, ..Config::default() },
-                &Cells(size),
-                Answers(input.clone()),
-            ),
-            parser: Processor::new(),
-            input,
-            killer,
-            kept: Vec::new(),
-            start: 0,
-            viewers: HashMap::new(),
-        };
-        self.all.insert(id.clone(), shell);
+        self.add(id, folder, number, None, size, 0);
+        let id = id.to_owned();
         let beside = command["beside"].as_str().unwrap_or_default();
         match self.tabs.iter().position(|tab| tab.has(beside)) {
             Some(at) => {
@@ -348,6 +324,113 @@ impl Shells {
             None => self.tabs.push(Pane::Shell(id.clone())),
         }
         Ok(id)
+    }
+
+    fn launch(&self, id: &str, words: &[String], folder: &Path, size: Size) {
+        let mut env = crate::held::environment();
+        for (name, value) in [("TERM", "xterm-256color"), ("COLORTERM", "truecolor"), ("TERM_PROGRAM", "Tive")] {
+            env.insert(name.into(), value.into());
+        }
+        env.insert("PATH".into(), crate::cli::path(&self.state).into());
+        env.insert("TIVE_HOME".into(), json!(self.state));
+        self.link.say(json!({"type": "start", "id": id, "program": words[0], "args": words[1..], "env": env,
+            "cwd": folder, "columns": size.columns, "lines": size.lines, "note": {"kind": "terminal"}}));
+    }
+
+    fn add(&mut self, id: &str, folder: &Path, number: usize, name: Option<String>, size: Size, answered: u64) {
+        let at = Arc::new(AtomicU64::new(0));
+        let answers = Answers { id: id.to_owned(), link: self.link.clone(), at: at.clone(), answered };
+        let shell = Shell {
+            folder: folder.to_owned(),
+            number,
+            name,
+            size,
+            at,
+            answered,
+            term: Term::new(Config { scrolling_history: HISTORY, ..Config::default() }, &Cells(size), answers),
+            parser: Processor::new(),
+            kept: Vec::new(),
+            start: 0,
+            is_new: true,
+            viewers: HashMap::new(),
+        };
+        self.all.insert(id.to_owned(), shell);
+    }
+
+    fn file(&self) -> PathBuf {
+        self.state.join("terminals.json")
+    }
+
+    fn folder(&self) -> PathBuf {
+        self.state.join("terminals")
+    }
+
+    /// What there was before this bridge: still running in the holder, or ended
+    /// with the computer. Those start again where they were, below what they said.
+    pub fn restore(link: Link, state: &Path, held: &[Value]) -> Self {
+        let mut shells = Self { link, state: state.to_owned(), all: HashMap::new(), tabs: Vec::new(), splits: 0 };
+        let saved: Value =
+            std::fs::read(shells.file()).ok().and_then(|raw| serde_json::from_slice(&raw).ok()).unwrap_or_default();
+        for one in saved["terminals"].as_array().into_iter().flatten() {
+            let (Some(id), Some(folder)) = (one["id"].as_str(), one["folder"].as_str().map(Path::new)) else {
+                continue;
+            };
+            let running = held.iter().find(|held| held["id"] == id && held["exited"] != true);
+            // What only followed something ended with it.
+            if running.is_none() && (one["follows"] == true || !folder.is_dir()) {
+                continue;
+            }
+            let (number, name) = (one["number"].as_u64().unwrap_or(1) as usize, one["name"].as_str());
+            let answered = running.and_then(|held| held["at"].as_u64()).unwrap_or(0);
+            shells.add(id, folder, number, name.map(str::to_owned), size(one), answered);
+            if running.is_some() {
+                shells.link.say(json!({"type": "attach", "id": id}));
+                continue;
+            }
+            if let Ok(before) = std::fs::read(shells.folder().join(id)) {
+                // Leaves whatever mode a program had put it in.
+                shells.show(id, &[&before, &b"\x1b[?1049l\x1b[!p\x1b[0m\r\n"[..]].concat());
+            }
+            shells.launch(id, &shell(), folder, size(one));
+        }
+        // Nobody would ever see those again.
+        for one in held.iter().filter(|held| held["note"]["kind"] == "terminal") {
+            if one["id"].as_str().is_none_or(|id| !shells.all.contains_key(id)) {
+                shells.link.say(json!({"type": "kill", "id": one["id"]}));
+            }
+        }
+        let tabs = saved["tabs"].as_array().into_iter().flatten();
+        shells.tabs = tabs.filter_map(|tab| Pane::read(tab, &|id| shells.all.contains_key(id))).collect();
+        let lost: Vec<_> = shells.all.keys().filter(|id| !shells.tabs.iter().any(|tab| tab.has(id))).cloned().collect();
+        shells.tabs.extend(lost.into_iter().map(Pane::Shell));
+        shells.splits = shells.tabs.iter().map(Pane::last_split).max().unwrap_or(0);
+        shells
+    }
+
+    /// Writes down which there are. `follows` says which only show something else.
+    pub fn save(&self, follows: impl Fn(&str) -> bool) {
+        let mut frame = self.wire();
+        for one in frame["terminals"].as_array_mut().into_iter().flatten() {
+            let id = one["id"].as_str().unwrap_or_default().to_owned();
+            if let Some(shell) = self.all.get(&id) {
+                (one["columns"], one["lines"]) = (shell.size.columns.into(), shell.size.lines.into());
+                one["follows"] = follows(&id).into();
+            }
+        }
+        if let Err(error) = crate::config::write_private(&self.file(), frame.to_string().as_bytes()) {
+            crate::log!("could not save the terminals: {error}");
+        }
+    }
+
+    /// Writes down what they said, for after a restart of the computer.
+    pub fn save_output(&mut self) {
+        let folder = self.folder();
+        for (id, shell) in self.all.iter_mut().filter(|(_, shell)| shell.is_new) {
+            shell.is_new = false;
+            crate::config::private_folder(&folder).ok();
+            let from = shell.kept.len().saturating_sub(KEPT);
+            crate::config::write_private(&folder.join(id), &shell.kept[from..]).ok();
+        }
     }
 
     /// Shows a terminal to an app, from as far back as there is.
@@ -386,9 +469,28 @@ impl Shells {
         out
     }
 
-    pub fn output(&mut self, id: &str, bytes: &[u8]) -> Outgoing {
+    /// What its program printed, up to `at`.
+    pub fn output(&mut self, id: &str, at: u64, bytes: &[u8]) -> Outgoing {
+        let Some(shell) = self.all.get(id) else { return Vec::new() };
+        // It comes in other pieces than the first time. What is asked in one
+        // that has both old and new must not be taken for new.
+        let (count, reached) = (shell.at.clone(), at - bytes.len() as u64);
+        let old = shell.answered.saturating_sub(reached).min(bytes.len() as u64) as usize;
+        let mut out = Vec::new();
+        for (part, end) in [(&bytes[..old], reached + old as u64), (&bytes[old..], at)] {
+            if !part.is_empty() {
+                count.store(end, Ordering::Relaxed);
+                out.extend(self.show(id, part));
+            }
+        }
+        self.link.say(json!({"type": "got", "id": id, "at": at}));
+        out
+    }
+
+    fn show(&mut self, id: &str, bytes: &[u8]) -> Outgoing {
         let mut out = Vec::new();
         let Some(shell) = self.all.get_mut(id) else { return out };
+        shell.is_new = true;
         shell.parser.advance(&mut shell.term, bytes);
         shell.kept.extend_from_slice(bytes);
         // Now and then rather than with every byte.
@@ -406,8 +508,8 @@ impl Shells {
     }
 
     pub fn input(&self, id: &str, data: &str) {
-        if let (Some(shell), Ok(bytes)) = (self.all.get(id), BASE64_STANDARD.decode(data)) {
-            shell.input.send(bytes).ok();
+        if let Ok(bytes) = BASE64_STANDARD.decode(data) {
+            self.write(id, &bytes);
         }
     }
 
@@ -416,33 +518,39 @@ impl Shells {
         let size = size(command);
         let Some(shell) = self.all.get_mut(id).filter(|shell| shell.size != size) else { return Vec::new() };
         shell.size = size;
-        shell.master.resize(size).ok();
+        self.link.say(json!({"type": "resize", "id": id, "columns": size.columns, "lines": size.lines}));
         shell.term.resize(Cells(size));
-        let frame = json!({"type": "terminal_size", "terminal": id, "columns": size.cols, "lines": size.rows});
+        let frame = json!({"type": "terminal_size", "terminal": id, "columns": size.columns, "lines": size.lines});
         shell.viewers.keys().map(|conn| (*conn, frame.clone())).collect()
     }
 
+    /// The holder says when it has ended.
     pub fn close(&mut self, id: &str) {
-        if let Some(shell) = self.all.get_mut(id) {
-            shell.killer.kill().ok();
-        }
+        self.link.say(json!({"type": "hangup", "id": id}));
+    }
+
+    pub fn ids(&self) -> Vec<String> {
+        self.all.keys().cloned().collect()
     }
 
     pub fn ended(&mut self, id: &str) {
+        self.link.say(json!({"type": "kill", "id": id}));
+        std::fs::remove_file(self.folder().join(id)).ok();
         self.all.remove(id);
         self.tabs = std::mem::take(&mut self.tabs).into_iter().filter_map(|tab| tab.without(id)).collect();
     }
 }
 
 #[cfg(unix)]
-fn shell() -> String {
+fn shell() -> Vec<String> {
     let usual = ["/bin/zsh", "/bin/bash", "/bin/sh"].into_iter().find(|shell| Path::new(shell).exists());
-    std::env::var("SHELL").unwrap_or_else(|_| usual.unwrap_or("/bin/sh").into())
+    // As a login shell: a service has none of the PATH set up for one.
+    vec![std::env::var("SHELL").unwrap_or_else(|_| usual.unwrap_or("/bin/sh").into()), "-l".into()]
 }
 
 #[cfg(windows)]
-fn shell() -> String {
-    "powershell.exe".into()
+fn shell() -> Vec<String> {
+    vec!["powershell.exe".into()]
 }
 
 #[cfg(test)]

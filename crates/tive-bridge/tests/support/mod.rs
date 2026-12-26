@@ -80,6 +80,15 @@ impl Bridge {
         self.launch();
     }
 
+    /// Asks the bridge to end, and waits for it.
+    #[cfg(unix)]
+    pub fn stop(&mut self) {
+        if let Some(mut child) = self.child.take() {
+            Command::new("kill").arg(child.id().to_string()).status().ok();
+            child.wait().ok();
+        }
+    }
+
     pub fn kill(&mut self) {
         if let Some(mut child) = self.child.take() {
             child.kill().ok();
@@ -200,9 +209,26 @@ impl Bridge {
     }
 }
 
+impl Bridge {
+    /// Who holds the agents and terminals, in a process of its own.
+    pub fn holder(&self) -> Option<u32> {
+        let card = std::fs::read(self.dir.join("state/holder.json")).ok()?;
+        serde_json::from_slice::<Value>(&card).ok()?["pid"].as_u64().map(|pid| pid as u32)
+    }
+
+    /// Ends everything, as switching the computer off does.
+    pub fn kill_all(&mut self) {
+        self.kill();
+        if let Some(pid) = self.holder() {
+            let kill = if cfg!(windows) { ("taskkill", "/F /PID") } else { ("kill", "-9") };
+            Command::new(kill.0).args(kill.1.split(' ')).arg(pid.to_string()).stdout(Stdio::null()).status().ok();
+        }
+    }
+}
+
 impl Drop for Bridge {
     fn drop(&mut self) {
-        self.kill();
+        self.kill_all();
         if std::thread::panicking() {
             // Shown with the failure.
             println!("{}", self.log());

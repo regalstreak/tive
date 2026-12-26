@@ -9,7 +9,7 @@
 //! Frames are lines of JSON, bytes in them base64. From the bridge:
 //! `start {id, program, args, env, cwd, note, columns?, lines?}` (a terminal, if it has a size),
 //! `attach {id}`, `input {id, at, note?, data?}`, `mark {id, at, state}`, `got {id, at}`,
-//! `resize {id, columns, lines}`, `kill {id}`. To it: `held {all}` first, then
+//! `resize {id, columns, lines}`, `hangup {id}` (ends it), `kill {id}` (and forgets it). To it: `held {all}` first, then
 //! `started {id}`, `output {id, at, data}`, `exited {id, status, complaint}`.
 
 use std::collections::{HashMap, VecDeque};
@@ -80,6 +80,13 @@ struct Held {
 }
 
 impl Held {
+    fn stop(&mut self) {
+        match &mut self.kill {
+            Kill::Process(kill) => drop(kill.take().map(|kill| kill.send(()))),
+            Kill::Terminal(kill) => drop(kill.kill()),
+        }
+    }
+
     fn end(&self) -> u64 {
         self.start + self.kept.len() as u64
     }
@@ -409,11 +416,12 @@ impl Holder {
                     terminal.resize(size).ok();
                 }
             }
+            "hangup" if held.exited.is_none() => held.stop(),
             "kill" => {
                 if let Some(mut held) = self.all.remove(id) {
-                    match &mut held.kill {
-                        Kill::Process(kill) => drop(kill.take().map(|kill| kill.send(()))),
-                        Kill::Terminal(kill) => drop(kill.kill()),
+                    // Its number may be that of another by now.
+                    if held.exited.is_none() {
+                        held.stop();
                     }
                 }
             }

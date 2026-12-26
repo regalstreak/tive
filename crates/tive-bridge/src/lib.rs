@@ -15,6 +15,7 @@ mod cron;
 mod disk;
 mod files;
 mod git;
+mod held;
 mod holder;
 mod hub;
 mod live;
@@ -32,6 +33,7 @@ pub mod translate;
 mod trust;
 mod worktrees;
 
+pub use held::hold;
 pub use hub::run;
 
 /// One timestamped line on stderr, which the service sends to `bridge.log`.
