@@ -89,17 +89,17 @@ private struct Type: ViewModifier {
 private struct Tappable: ViewModifier {
     let shrink: CGFloat, corner: CGFloat?, label: String?, onHold: (() -> Void)?, onTap: () -> Void
     @State private var held = false
+    @Environment(Store.self) private var store: Store?
 
     func body(content: Content) -> some View {
         let button = Button { if held { held = false } else { onTap() } } label: { content.contentShape(Rectangle()) }
-            .buttonStyle(Giving(shrink: shrink, corner: corner))
+            .buttonStyle(Giving(shrink: shrink, corner: corner, onPress: { held = false }))
         if let onHold {
+            // No timer clears `held`: the button's own action does, when the finger leaves, so a hold never also taps.
             named(button.simultaneousGesture(LongPressGesture(minimumDuration: 0.45).onEnded { _ in
                 held = true
-                UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+                store?.feel(.hold)
                 onHold()
-                // The finger may leave without the button hearing of it.
-                Task { try? await Task.sleep(for: .seconds(0.8)); held = false }
             }))
         } else {
             named(button)
@@ -113,6 +113,8 @@ private struct Tappable: ViewModifier {
 
 private struct Giving: ButtonStyle {
     let shrink: CGFloat, corner: CGFloat?
+    /// A press always starts with nothing held, also after a hold whose finger left the row.
+    var onPress: (() -> Void)?
 
     func makeBody(configuration: Configuration) -> some View {
         let down = configuration.isPressed
@@ -120,6 +122,7 @@ private struct Giving: ButtonStyle {
             .background { if let corner { RoundedRectangle(cornerRadius: corner).fill(down ? Color.active : .clear) } }
             .scaleEffect(down ? shrink : 1).opacity(down && corner == nil ? 0.75 : 1)
             .animation(.glide, value: down)
+            .onChange(of: down) { _, now in if now { onPress?() } }
     }
 }
 
@@ -265,7 +268,9 @@ struct RoundButton: View {
     }
 
     var body: some View {
-        Icon(icon, glyph, color).frame(width: size, height: size).background(background, in: Circle()).tap(label, shrink: 0.9, onTap: onTap)
+        Icon(icon, glyph, color).frame(width: size, height: size).background(background, in: Circle())
+            // A finger needs 44 points even where the mark is smaller.
+            .frame(width: max(size, 44), height: max(size, 44)).tap(label, shrink: 0.9, onTap: onTap)
     }
 }
 
@@ -402,7 +407,7 @@ struct Search: View {
             Icon("search", 17)
             field.type(15).tint(.accent).autocorrectionDisabled().textInputAutocapitalization(.never).submitLabel(.search).accessibilityLabel(hint)
             if !query.isEmpty { RoundButton("close", "Clear", size: 36, glyph: 16) { query = "" } }
-        }.padding(.leading, 12).padding(.trailing, 4).frame(height: 42).background(Color.active, in: RoundedRectangle(cornerRadius: 13))
+        }.padding(.leading, 12).padding(.trailing, 4).frame(height: 44).background(Color.active, in: RoundedRectangle(cornerRadius: 13))
     }
 
     @ViewBuilder private var field: some View {

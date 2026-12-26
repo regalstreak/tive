@@ -37,16 +37,18 @@ enum Sheet: Identifiable {
     var sidebar = false
     var locked = false
     var covered = false
+    /// Nothing slides when the phone is asked to keep still; the view sets it.
+    var still = false
     /// What adds files to a message, which outlives the sheet that asks for it.
     var picking: Picking?
 
     func show(_ tool: Tool) {
         self.tool = tool
-        withAnimation(.glide) { place = .tools }
+        withAnimation(still ? nil : .glide) { place = .tools }
     }
 
-    func leave() { withAnimation(.glide) { place = nil } }
-    func showSidebar(_ on: Bool) { withAnimation(.glide) { sidebar = on } }
+    func leave() { withAnimation(still ? nil : .glide) { place = nil } }
+    func showSidebar(_ on: Bool) { withAnimation(still ? nil : .glide) { sidebar = on } }
 }
 
 /// The chat, with the sidebar beneath it at the left and the tools coming from the right.
@@ -56,6 +58,7 @@ struct Main: View {
     /// From 1, the sidebar, by way of 0, the chat, to -1, the tools: how far a finger has moved it.
     @State private var moved: CGFloat = 0
     @State private var isSideways: Bool?
+    @Environment(\.accessibilityReduceMotion) private var still
 
     var body: some View {
         @Bindable var nav = nav
@@ -75,7 +78,7 @@ struct Main: View {
                     if nav.place != nil || away < 1 {
                         Color.black.opacity(0.4 * (1 - away)).ignoresSafeArea().allowsHitTesting(false)
                         page.frame(maxWidth: .infinity, maxHeight: .infinity).background(Color.canvas.ignoresSafeArea())
-                            .offset(x: wide * away).transition(.move(edge: .trailing))
+                            .offset(x: wide * away).transition(nav.still ? .opacity : .move(edge: .trailing))
                     }
                 }
                 .gesture(HorizontalPan(onMove: { move($0, travel, wide) }, onEnd: { let go = $0; letGo(go, travel, wide) }))
@@ -85,6 +88,7 @@ struct Main: View {
         .modifier(Sheets())
         .modifier(Questions())
         .modifier(Pickers())
+        .onChange(of: still, initial: true) { nav.still = still }
         .onChange(of: store.called) {
             nav.sheet = nil
             nav.leave()
@@ -138,7 +142,7 @@ struct Main: View {
     private func letGo(_ end: HorizontalPan.End, _ travel: CGFloat, _ wide: CGFloat) {
         let at = spot(end.by, travel, wide)
         let goes = abs(end.speed) > 600 ? (end.speed > 0) == (at > 0) && at != 0 : isFar(at)
-        withAnimation(.glide) {
+        withAnimation(nav.still ? nil : .glide) {
             moved = 0
             if !goes || end.isCancelled { return }
             if nav.place != nil { nav.place = nav.place == .pair ? .settings : nil } else if nav.sidebar { nav.sidebar = false } else if at > 0 { nav.sidebar = true } else { nav.place = .tools }

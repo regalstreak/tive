@@ -326,9 +326,9 @@ private struct ChatMenu: View {
                 Option("Rename", icon: "edit") { name = session.title; renaming = true }
                 if session.sid == store.open {
                     Option("Find in chat", icon: "search") { nav.finding = true; dismiss() }
-                    Option("Copy the last answer", icon: "copy") {
-                        store.copy(store.messages.last { $0.role == "assistant" && !$0.isActivity }?.text ?? "")
-                        dismiss()
+                    // With no answer yet there is nothing to copy, so it is not offered.
+                    if let answer = store.messages.last(where: { $0.role == "assistant" && !$0.isActivity }) {
+                        Option("Copy the last answer", icon: "copy") { store.copy(answer.text); dismiss() }
                     }
                 }
                 if session.worktree != nil {

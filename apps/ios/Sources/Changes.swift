@@ -6,6 +6,8 @@ struct ChangesPage: View {
     @State private var opened: Set<String> = []
     /// What was tapped once to be undone; everything if empty.
     @State private var sure: String?
+    /// Says so when the computer stays out of reach.
+    @State private var late = false
 
     var body: some View {
         let files = store.standing?.files ?? []
@@ -30,6 +32,11 @@ struct ChangesPage: View {
             }
             if let standing = store.standing, standing.isRepo { Foot(standing: standing) }
         }.onAppear(perform: store.refreshChanges)
+        .task(id: store.connected) {
+            late = false
+            try? await Task.sleep(for: .seconds(3.5))
+            if !Task.isCancelled { late = true }
+        }
     }
 
     private func undo(_ path: String) {
@@ -46,6 +53,10 @@ struct ChangesPage: View {
                     : store.turnOnly ? ("Nothing", "The last turn changed no files") : ("All committed", "Changes show up here as they are made")
                 Text(title).type(17, .ink, .medium)
                 Text(detail).type(15, .muted).multilineTextAlignment(.center)
+            } else if late && !store.connected {
+                Text("Cannot reach your computer").type(17, .ink, .medium)
+                Text("Is it awake and online?").type(15, .muted).multilineTextAlignment(.center)
+                Pill("Try again", height: 36) { store.wake() }.padding(.top, 6)
             } else { Working() }
         }.padding(32).frame(maxWidth: .infinity, maxHeight: .infinity)
     }
@@ -124,7 +135,10 @@ private struct Foot: View {
     private var text: String {
         let typed = message.trimmingCharacters(in: .whitespacesAndNewlines), name = store.meta.title
         if !typed.isEmpty { return typed }
-        return name.count <= 72 ? name : name.prefix(72).split(separator: " ").dropLast().joined(separator: " ")
+        guard name.count > 72 else { return name }
+        let cut = name.prefix(72), words = cut.split(separator: " ")
+        // A title with no space in it keeps all 72 characters rather than becoming empty.
+        return words.count > 1 ? words.dropLast().joined(separator: " ") : String(cut)
     }
 
     var body: some View {

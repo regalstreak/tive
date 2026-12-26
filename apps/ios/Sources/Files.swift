@@ -8,6 +8,8 @@ struct FilesPage: View {
     @Environment(Store.self) private var store
     @Environment(Navigator.self) private var nav
     @State private var query = ""
+    /// Says so when the computer stays out of reach.
+    @State private var late = false
 
     private struct Row: Identifiable { let id: String, entry: Entry, depth: Int }
 
@@ -29,11 +31,29 @@ struct FilesPage: View {
         VStack(spacing: 0) {
             Search(query: $query, hint: "Find a file").padding(.horizontal, 14).padding(.vertical, 4)
             ScrollView {
-                LazyVStack(spacing: 0) { ForEach(rows) { row in view(row).transition(.opacity) } }.padding(.horizontal, 8).padding(.bottom, 40)
-                    // What was found moves with every letter.
-                    .animation(query.isEmpty ? .glide : nil, value: rows.map(\.id))
+                // Nothing is listed until the first folder arrives; offline that may be never.
+                if store.folders[""] == nil {
+                    if late && !store.connected { offline } else { Working().padding(40) }
+                } else {
+                    LazyVStack(spacing: 0) { ForEach(rows) { row in view(row).transition(.opacity) } }.padding(.horizontal, 8).padding(.bottom, 40)
+                        // What was found moves with every letter.
+                        .animation(query.isEmpty ? .glide : nil, value: rows.map(\.id))
+                }
             }.scrollDismissesKeyboard(.immediately)
         }.onChange(of: query) { if !query.allSatisfy(\.isWhitespace) { store.command("files", ["query": query.trimmingCharacters(in: .whitespaces)]) } }
+        .task(id: store.connected) {
+            late = false
+            try? await Task.sleep(for: .seconds(3.5))
+            if !Task.isCancelled { late = true }
+        }
+    }
+
+    private var offline: some View {
+        VStack(spacing: 8) {
+            Text("Cannot reach your computer").type(17, .ink, .medium)
+            Text("Is it awake and online?").type(15, .muted).multilineTextAlignment(.center)
+            Pill("Try again", height: 36) { store.wake() }
+        }.padding(40).frame(maxWidth: .infinity)
     }
 
     private func view(_ row: Row) -> some View {
@@ -77,6 +97,8 @@ private struct FilePage: View {
     @State private var shown: URL?
     /// Looks at what a page is written as.
     @State private var source = false
+    /// A changed text that was asked to be thrown away once.
+    @State private var sure = false
 
     var body: some View {
         VStack(spacing: 0) {
@@ -114,7 +136,13 @@ private struct FilePage: View {
 
     private var head: some View {
         HStack(spacing: 6) {
-            RoundButton(writing != nil ? "close" : "back", "Back to the files") { if writing != nil { writing = nil } else { store.file = nil } }
+            RoundButton(writing != nil ? "close" : "back", writing != nil ? "Discard the changes" : "Back to the files") {
+                if writing == nil { store.file = nil; return }
+                // A changed text is not thrown away by a stray tap.
+                if writing == file.text || sure { writing = nil; sure = false; return }
+                sure = true
+                store.toast = "Tap again to discard the changes"
+            }
             FileIcon(file.path)
             VStack(alignment: .leading, spacing: 1) {
                 Text(fileName(file.path)).type(15, .ink, .medium).lineLimit(1)

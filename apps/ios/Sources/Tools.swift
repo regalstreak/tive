@@ -15,7 +15,7 @@ struct ToolsPage: View {
                         if chosen { Text(one.title).type(15, .ink, .medium).lineLimit(1).fixedSize() }
                     }.padding(.horizontal, 13).frame(height: 38)
                         .background { if chosen { RoundedRectangle(cornerRadius: 12).fill(Color.active).matchedGeometryEffect(id: "chosen", in: room) } }
-                        .tap(one.title) { withAnimation(.glide) { nav.tool = one } }.accessibilityAddTraits(chosen ? .isSelected : [])
+                        .tap(one.title) { withAnimation(nav.still ? nil : .glide) { nav.tool = one } }.accessibilityAddTraits(chosen ? .isSelected : [])
                 }
                 Spacer()
             }.padding(EdgeInsets(top: 6, leading: 6, bottom: 8, trailing: 10))
@@ -46,7 +46,7 @@ struct TabStrip<Tab: Identifiable>: View {
                             HStack(spacing: 0) {
                                 Text(name(one)).type(14, isChosen ? .ink : .muted, .medium).lineLimit(1).frame(maxWidth: 130).fixedSize()
                                 if isChosen { RoundButton("close", closing, size: 32, glyph: 12, color: .faint) { onClose(one) } }
-                            }.padding(.leading, 12).padding(.trailing, isChosen ? 2 : 12).frame(height: 34)
+                            }.padding(.leading, 12).padding(.trailing, isChosen ? 2 : 12).frame(height: 44)
                                 .background(isChosen ? Color.active : .clear, in: RoundedRectangle(cornerRadius: 11)).tap { onChoose(one) }.id(one.id)
                         }
                     }

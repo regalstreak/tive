@@ -65,6 +65,8 @@ struct SchedulesPage: View {
                         nav.showSidebar(false)
                     }
                 }
+                // The rest of the card opens the editor too, as on the other apps.
+                Spacer(minLength: 8).frame(height: 36).contentShape(Rectangle()).tap { form = schedule }
             }.padding(EdgeInsets(top: 0, leading: 8, bottom: 6, trailing: 12))
         }
     }
@@ -129,7 +131,7 @@ private struct Form: View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 7) {
                 ForEach(names.indices, id: \.self) { ix in
-                    Text(names[ix]).type(14, ix == chosen ? .white : .soft).padding(.horizontal, 14).frame(height: 36)
+                    Text(names[ix]).type(14, ix == chosen ? .white : .soft).padding(.horizontal, 14).frame(height: 44)
                         .background(ix == chosen ? Color.accent : .raised, in: Capsule()).tap { onChoose(ix) }
                 }
             }

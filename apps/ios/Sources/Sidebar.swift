@@ -52,7 +52,15 @@ struct Sidebar: View {
                 LazyVStack(alignment: .leading, spacing: 0) {
                     ForEach(rows) { row in view(row) }
                     if rows.isEmpty {
-                        Text(!query.isEmpty ? "No chats found" : store.connected ? "No chats yet" : "Connecting to your computer…").type(15, .muted).padding(12)
+                        if query.isEmpty && !store.connected {
+                            VStack(spacing: 10) {
+                                Working()
+                                Text("Connecting to your computer…").type(15, .muted)
+                                Pill("Try again", height: 36) { store.wake() }
+                            }.frame(maxWidth: .infinity).padding(20)
+                        } else {
+                            Text(query.isEmpty ? "No chats yet" : "No chats found").type(15, .muted).padding(12)
+                        }
                     }
                 }.padding(.horizontal, 8).animation(.glide, value: rows.map(\.id))
             }.scrollDismissesKeyboard(.immediately)
@@ -78,13 +86,13 @@ struct Sidebar: View {
         }
     }
 
-    private func show(_ place: Place) { withAnimation(.glide) { nav.place = place } }
+    private func show(_ place: Place) { withAnimation(nav.still ? nil : .glide) { nav.place = place } }
 
     private func count(_ text: String, _ color: Color, _ mark: Mark) -> some View {
         HStack(spacing: 7) {
             Dot(color)
             Text(text).type(13, filter == mark ? .ink : .soft)
-        }.padding(.horizontal, 12).frame(height: 30).background(filter == mark ? Color.active : .hover, in: Capsule())
+        }.padding(.horizontal, 12).frame(height: 44).background(filter == mark ? Color.active : .hover, in: Capsule())
             .tap { filter = filter == mark ? nil : mark }
     }
 
@@ -110,7 +118,8 @@ struct Sidebar: View {
                     if folded { Icon("right", 13, .faint) }
                 }.frame(maxWidth: .infinity, alignment: .leading)
                 if let mark { MarkView(mark: mark) }
-            }.padding(.leading, 12).frame(height: 40).press(onHold: { nav.sheet = .project(folder) }) { store.prefs.fold(folder) }
+            }.padding(.leading, 12).frame(height: 44).press(onHold: { nav.sheet = .project(folder) }) { store.prefs.fold(folder) }
+                .accessibilityHint("Hold to change its colour or start a chat here")
             if let more {
                 Text(more == 0 ? "Less" : "\(more) more").type(13, .faint).padding(6)
                     .tap { if more == 0 { unfolded.remove(folder) } else { unfolded.insert(folder) } }
@@ -204,9 +213,10 @@ private struct ChatRow: View {
             if session.agent != "pi" { Icon("agent-" + session.agent, 14, .faint) }
             if let mark { MarkView(mark: mark) } else { Text(ago(session.mtime)).type(12.5, .faint) }
         }
-        .padding(.horizontal, 14).padding(.vertical, 8).frame(minHeight: 42)
+        .padding(.horizontal, 14).padding(.vertical, 8).frame(minHeight: 44)
         .background { if isOpen { Capsule().fill(Color.active).overlay(Capsule().strokeBorder(Color.hairline)) } }
         .press(21, onHold: { nav.sheet = .chat(session) }, onTap: onTap)
+        .accessibilityHint("Hold for pin, rename, archive or remove")
     }
 
     /// Commands tend to start by going somewhere, which says nothing about what they do.

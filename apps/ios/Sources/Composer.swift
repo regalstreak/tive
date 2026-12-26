@@ -104,6 +104,10 @@ struct Composer: View {
         }
         .onChange(of: draft.word) { _, word in if word.hasPrefix("@") { store.command("files", ["query": String(word.dropFirst())]) } }
         .onChange(of: nav.editing?.id) { if let message = nav.editing { draft.put(message.text); focused = true } }
+        // Dragging the keyboard away leaves the box tall unless focus follows it.
+        .task {
+            for await _ in NotificationCenter.default.notifications(named: UIResponder.keyboardWillHideNotification) { focused = false }
+        }
     }
 
     private func choice(_ text: String, _ color: Color = .muted, _ weight: Font.Weight = .regular, onTap: @escaping () -> Void) -> some View {

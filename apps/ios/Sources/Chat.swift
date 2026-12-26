@@ -130,7 +130,13 @@ private struct Talk: View {
     private func loadEarlier() {
         if store.earlier == 0 || keeper.prepending { return }
         keeper.prepending = true
+        let was = store.earlier
         store.loadEarlier()
+        // An answer that never comes must not wedge the chat: let a later scroll ask again.
+        Task {
+            try? await Task.sleep(for: .seconds(4))
+            if !Task.isCancelled && store.earlier == was { keeper.prepending = false }
+        }
     }
 
     private func goToEnd() {
@@ -264,10 +270,10 @@ private struct Header: View {
                     .tap(shrink: 1) { if let session = store.sessions.first(where: { $0.sid == store.open }) { nav.sheet = .chat(session) } }
                     .accessibilityHint("Chat menu").accessibilityIdentifier("chat-menu")
                 if let share = meta.usage?.share {
-                    Ring(share: share, color: share > 0.8 ? .working : .muted).padding(10).tap("Context") { nav.sheet = .usage }
+                    Ring(share: share, color: share > 0.8 ? .working : .muted).frame(width: 44, height: 44).tap("Context") { nav.sheet = .usage }
                 }
                 if let changes = meta.changes, changes.files > 0 {
-                    Counts(added: changes.additions, removed: changes.deletions).padding(.horizontal, 12).frame(height: 34)
+                    Counts(added: changes.additions, removed: changes.deletions).padding(.horizontal, 12).frame(height: 44)
                         .background(Color.raised, in: Capsule()).tap("Changes") { nav.show(.changes) }
                 }
                 RoundButton("panel", "Files, browser and terminal", size: 44, color: .ink) { nav.show(nav.tool) }
@@ -344,7 +350,8 @@ private struct Lost: View {
                         Text(store.refused != nil ? "Not let in" : "Cannot reach your computer").type(14, .ink, .medium)
                         Text(store.refused ?? "Is it awake and online? Trying again…").type(13, .muted)
                     }.frame(maxWidth: .infinity, alignment: .leading)
-                    if store.refused != nil { Pill("Pair", height: 36) { withAnimation(.glide) { nav.place = .pair } } }
+                    if store.refused != nil { Pill("Pair", height: 36) { withAnimation(nav.still ? nil : .glide) { nav.place = .pair } } }
+                    else { Pill("Try again", height: 36) { store.wake() } }
                 }.padding(14).background(Color.popover, in: RoundedRectangle(cornerRadius: 16))
                     .overlay(RoundedRectangle(cornerRadius: 16).strokeBorder(Color.hairline)).padding(.horizontal, 16).appears()
             }
@@ -408,7 +415,7 @@ private struct Said: View, Equatable {
                         .tap(shrink: 0.985, onHold: { nav.sheet = .said(message) }) { putKeyboardAway() }
                         .accessibilityAction(named: "Copy or edit") { nav.sheet = .said(message) }
                 }
-            }.padding(.leading, 44).frame(maxWidth: .infinity, alignment: .trailing).padding(.top, 22).padding(.bottom, 14)
+            }.frame(maxWidth: 320, alignment: .trailing).padding(.leading, 44).frame(maxWidth: .infinity, alignment: .trailing).padding(.top, 22).padding(.bottom, 14)
         } else if message.made {
             VStack(alignment: .leading, spacing: 8) {
                 ForEach(message.files.indices, id: \.self) { Picture(file: message.files[$0], about: message.result) }

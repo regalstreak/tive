@@ -1,4 +1,5 @@
 import SwiftUI
+import UniformTypeIdentifiers
 import WebKit
 
 // Many sites send whoever says to be part of an app a page for phones of long ago, or do not let them log in.
@@ -36,6 +37,8 @@ private func isOfComputer(_ url: URL?) -> Bool { url?.scheme == "http" && ["loca
     /// Until when a tap counts as asking for a download.
     @ObservationIgnored private var tapped = Date.distantPast
     @ObservationIgnored private var saving: [ObjectIdentifier: (URL, String)] = [:]
+    /// Holds a page's file picker until it answers.
+    @ObservationIgnored private var panel: Panel?
 
     var name: String { title.isEmpty ? URL(string: address)?.host() ?? "New tab" : title }
 
@@ -96,6 +99,9 @@ private func isOfComputer(_ url: URL?) -> Bool { url?.scheme == "http" && ["loca
     }
 
     func again() { if problem == nil, let web { web.reload() } else { visit(address) } }
+
+    /// While a page hangs, the reload glyph becomes a stop.
+    func stop() { problem = nil; progress = 1; web?.stopLoading() }
 
     func back() {
         problem = nil
@@ -226,6 +232,19 @@ private func isOfComputer(_ url: URL?) -> Bool { url?.scheme == "http" && ["loca
     func webView(_ web: WKWebView, runJavaScriptConfirmPanelWithMessage message: String, initiatedByFrame frame: WKFrameInfo, completionHandler done: @escaping (Bool) -> Void) { ask(message, cancel: true) { done($0 != nil) } }
     func webView(_ web: WKWebView, runJavaScriptTextInputPanelWithPrompt prompt: String, defaultText: String?, initiatedByFrame frame: WKFrameInfo, completionHandler done: @escaping (String?) -> Void) { ask(prompt, defaultText ?? "", cancel: true, done) }
 
+    /// An `<input type="file">` gets the phone's file picker, as on the other apps. WebKit offers this from 18.4.
+    @available(iOS 18.4, *)
+    func webView(_ web: WKWebView, runOpenPanelWith parameters: WKOpenPanelParameters, initiatedByFrame frame: WKFrameInfo, completionHandler: @escaping ([URL]?) -> Void) {
+        let picker = UIDocumentPickerViewController(forOpeningContentTypes: [.item], asCopy: true)
+        picker.allowsMultipleSelection = parameters.allowsMultipleSelection
+        let panel = Panel { [weak self] urls in self?.panel = nil; completionHandler(urls) }
+        self.panel = panel
+        picker.delegate = panel
+        var top = web.window?.rootViewController
+        while let next = top?.presentedViewController { top = next }
+        if let top { top.present(picker, animated: true) } else { completionHandler(nil) }
+    }
+
     // MARK: Downloads
 
     func webView(_ web: WKWebView, navigationAction: WKNavigationAction, didBecome download: WKDownload) { download.delegate = self }
@@ -265,13 +284,24 @@ private func isOfComputer(_ url: URL?) -> Bool { url?.scheme == "http" && ["loca
 
 /// The tabs of a project. There is always one.
 @Observable final class WebTabs {
-    /// By folder, so that coming back is no start over.
+    /// By folder, so that coming back is no start over; only the folders looked at last are kept.
     nonisolated(unsafe) private static var projects: [String: WebTabs] = [:]
+    nonisolated(unsafe) private static var order: [String] = []
 
     static func of(_ folder: String, _ store: Store) -> WebTabs {
-        if let known = projects[folder] { return known }
+        if let known = projects[folder] {
+            order.removeAll { $0 == folder }
+            order.append(folder)
+            return known
+        }
         let made = WebTabs(store)
         projects[folder] = made
+        order.removeAll { $0 == folder }
+        order.append(folder)
+        while order.count > 4 {
+            let old = order.removeFirst()
+            projects.removeValue(forKey: old)?.all.forEach { $0.end() }
+        }
         return made
     }
 
@@ -311,6 +341,16 @@ private func isOfComputer(_ url: URL?) -> Bool { url?.scheme == "http" && ["loca
     }
 }
 
+/// The page waits for this; it is let go of once the picker is done.
+private final class Panel: NSObject, UIDocumentPickerDelegate {
+    private let done: ([URL]?) -> Void
+
+    init(_ done: @escaping ([URL]?) -> Void) { self.done = done }
+
+    func documentPicker(_ controller: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL]) { done(urls) }
+    func documentPickerWasCancelled(_ controller: UIDocumentPickerViewController) { done(nil) }
+}
+
 private struct WebScreen: UIViewRepresentable {
     let web: WKWebView
 
@@ -337,15 +377,16 @@ struct WebPage: View {
                     .keyboardType(.webSearch).textInputAutocapitalization(.never).autocorrectionDisabled().submitLabel(.go).onSubmit { if let to = Tive.address(typed) { tab.visit(to) } }
                     .padding(.horizontal, 14).frame(height: 42).background(Color.raised, in: RoundedRectangle(cornerRadius: 14))
                 if tab.web != nil {
-                    RoundButton("reload", "Reload", onTap: tab.again)
+                    if tab.progress < 1 && tab.problem == nil { RoundButton("close", "Stop", onTap: tab.stop) }
+                    else { RoundButton("reload", "Reload", onTap: tab.again) }
                     RoundButton("camera", "Add a picture of it to the message") { picture(tab) }
                 }
             }.padding(.horizontal, 8)
             GeometryReader { room in if tab.progress < 1 && tab.web != nil && tab.problem == nil { Color.accent.frame(width: room.size.width * tab.progress) } }.frame(height: 2).padding(.top, 6)
             ZStack {
-                if let web = tab.web { WebScreen(web: web).id(tab.id) }
-                if let problem = tab.problem { failed(problem, tab) } else if tab.address.isEmpty { servers(tab) } else if !tab.painted { Color.canvas }
-            }.frame(maxHeight: .infinity)
+                if let web = tab.web { WebScreen(web: web).id(tab.id).transition(.opacity) }
+                if let problem = tab.problem { failed(problem, tab).transition(.opacity) } else if tab.address.isEmpty { servers(tab) } else if !tab.painted { Color.canvas }
+            }.frame(maxHeight: .infinity).animation(.glide, value: tab.id)
         }
         .onChange(of: [tab.id.uuidString, tab.address], initial: true) { if !focused { typed = tab.address } }
         .onChange(of: focused) {
