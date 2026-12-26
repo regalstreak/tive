@@ -67,7 +67,8 @@ final class TerminalView: UIView, UIKeyInput, UITextInputTraits {
     }
 
     override func gestureRecognizerShouldBegin(_ recognizer: UIGestureRecognizer) -> Bool {
-        guard let pan = recognizer as? UIPanGestureRecognizer else { return true }
+        // Asked as well for those of the pages around it, which go sideways.
+        guard let pan = recognizer as? UIPanGestureRecognizer, pan.view === self else { return true }
         let speed = pan.velocity(in: self)
         return abs(speed.y) > abs(speed.x)
     }
@@ -78,7 +79,7 @@ final class TerminalView: UIView, UIKeyInput, UITextInputTraits {
     private func color(_ number: Int) -> UIColor {
         switch number {
         case -1: UIColor(.ink).resolvedColor(with: traitCollection)
-        case -2: UIColor(.canvas).resolvedColor(with: traitCollection)
+        case -2: UIColor(.sheet).resolvedColor(with: traitCollection)
         case 0..<16: UIColor(Color((traitCollection.userInterfaceStyle == .light ? lightInks : darkInks)[number]))
         default: UIColor(Color(UInt32(number & 0xFFFFFF)))
         }
@@ -174,8 +175,9 @@ struct TerminalPage: View {
             HStack(spacing: 0) {
                 TabStrip(all: store.ownShells, chosen: shell?.id, name: \.title, closing: "End this terminal", onChoose: { store.chosenShell[$0.folder] = $0.id }, onClose: close) { store.command("terminal_new") }
                 Spacer(minLength: 0)
-                Text("Add to message").type(14, .accent).lineLimit(1).fixedSize().padding(8).tap { store.draft.quote("From the terminal:", "", store.terminalText()); nav.leave() }
-            }.padding(.horizontal, 8)
+                Text("Add to message").type(13.5, .soft, .medium).lineLimit(1).fixedSize().padding(8).tap { store.draft.quote("From the terminal:", "", store.terminalText()); nav.leave() }
+            }.padding(.trailing, 8)
+            VStack(spacing: 0) {
             ZStack {
                 TerminalScreen(screen: store.screen?.terminal == shell?.id ? store.screen : nil, onMade: { view = $0 }) { view in
                     view.onSize = { columns, lines in DispatchQueue.main.async { room = [columns, lines] } }
@@ -184,7 +186,7 @@ struct TerminalPage: View {
                     view.onScroll = { store.terminal("scroll", ["lines": $0]) }
                 }
                 if shell == nil { Working() }
-            }.padding(.top, 6)
+            }.padding(.top, 8)
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 6) {
                     button("esc") { key("escape") }
@@ -196,9 +198,10 @@ struct TerminalPage: View {
                     PasteKey { text in store.terminal("paste", ["text": text]) } onPicture: { picture in
                         guard let picture, let file = outgoing("picture", picture) else { store.toast = "That picture could not be read"; return }
                         store.terminal("picture", ["mimeType": file.mime, "data": file.data])
-                    }.frame(width: 62, height: 44)
+                    }.frame(width: 62, height: 40)
                 }.padding(.horizontal, 8).padding(.vertical, 7)
             }
+            }.background(Color.sheet.ignoresSafeArea(edges: .bottom))
         }
         // The first terminal of a project starts when someone looks for it.
         .onChange(of: [shell?.id, store.open, "\(store.connected)"], initial: true) {
@@ -223,8 +226,8 @@ struct TerminalPage: View {
     }
 
     private func button(_ name: String, on: Bool = false, onTap: @escaping () -> Void) -> some View {
-        Text(name).type(14, on ? .white : .soft, .medium).padding(.horizontal, 11).frame(minWidth: 44).frame(height: 44)
-            .background { if on { Color.clear.lit(Color.accent, 12) } else { Pane(lit: .button, corner: 12) } }.tap(name, shrink: 0.92, onTap: onTap)
+        Text(name).type(14, on ? .white : .soft, .medium).padding(.horizontal, 11).frame(minWidth: 44).frame(height: 40)
+            .background { if on { Color.clear.lit(Color.accent, 12) } else { Pane(lit: .quiet, corner: 12) } }.tap(name, shrink: 0.92, onTap: onTap)
     }
 }
 

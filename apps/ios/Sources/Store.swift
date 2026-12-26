@@ -506,20 +506,26 @@ enum Mark: Int { case blocked, working, unseen }
     }
 }
 
-/// What can be felt. Only what means something: a phone that buzzes at every tap says nothing.
+/// What can be felt: a light tick for whatever is tapped, and more for what means something.
 enum Feel {
-    case sent, done, asked, yes, no, stopped, edge, step, hold
+    case sent, done, asked, yes, no, stopped, edge, step, hold, tap
+    nonisolated(unsafe) private static var last = Date.distantPast
 
     func play() {
+        // What a tap did may be felt already.
+        if self == .tap && -Self.last.timeIntervalSinceNow < 0.08 { return }
+        Self.last = .now
         switch self {
-        case .sent: UIImpactFeedbackGenerator(style: .light).impactOccurred()
+        case .tap: UIImpactFeedbackGenerator(style: .light).impactOccurred(intensity: 0.7)
+        case .sent: UIImpactFeedbackGenerator(style: .medium).impactOccurred()
         // Two soft ones, as opposed to the firm ones of a question.
         case .done: twice(.soft, .soft)
         case .asked: twice(.medium, .rigid)
         case .yes: UINotificationFeedbackGenerator().notificationOccurred(.success)
         case .no: UINotificationFeedbackGenerator().notificationOccurred(.error)
         case .stopped, .hold: UIImpactFeedbackGenerator(style: .medium).impactOccurred()
-        case .edge, .step: UISelectionFeedbackGenerator().selectionChanged()
+        case .edge: UIImpactFeedbackGenerator(style: .rigid).impactOccurred(intensity: 0.7)
+        case .step: UISelectionFeedbackGenerator().selectionChanged()
         }
     }
 

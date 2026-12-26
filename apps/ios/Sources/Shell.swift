@@ -53,7 +53,7 @@ enum Sheet: Identifiable {
     func showSidebar(_ on: Bool) { withAnimation(still ? nil : .glide) { sidebar = on } }
 }
 
-/// The chat, with the sidebar beneath it at the left and the tools coming from the right.
+/// The chat lies on top. It slides to the right off the sidebar, and to the left off the tools.
 struct Main: View {
     @Environment(Store.self) private var store
     @Environment(Navigator.self) private var nav
@@ -76,8 +76,16 @@ struct Main: View {
                     Color.frame.ignoresSafeArea()
                     Sidebar().frame(width: travel).offset(x: -travel * 0.22 * (1 - open)).opacity(open)
                         .accessibilityHidden(!nav.sidebar)
-                    chat(open).offset(x: travel * open).accessibilityHidden(nav.sidebar || nav.place != nil)
-                    if nav.place != nil || away < 1 {
+                    let beneath = nav.place == nil || nav.place == .tools
+                    let under: CGFloat = beneath ? 1.0 - away : 0.0
+                    if beneath && away < 1 {
+                        // It barely moves while the chat slides off it.
+                        ToolsPage().frame(maxWidth: .infinity, maxHeight: .infinity).background(Color.frame.ignoresSafeArea())
+                            .offset(x: wide * 0.22 * away).opacity(1.0 - 0.7 * Double(away))
+                            .transition(nav.still ? .opacity : .offset(x: wide * 0.22).combined(with: .opacity))
+                    }
+                    chat(open, under).offset(x: travel * open - wide * under).accessibilityHidden(nav.sidebar || nav.place != nil)
+                    if !beneath {
                         Color.black.opacity(0.4 * (1 - away)).ignoresSafeArea().allowsHitTesting(false)
                         page.frame(maxWidth: .infinity, maxHeight: .infinity).background(Color.canvas.ignoresSafeArea())
                             .offset(x: wide * away).transition(nav.still ? .opacity : .move(edge: .trailing))
@@ -100,8 +108,10 @@ struct Main: View {
         .onChange(of: nav.place) { putKeyboardAway() }
     }
 
-    private func chat(_ open: CGFloat) -> some View {
-        ChatPage()
+    private func chat(_ open: CGFloat, _ under: CGFloat) -> some View {
+        // Halfway it is the most of a thing of its own; out of sight, nothing of it may show.
+        let lifted = under > 0 ? min(4 * under * (1 - under), 1) : open
+        return ChatPage()
             .overlay {
                 // Beside the open sidebar, the chat only brings itself back.
                 if open > 0 {
@@ -110,13 +120,13 @@ struct Main: View {
                 }
             }
             .background(Color.canvas.ignoresSafeArea())
-            .mask { RoundedRectangle(cornerRadius: open > 0 ? 50 : 0, style: .continuous).ignoresSafeArea() }
-            .shadow(color: .black.opacity(0.3 * open), radius: 24)
+            .mask { RoundedRectangle(cornerRadius: open > 0 || under > 0 ? 50 : 0, style: .continuous).ignoresSafeArea() }
+            .shadow(color: .black.opacity(0.3 * lifted), radius: 24)
     }
 
     @ViewBuilder private var page: some View {
         switch nav.place ?? .tools {
-        case .tools: ToolsPage()
+        case .tools: EmptyView()
         case .settings: SettingsPage()
         case .schedules: SchedulesPage()
         // Another computer is connected from the settings.

@@ -317,7 +317,7 @@ pub fn icon_button(id: impl Into<ElementId>, name: &'static str, theme: &Theme) 
 pub fn tool(id: &'static str, name: &'static str, tip: String, active: bool, theme: &Theme) -> Stateful<Div> {
     icon_button(id, name, theme)
         .size(px(30.))
-        .when(active, |d| d.glass(Glass::Chosen, 9., theme))
+        .when(active, |d| d.glass(Glass::Row, 9., theme))
         .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
         .tooltip(move |_, cx| cx.new(|_| Tip(tip.clone().into())).into())
 }
@@ -491,7 +491,7 @@ pub fn tab(
         .rounded(px(7.))
         .cursor_pointer()
         .text_color(if chosen { text } else { theme.muted })
-        .when(chosen, |d| d.glass(Glass::Chosen, 8., theme))
+        .when(chosen, |d| d.glass(Glass::Row, 7., theme))
         .when(!chosen, |d| d.hover(move |s| s.bg(hover)))
         .active(move |s| s.bg(pressed))
         .child(div().min_w_0().truncate().child(name.into()))

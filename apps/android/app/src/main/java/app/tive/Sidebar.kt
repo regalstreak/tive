@@ -116,12 +116,12 @@ fun Sidebar(store: Store, nav: Navigator, onOpened: () -> Unit) {
         if (query.isEmpty() && waiting + working > 0) {
             Row(Modifier.padding(start = 14.dp, bottom = 2.dp), Arrangement.spacedBy(8.dp)) {
                 if (waiting > 0) {
-                    Count(if (waiting == 1) "1 needs you" else "$waiting need you", colors.working, filter == Mark.Blocked) {
+                    Count(if (waiting == 1) "1 needs you" else "$waiting need you", colors.working, filter == Mark.Blocked, true) {
                         filter = if (filter == Mark.Blocked) null else Mark.Blocked
                     }
                 }
                 if (working > 0) {
-                    Count("$working working", colors.muted, filter == Mark.Working) {
+                    Count("$working working", colors.muted, filter == Mark.Working, false) {
                         filter = if (filter == Mark.Working) null else Mark.Working
                     }
                 }
@@ -256,11 +256,11 @@ fun Search(
 ) {
     var typing by remember { mutableStateOf(false) }
     Row(
-    modifier.fillMaxWidth().height(44.dp).onFocusChanged { typing = it.hasFocus }.lit(if (typing) Lit.Typing else Lit.Well, RoundedCornerShape(15.dp))
-        .padding(start = 13.dp, end = 4.dp),
+    modifier.fillMaxWidth().height(40.dp).onFocusChanged { typing = it.hasFocus }.lit(if (typing) Lit.Typing else Lit.Well, CircleShape)
+        .padding(start = 14.dp, end = 2.dp),
     Arrangement.spacedBy(9.dp), Alignment.CenterVertically,
 ) {
-    Icon("search", size = 17.dp)
+    Icon("search", size = 16.dp, color = colors.faint)
     Box(Modifier.weight(1f)) {
         if (query.isEmpty()) Txt(hint, color = colors.faint, size = 15.sp)
         BasicTextField(
@@ -280,13 +280,14 @@ fun Search(
 }
 
 @Composable
-private fun Count(text: String, color: androidx.compose.ui.graphics.Color, on: Boolean, onTap: () -> Unit) = Row(
-    Modifier.tap(onTap = onTap).heightIn(min = 48.dp).padding(vertical = 8.dp).heightIn(min = 32.dp).lit(if (on) Lit.Chosen else Lit.Card, CircleShape)
+private fun Count(text: String, color: androidx.compose.ui.graphics.Color, on: Boolean, loud: Boolean, onTap: () -> Unit) = Row(
+    Modifier.tap(onTap = onTap).heightIn(min = 48.dp).padding(vertical = 8.dp).heightIn(min = 32.dp).clip(CircleShape)
+        .background(if (loud) color.copy(alpha = if (on) 0.34f else 0.16f) else colors.text.copy(alpha = if (on) 0.18f else 0.07f))
         .padding(horizontal = 12.dp),
     Arrangement.spacedBy(7.dp), Alignment.CenterVertically,
 ) {
     Dot(color)
-    Txt(text, size = 13.sp, color = if (on) colors.text else colors.soft)
+    Txt(text, size = 13.sp, color = if (on || loud) colors.text else colors.soft, weight = if (loud) FontWeight.Medium else FontWeight.Normal)
 }
 
 @Composable
@@ -320,10 +321,10 @@ private fun ChatRow(store: Store, nav: Navigator, row: Row.Chat, onTap: () -> Un
     val session = row.session
     val mark = store.markOf(session)
     val isOpen = store.open == session.sid
-    val shape = RoundedCornerShape(15.dp)
+    val shape = RoundedCornerShape(12.dp)
     Row(
         Modifier.fillMaxWidth()
-            .then(if (isOpen) Modifier.lit(Lit.Chosen, shape) else Modifier)
+            .then(if (isOpen) Modifier.lit(Lit.Row, shape) else Modifier)
             .press(shape, onHold = { nav.sheet = Sheet.Chat(session) }, onTap = onTap)
             .heightIn(min = 42.dp)
             // Below the chat that started it.
@@ -332,7 +333,7 @@ private fun ChatRow(store: Store, nav: Navigator, row: Row.Chat, onTap: () -> Un
     ) {
         if (row.away) ProjectTile(session.folder, store.prefs)
         Column(Modifier.weight(1f)) {
-            Txt(session.title, color = if (isOpen || mark != null) colors.text else colors.soft, lines = 1)
+            Txt(session.title, weight = if (isOpen) FontWeight.Medium else FontWeight.Normal, color = if (isOpen || mark != null) colors.text else colors.soft, lines = 1)
             val detail = row.snippet ?: doing(session).takeIf { mark == Mark.Blocked || mark == Mark.Working }
             if (detail != null) {
                 Txt(detail, size = 12.5.sp, color = if (mark == Mark.Blocked) colors.working else colors.faint, lines = 1)

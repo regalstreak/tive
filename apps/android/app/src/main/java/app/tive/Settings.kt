@@ -62,7 +62,7 @@ fun SettingsPage(store: Store, nav: Navigator, askToNotify: () -> Unit, onBack: 
                     val pick = { chosen = agent.id; store.prefs.agent = agent.id }
                     val detail = if (ready) "${agent.models.size} models" else "Not ready on your computer"
                     Line(agent.name, detail, "agent-${agent.id}", !ready, pick.takeIf { ready }) {
-                        if (chosen == agent.id) Icon("check", size = 19.dp, color = colors.text)
+                        if (chosen == agent.id) Icon("check", size = 20.dp, color = colors.accent)
                         if (!ready) Pill("Check again", height = 36.dp) {
                             store.request("models", "refresh" to JsonPrimitive(true))
                             store.toast = "Asking your agents again…"

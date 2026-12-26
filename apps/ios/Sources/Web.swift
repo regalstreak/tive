@@ -370,23 +370,25 @@ struct WebPage: View {
             HStack(spacing: 0) {
                 TabStrip(all: tabs.all, chosen: tab.id, name: \.name, closing: "Close this tab", onChoose: { tabs.chosen = $0.id }, onClose: tabs.close) { if !tab.address.isEmpty { tabs.add() } }
                 Spacer(minLength: 0)
-            }.padding(.horizontal, 8).padding(.bottom, 5)
-            HStack(spacing: 2) {
-                RoundButton("back", "Back", color: tab.canGoBack ? .soft : .faint) { if tab.canGoBack { tab.back() } }
+            }
+            VStack(spacing: 0) {
+            HStack(spacing: 0) {
+                if tab.canGoBack { RoundButton("back", "Back", onTap: tab.back) } else { Color.clear.frame(width: 8, height: 44) }
                 TextField("", text: $typed, prompt: Text("Port, address or search").foregroundStyle(Color.faint)).type(15).tint(.accent).focused($focused).accessibilityLabel("Port, address or search")
                     .keyboardType(.webSearch).textInputAutocapitalization(.never).autocorrectionDisabled().submitLabel(.go).onSubmit { if let to = Tive.address(typed) { tab.visit(to) } }
-                    .padding(.horizontal, 14).frame(height: 42).lit(.well, 15)
+                    .padding(.horizontal, 15).frame(height: 38).lit(focused ? .typing : .well, 19)
                 if tab.web != nil {
                     if tab.progress < 1 && tab.problem == nil { RoundButton("close", "Stop", onTap: tab.stop) }
                     else { RoundButton("reload", "Reload", onTap: tab.again) }
                     RoundButton("camera", "Add a picture of it to the message") { picture(tab) }
                 }
-            }.padding(.horizontal, 8)
+            }.padding(.leading, 2).padding(.trailing, 10).padding(.top, 5)
             GeometryReader { room in if tab.progress < 1 && tab.web != nil && tab.problem == nil { Color.accent.frame(width: room.size.width * tab.progress) } }.frame(height: 2).padding(.top, 6)
             ZStack {
                 if let web = tab.web { WebScreen(web: web).id(tab.id).transition(.opacity) }
-                if let problem = tab.problem { failed(problem, tab).transition(.opacity) } else if tab.address.isEmpty { servers(tab) } else if !tab.painted { Color.canvas }
+                if let problem = tab.problem { failed(problem, tab).transition(.opacity) } else if tab.address.isEmpty { servers(tab) } else if !tab.painted { Color.sheet }
             }.frame(maxHeight: .infinity).animation(.glide, value: tab.id)
+            }.background(Color.sheet.ignoresSafeArea(edges: .bottom))
         }
         .onChange(of: [tab.id.uuidString, tab.address], initial: true) { if !focused { typed = tab.address } }
         .onChange(of: focused) {
@@ -413,32 +415,41 @@ struct WebPage: View {
             Text("This page did not load").type(17, .ink, .medium)
             Text(why).type(15, .muted).multilineTextAlignment(.center).padding(.bottom, 15)
             Pill("Try again") { tab.visit(tab.address) }
-        }.padding(32).frame(maxWidth: .infinity, maxHeight: .infinity).background(Color.canvas)
+        }.padding(32).frame(maxWidth: .infinity, maxHeight: .infinity).background(Color.sheet)
     }
 
     /// Instead of an empty page: what runs on the computer.
-    private func servers(_ tab: WebTab) -> some View {
-        VStack(spacing: 5) {
-            if let servers = store.servers {
-                if servers.isEmpty {
+    @ViewBuilder private func servers(_ tab: WebTab) -> some View {
+        let servers = store.servers ?? []
+        if servers.isEmpty {
+            VStack(spacing: 5) {
+                if store.servers == nil { Working() } else {
                     Text("Nothing is running yet").type(17, .ink, .medium)
                     Text("Start your app, in the terminal or by asking the agent, and it shows up here").type(15, .muted).multilineTextAlignment(.center).padding(.bottom, 15)
                     Pill("Look again") { store.command("servers") }
-                } else {
-                    Text("Running on your computer").type(15, .muted).padding(.bottom, 7)
-                    Card {
-                        ForEach(servers.prefix(8)) { server in
-                            if server.id != servers.first?.id { Rule() }
-                            HStack(spacing: 12) {
-                                Dot(server.ours ? .added : .faint)
-                                Text(verbatim: "localhost:\(server.port)").type(15, .ink, .medium)
-                                Spacer()
-                                Text(server.name).type(13.5, .faint).lineLimit(1)
-                            }.padding(.horizontal, 16).padding(.vertical, 15).press(0) { tab.visit("http://localhost:\(server.port)") }
-                        }
-                    }
                 }
-            } else { Working() }
-        }.padding(24).frame(maxWidth: .infinity, maxHeight: .infinity).background(Color.canvas)
+            }.padding(24).frame(maxWidth: .infinity, maxHeight: .infinity).background(Color.sheet)
+        } else {
+            // Those of this project first, as one of them is what was meant.
+            let ours = servers.filter(\.ours), others = servers.filter { !$0.ours }
+            ScrollView {
+                VStack(alignment: .leading, spacing: 0) {
+                    if !ours.isEmpty { some("This project", ours, tab) }
+                    if !others.isEmpty { some(ours.isEmpty ? "Running on your computer" : "Also running", others, tab) }
+                }.padding(.horizontal, 8).padding(.vertical, 6)
+            }.background(Color.sheet)
+        }
+    }
+
+    @ViewBuilder private func some(_ title: String, _ servers: [Server], _ tab: WebTab) -> some View {
+        Text(title).type(13, .muted, .medium).padding(EdgeInsets(top: 14, leading: 12, bottom: 4, trailing: 0))
+        ForEach(servers) { server in
+            HStack(spacing: 12) {
+                Icon("globe", 18, server.ours ? .added : .faint)
+                Text(verbatim: "localhost:\(server.port)").type(16)
+                Spacer()
+                Text(server.name).type(13.5, .faint).lineLimit(1)
+            }.padding(.horizontal, 12).frame(height: 48).press { tab.visit("http://localhost:\(server.port)") }
+        }
     }
 }

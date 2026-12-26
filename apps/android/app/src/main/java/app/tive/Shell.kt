@@ -97,7 +97,7 @@ class Navigator {
     var editing by mutableStateOf<Message?>(null)
 }
 
-/** The chat, with the sidebar beneath it at the left. The chat slides aside, as a page would. */
+/** The chat lies on top. It slides to the right off the sidebar, and to the left off the tools. */
 @Composable
 fun Shell(store: Store, shared: Intent?, onShared: () -> Unit, askToNotify: () -> Unit) {
     val nav = remember { Navigator() }
@@ -194,6 +194,15 @@ fun Shell(store: Store, shared: Intent?, onShared: () -> Unit, askToNotify: () -
         }
         // With the chats open, back closes them; the same handler above is off then.
         BackHandler(open.targetValue > 0f) { show(false) }
+        val back = { nav.place = if (nav.place == Place.Pair) Place.Settings else null }
+        val page: @Composable (Place) -> Unit = { place ->
+            when (place) {
+                is Place.Tools -> ToolsPage(store, nav, place.tool) { nav.place = null }
+                Place.Settings -> SettingsPage(store, nav, askToNotify) { nav.place = null }
+                Place.Schedules -> SchedulesPage(store, { nav.place = null }) { nav.place = null; show(false) }
+                Place.Pair -> PairPage(store, back) { nav.place = null }
+            }
+        }
         Box(
             Modifier.fillMaxSize().draggable(
                 drag, Orientation.Horizontal, enabled = nav.place == null,
@@ -212,15 +221,20 @@ fun Shell(store: Store, shared: Intent?, onShared: () -> Unit, askToNotify: () -
                     alpha = open.value
                 },
             ) { Sidebar(store, nav) { show(false) } }
-            val corner = RoundedCornerShape(34.dp * open.value)
+            // Another computer is connected from the settings.
+            Aside(side, side.shown is Place.Tools, back, content = page)
+            val away = if (side.shown is Place.Tools) 1f - side.at.value else 0f
+            // Halfway it is the most of a thing of its own.
+            val lifted = if (away > 0f) (4f * away).coerceAtMost(1f) else open.value
+            val corner = RoundedCornerShape(34.dp * lifted)
             Box(
                 Modifier
-                    .offset { IntOffset((travel * open.value).roundToInt(), 0) }
+                    .offset { IntOffset((travel * open.value - (wide + 1f) * away).roundToInt(), 0) }
                     .fillMaxSize()
-                    .then(if (open.value > 0f) Modifier.shadow(24.dp, corner, clip = false) else Modifier)
+                    .then(if (lifted > 0f && away < 1f) Modifier.shadow(24.dp, corner, clip = false) else Modifier)
                     .clip(corner)
                     .background(colors.canvas)
-                    .then(if (open.value > 0f) Modifier.border(1.dp, rim(), corner) else Modifier),
+                    .then(if (lifted > 0f && away < 1f) Modifier.border(1.dp, rim(), corner) else Modifier),
             ) {
                 val openFile = { path: String ->
                     store.readFile(path)
@@ -238,16 +252,8 @@ fun Shell(store: Store, shared: Intent?, onShared: () -> Unit, askToNotify: () -
                 }
             }
         }
-        // Another computer is connected from the settings.
-        val back = { nav.place = if (nav.place == Place.Pair) Place.Settings else null }
-        SlideOver(side, nav.place, back) { place ->
-            when (place) {
-                is Place.Tools -> ToolsPage(store, nav, place.tool) { nav.place = null }
-                Place.Settings -> SettingsPage(store, nav, askToNotify) { nav.place = null }
-                Place.Schedules -> SchedulesPage(store, { nav.place = null }) { nav.place = null; show(false) }
-                Place.Pair -> PairPage(store, back) { nav.place = null }
-            }
-        }
+        SideMoves(side, nav.place, back)
+        Aside(side, side.shown != null && side.shown !is Place.Tools, back, content = page)
         val pickers = rememberPickers(store)
         SheetHost(nav.sheet, { nav.sheet = null }) { sheet -> Sheets(store, nav, pickers, sheet) }
         Toast(store)
@@ -277,23 +283,34 @@ private class Side(place: Place?) {
     }
 }
 
-/** A page that comes from the right and can be dragged back there. */
 @Composable
-private fun SlideOver(side: Side, place: Place?, onClose: () -> Unit, content: @Composable (Place) -> Unit) {
-    val scope = rememberCoroutineScope()
-    val at = side.at
+private fun SideMoves(side: Side, place: Place?, onClose: () -> Unit) {
     LaunchedEffect(place) { if (place != null) side.come(place) else side.leave(side.speed.also { side.speed = 0f }) }
     BackHandler(place != null, onClose)
-    val page = side.shown ?: return
+}
+
+/**
+ * A page at the right, which can be dragged away again. The tools lie beneath the chat, as the sidebar does, and
+ * barely move while the chat slides off them. What is opened from the sidebar comes over everything.
+ */
+@Composable
+private fun Aside(side: Side, isHere: Boolean, onClose: () -> Unit, content: @Composable (Place) -> Unit) {
+    val scope = rememberCoroutineScope()
+    val at = side.at
+    val page = side.shown?.takeIf { isHere } ?: return
+    val beneath = page is Place.Tools
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val width = constraints.maxWidth.toFloat()
         val drag = rememberDraggableState { by -> scope.launch { at.snapTo((at.value + by / width).coerceIn(0f, 1f)) } }
-        Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.4f * (1f - at.value))))
+        if (!beneath) Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.4f * (1f - at.value))))
         Box(
             Modifier
-                .graphicsLayer { translationX = width * at.value }
+                .graphicsLayer {
+                    translationX = width * at.value * if (beneath) 0.22f else 1f
+                    if (beneath) alpha = 1f - 0.7f * at.value
+                }
                 .fillMaxSize()
-                .background(colors.canvas)
+                .background(if (beneath) colors.frame else colors.canvas)
                 .solid()
                 .draggable(
                     drag, Orientation.Horizontal,

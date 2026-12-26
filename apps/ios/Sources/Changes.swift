@@ -19,13 +19,16 @@ struct ChangesPage: View {
         let files = store.standing?.files ?? []
         VStack(spacing: 0) {
             Choices(names: ["Not committed", "Last turn"], chosen: store.turnOnly ? 1 : 0) { store.showScope($0 == 1); opened = []; moving = nil; wanted = nil; sure = nil }
-                .frame(maxWidth: .infinity, alignment: .leading).padding(.leading, 14).padding(.bottom, 6)
+                .frame(maxWidth: .infinity, alignment: .leading).padding(.leading, 14).padding(.vertical, 4)
+                .overlay(alignment: .trailing) {
+                    // The sum of it belongs to what is chosen beside it.
+                    if !files.isEmpty { Counts(added: files.reduce(0) { $0 + $1.additions }, removed: files.reduce(0) { $0 + $1.deletions }).padding(.trailing, 20) }
+                }
             if files.isEmpty { empty } else {
                 HStack(spacing: 9) {
-                    Text(files.count == 1 ? "1 file" : "\(files.count) files").type(14, .muted)
-                    Counts(added: files.reduce(0) { $0 + $1.additions }, removed: files.reduce(0) { $0 + $1.deletions })
+                    Text(files.count == 1 ? "1 file" : "\(files.count) files").type(13, .muted, .medium)
                     Spacer()
-                    if store.turnOnly { Text(sure == "" ? "Tap again to undo all" : "Undo turn").type(14, sure == "" ? .removed : .soft).padding(10).tap { undo("") } }
+                    if store.turnOnly { Text(sure == "" ? "Tap again to undo all" : "Undo turn").type(13, sure == "" ? .removed : .soft, .medium).padding(10).tap { undo("") } }
                 }.padding(.leading, 20).padding(.trailing, 12).frame(minHeight: 38)
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: 0) {

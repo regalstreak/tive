@@ -2,23 +2,14 @@ import SwiftUI
 
 struct ToolsPage: View {
     @Environment(Navigator.self) private var nav
-    @Namespace private var room
 
     var body: some View {
         VStack(spacing: 0) {
-            HStack(spacing: 3) {
+            HStack(spacing: 0) {
                 RoundButton("back", "Back to the chat", size: 44, onTap: nav.leave)
-                ForEach(Tool.allCases) { one in
-                    let chosen = one == nav.tool
-                    HStack(spacing: 7) {
-                        Icon(one.icon, 18, chosen ? .ink : .muted)
-                        if chosen { Text(one.title).type(15, .ink, .medium).lineLimit(1).fixedSize() }
-                    }.padding(.horizontal, 13).frame(height: 38)
-                        .background { if chosen { Pane(lit: .chosen, corner: 13).matchedGeometryEffect(id: "chosen", in: room) } }
-                        .tap(one.title) { withAnimation(nav.still ? nil : .glide) { nav.tool = one } }.accessibilityAddTraits(chosen ? .isSelected : [])
-                }
+                MarkTabs(all: Tool.allCases, chosen: nav.tool.id, icon: \.icon, name: \.title) { one in withAnimation(nav.still ? nil : .glide) { nav.tool = one } }
                 Spacer()
-            }.padding(EdgeInsets(top: 6, leading: 6, bottom: 8, trailing: 10))
+            }.padding(.horizontal, 6)
             Group {
                 switch nav.tool {
                 case .changes: ChangesPage()
@@ -31,28 +22,60 @@ struct ToolsPage: View {
     }
 }
 
-/// Several things open in one tool, and a button for another.
+/// Tabs that are only a mark, except for the chosen one, which says its name.
+struct MarkTabs<Tab: Identifiable>: View {
+    let all: [Tab], chosen: Tab.ID?, icon: (Tab) -> String, name: (Tab) -> String
+    var faint: (Tab) -> Bool = { _ in false }
+    let onChoose: (Tab) -> Void
+    @Namespace private var room
+
+    var body: some View {
+        HStack(spacing: 2) {
+            ForEach(all) { one in
+                let on = one.id == chosen
+                HStack(spacing: 7) {
+                    Icon(icon(one), 18, on ? .ink : faint(one) ? .faint : .muted)
+                    if on { Text(name(one)).type(14.5, .ink, .medium).lineLimit(1).fixedSize() }
+                }.padding(.horizontal, on ? 12 : 13).frame(height: 34)
+                    .background { if on { Pane(lit: .row, corner: 11).matchedGeometryEffect(id: "chosen", in: room) } }
+                    // Touched over more than is drawn.
+                    .frame(height: 46).tap(name(one)) { onChoose(one) }.accessibilityAddTraits(on ? .isSelected : [])
+            }
+        }.animation(.glide, value: chosen)
+    }
+}
+
+/// Several things open in one tool, and a button for another. What is below has the colour of a sheet.
 struct TabStrip<Tab: Identifiable>: View {
     let all: [Tab], chosen: Tab.ID?, name: (Tab) -> String, closing: String
     let onChoose: (Tab) -> Void, onClose: (Tab) -> Void, onNew: () -> Void
+    @Namespace private var room
 
     var body: some View {
         HStack(spacing: 0) {
-            ScrollViewReader { reader in
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 4) {
-                        ForEach(all) { one in
-                            let isChosen = one.id == chosen
-                            HStack(spacing: 0) {
-                                Text(name(one)).type(14, isChosen ? .ink : .muted, .medium).lineLimit(1).frame(maxWidth: 130).fixedSize()
-                                if isChosen { RoundButton("close", closing, size: 32, glyph: 12, color: .faint) { onClose(one) } }
-                            }.padding(.leading, 12).padding(.trailing, isChosen ? 2 : 12).frame(height: 34)
-                                .background { if isChosen { Pane(lit: .chosen, corner: 12) } }.frame(height: 44).tap { onChoose(one) }.id(one.id)
-                        }
-                    }
-                }.onChange(of: chosen, initial: true) { if let chosen { withAnimation(.glide) { reader.scrollTo(chosen) } } }
+            // The button stays beside the last tab until there are too many.
+            ViewThatFits(in: .horizontal) {
+                tabs
+                ScrollViewReader { reader in
+                    ScrollView(.horizontal, showsIndicators: false) { tabs }
+                        .onChange(of: chosen, initial: true) { if let chosen { withAnimation(.glide) { reader.scrollTo(chosen) } } }
+                }
             }.animation(.glide, value: all.map(\.id)).animation(.glide, value: chosen)
-            RoundButton("plus", "New tab", size: 36, glyph: 17, onTap: onNew)
-        }
+            Icon("plus", 16, .soft).frame(width: 44, height: 38).tap("New tab", shrink: 0.9, onTap: onNew)
+        }.frame(height: 38)
+    }
+
+    private var tabs: some View {
+        HStack(spacing: 0) {
+            ForEach(all) { one in
+                let isChosen = one.id == chosen
+                HStack(spacing: 0) {
+                    Text(name(one)).type(13.5, isChosen ? .ink : .muted, .medium).lineLimit(1).frame(maxWidth: 140).fixedSize()
+                    if isChosen { Icon("close", 11, .muted).frame(width: 32, height: 38).tap(closing) { onClose(one) } }
+                }.padding(.leading, 14).padding(.trailing, isChosen ? 4 : 14).frame(height: 38)
+                    .background { if isChosen { Flared().fill(Color.sheet).matchedGeometryEffect(id: "chosen", in: room) } }
+                    .tap(shrink: 1) { onChoose(one) }.id(one.id)
+            }
+        }.padding(.horizontal, 12)
     }
 }

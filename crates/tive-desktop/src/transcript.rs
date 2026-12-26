@@ -1177,9 +1177,11 @@ impl Transcript {
                         d.child(
                             div()
                                 .max_w(px(COLUMN * 0.8))
-                                .px_4()
+                                .relative()
+                                .pl_4()
+                                .pr(px(16. + crate::glass::TAIL))
                                 .py(px(9.))
-                                .glass(Glass::Button, 18., theme)
+                                .child(crate::glass::bubble(theme))
                                 .child(self.text((ix, 0), &text, theme)),
                         )
                     })

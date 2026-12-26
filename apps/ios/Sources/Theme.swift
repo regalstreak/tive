@@ -14,6 +14,8 @@ extension Color {
     static let canvas = Color(Color(0x000000), Color(0xFFFFFF))
     static let frame = Color(Color(0x0A0A0B), Color(0xF4F4F6))
     static let popover = Color(Color(0x141416), Color(0xFFFFFF))
+    /// What a tab of the tools opens into.
+    static let sheet = Color(Color(0x19191C), Color(0xFFFFFF))
     static let ink = Color(Color(0xEDEDF0), Color(0x1D1D1F))
     static let soft = Color(Color(0xB8B8BE), Color(0x48484D))
     static let muted = Color(Color(0x8E8E96), Color(0x6E6E73))
@@ -69,8 +71,8 @@ extension View {
     }
 
     /// Gives way a little under a finger.
-    func tap(_ label: String? = nil, shrink: CGFloat = 0.97, onHold: (() -> Void)? = nil, onTap: @escaping () -> Void) -> some View {
-        modifier(Tappable(shrink: shrink, corner: nil, label: label, onHold: onHold, onTap: onTap))
+    func tap(_ label: String? = nil, shrink: CGFloat = 0.97, felt: Bool = true, onHold: (() -> Void)? = nil, onTap: @escaping () -> Void) -> some View {
+        modifier(Tappable(shrink: shrink, corner: nil, label: label, felt: felt, onHold: onHold, onTap: onTap))
     }
 
     /// No wider than is good to read, in the middle of what is there. For iPads, and phones on their side.
@@ -91,12 +93,15 @@ private struct Type: ViewModifier {
 }
 
 private struct Tappable: ViewModifier {
-    let shrink: CGFloat, corner: CGFloat?, label: String?, onHold: (() -> Void)?, onTap: () -> Void
+    let shrink: CGFloat, corner: CGFloat?, label: String?
+    /// Not for what does nothing when tapped.
+    var felt = true
+    let onHold: (() -> Void)?, onTap: () -> Void
     @State private var held = false
     @Environment(Store.self) private var store: Store?
 
     func body(content: Content) -> some View {
-        let button = Button { if held { held = false } else { onTap() } } label: { content.contentShape(Rectangle()) }
+        let button = Button { if held { held = false } else { onTap(); if felt { store?.feel(.tap) } } } label: { content.contentShape(Rectangle()) }
             .buttonStyle(Giving(shrink: shrink, corner: corner, onPress: { held = false }))
         if let onHold {
             // No timer clears `held`: the button's own action does, when the finger leaves, so a hold never also taps.
@@ -298,7 +303,7 @@ struct Pill: View {
 private struct Pressable: ViewModifier {
     let primary: Bool
 
-    @ViewBuilder func body(content: Content) -> some View { if primary { content.lit(Color.accent, 14) } else { content.lit(.button, 14) } }
+    @ViewBuilder func body(content: Content) -> some View { if primary { content.lit(Color.accent, 14) } else { content.lit(.quiet, 14) } }
 }
 
 /// Three dots that light up in turn, in few steps so that they cost little.
@@ -332,10 +337,10 @@ let tiles: [(Color, Color)] = [
     (0xFFCC4D, 0xD99400), (0xFF7D72, 0xD4342C), (0x8B90FF, 0x4D4ED6), (0xABD152, 0x65941A), (0xC49B76, 0x87603D), (0x94949E, 0x565660),
 ].map { (Color($0.0), Color($0.1)) }
 
-/// What is written on a tile: soft on black, deep on white.
+/// The colour of a project as it is picked.
 func tileInk(_ ix: Int) -> Color {
     let tile = tiles[min(max(ix, 0), tiles.count - 1)]
-    return Color(tile.0.mix(with: Color(0xE4E4E8), by: 0.36), tile.1)
+    return Color(tile.0, tile.1)
 }
 
 struct ProjectTile: View {
@@ -346,8 +351,13 @@ struct ProjectTile: View {
     var body: some View {
         let words = projectName(folder).split { !$0.isLetter && !$0.isNumber }
         let text = words.isEmpty ? "#" : words.prefix(2).map { $0.prefix(1).uppercased() }.joined()
-        Text(text).font(.system(size: size * (text.count > 1 ? 0.44 : 0.58), weight: .semibold)).foregroundStyle(tileInk(store.prefs.colors[folder] ?? tiles.count - 1)).lineLimit(1)
-            .frame(width: size, height: size).lit(.button, size * 0.29)
+        let (light, deep) = tiles[min(max(store.prefs.colors[folder] ?? tiles.count - 1, 0), tiles.count - 1)]
+        // The colour is in the tile, so that what is written on it can stay plain.
+        let night = Color(0x19191C)
+        let fill = [Color(night.mix(with: deep, by: 0.62), Color.white.mix(with: light, by: 0.42)), Color(night.mix(with: deep, by: 0.42), Color.white.mix(with: light, by: 0.58))]
+        Text(text).font(.system(size: size * (text.count > 1 ? 0.44 : 0.58), weight: .semibold)).foregroundStyle(Color(light.mix(with: .white, by: 0.72), deep.mix(with: .black, by: 0.38))).lineLimit(1)
+            .frame(width: size, height: size)
+            .background(LinearGradient(colors: fill, startPoint: .top, endPoint: .bottom), in: RoundedRectangle(cornerRadius: size * 0.29, style: .continuous))
             .accessibilityHidden(true)
     }
 }
@@ -417,10 +427,10 @@ struct Search: View {
 
     var body: some View {
         HStack(spacing: 9) {
-            Icon("search", 17)
+            Icon("search", 16, .faint)
             field.type(15).tint(.accent).autocorrectionDisabled().textInputAutocapitalization(.never).submitLabel(.search).accessibilityLabel(hint)
             if !query.isEmpty { RoundButton("close", "Clear", size: 36, glyph: 16) { query = "" } }
-        }.padding(.leading, 12).padding(.trailing, 4).frame(height: 44).lit(typing ? .typing : .well, 15)
+        }.padding(.leading, 14).padding(.trailing, 2).frame(height: 40).lit(typing ? .typing : .well, 20)
     }
 
     @ViewBuilder private var field: some View {
@@ -437,8 +447,8 @@ struct Field: View {
 
     var body: some View {
         TextField("", text: $value, prompt: Text(hint).foregroundStyle(Color.faint), axis: single ? .horizontal : .vertical)
-            .type(16).tint(.accent).lineLimit(single ? 1...1 : 3...12).accessibilityLabel(hint).focused($typing).padding(.horizontal, 14).padding(.vertical, 12)
-            .lit(typing ? .typing : .well, 15)
+            .type(16).tint(.accent).lineLimit(single ? 1...1 : 3...12).accessibilityLabel(hint).focused($typing).padding(.horizontal, 14).padding(.vertical, 11)
+            .lit(typing ? .typing : .well, 12)
     }
 }
 

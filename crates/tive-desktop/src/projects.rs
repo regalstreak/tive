@@ -37,14 +37,28 @@ const COLORS: [(u32, u32); 12] = [
     (0xc49b76, 0x87603d),
     (0x94949e, 0x565660),
 ];
-/// The color of what is written on a tile: soft on black, deep on white.
+/// The color of a project as it is picked.
 fn ink(color: usize, dark: bool) -> gpui::Hsla {
     let (light, deep) = COLORS[color.min(GREY)];
-    let color: gpui::Hsla = rgb(if dark { light } else { deep }).into();
-    match dark {
-        true => gpui::Hsla { s: color.s * 0.72, l: color.l + (0.86 - color.l) * 0.42, ..color },
-        false => color,
-    }
+    rgb(if dark { light } else { deep }).into()
+}
+
+/// So much of `other` in `color`.
+fn mixed(color: u32, other: u32, share: f32) -> gpui::Rgba {
+    let (a, b) = (rgb(color), rgb(other));
+    let mix = |a: f32, b: f32| a + (b - a) * share;
+    gpui::Rgba { r: mix(a.r, b.r), g: mix(a.g, b.g), b: mix(a.b, b.b), a: 1. }
+}
+
+/// A tile and what is written on it. The color is in the tile, so that the writing can stay plain.
+fn tile_of(color: usize, dark: bool) -> (gpui::Background, gpui::Hsla) {
+    let (light, deep) = COLORS[color.min(GREY)];
+    let (top, bottom, ink) = match dark {
+        true => (mixed(0x19191c, deep, 0.62), mixed(0x19191c, deep, 0.42), mixed(light, 0xffffff, 0.72)),
+        false => (mixed(0xffffff, light, 0.42), mixed(0xffffff, light, 0.58), mixed(deep, 0x000000, 0.38)),
+    };
+    let stop = gpui::linear_color_stop;
+    (gpui::linear_gradient(180., stop(top, 0.), stop(bottom, 1.)), ink.into())
 }
 
 /// For what is no project of its own.
@@ -308,8 +322,8 @@ impl Workspace {
             let picture = picture.when(logo.plate.is_none(), |d| d.rounded(px(size * 0.27)));
             return tile.when_some(logo.plate, |d, plate| d.bg(plate)).child(picture).into_any_element();
         }
-        let ink = ink(look.color, theme.dark);
-        let tile = tile.glass(Glass::Button, size * 0.29, theme).text_color(ink);
+        let (fill, ink) = tile_of(look.color, theme.dark);
+        let tile = tile.bg(fill).text_color(ink);
         if let Face::Symbol(name) = &look.face
             && let Some(name) = SYMBOLS.iter().find(|symbol| *symbol == name)
         {

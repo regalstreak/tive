@@ -377,11 +377,24 @@ prints the text and what is selected.
 
 ## 5k. What it looks like (`glass.rs`, `Glass.kt`, `Glass.swift`)
 
-One material, with the same numbers in every app: near-black glass (white in the light), and
-light from above on its rim, bright at the top and all but gone 56 points down. Whatever
-floats, is chosen, is pressed or typed into has it, by one call (`.glass(Glass::Menu, ..)`,
-`.lit(..)`) and never by a fill and a border of its own. Color is for what means something:
-the state of a chat, added and removed, the accent, and the letter on a project's tile.
+Four ranks, with the same numbers in every app and by one call (`.glass(Glass::Row, ..)`,
+`.lit(..)`), never by a fill and a border of its own. When all is glass, nothing stands out:
+
+1. **Glass**, near-black (white in the light) with light from above on its rim: the message
+   box, what floats, cards, the one button to press. As little of it on a page as possible.
+2. **Chosen** in a list or among tabs (`Row`): flat, and the brightest of what is flat.
+3. **To be pressed**, beside something that matters more (`Quiet`): flat, dimmer.
+4. **To be typed into** (`Well`): a flat hollow, the dimmest, and round where it searches.
+
+On phones the chat lies on top: it slides right off the chats and left off the tools. Settings
+and the like come over everything. Sheets are one plain surface with the edge of the screen on
+Android, and the system's on iPhone. Tabs of the browser and the terminal open into what is
+below them, which has the color of a sheet. Tabs of which there are few are marks, and only the
+chosen one says its name (`MarkTabs`). Whatever is tapped is felt (`Touch`, `Feel.tap`), unless
+what it did is felt already.
+
+Color is for what means something: the state of a chat, added and removed, the accent, and a
+project's tile, which is filled with it.
 What opens is uncovered like a curtain: it stands still and at most a screen of it is drawn.
 
 ## 5l. Blocks (`hub/blocks.rs`, `Block` in the core)

@@ -429,7 +429,7 @@ impl Workspace {
             row => self.page == Page::Chat && row.session().is_some_and(|s| Some(&s.sid) == open.as_ref()),
         });
         let highlight = chosen.map(|(_, (_, row, y))| {
-            div().glass(Glass::Chosen, 12., &theme).absolute().left_2().right_2().h(px(row.height() - 2.)).with_spring(
+            div().glass(Glass::Row, 9., &theme).absolute().left_2().right_2().h(px(row.height() - 2.)).with_spring(
                 "highlight",
                 motion::spring().to(px(*y)),
                 |d, y| d.top(y),
@@ -830,10 +830,14 @@ impl Workspace {
                 .flex_none()
                 .items_center()
                 .gap(px(6.))
-                .glass(if is_on { Glass::Chosen } else { Glass::Card }, 12., &theme)
+                .rounded_full()
+                .bg(match mark {
+                    Mark::Blocked => color.opacity(if is_on { 0.34 } else { 0.16 }),
+                    _ => theme.text.opacity(if is_on { 0.18 } else { 0.07 }),
+                })
                 .cursor_pointer()
                 .text_size(px(12.))
-                .text_color(if is_on { theme.text } else { theme.muted })
+                .text_color(if is_on || mark == Mark::Blocked { theme.text } else { theme.muted })
                 .hover(move |s| s.text_color(theme.text))
                 .child(div().size(px(6.)).rounded_full().bg(color))
                 .child(format!("{count} {}", if count == 1 { one } else { many }))

@@ -55,7 +55,7 @@ private struct SheetTitle: View {
     init(_ text: String) { self.text = text }
 
     var body: some View {
-        Text(text).type(18, .ink, .semibold).lineLimit(1).padding(EdgeInsets(top: 4, leading: 14, bottom: 8, trailing: 14))
+        Text(text).type(20, .ink, .semibold).lineLimit(1).padding(EdgeInsets(top: 2, leading: 14, bottom: 10, trailing: 14))
             .frame(maxWidth: .infinity, alignment: .leading).accessibilityAddTraits(.isHeader)
     }
 }
@@ -73,12 +73,12 @@ private struct Option: View {
         HStack(spacing: 14) {
             if let icon { Icon(icon, 20, .soft) }
             VStack(alignment: .leading, spacing: 1) {
-                Text(name).type(16).lineLimit(1)
+                Text(name).type(16, .ink, chosen ? .medium : .regular).lineLimit(1)
                 if !detail.isEmpty { Text(detail).type(13.5, .muted).lineLimit(1) }
             }.frame(maxWidth: .infinity, alignment: .leading)
-            if chosen { Icon("check", 19, .ink) }
+            if chosen { Icon("check", 20, .accent) }
         }
-        .padding(.horizontal, 14).padding(.vertical, 9).frame(minHeight: 50).background { if chosen { Pane(lit: .row, corner: 16) } }.press(14, onTap: onTap)
+        .padding(.horizontal, 14).padding(.vertical, 9).frame(minHeight: 50).press(14, onTap: onTap)
         .accessibilityAddTraits(chosen ? .isSelected : [])
     }
 }
@@ -159,17 +159,8 @@ private struct Models: View {
         let agent = picked ?? store.meta.agent, offered = store.agents.first { $0.id == agent }
         VStack(alignment: .leading, spacing: 0) {
             ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 4) {
-                    ForEach(store.agents) { one in
-                        let chosen = one.id == agent, color: Color = chosen ? .ink : one.problem != nil ? .faint : .muted
-                        HStack(spacing: 8) {
-                            Icon("agent-" + one.id, 18, color)
-                            Text(one.name).type(15, color, chosen ? .medium : .regular)
-                        }.padding(.horizontal, 13).frame(height: 40).background { if chosen { Pane(lit: .row, corner: 13) } }
-                            .tap { picked = one.id; query = "" }
-                    }
-                }
-            }.padding(.bottom, 10)
+                MarkTabs(all: store.agents, chosen: agent, icon: { "agent-" + $0.id }, name: \.name, faint: { $0.problem != nil }) { picked = $0.id; query = "" }
+            }.padding(.bottom, 6)
             if let problem = offered?.problem {
                 VStack(alignment: .leading, spacing: 14) {
                     Text(problem.replacing("in a terminal", with: "on your computer")).type(15, .muted)
@@ -250,7 +241,7 @@ private struct Add: View {
         VStack(spacing: 8) {
             Icon(icon, 23, .ink)
             Text(name).type(13.5, .soft)
-        }.frame(maxWidth: .infinity).padding(.vertical, 17).lit(.button, 18).tap {
+        }.frame(maxWidth: .infinity).padding(.vertical, 17).lit(.quiet, 18).tap {
             dismiss()
             // Two sheets cannot come and go at once.
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) { nav.picking = picking }
@@ -278,7 +269,7 @@ private struct Folders: View {
                                 Text(projectName(folder)).type(16).lineLimit(1)
                                 Text(shortPath(folder)).type(13, .muted).lineLimit(1)
                             }.frame(maxWidth: .infinity, alignment: .leading)
-                            if folder == store.meta.folder { Icon("check", 19, .ink) }
+                            if folder == store.meta.folder { Icon("check", 20, .accent) }
                         }.padding(.horizontal, 14).padding(.vertical, 9).press { choose(folder) }
                     }
                 }

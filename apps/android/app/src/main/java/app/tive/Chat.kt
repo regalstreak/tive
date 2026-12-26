@@ -214,7 +214,7 @@ private fun Header(
                 if (changes != null && changes.files > 0) {
                     Box(
                         Modifier.tap(label = "Changes") { nav.show(Tool.Changes) }.heightIn(min = 34.dp)
-                            .lit(Lit.Button, CircleShape).padding(horizontal = 12.dp),
+                            .lit(Lit.Quiet, CircleShape).padding(horizontal = 12.dp),
                         Alignment.Center,
                     ) { Counts(changes.additions, changes.deletions) }
                 }
@@ -345,7 +345,7 @@ private fun Welcome(store: Store, nav: Navigator, below: Dp) = Column(
         val color = if (copy) colors.text else colors.muted
         Row(
             Modifier.padding(top = 8.dp).tap { store.command("set_worktree", "on" to JsonPrimitive(!copy)) }.heightIn(min = 34.dp)
-                .then(if (copy) Modifier.lit(Lit.Chosen, CircleShape) else Modifier).padding(horizontal = 14.dp),
+                .then(if (copy) Modifier.lit(Lit.Row, CircleShape) else Modifier).padding(horizontal = 14.dp),
             Arrangement.spacedBy(7.dp), Alignment.CenterVertically,
         ) {
             Icon("branch", size = 15.dp, color = color)
@@ -361,9 +361,9 @@ private fun Said(store: Store, nav: Navigator, message: Message) {
             message.files.forEach { Picture(store, it) }
             if (message.text.isNotEmpty()) {
                 Box(
-                    Modifier.widthIn(max = 320.dp).tap(shrink = 0.985f, onHold = { nav.sheet = Sheet.Said(message) }) {}
-                        .lit(Lit.Button, RoundedCornerShape(22.dp))
-                        .padding(horizontal = 16.dp, vertical = 11.dp),
+                    Modifier.widthIn(max = 320.dp).tap(shrink = 0.985f, onHold = { nav.sheet = Sheet.Said(message) }, felt = false) {}
+                        .lit(Lit.Row, Bubble)
+                        .padding(start = 16.dp, end = 16.dp + TAIL, top = 10.dp, bottom = 10.dp),
                 ) { Txt(message.text, size = 16.sp) }
             }
         }

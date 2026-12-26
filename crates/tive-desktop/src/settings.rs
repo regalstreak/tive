@@ -210,7 +210,7 @@ impl Workspace {
                 .rounded(px(9.))
                 .cursor_pointer()
                 .text_color(color)
-                .when(chosen, |d| d.glass(Glass::Chosen, 10., &theme).font_weight(FontWeight::MEDIUM))
+                .when(chosen, |d| d.glass(Glass::Row, 10., &theme).font_weight(FontWeight::MEDIUM))
                 .when(!chosen, |d| d.hover(move |s| s.bg(theme.hover)))
                 .on_click(cx.listener(move |this, _, _, cx| {
                     this.settings_tab = tab;

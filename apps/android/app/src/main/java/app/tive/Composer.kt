@@ -444,8 +444,8 @@ fun Field(
 ) {
     var typing by remember { mutableStateOf(false) }
     Box(
-        modifier.fillMaxWidth().onFocusChanged { typing = it.hasFocus }.lit(if (typing) Lit.Typing else Lit.Well, RoundedCornerShape(15.dp))
-            .padding(horizontal = 14.dp, vertical = 12.dp),
+        modifier.fillMaxWidth().onFocusChanged { typing = it.hasFocus }.lit(if (typing) Lit.Typing else Lit.Well, RoundedCornerShape(12.dp))
+            .padding(horizontal = 14.dp, vertical = 11.dp),
     ) {
         if (value.isEmpty()) Txt(hint, color = colors.faint, size = 16.sp)
         BasicTextField(

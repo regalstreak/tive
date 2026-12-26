@@ -239,7 +239,7 @@ private class TerminalView(context: Context) : View(context) {
 }
 
 @Composable
-fun TerminalPage(store: Store, nav: Navigator) = Column(Modifier.fillMaxSize().navigationBarsPadding().imePadding()) {
+fun TerminalPage(store: Store, nav: Navigator) = Column(Modifier.fillMaxSize()) {
     val shell = store.shell
     var asked by remember(store.meta.cwd) { mutableStateOf(false) }
     // The first terminal of a project starts when someone looks for it.
@@ -267,7 +267,7 @@ fun TerminalPage(store: Store, nav: Navigator) = Column(Modifier.fillMaxSize().n
         control = false
     }
 
-    Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+    Row(Modifier.fillMaxWidth().padding(end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
         TabStrip(
             store.ownShells, shell, { it.id }, { it.name ?: if (it.number == 1) "Terminal" else "Terminal ${it.number}" },
             "End this terminal", { store.chosenShell[it.folder] = it.id },
@@ -282,9 +282,10 @@ fun TerminalPage(store: Store, nav: Navigator) = Column(Modifier.fillMaxSize().n
         Txt(
             "Add to message",
             Modifier.tap { quote("From the terminal:", "", store.terminalText()); nav.place = null }.padding(8.dp),
-            size = 14.sp, color = colors.accent,
+            size = 13.5.sp, color = colors.soft, weight = FontWeight.Medium,
         )
     }
+    Column(Modifier.weight(1f).background(colors.sheet).navigationBarsPadding().imePadding()) {
 
     val theme = colors
     val screen = store.screen?.takeIf { it.terminal == shell?.id }
@@ -303,7 +304,7 @@ fun TerminalPage(store: Store, nav: Navigator) = Column(Modifier.fillMaxSize().n
         this.screen = screen
         dark = theme.dark
         ink = theme.text.toArgb()
-        paper = theme.canvas.toArgb()
+        paper = theme.sheet.toArgb()
         accent = theme.accent.toArgb()
         invalidate()
     }
@@ -313,7 +314,7 @@ fun TerminalPage(store: Store, nav: Navigator) = Column(Modifier.fillMaxSize().n
     val at = remember(id) { bounded(if (before == null) 1f else 0f) }
     LaunchedEffect(id, screen != null) { if (screen != null) at.animateTo(1f, glide()) }
     SideEffect { if (screen != null) latest.value = screen }
-    Box(Modifier.weight(1f).fillMaxWidth().padding(top = 6.dp)) {
+    Box(Modifier.weight(1f).fillMaxWidth().padding(top = 8.dp)) {
         if (at.value < 1f && before != null) {
             AndroidView({ TerminalView(it) }, Modifier.fillMaxSize().graphicsLayer { alpha = 1f - at.value; translationX = -14.dp.toPx() * at.value }) {
                 it.show(before)
@@ -359,10 +360,11 @@ fun TerminalPage(store: Store, nav: Navigator) = Column(Modifier.fillMaxSize().n
         }
     }
 }
+}
 
 @Composable
 private fun Key(name: String, on: Boolean = false, onTap: () -> Unit) = Box(
-    Modifier.tap(label = name, shrink = 0.92f, onTap = onTap).heightIn(min = 44.dp).widthIn(min = 44.dp)
-        .then(RoundedCornerShape(12.dp).let { if (on) Modifier.lit(colors.accent, it) else Modifier.lit(Lit.Button, it) }).padding(horizontal = 11.dp),
+    Modifier.tap(label = name, shrink = 0.92f, onTap = onTap).heightIn(min = 40.dp).widthIn(min = 44.dp)
+        .then(RoundedCornerShape(12.dp).let { if (on) Modifier.lit(colors.accent, it) else Modifier.lit(Lit.Quiet, it) }).padding(horizontal = 11.dp),
     Alignment.Center,
 ) { Txt(name, size = 14.sp, color = if (on) Color.White else colors.soft, weight = FontWeight.Medium) }

@@ -505,7 +505,7 @@ impl Workspace {
             .rounded(px(8.))
             .text_size(px(12.))
             .cursor_pointer()
-            .when(is_open, |d| d.glass(Glass::Chosen, 9., &theme))
+            .when(is_open, |d| d.glass(Glass::Row, 9., &theme))
             .hover(move |s| s.bg(theme.hover))
             .tooltip(ui::tip_of(crate::sidebar::tip("changes", cx)))
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())

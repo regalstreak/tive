@@ -37,6 +37,9 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.ActivityResultLauncher
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
@@ -536,15 +539,16 @@ fun WebPage(store: Store, nav: Navigator) {
     }
     BackHandler(tab.back) { back() }
 
-    Column(Modifier.fillMaxSize().imePadding()) {
+    Column(Modifier.fillMaxSize()) {
         TabStrip(
             tabs.all, tab, { it.id }, { it.name }, "Close this tab", { tabs.chosen = it }, { tabs.close(it) },
-            { if (tab.address.isNotEmpty()) tabs.add() }, Modifier.padding(start = 8.dp, end = 8.dp, bottom = 5.dp),
+            { if (tab.address.isNotEmpty()) tabs.add() }, Modifier.fillMaxWidth(),
         )
-        Row(Modifier.padding(horizontal = 8.dp), Arrangement.spacedBy(2.dp), Alignment.CenterVertically) {
-            RoundButton("back", "Back", color = if (tab.back) colors.soft else colors.faint) { if (tab.back) back() }
+        Column(Modifier.weight(1f).background(colors.sheet).imePadding()) {
+        Row(Modifier.padding(start = 2.dp, end = 10.dp, top = 5.dp), Arrangement.spacedBy(0.dp), Alignment.CenterVertically) {
+            if (tab.back) RoundButton("back", "Back") { back() } else Spacer(Modifier.width(8.dp))
             Box(
-                Modifier.weight(1f).height(42.dp).lit(Lit.Well, RoundedCornerShape(15.dp)).padding(horizontal = 14.dp),
+                Modifier.weight(1f).height(38.dp).lit(if (writing) Lit.Typing else Lit.Well, CircleShape).padding(horizontal = 15.dp),
                 Alignment.CenterStart,
             ) {
                 val hint = "Port, address or search"
@@ -600,17 +604,18 @@ fun WebPage(store: Store, nav: Navigator) {
                 when {
                     problem != null -> Failed(problem) { visit(shown, shown.address) }
                     shown.address.isEmpty() -> Servers(store) { visit(shown, it) }
-                    !shown.painted -> Box(Modifier.fillMaxSize().background(colors.canvas))
+                    !shown.painted -> Box(Modifier.fillMaxSize().background(colors.sheet))
                 }
             }
         }
     }
 }
+}
 
 /** Instead of the page for errors that Chromium has. */
 @Composable
 private fun Failed(why: String, onAgain: () -> Unit) = Column(
-    Modifier.fillMaxSize().background(colors.canvas).solid().padding(32.dp), Arrangement.Center, Alignment.CenterHorizontally,
+    Modifier.fillMaxSize().background(colors.sheet).solid().padding(32.dp), Arrangement.Center, Alignment.CenterHorizontally,
 ) {
     Txt("This page did not load", size = 17.sp, weight = FontWeight.Medium)
     Txt(why, Modifier.padding(top = 5.dp, bottom = 20.dp), color = colors.muted, align = TextAlign.Center)
@@ -619,34 +624,37 @@ private fun Failed(why: String, onAgain: () -> Unit) = Column(
 
 /** Instead of an empty page: what runs on the computer. */
 @Composable
-private fun Servers(store: Store, onVisit: (String) -> Unit) = Column(
-    Modifier.fillMaxSize().padding(24.dp), Arrangement.Center, Alignment.CenterHorizontally,
-) {
+private fun Servers(store: Store, onVisit: (String) -> Unit) {
     val servers = store.servers
-    if (servers == null) {
-        Working()
-        return@Column
+    if (servers.isNullOrEmpty()) {
+        Column(Modifier.fillMaxSize().padding(24.dp), Arrangement.Center, Alignment.CenterHorizontally) {
+            if (servers == null) {
+                Working()
+                return@Column
+            }
+            Txt("Nothing is running yet", size = 17.sp, weight = FontWeight.Medium)
+            val how = "Start your app, in the terminal or by asking the agent, and it shows up here"
+            Txt(how, Modifier.padding(top = 5.dp, bottom = 20.dp), color = colors.muted, align = TextAlign.Center)
+            Pill("Look again") { store.command("servers") }
+        }
+        return
     }
-    if (servers.isEmpty()) {
-        Txt("Nothing is running yet", size = 17.sp, weight = FontWeight.Medium)
-        val how = "Start your app, in the terminal or by asking the agent, and it shows up here"
-        Txt(how, Modifier.padding(top = 5.dp, bottom = 20.dp), color = colors.muted, align = TextAlign.Center)
-        Pill("Look again") { store.command("servers") }
-        return@Column
-    }
-    Txt("Running on your computer", Modifier.padding(bottom = 12.dp), color = colors.muted)
-    Card(Modifier.fillMaxWidth()) {
-        servers.take(8).forEachIndexed { ix, server ->
-            if (ix > 0) Rule()
-            Row(
-                Modifier.fillMaxWidth().press(RoundedCornerShape(0.dp)) { onVisit("http://localhost:${server.port}") }
-                    .padding(horizontal = 16.dp, vertical = 15.dp),
-                Arrangement.spacedBy(12.dp), Alignment.CenterVertically,
-            ) {
-                Dot(if (server.ours) colors.added else colors.faint)
-                Txt("localhost:${server.port}", weight = FontWeight.Medium)
-                Gap()
-                Txt(server.name, size = 13.5.sp, color = colors.faint, lines = 1)
+    // Those of this project first, as one of them is what was meant.
+    val (ours, others) = servers.partition { it.ours }
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).navigationBarsPadding().padding(horizontal = 8.dp, vertical = 6.dp)) {
+        for ((title, some) in listOf((if (ours.isEmpty()) "" else "This project") to ours, (if (ours.isEmpty()) "Running on your computer" else "Also running") to others)) {
+            if (some.isEmpty()) continue
+            Txt(title, Modifier.padding(start = 12.dp, top = 14.dp, bottom = 4.dp), size = 13.sp, color = colors.muted, weight = FontWeight.Medium)
+            some.forEach { server ->
+                Row(
+                    Modifier.fillMaxWidth().press { onVisit("http://localhost:${server.port}") }.heightIn(min = 48.dp).padding(horizontal = 12.dp),
+                    Arrangement.spacedBy(12.dp), Alignment.CenterVertically,
+                ) {
+                    Icon("globe", size = 18.dp, color = if (server.ours) colors.added else colors.faint)
+                    Txt("localhost:${server.port}", size = 16.sp)
+                    Gap()
+                    Txt(server.name, size = 13.5.sp, color = colors.faint, lines = 1)
+                }
             }
         }
     }

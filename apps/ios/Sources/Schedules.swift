@@ -138,7 +138,7 @@ private struct Form: View {
             HStack(spacing: 7) {
                 ForEach(names.indices, id: \.self) { ix in
                     Text(names[ix]).type(14, ix == chosen ? .white : .soft).padding(.horizontal, 14).frame(height: 44)
-                        .background { if ix == chosen { Color.clear.lit(Color.accent, 18) } else { Pane(lit: .button, corner: 18) } }.tap { onChoose(ix) }
+                        .background { if ix == chosen { Color.clear.lit(Color.accent, 18) } else { Pane(lit: .quiet, corner: 18) } }.tap { onChoose(ix) }
                 }
             }
         }

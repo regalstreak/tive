@@ -87,25 +87,25 @@ private fun QueuedMenu(store: Store, queued: Queued, close: () -> Unit) = Column
 
 @Composable
 private fun SheetTitle(text: String) {
-    val edge = Modifier.padding(start = 14.dp, end = 14.dp, top = 4.dp, bottom = 8.dp).semantics { heading() }
-    Txt(text, edge, size = 18.sp, weight = FontWeight.SemiBold, lines = 1)
+    val edge = Modifier.padding(start = 14.dp, end = 14.dp, top = 2.dp, bottom = 10.dp).semantics { heading() }
+    Txt(text, edge, size = 20.sp, weight = FontWeight.SemiBold, lines = 1)
 }
 
 @Composable
 private fun Option(
     name: String, detail: String = "", icon: String? = null, chosen: Boolean = false, onTap: () -> Unit,
 ) = Row(
-    Modifier.fillMaxWidth().then(if (chosen) Modifier.lit(Lit.Row, RoundedCornerShape(16.dp)) else Modifier)
+    Modifier.fillMaxWidth()
         .press(RoundedCornerShape(16.dp), onTap = onTap).semantics { selected = chosen }.heightIn(min = 50.dp)
         .padding(horizontal = 14.dp, vertical = 9.dp),
     Arrangement.spacedBy(14.dp), Alignment.CenterVertically,
 ) {
     if (icon != null) Icon(icon, size = 20.dp, color = colors.soft)
     Column(Modifier.weight(1f)) {
-        Txt(name, size = 16.sp, lines = 1)
+        Txt(name, size = 16.sp, weight = if (chosen) FontWeight.Medium else FontWeight.Normal, lines = 1)
         if (detail.isNotEmpty()) Txt(detail, size = 13.5.sp, color = colors.muted, lines = 1)
     }
-    if (chosen) Icon("check", size = 19.dp, color = colors.text)
+    if (chosen) Icon("check", size = 20.dp, color = colors.accent)
 }
 
 @Composable
@@ -133,20 +133,10 @@ private fun Models(store: Store, close: () -> Unit) {
     var query by remember { mutableStateOf("") }
     val offered = store.agents.firstOrNull { it.id == agent }
     Column(Modifier.fillMaxHeight(0.86f).padding(horizontal = 8.dp)) {
-        Row(Modifier.horizontalScroll(rememberScrollState()).padding(bottom = 10.dp), Arrangement.spacedBy(4.dp)) {
-            store.agents.forEach { one ->
-                val chosen = one.id == agent
-                val color = if (chosen) colors.text else if (one.problem != null) colors.faint else colors.muted
-                Row(
-                    Modifier.tap { agent = one.id; query = "" }.heightIn(min = 40.dp)
-                        .then(if (chosen) Modifier.lit(Lit.Row, RoundedCornerShape(13.dp)) else Modifier).padding(horizontal = 13.dp),
-                    Arrangement.spacedBy(8.dp), Alignment.CenterVertically,
-                ) {
-                    Icon("agent-${one.id}", size = 18.dp, color = color)
-                    Txt(one.name, color = color, weight = if (chosen) FontWeight.Medium else FontWeight.Normal)
-                }
-            }
-        }
+        MarkTabs(
+            store.agents, offered, { "agent-${it.id}" }, { it.name }, Modifier.horizontalScroll(rememberScrollState()).padding(bottom = 6.dp),
+            { it.problem != null },
+        ) { agent = it.id; query = "" }
         val problem = offered?.problem
         if (problem != null) {
             Column(Modifier.padding(14.dp), Arrangement.spacedBy(14.dp)) {
@@ -192,7 +182,7 @@ private fun Add(store: Store, nav: Navigator, pickers: Pickers, close: () -> Uni
             )
             ways.forEach { (name, icon, pick) ->
                 Column(
-                    Modifier.weight(1f).tap { close(); pick() }.lit(Lit.Button, RoundedCornerShape(18.dp))
+                    Modifier.weight(1f).tap { close(); pick() }.lit(Lit.Quiet, RoundedCornerShape(18.dp))
                         .padding(vertical = 17.dp),
                     Arrangement.spacedBy(8.dp), Alignment.CenterHorizontally,
                 ) {
@@ -254,7 +244,7 @@ private fun Folders(store: Store, close: () -> Unit) {
                         Txt(projectName(folder), size = 16.sp, lines = 1)
                         Txt(shortPath(folder), size = 13.sp, color = colors.muted, lines = 1)
                     }
-                    if (folder == store.meta.folder) Icon("check", size = 19.dp, color = colors.text)
+                    if (folder == store.meta.folder) Icon("check", size = 20.dp, color = colors.accent)
                 }
             }
         }

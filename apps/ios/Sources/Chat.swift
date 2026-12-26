@@ -275,7 +275,7 @@ private struct Header: View {
                 }
                 if let changes = meta.changes, changes.files > 0 {
                     Counts(added: changes.additions, removed: changes.deletions).padding(.horizontal, 12).frame(height: 34)
-                        .lit(.button, 17).frame(height: 44).tap("Changes") { nav.show(.changes) }
+                        .lit(.quiet, 17).frame(height: 44).tap("Changes") { nav.show(.changes) }
                 }
                 RoundButton("panel", "Files, browser and terminal", size: 44, color: .ink) { nav.show(nav.tool) }
             }
@@ -391,7 +391,7 @@ private struct Welcome: View {
                     HStack(spacing: 7) {
                         Icon("branch", 15, meta.isCopy ? .ink : .muted)
                         Text(meta.isCopy ? "Works in its own copy" : "Works in the project").type(14, meta.isCopy ? .ink : .muted)
-                    }.padding(.horizontal, 14).frame(height: 34).background { if meta.isCopy { Pane(lit: .chosen, corner: 17) } }
+                    }.padding(.horizontal, 14).frame(height: 34).background { if meta.isCopy { Pane(lit: .row, corner: 17) } }
                         .tap { store.command("set_worktree", ["on": !meta.isCopy]) }
                 }
             }
@@ -411,9 +411,9 @@ private struct Said: View, Equatable {
             VStack(alignment: .trailing, spacing: 8) {
                 ForEach(message.files.indices, id: \.self) { Picture(file: message.files[$0]) }
                 if !message.text.isEmpty {
-                    Text(message.text).type(16).lineSpacing(3).padding(.horizontal, 16).padding(.vertical, 11)
-                        .lit(.button, 22)
-                        .tap(shrink: 0.985, onHold: { nav.sheet = .said(message) }) { putKeyboardAway() }
+                    Text(message.text).type(16).lineSpacing(3).padding(.leading, 16).padding(.trailing, 16 + tail).padding(.vertical, 10)
+                        .background(Color(Color(0xFFFFFF, 0.14), Color(0x000000, 0.094)), in: Bubble())
+                        .tap(shrink: 0.985, felt: false, onHold: { nav.sheet = .said(message) }) { putKeyboardAway() }
                         .accessibilityAction(named: "Copy or edit") { nav.sheet = .said(message) }
                 }
             }.frame(maxWidth: 320, alignment: .trailing).padding(.leading, 44).frame(maxWidth: .infinity, alignment: .trailing).padding(.top, 22).padding(.bottom, 14)

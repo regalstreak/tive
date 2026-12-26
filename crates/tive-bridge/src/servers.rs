@@ -7,14 +7,13 @@ use std::process::{Command, Stdio};
 use serde_json::{Value, json};
 
 /// Of the system or of apps that nobody opens in a browser.
-const HIDDEN: [&str; 13] = [
+const HIDDEN: [&str; 12] = [
+    "tive-",
     "svchost",
     "System",
     "lsass",
-    "tive-bridge",
     "ControlCe",
     "rapportd",
-    "tive-brid",
     "sharingd",
     "identitys",
     "Tive",

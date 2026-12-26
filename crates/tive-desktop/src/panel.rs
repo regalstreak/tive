@@ -97,7 +97,7 @@ impl Workspace {
     pub fn render_panel_button(&self, theme: Theme, cx: &Context<Self>) -> impl IntoElement + use<> {
         ui::icon_button("panel", "panel", &theme)
             .size(px(26.))
-            .when(self.panel.is_some(), |d| d.glass(Glass::Chosen, 9., &theme))
+            .when(self.panel.is_some(), |d| d.glass(Glass::Row, 9., &theme))
             .tooltip(ui::tip_of(crate::sidebar::tip("panel", cx)))
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .on_click(cx.listener(|this, _, window, cx| this.toggle_panel(window, cx)))
@@ -157,7 +157,7 @@ impl Workspace {
                 .text_color(if chosen { theme.text } else { theme.muted })
                 .relative()
                 .when(chosen, |d| d.font_weight(FontWeight::MEDIUM))
-                .when(chosen && mark.is_none(), |d| d.glass(Glass::Chosen, 9., &theme))
+                .when(chosen && mark.is_none(), |d| d.glass(Glass::Row, 8., &theme))
                 .when(chosen, |d| {
                     let (tab, row, page) = (self.turn.tab.clone(), self.turn.row.clone(), cx.entity().downgrade());
                     let measure = move |bounds: Bounds<Pixels>, window: &mut Window, _: &mut gpui::App| {
@@ -192,7 +192,7 @@ impl Workspace {
                     .gap(px(2.))
                     .child(measure_row.absolute().inset_0())
                     .children(mark.map(|[left, width]| {
-                        div().absolute().top_0().bottom_0().left(px(left)).w(px(width)).glass(Glass::Chosen, 9., &theme)
+                        div().absolute().top_0().bottom_0().left(px(left)).w(px(width)).glass(Glass::Row, 8., &theme)
                     }))
                     .children(tabs),
             )

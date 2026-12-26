@@ -29,7 +29,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
@@ -93,31 +92,30 @@ fun <T : Any> SheetHost(sheet: T?, onClose: () -> Unit, content: @Composable (T)
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val most = maxHeight * 0.88f
         Box(
-            Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.55f * (1f - at.value)))
+            Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.6f * (1f - at.value)))
                 .tap(shrink = 1f, label = "Close", onTap = onClose),
         )
-        // Floats just off the edges of the screen.
-        val shape = RoundedCornerShape(30.dp)
+        // One surface with the edge of the screen: nothing around it, as it is no thing on the page but another one.
+        val shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
         Column(
             Modifier
                 .align(Alignment.BottomCenter)
-                .imePadding()
                 .graphicsLayer { translationY = size.height * at.value }
                 .onSizeChanged { height = it.height.coerceAtLeast(1) }
-                .navigationBarsPadding()
-                .padding(start = 8.dp, end = 8.dp, bottom = 6.dp)
                 .widthIn(max = 640.dp)
                 .fillMaxWidth()
                 .heightIn(max = most)
-                .shadow(28.dp, shape, clip = false)
-                .lit(Lit.Menu, shape)
+                .clip(shape)
+                .background(colors.sheet)
                 .solid()
                 .nestedScroll(nested)
                 .draggable(rememberDraggableState { move(it) }, Orientation.Vertical, onDragStopped = { drop(it) })
-                .padding(bottom = 8.dp),
+                .imePadding()
+                .navigationBarsPadding()
+                .padding(bottom = 10.dp),
         ) {
-            Box(Modifier.fillMaxWidth().padding(top = 10.dp, bottom = 6.dp), Alignment.Center) {
-                Box(Modifier.size(36.dp, 5.dp).clip(CircleShape).background(colors.active))
+            Box(Modifier.fillMaxWidth().padding(top = 10.dp, bottom = 10.dp), Alignment.Center) {
+                Box(Modifier.size(34.dp, 4.dp).clip(CircleShape).background(colors.faint.copy(alpha = 0.7f)))
             }
             content(current)
         }

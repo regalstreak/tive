@@ -56,27 +56,29 @@ fun ChangesPage(store: Store) {
         if (store.turnOnly) store.git("undo_turn", "path" to file, TURN) else store.git("discard", "path" to file)
     }
     Column(Modifier.fillMaxSize()) {
-        Box(Modifier.padding(start = 14.dp, bottom = 6.dp)) {
+        Row(Modifier.fillMaxWidth().padding(start = 14.dp, end = 20.dp, top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
             Choices(listOf("Not committed", "Last turn"), if (store.turnOnly) 1 else 0) {
                 store.showScope(it == 1)
                 open.clear()
                 sure = null
             }
+            Gap()
+            // The sum of it belongs to what is chosen beside it.
+            if (files.isNotEmpty()) Counts(files.sumOf { it.additions }, files.sumOf { it.deletions })
         }
         if (files.isEmpty()) {
             Empty(store, standing, Modifier.weight(1f))
         } else {
             Row(
-                Modifier.heightIn(min = 38.dp).padding(start = 20.dp, end = 12.dp),
-                Arrangement.spacedBy(9.dp), Alignment.CenterVertically,
+                Modifier.heightIn(min = 40.dp).padding(start = 20.dp, end = 10.dp, top = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
             ) {
-                Txt(if (files.size == 1) "1 file" else "${files.size} files", size = 14.sp, color = colors.muted)
-                Counts(files.sumOf { it.additions }, files.sumOf { it.deletions })
+                Txt(if (files.size == 1) "1 file" else "${files.size} files", size = 13.sp, color = colors.muted, weight = FontWeight.Medium)
                 Gap()
                 if (store.turnOnly) {
                     val asks = sure == ""
                     val text = if (asks) "Tap again to undo all" else "Undo turn"
-                    Txt(text, Modifier.tap { undo("") }.padding(10.dp), size = 14.sp, color = if (asks) colors.removed else colors.soft)
+                    Txt(text, Modifier.tap { undo("") }.padding(10.dp), size = 13.sp, color = if (asks) colors.removed else colors.soft, weight = FontWeight.Medium)
                 }
             }
             LazyColumn(Modifier.weight(1f).padding(horizontal = 8.dp).dismissKeyboardOnScroll(list), list) {
@@ -267,7 +269,7 @@ private fun Foot(store: Store, standing: Standing) {
     val text = JsonPrimitive(message.trim().ifEmpty { title })
     fun propose() = store.git("pull_request", "title" to text, "body" to JsonPrimitive(""))
     Column(
-        Modifier.fillMaxWidth().background(colors.canvas).navigationBarsPadding().imePadding()
+        Modifier.fillMaxWidth().background(colors.frame).navigationBarsPadding().imePadding()
             .padding(horizontal = 16.dp, vertical = 10.dp),
         Arrangement.spacedBy(10.dp),
     ) {

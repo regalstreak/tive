@@ -43,7 +43,7 @@ struct Sidebar: View {
             Search(query: $query).padding(.horizontal, 14).padding(.vertical, 8)
             if query.isEmpty && waiting + working > 0 {
                 HStack(spacing: 8) {
-                    if waiting > 0 { count(waiting == 1 ? "1 needs you" : "\(waiting) need you", .working, .blocked) }
+                    if waiting > 0 { count(waiting == 1 ? "1 needs you" : "\(waiting) need you", .working, .blocked, loud: true) }
                     if working > 0 { count("\(working) working", .muted, .working) }
                     Spacer()
                 }.padding(.leading, 14).padding(.bottom, 2)
@@ -88,11 +88,12 @@ struct Sidebar: View {
 
     private func show(_ place: Place) { withAnimation(nav.still ? nil : .glide) { nav.place = place } }
 
-    private func count(_ text: String, _ color: Color, _ mark: Mark) -> some View {
-        HStack(spacing: 7) {
+    private func count(_ text: String, _ color: Color, _ mark: Mark, loud: Bool = false) -> some View {
+        let on = filter == mark
+        return HStack(spacing: 7) {
             Dot(color)
-            Text(text).type(13, filter == mark ? .ink : .soft)
-        }.padding(.horizontal, 12).frame(height: 30).lit(filter == mark ? .chosen : .card, 15)
+            Text(text).type(13, on || loud ? .ink : .soft, loud ? .medium : .regular)
+        }.padding(.horizontal, 12).frame(height: 32).background(loud ? color.opacity(on ? 0.34 : 0.16) : Color.ink.opacity(on ? 0.18 : 0.07), in: Capsule())
             // Easier to hit than it looks.
             .frame(height: 44)
             .tap { filter = filter == mark ? nil : mark }
@@ -206,7 +207,7 @@ private struct ChatRow: View {
         HStack(spacing: 10) {
             if away { ProjectTile(folder: session.folder) }
             VStack(alignment: .leading, spacing: 1) {
-                Text(session.title).type(15, isOpen || mark != nil ? .ink : .soft).lineLimit(1)
+                Text(session.title).type(15, isOpen || mark != nil ? .ink : .soft, isOpen ? .medium : .regular).lineLimit(1)
                 if let detail = snippet ?? (mark == .blocked || mark == .working ? doing : nil) {
                     Text(detail).type(12.5, mark == .blocked ? .working : .faint).lineLimit(1)
                 }
@@ -217,8 +218,8 @@ private struct ChatRow: View {
         }
         // Below the chat that started it.
         .padding(.leading, session.by != nil && !away ? 34 : 14).padding(.trailing, 14).padding(.vertical, 8).frame(minHeight: 44)
-        .background { if isOpen { Pane(lit: .chosen, corner: 15) } }
-        .press(21, onHold: { nav.sheet = .chat(session) }, onTap: onTap)
+        .background { if isOpen { Pane(lit: .row, corner: 12) } }
+        .press(12, onHold: { nav.sheet = .chat(session) }, onTap: onTap)
         .accessibilityHint("Hold for pin, rename, archive or remove")
     }
 

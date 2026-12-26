@@ -23,6 +23,7 @@ import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.lerp
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.layout
@@ -76,9 +77,9 @@ class Slide {
     }
 
     /** For what holds them all. */
-    fun behind(look: Look, corner: Dp) = Modifier.onPlaced { room = it }.clipToBounds().drawBehind {
-        now()?.let { drawLit(look, it, corner.toPx()) }
-    }
+    fun behind(look: Look, corner: Dp) = behind { drawLit(look, it, corner.toPx()) }
+
+    fun behind(draw: DrawScope.(Rect) -> Unit) = Modifier.onPlaced { room = it }.clipToBounds().drawBehind { now()?.let { draw(it) } }
 
     /** For each of them. */
     fun place(key: Any) = Modifier.onGloballyPositioned { here ->

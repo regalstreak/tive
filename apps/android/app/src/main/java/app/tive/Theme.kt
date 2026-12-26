@@ -43,6 +43,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.composed
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
@@ -58,6 +59,7 @@ import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.vector.PathParser
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -82,6 +84,8 @@ data class Colors(
     val canvas: Color,
     val frame: Color,
     val popover: Color,
+    /** What a tab of the tools opens into, and what rises from the bottom. */
+    val sheet: Color,
     val text: Color,
     val soft: Color,
     val muted: Color,
@@ -98,7 +102,7 @@ data class Colors(
 )
 
 private val Dark = Colors(
-    dark = true, canvas = Color.Black, frame = Color(0xFF0A0A0B), popover = Color(0xFF141416),
+    dark = true, canvas = Color.Black, frame = Color(0xFF0A0A0B), popover = Color(0xFF141416), sheet = Color(0xFF19191C),
     text = Color(0xFFEDEDF0), soft = Color(0xFFB8B8BE), muted = Color(0xFF8E8E96), faint = Color(0xFF65656C),
     hairline = Color(0x1CFFFFFF), raised = Color(0xFF1A1A1C), code = Color(0xFF0C0C0E), hover = Color(0x0DFFFFFF),
     active = Color(0x1AFFFFFF), accent = Color(0xFF3B93FF), working = Color(0xFFF0713F), added = Color(0xFF5FD38D),
@@ -106,7 +110,7 @@ private val Dark = Colors(
 )
 
 private val Light = Colors(
-    dark = false, canvas = Color.White, frame = Color(0xFFF4F4F6), popover = Color.White, text = Color(0xFF1D1D1F),
+    dark = false, canvas = Color.White, frame = Color(0xFFF4F4F6), popover = Color.White, sheet = Color.White, text = Color(0xFF1D1D1F),
     soft = Color(0xFF48484D), muted = Color(0xFF6E6E73), faint = Color(0xFF9A9AA0), hairline = Color(0x14000000),
     raised = Color(0xFFF2F2F4), code = Color(0xFFF6F6F8), hover = Color(0x0A000000), active = Color(0x14000000),
     accent = Color(0xFF0A6CFF), working = Color(0xFFE5602C), added = Color(0xFF1A8F4C), removed = Color(0xFFD1383D),
@@ -211,8 +215,11 @@ fun Modifier.tap(
     label: String? = null,
     shrink: Float = 0.97f,
     onHold: (() -> Unit)? = null,
+    /** For what does nothing when tapped. */
+    felt: Boolean = true,
     onTap: () -> Unit,
 ) = composed {
+    val view = LocalView.current
     val source = remember { MutableInteractionSource() }
     val pressed by source.collectIsPressedAsState()
     val amount = remember { Animatable(0f) }
@@ -229,7 +236,7 @@ fun Modifier.tap(
         .combinedClickable(
             source, indication = null, enabled = enabled, role = Role.Button,
             onLongClick = onHold?.let { { haptic.performHapticFeedback(HapticFeedbackType.LongPress); it() } },
-            onClick = onTap,
+            onClick = { onTap(); if (felt) Touch.tapped(view) },
         )
 }
 
@@ -239,12 +246,13 @@ fun Modifier.press(shape: RoundedCornerShape = RoundedCornerShape(12.dp), onHold
         val source = remember { MutableInteractionSource() }
         val pressed by source.collectIsPressedAsState()
         val haptic = LocalHapticFeedback.current
+        val view = LocalView.current
         clip(shape)
             .background(if (pressed) colors.active else Color.Transparent)
             .combinedClickable(
                 source, indication = null, role = Role.Button,
                 onLongClick = onHold?.let { { haptic.performHapticFeedback(HapticFeedbackType.LongPress); it() } },
-                onClick = onTap,
+                onClick = { onTap(); Touch.tapped(view) },
             )
     }
 
@@ -281,7 +289,7 @@ fun Pill(
         .graphicsLayer { alpha = if (enabled) 1f else 0.5f }
         .tap(enabled, onTap = onTap)
         .heightIn(min = height)
-        .then(RoundedCornerShape(14.dp).let { if (primary) Modifier.lit(colors.accent, it) else Modifier.lit(Lit.Button, it) })
+        .then(RoundedCornerShape(14.dp).let { if (primary) Modifier.lit(colors.accent, it) else Modifier.lit(Lit.Quiet, it) })
         .padding(horizontal = 18.dp),
     Alignment.Center,
 ) { Txt(text, weight = FontWeight.Medium, color = color ?: if (primary) Color.White else colors.text, lines = 1) }
@@ -319,11 +327,11 @@ val TILES = listOf(
 ).map { (top, bottom) -> Color(top) to Color(bottom) }
 val GREY = TILES.size - 1
 
-/** What is written on a tile: soft on black, deep on white. */
+/** The colour of a project as it is picked. */
 @Composable
 fun tileInk(ix: Int): Color {
     val (light, deep) = TILES[ix.coerceIn(0, GREY)]
-    return if (colors.dark) lerp(light, Color(0xFFE4E4E8), 0.36f) else deep
+    return if (colors.dark) light else deep
 }
 
 fun initials(name: String): String {
@@ -333,10 +341,14 @@ fun initials(name: String): String {
 
 @Composable
 fun ProjectTile(folder: String, prefs: Prefs, size: Dp = 22.dp) {
-    val ink = tileInk(prefs.colors[folder] ?: GREY)
+    val (light, deep) = TILES[(prefs.colors[folder] ?: GREY).coerceIn(0, GREY)]
     val text = initials(projectName(folder))
+    // The colour is in the tile, so that what is written on it can stay plain.
+    val (top, bottom) = if (colors.dark) lerp(colors.sheet, deep, 0.62f) to lerp(colors.sheet, deep, 0.42f)
+    else lerp(Color.White, light, 0.42f) to lerp(Color.White, light, 0.58f)
+    val ink = if (colors.dark) lerp(light, Color.White, 0.72f) else lerp(deep, Color.Black, 0.38f)
     Box(
-        Modifier.size(size).lit(Lit.Button, RoundedCornerShape(size * 0.29f)),
+        Modifier.size(size).clip(RoundedCornerShape(size * 0.29f)).background(Brush.verticalGradient(listOf(top, bottom))),
         Alignment.Center,
     ) {
         val share = if (text.length > 1) 0.44f else 0.58f
@@ -367,20 +379,38 @@ fun Card(modifier: Modifier = Modifier, content: @Composable () -> Unit) = Box(
 fun Rule(inset: Dp = 0.dp) =
     Box(Modifier.padding(start = inset).fillMaxWidth().height(1.dp).background(colors.hairline))
 
+/** A drop of the same glass as the button that sends, in a groove that fills with colour. It gives way under a finger. */
 @Composable
 fun Toggle(on: Boolean, label: String, onChange: (Boolean) -> Unit) {
-    val at = remember { Animatable(if (on) 1f else 0f) }
-    LaunchedEffect(on) { at.animateTo(if (on) 1f else 0f, glide()) }
-    val track = lerp(colors.active.compositeOver(colors.canvas), colors.accent, at.value)
+    val source = remember { MutableInteractionSource() }
+    val pressed by source.collectIsPressedAsState()
+    val at by animateFloatAsState(if (on) 1f else 0f, spring(dampingRatio = 0.78f, stiffness = 520f), label = "switch")
+    val wide by animateFloatAsState(if (pressed) 5f else 0f, glide(), label = "held")
+    val view = LocalView.current
+    val dark = colors.dark
+    val groove = if (dark) Color(0xFF2A2A2E) else Color(0xFFDCDCE1)
+    val accent = colors.accent
     // A switch, so that a screen reader reads whether it is on, and a touch target of 48.
     Box(
         Modifier.sizeIn(minWidth = 50.dp, minHeight = 48.dp)
-            .toggleable(value = on, role = Role.Switch, onValueChange = onChange)
+            .toggleable(value = on, interactionSource = source, indication = null, role = Role.Switch) { onChange(it); Touch.switched(view, it) }
             .semantics { contentDescription = label },
         Alignment.Center,
     ) {
-        Box(Modifier.size(50.dp, 30.dp).clip(CircleShape).background(track).padding(3.dp)) {
-            Box(Modifier.graphicsLayer { translationX = 20.dp.toPx() * at.value }.size(24.dp).clip(CircleShape).background(Color.White))
+        Canvas(Modifier.size(48.dp, 28.dp)) {
+            val share = at.coerceIn(0f, 1f)
+            val round = CornerRadius(size.height / 2)
+            val body = lerp(groove, accent, share)
+            // Darker at the top, as light does not reach there: it is a groove, and not a thing.
+            drawRoundRect(Brush.verticalGradient(listOf(lerp(body, Color.Black, 0.22f), body, lerp(body, Color.White, 0.06f))), cornerRadius = round)
+            val gap = 3.dp.toPx()
+            val high = size.height - 2 * gap
+            val long = high + wide.dp.toPx()
+            val left = gap + (size.width - 2 * gap - long) * at
+            val shade = CornerRadius(high / 2)
+            drawRoundRect(Color.Black.copy(alpha = 0.28f), Offset(left, gap + 1.5.dp.toPx()), Size(long, high), shade)
+            val drop = if (dark) listOf(lerp(Color(0xFFD6D6DB), Color.White, share), lerp(Color(0xFFA9A9B0), Color(0xFFDDE6F2), share)) else listOf(Color.White, Color(0xFFF1F1F4))
+            drawRoundRect(Brush.verticalGradient(drop, gap, gap + high), Offset(left, gap), Size(long, high), shade)
         }
     }
 }
