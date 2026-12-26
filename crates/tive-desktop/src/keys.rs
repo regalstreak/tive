@@ -53,6 +53,8 @@ actions!(
         ChooseAccess,
         ChooseFolder,
         InParallel,
+        FocusNext,
+        FocusPrevious,
         RenameChat,
         CompactChat,
         AttachFiles,
@@ -314,6 +316,8 @@ pub fn apply(cx: &mut App) {
         bind("cmd--", ZoomOut, None, cx),
         bind("cmd-0", ZoomReset, None, cx),
         KeyBinding::new("escape", Dismiss, None),
+        KeyBinding::new("tab", FocusNext, None),
+        KeyBinding::new("shift-tab", FocusPrevious, None),
         bind("cmd-enter", Send, None, cx),
     ]);
     let numbers = ["cmd-1", "cmd-2", "cmd-3", "cmd-4", "cmd-5", "cmd-6", "cmd-7", "cmd-8", "cmd-9"];
@@ -334,6 +338,10 @@ pub fn apply(cx: &mut App) {
     cx.bind_keys([
         // Programs in the terminal need it more.
         KeyBinding::new("escape", gpui::NoAction, Some("Terminal")),
+        KeyBinding::new("tab", gpui::NoAction, Some("Terminal")),
+        KeyBinding::new("shift-tab", gpui::NoAction, Some("Terminal")),
+        KeyBinding::new("tab", gpui::NoAction, Some("Page")),
+        KeyBinding::new("shift-tab", gpui::NoAction, Some("Page")),
         bind("cmd-alt-left", FocusLeft, Some("Terminal"), cx),
         bind("cmd-alt-right", FocusRight, Some("Terminal"), cx),
         bind("cmd-alt-up", FocusUp, Some("Terminal"), cx),

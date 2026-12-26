@@ -17,6 +17,8 @@ val LocalWriting = staticCompositionLocalOf { false }
 
 private const val FADE = 220L
 
+val LocalSavesPower = androidx.compose.runtime.staticCompositionLocalOf { false }
+
 /** Lets words that are added to a text fade in. */
 class Fresh {
     private var length = -1
@@ -59,6 +61,8 @@ class Fresh {
 @Composable
 fun rememberFresh(length: Int): Fresh? {
     val writing = LocalWriting.current
+    // Words simply appear while the phone saves power.
+    if (LocalSavesPower.current) return null
     val fresh = remember { Fresh().also { if (!writing) it.become(length, false) } }
     remember(length) { fresh.become(length, writing) }
     LaunchedEffect(length) { fresh.fade() }

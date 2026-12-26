@@ -42,10 +42,12 @@ struct Fresh: ViewModifier {
     let length: Int
     @State private var added: [Added] = []
     @State private var known: Int?
+    /// Words simply appear then.
+    private var savesPower: Bool { ProcessInfo.processInfo.isLowPowerModeEnabled }
 
     func body(content: Content) -> some View {
         Group {
-            if writing && !still {
+            if writing && !still && !savesPower {
                 TimelineView(.animation(paused: added.isEmpty)) { time in
                     content.textRenderer(FadeIn(added: all, length: length, now: time.date))
                 }

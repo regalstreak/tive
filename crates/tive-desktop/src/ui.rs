@@ -242,14 +242,39 @@ pub fn turning_arrow(id: impl Into<ElementId>, open: bool, theme: &Theme) -> gpu
         .into_any_element()
 }
 
+/// Can be got to with the Tab key, and says so with a ring. Return and space
+/// press it.
+pub trait Reachable: InteractiveElement + StatefulInteractiveElement + Sized {
+    fn reachable(self, theme: &Theme) -> Self {
+        let accent = theme.accent;
+        self.tab_index(0).focus_visible(move |s| {
+            s.shadow(vec![gpui::BoxShadow {
+                color: accent.opacity(0.9),
+                offset: gpui::point(px(0.), px(0.)),
+                blur_radius: px(0.),
+                spread_radius: px(1.5),
+                // Within, or it would shine through what has no fill.
+                inset: true,
+            }])
+        })
+    }
+}
+
+impl<T: InteractiveElement + StatefulInteractiveElement + Sized> Reachable for T {}
+
 pub fn button(id: impl Into<ElementId>, label: impl Into<SharedString>, theme: &Theme) -> Stateful<Div> {
     let (hover, pressed) = (theme.active, theme.pressed);
-    plain_button(id, label).glass(Glass::Button, 9., theme).hover(move |s| s.bg(hover)).active(move |s| s.bg(pressed))
+    plain_button(id, label)
+        .reachable(theme)
+        .glass(Glass::Button, 9., theme)
+        .hover(move |s| s.bg(hover))
+        .active(move |s| s.bg(pressed))
 }
 
 pub fn primary(id: impl Into<ElementId>, label: impl Into<SharedString>, theme: &Theme) -> Stateful<Div> {
     let accent = theme.accent;
     plain_button(id, label)
+        .reachable(theme)
         .glass_of(accent, 9.)
         .text_color(gpui::white())
         .font_weight(FontWeight::MEDIUM)
@@ -274,6 +299,7 @@ pub fn icon_button(id: impl Into<ElementId>, name: &'static str, theme: &Theme) 
     let (hover, pressed) = (theme.hover, theme.pressed);
     div()
         .id(id)
+        .reachable(theme)
         .flex_none()
         .size(px(28.))
         .flex()
@@ -339,6 +365,7 @@ pub fn toggle(id: impl Into<ElementId>, on: bool, theme: &Theme) -> Stateful<Div
     let knob = ElementId::NamedChild(std::sync::Arc::new(id.clone()), "knob".into());
     div()
         .id(id)
+        .reachable(theme)
         .flex_none()
         .w(px(38.))
         .h(px(22.))
@@ -451,6 +478,7 @@ pub fn tab(
         icon_button("close-tab", "close", theme).size(px(18.)).rounded(px(5.)).tooltip(tip_of(tip)).on_click(on_close);
     div()
         .id(id)
+        .reachable(theme)
         .group("tab")
         .flex_none()
         .h(px(24.))

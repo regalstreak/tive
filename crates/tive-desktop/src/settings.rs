@@ -8,7 +8,7 @@ use crate::mac;
 use crate::prefs::{Appearance, Prefs};
 use crate::sidebar::drag_window;
 use crate::theme::{ACCENTS, Theme};
-use crate::ui;
+use crate::ui::{self, Reachable as _};
 use crate::welcome::Progress;
 use crate::workspace::{HEADER, Workspace};
 
@@ -41,6 +41,7 @@ pub fn choices<T: Copy + PartialEq + 'static>(
         let value = *value;
         div()
             .id((id, ix))
+            .reachable(&theme)
             .px_3()
             .h(px(24.))
             .flex()
@@ -200,6 +201,7 @@ impl Workspace {
             let color = if chosen { theme.text } else { theme.muted };
             div()
                 .id(label)
+                .reachable(&theme)
                 .h(px(32.))
                 .px(px(10.))
                 .flex()

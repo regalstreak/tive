@@ -65,7 +65,7 @@ class MainActivity : ComponentActivity() {
         handle(intent)
         getSystemService(ConnectivityManager::class.java).registerDefaultNetworkCallback(network)
         setContent {
-            TiveTheme(store.prefs.appearance) {
+            androidx.compose.runtime.CompositionLocalProvider(LocalSavesPower provides store.savesPower) { TiveTheme(store.prefs.appearance) {
                 val view = LocalView.current
                 SideEffect {
                     store.feeling.view = view
@@ -86,7 +86,7 @@ class MainActivity : ComponentActivity() {
                     Questions(store)
                     if (covered) Box(Modifier.fillMaxSize().background(colors.canvas).solid())
                 }
-            }
+            } }
         }
     }
 

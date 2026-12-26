@@ -22,6 +22,8 @@ enum Waiting {
     OpenInstead,
     Turn,
     List,
+    /// What still runs once a turn is over.
+    Behind,
     /// Answered only if it fails.
     Command(Value),
 }
@@ -51,6 +53,9 @@ pub struct Codex {
     asks: HashMap<String, (Value, Ask)>,
     /// Messages whose text already came in pieces.
     streamed: Option<String>,
+    /// Commands that go on in the background: the item, and the process.
+    #[serde(default)]
+    behind: Vec<(String, String)>,
 }
 
 const ONCE: &str = "Allow once";
@@ -73,6 +78,7 @@ impl Codex {
             tools: HashMap::new(),
             asks: HashMap::new(),
             streamed: None,
+            behind: Vec::new(),
         }
     }
 
@@ -80,6 +86,11 @@ impl Codex {
         self.calls += 1;
         self.waiting.insert(self.calls, waiting);
         out.write.push(json!({"id": self.calls, "method": method, "params": params}));
+    }
+
+    fn behind_of(&self, item: &Value) -> Option<String> {
+        let known = self.behind.iter().find(|(known, _)| *item == **known);
+        known.map(|(_, process)| process.clone())
     }
 
     fn open(&mut self, out: &mut Out) {
@@ -383,6 +394,10 @@ impl Translate for Codex {
                 let params = json!({"threadId": thread, "name": command["name"]});
                 self.call("thread/name/set", params, Waiting::Command(command.clone()), out);
             }
+            "stop_task" => {
+                let params = json!({"threadId": thread, "processId": command["task"]});
+                self.call("thread/backgroundTerminals/terminate", params, Waiting::Command(Value::Null), out);
+            }
             "list_chats" => self.call("thread/list", json!({"limit": 100}), Waiting::List, out),
             "extension_ui_response" => self.answer(command, out),
             _ => out.respond(command, Value::Null),
@@ -410,6 +425,16 @@ impl Translate for Codex {
                 "turn/completed" => {
                     let error = Some(&params["turn"]["error"]).filter(|error| error.is_object());
                     self.end_turn(error, out);
+                    // Whatever it started and did not wait for.
+                    let params = json!({"threadId": self.thread});
+                    self.call("thread/backgroundTerminals/list", params, Waiting::Behind, out);
+                }
+                "item/completed" if self.behind_of(&params["item"]["id"]).is_some() => {
+                    let id = params["item"]["id"].as_str().unwrap_or_default().to_owned();
+                    let Some(process) = self.behind_of(&params["item"]["id"]) else { return };
+                    self.behind.retain(|(item, _)| *item != id);
+                    let how = if params["item"]["exitCode"] == 0 { "completed" } else { "failed" };
+                    out.event(json!({"type": "task_ended", "task": process, "how": how}));
                 }
                 "item/started" => self.item(&params["item"], false, out),
                 "item/completed" => self.item(&params["item"], true, out),
@@ -422,6 +447,10 @@ impl Translate for Codex {
                     out.think(delta);
                 }
                 "item/reasoning/summaryPartAdded" if params["summaryIndex"].as_u64() > Some(0) => out.think("\n\n"),
+                "item/commandExecution/outputDelta" if self.behind_of(&params["itemId"]).is_some() => {
+                    let task = self.behind_of(&params["itemId"]);
+                    out.event(json!({"type": "task_output", "task": task, "text": delta}));
+                }
                 "item/commandExecution/outputDelta" => {
                     if let Some(tool) = string(params, "itemId").and_then(|id| self.tools.get_mut(id)) {
                         tool.result.push_str(delta);
@@ -478,6 +507,19 @@ impl Translate for Codex {
                         "mtime": thread["updatedAt"].as_i64().map(|seconds| seconds * 1000)})
                 });
                 out.event(json!({"type": "chats", "chats": chats.collect::<Vec<_>>()}));
+            }
+            (Waiting::Behind, _) => {
+                for one in result["data"].as_array().into_iter().flatten() {
+                    let text = |key: &str| string(one, key).unwrap_or_default().to_owned();
+                    let (item, process) = (text("itemId"), text("processId"));
+                    if self.behind.iter().any(|(known, _)| *known == item) {
+                        continue;
+                    }
+                    let said = self.tools.get(&item).map(|tool| tool.result.clone()).unwrap_or_default();
+                    let name = unwrap_shell(&text("command"));
+                    out.event(json!({"type": "task_started", "task": process, "name": name, "text": said}));
+                    self.behind.push((item, process));
+                }
             }
             (Waiting::Turn, None) => {
                 self.turn = string(&result["turn"], "id").map(str::to_owned).or(self.turn.take());

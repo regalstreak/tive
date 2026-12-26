@@ -74,6 +74,8 @@ pub struct Transcript {
     is_page: bool,
     /// Whether the next step of what is being written is on its way.
     ticking: bool,
+    /// The system saves power.
+    is_calm: bool,
     /// When it was last given more words, in the seconds of its stream.
     stepped: f64,
     /// What of the answer being drawn is still fading in, by its part.
@@ -117,6 +119,7 @@ impl Transcript {
             news: false,
             is_page: false,
             ticking: false,
+            is_calm: false,
             stepped: 0.,
             fresh: HashMap::new(),
             width: px(0.),
@@ -259,7 +262,9 @@ impl Transcript {
             stream.finish();
         }
         // Frames in between only move what is there, which is far less work.
-        if now - self.stepped >= STEP || stream.has_ended() {
+        self.is_calm = crate::mac::saves_power();
+        let step = if self.is_calm { CALM.as_secs_f64() * 0.9 } else { STEP };
+        if now - self.stepped >= step || stream.has_ended() {
             self.stepped = now;
             stream.step(&message.text, now);
         }
@@ -273,11 +278,12 @@ impl Transcript {
     /// Has the next step drawn. Words appear as softly at half the pace of the
     /// screen, for half the work; what glides asks for every frame by itself.
     fn tick(&mut self, cx: &mut Context<Self>) {
+        let tick = if self.is_calm { CALM } else { TICK };
         if std::mem::replace(&mut self.ticking, true) {
             return;
         }
         cx.spawn(async move |this, cx| {
-            cx.background_executor().timer(TICK).await;
+            cx.background_executor().timer(tick).await;
             this.update(cx, |this, cx| {
                 this.ticking = false;
                 cx.notify();
@@ -1402,6 +1408,8 @@ fn note_frame(is_writing: bool) {
     });
 }
 
+/// The same while the system saves power, without words that appear softly.
+const CALM: std::time::Duration = std::time::Duration::from_millis(110);
 /// How long until more of an answer is shown: every other frame.
 const TICK: std::time::Duration = std::time::Duration::from_millis(28);
 /// A little less, as a frame can come early.

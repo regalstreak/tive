@@ -205,7 +205,13 @@ pub fn press_keys(workspace: Entity<Workspace>, window: &Window, cx: &mut App) {
                     _ => {
                         let handled = cx.update(|window, cx| {
                             let keystroke = Keystroke::parse_with_os(step, crate::keys::HERE);
-                            keystroke.is_ok_and(|keystroke| window.dispatch_keystroke(keystroke, cx))
+                            keystroke.is_ok_and(|keystroke| {
+                                // Buttons are pressed by letting go.
+                                let lets_go = PlatformInput::KeyUp(gpui::KeyUpEvent { keystroke: keystroke.clone() });
+                                let handled = window.dispatch_keystroke(keystroke, cx);
+                                window.dispatch_event(lets_go, cx);
+                                handled
+                            })
                         });
                         if !handled.unwrap_or(false) {
                             eprintln!("nothing handled {step}");

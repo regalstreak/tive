@@ -339,7 +339,11 @@ Claude Code writes the output of such a command to a file as it comes, and says 
 (`task_started` in `translate/claude.rs`). The bridge follows the file in a terminal with
 the name of the task, so every app shows it. Closing the terminal stops the task
 (`stop_task`); one that ends goes away unless someone is looking. An agent with tasks is
-not stopped for being idle, as they would end with it. Not for Codex and pi yet.
+not stopped for being idle, as they would end with it.
+
+Codex says what still runs once a turn is over (`thread/backgroundTerminals/list`) and goes
+on telling what it prints, which the bridge writes to `tasks/` and follows in the same way.
+pi has no such commands of its own; `tive run` is what it is told to use.
 
 ## 5h. Copies of a project (`worktrees.rs`)
 

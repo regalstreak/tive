@@ -317,7 +317,10 @@ enum Mark: Int { case blocked, working, unseen }
     func reach(_ id: Int, _ allow: Bool) { Core.call("reach", ["id": id, "allow": allow]) }
     func select(_ id: String) { refused = nil; Core.call("select", ["id": id]) }
     func forget(_ id: String) { Core.call("forget", ["id": id]) }
-    func wake() { Core.call("wake") }
+    func wake() {
+        Core.call("calm", ["on": ProcessInfo.processInfo.isLowPowerModeEnabled])
+        Core.call("wake")
+    }
 
     /// Remembers what is on screen for the next start.
     func keep() { Core.call("keep") }

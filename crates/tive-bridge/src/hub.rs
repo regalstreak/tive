@@ -541,6 +541,12 @@ struct Marks {
     no_browsing: bool,
 }
 
+/// Where the output of a task goes that has no file of its own.
+fn task_file(state: &Path, sid: &str, task: &str) -> PathBuf {
+    let name: String = task.chars().filter(char::is_ascii_alphanumeric).take(64).collect();
+    state.join("tasks").join(format!("{sid}-{name}.log"))
+}
+
 fn cut_off() -> Value {
     json!({"title": "Cut off by a restart", "advice": "Its last step may be half done. Ask it to check and go on.",
         "interrupted": true})
@@ -1743,8 +1749,15 @@ impl State {
     /// the user can watch and end it.
     fn task_started(&mut self, sid: &str, event: &Value) {
         let Some(session) = self.sessions.get_mut(sid) else { return };
-        let (task, file) = (text_of(event, "task").to_owned(), text_of(event, "file"));
-        let started = self.shells.follow(&session.cwd, file, text_of(event, "name"), sid);
+        let (task, mut file) = (text_of(event, "task").to_owned(), text_of(event, "file").to_owned());
+        if file.is_empty() {
+            // One that tells what it prints has it written down here.
+            let at = task_file(&self.config.state_dir, sid, &task);
+            crate::config::private_folder(at.parent().unwrap_or(&at)).ok();
+            write_private(&at, text_of(event, "text").as_bytes()).ok();
+            file = at.to_string_lossy().into_owned();
+        }
+        let started = self.shells.follow(&session.cwd, &file, text_of(event, "name"), sid);
         match started {
             Ok(terminal) => {
                 session.tasks.insert(task, terminal);
@@ -1758,9 +1771,11 @@ impl State {
         let task = self.sessions.get_mut(sid).and_then(|session| session.tasks.remove(text_of(event, "task")));
         let Some(terminal) = task else { return };
         let (hub, how) = (self.hub.clone(), text_of(event, "how").to_owned());
+        let file = task_file(&self.config.state_dir, sid, text_of(event, "task"));
         tokio::spawn(async move {
             // Its last lines may still be on their way.
             tokio::time::sleep(Duration::from_millis(500)).await;
+            std::fs::remove_file(file).ok();
             hub.send(Msg::FollowedEnded(terminal, how));
         });
     }
@@ -2065,6 +2080,12 @@ impl State {
         match kind {
             "ready" => return,
             "task_started" => return self.task_started(sid, &event),
+            "task_output" => {
+                use std::io::Write as _;
+                let at = task_file(&self.config.state_dir, sid, text_of(&event, "task"));
+                let file = std::fs::File::options().append(true).open(at);
+                return drop(file.and_then(|mut file| file.write_all(text_of(&event, "text").as_bytes())));
+            }
             "task_ended" => return self.task_ended(sid, &event),
             "agent_failed" => {
                 let error = text_of(&event, "error").to_owned();
@@ -3254,10 +3275,11 @@ impl State {
                     }
                     _ => {
                         // The agent hears of it, and ends what is shown there.
-                        for session in self.sessions.values_mut() {
+                        for (sid, session) in &mut self.sessions {
                             let task = session.tasks.iter().find(|(_, shown)| *shown == terminal);
                             if let Some(task) = task.map(|(task, _)| task.clone()) {
                                 session.tasks.remove(&task);
+                                std::fs::remove_file(task_file(&self.config.state_dir, sid, &task)).ok();
                                 if let Some(process) = &session.process {
                                     process.agent.write(&json!({"type": "stop_task", "task": task}));
                                 }

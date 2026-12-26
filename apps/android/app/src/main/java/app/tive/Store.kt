@@ -455,7 +455,13 @@ class Store(private val context: Context) {
 
     fun forget(id: String) = tell("forget", "id" to text(id))
 
-    fun wake() = tell("wake")
+    var savesPower by mutableStateOf(false)
+
+    fun wake() {
+        savesPower = context.getSystemService(android.os.PowerManager::class.java).isPowerSaveMode
+        tell("calm", "on" to JsonPrimitive(savesPower))
+        tell("wake")
+    }
 
     /** Remembers what is on screen for the next start. */
     fun keep() = tell("keep")

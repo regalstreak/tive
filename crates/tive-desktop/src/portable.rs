@@ -33,6 +33,11 @@ pub enum ComposerEvent {
     Menu(MenuKey),
     /// Paste was pressed with something other than text on the clipboard.
     PasteFiles,
+    /// Tab, to whatever comes next; or with shift, before.
+    #[allow(dead_code)]
+    Leave {
+        back: bool,
+    },
     Control(Control),
 }
 
@@ -466,4 +471,9 @@ fn submit(state: &State, events: &UnboundedSender<ComposerEvent>) {
     events.unbounded_send(ComposerEvent::Send(text)).ok();
     state.put(String::new(), 0);
     events.unbounded_send(ComposerEvent::Changed).ok();
+}
+
+/// Nobody tells there.
+pub fn saves_power() -> bool {
+    false
 }

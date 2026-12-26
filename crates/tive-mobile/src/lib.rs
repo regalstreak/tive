@@ -89,6 +89,8 @@ pub struct App {
     /// See `guard.rs`. Another one each time the app starts.
     browser_key: Option<String>,
     state: Mutex<State>,
+    /// The phone saves power.
+    is_calm: std::sync::atomic::AtomicBool,
     runtime: tokio::runtime::Runtime,
 }
 
@@ -153,6 +155,7 @@ impl App {
             browser_key,
             told,
             state: Mutex::new(State { stored, ..State::default() }),
+            is_calm: false.into(),
             runtime: runtime.expect("the system can start threads"),
         });
         app.save();
@@ -240,7 +243,8 @@ impl App {
         let app = self.clone();
         self.runtime.spawn(async move {
             loop {
-                tokio::time::sleep(FRAME).await;
+                let calm = app.is_calm.load(std::sync::atomic::Ordering::Relaxed);
+                tokio::time::sleep(if calm { FRAME * 3 } else { FRAME }).await;
                 let mut state = app.lock();
                 let State { live, replica, writing, .. } = &mut *state;
                 let text = live.as_ref().and_then(|live| replica.messages.iter().rfind(|m| m.id == live.id));
@@ -419,6 +423,7 @@ impl App {
                 });
                 return opened.unwrap_or_default().to_string();
             }
+            "calm" => self.is_calm.store(call["on"] == true, std::sync::atomic::Ordering::Relaxed),
             // The app came to the front, or the network changed.
             "wake" => {
                 let mut state = self.lock();

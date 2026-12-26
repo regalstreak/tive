@@ -24,7 +24,7 @@ use crate::files::Files;
 use crate::find::Find;
 use crate::glass::{Glass, Material as _};
 use crate::input::{InputEvent, TextInput};
-use crate::keys::{self, InParallel, *};
+use crate::keys::{self, FocusNext, FocusPrevious, InParallel, *};
 use crate::mac::{self, ComposerEvent, Control, MenuKey};
 use crate::motion::{self, Glide, between};
 use crate::palette::{
@@ -788,6 +788,17 @@ impl Workspace {
             ComposerEvent::Menu(MenuKey::Complete) => self.accept_slash_menu(false, window, cx),
             ComposerEvent::Menu(MenuKey::Close) => self.close_slash_menu(cx),
             ComposerEvent::PasteFiles => self.paste_files(cx),
+            ComposerEvent::Leave { back } => {
+                if let Some(composer) = &self.composer {
+                    composer.blur();
+                }
+                if back {
+                    window.focus_prev(cx)
+                } else {
+                    window.focus_next(cx)
+                }
+                cx.notify();
+            }
         }
     }
 
@@ -1305,6 +1316,8 @@ impl Workspace {
                 this.show_palette(Kind::Thinking, window, cx);
             }))
             .on_action(cx.listener(|this, _: &ChooseAccess, window, cx| this.show_palette(Kind::Access, window, cx)))
+            .on_action(|_: &FocusNext, window, cx| window.focus_next(cx))
+            .on_action(|_: &FocusPrevious, window, cx| window.focus_prev(cx))
             .on_action(cx.listener(|this, _: &InParallel, _, cx| this.send_beside(cx)))
             .on_action(cx.listener(|this, _: &ChooseFolder, window, cx| this.show_palette(Kind::Folders, window, cx)))
             .on_action(cx.listener(|this, _: &RenameChat, window, cx| {

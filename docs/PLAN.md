@@ -13,7 +13,7 @@ What is being done now, in this order. `BACKLOG.md` has what comes later.
 4. [x] Blocks: one id, state, owner and set of actions; terminals and chats first
 5. [x] Parallel agents, as many as wanted, in the same folder or a copy, a card for each
 6. [x] The browser as a block: from any device, and built in on Windows and Linux
-7. [ ] OpenCode in the holder; background tasks of Codex and pi; the Mac app by keyboard;
+7. [x] OpenCode in the holder; background tasks of Codex and pi; the Mac app by keyboard;
        swiping chats on iPhone; less power while streaming
 8. [ ] Relay and push ready for many users: limits, load tests, monitoring, deployment
 9. [ ] Audit of security, then of the apps: Mac, Windows and Linux alike, Android and

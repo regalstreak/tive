@@ -145,6 +145,10 @@ pub enum ComposerEvent {
     Menu(MenuKey),
     /// Paste was pressed with something other than text on the clipboard.
     PasteFiles,
+    /// Tab, to whatever comes next; or with shift, before.
+    Leave {
+        back: bool,
+    },
     Control(Control),
 }
 
@@ -164,6 +168,11 @@ pub enum Control {
     Thinking,
     Access,
     Voice,
+}
+
+/// Whether the system was told to use less power.
+pub fn saves_power() -> bool {
+    objc2_foundation::NSProcessInfo::processInfo().isLowPowerModeEnabled()
 }
 
 pub fn main_thread() -> MainThreadMarker {
@@ -346,6 +355,11 @@ impl ComposerDelegate {
                 state.events.unbounded_send(ComposerEvent::Menu(key)).ok();
                 return true;
             }
+        }
+        if command == sel!(insertTab:) || command == sel!(insertBacktab:) {
+            let back = command == sel!(insertBacktab:);
+            state.events.unbounded_send(ComposerEvent::Leave { back }).ok();
+            return true;
         }
         // Shift-return and option-return arrive as other commands and
         // insert a line.

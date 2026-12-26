@@ -20,7 +20,7 @@ use crate::motion::{self, FADE, SHIFT};
 use crate::palette::{Kind, folder_name, search, tidy_title};
 use crate::prefs::Prefs;
 use crate::theme::Theme;
-use crate::ui;
+use crate::ui::{self, Reachable as _};
 use crate::workspace::{HEADER, LIGHTS, Page, Workspace};
 
 pub const WIDTH: f32 = 272.;
@@ -862,7 +862,8 @@ impl Workspace {
             .hover(move |s| s.bg(theme.hover).text_color(theme.text))
             .active(move |s| s.bg(theme.pressed))
             .when(live, |d| {
-                d.on_drag(dragged, |dragged, _, _, cx| cx.new(|_| dragged.clone()))
+                d.reachable(&theme)
+                    .on_drag(dragged, |dragged, _, _, cx| cx.new(|_| dragged.clone()))
                     .on_click(cx.listener(
                         move |this, event: &ClickEvent, window, cx| match event.modifiers().platform {
                             true => this.open_beside(Some(&sid), window, cx),
