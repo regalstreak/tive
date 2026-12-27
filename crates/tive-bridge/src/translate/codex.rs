@@ -573,8 +573,10 @@ impl Translate for Codex {
                 let listed = result["data"].as_array().cloned().unwrap_or_default();
                 self.models = listed.into_iter().filter(|model| model["hidden"] != true).collect();
                 let models = self.models.iter();
-                let models =
-                    models.map(|m| json!({"id": m["id"], "name": m["displayName"], "provider": self.launch.kind.id}));
+                let models = models.map(|m| {
+                    json!({"id": m["id"], "name": m["displayName"], "provider": self.launch.kind.id,
+                        "input": m["inputModalities"]})
+                });
                 out.catalog("get_available_models", "models", models.collect());
                 self.open(out);
             }

@@ -12,7 +12,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use tive_proto::NOTICE;
 
-use super::{Marks, Role, Session, State, brief, retell, string, text_of};
+use super::{Marks, Place, Role, Session, State, brief, retell, string, text_of};
 use crate::translate::{self, Access};
 
 /// Agents may start agents, but one that does nothing else must end somewhere.
@@ -149,13 +149,13 @@ impl State {
         // Never more than the one that starts it. A pi without limits has none to
         // pass on, which is no reason for others to have none.
         let most = old.access(sid, &self.marks);
-        let usual = if old.is_pi() && !session.is_pi() && most == Access::Full { Access::default() } else { most };
+        let usual =
+            if old.speaks_pi() && !session.speaks_pi() && most == Access::Full { Access::default() } else { most };
         session.access = string(command, "access").and_then(Access::parse).unwrap_or(usual).min(most);
-        let limit = Some(session.access).filter(|access| session.is_pi() && *access != Access::Full);
+        let limit = Some(session.access).filter(|access| session.speaks_pi() && *access != Access::Full);
         session.wants_copy = command["copy"] == true;
         if command["fresh"] != true && !old.messages.all().is_empty() {
-            let place = "in another chat, whose agent goes on with its own work beside you";
-            session.carried = Some(retell(old.kind, old.messages.all(), place));
+            session.carried = Some(retell(old.kind, old.messages.all(), Place::Beside));
             session.carried_from = Some(old.title().map_or_else(|| "another chat".into(), brief));
         }
         session.name = string(command, "name").filter(|name| !name.trim().is_empty()).map(brief);
@@ -256,6 +256,9 @@ impl State {
     /// A turn of it is over, well or not. If it was started from another chat
     /// and nobody waits there, that one is told.
     pub(super) fn child_settled(&mut self, sid: &str) {
+        if let Some((conn, prompt)) = self.looks.remove(sid) {
+            return self.has_looked(conn, sid, prompt);
+        }
         if !self.marks.children.contains_key(sid) {
             return;
         }
@@ -273,6 +276,57 @@ impl State {
         if tells && !is_awaited {
             self.tell_parent(&parent, sid, &made);
         }
+    }
+
+    /// Has another agent say what is on the pictures of a prompt, for a chat whose
+    /// model cannot see them. False if there is none that could.
+    pub(super) fn look_first(&mut self, conn: u64, sid: &str, prompt: &Value) -> bool {
+        let can_see = |id: &&str| {
+            let catalog = self.catalogs.get(*id);
+            let fails = catalog.is_some_and(|c| c.problem.is_some() || c.default_model["blind"] == true);
+            self.programs.contains_key(*id) && !fails
+        };
+        let Some(agent) = ["claude", "codex", "antigravity", "gemini", "opencode", "cursor"].into_iter().find(can_see)
+        else {
+            return false;
+        };
+        let task = "Describe what is on the attached pictures for another agent that cannot see them, but has to work with \
+                    them: all text word by word, the layout, the colors, and whatever stands out. Say only that. The user \
+                    wrote with them:";
+        let ask = json!({"text": format!("{task}\n\n{}", text_of(prompt, "text")), "attachments": prompt["attachments"],
+            "agent": agent, "fresh": true, "name": "Look at the picture"});
+        let Ok(child) = self.start_beside(conn, sid, &ask) else { return false };
+        self.looks.insert(child, (conn, prompt.clone()));
+        if let Some(session) = self.sessions.get_mut(sid) {
+            session.busy = true;
+            session.since = super::now_ms();
+            session.note =
+                Some(format!("{} looks at the picture, which this model cannot see", translate::kind(agent).name));
+        }
+        self.emit_meta(sid);
+        self.broadcast_status(sid, false);
+        true
+    }
+
+    fn has_looked(&mut self, conn: u64, child: &str, mut prompt: Value) {
+        let Some(session) = self.sessions.get(child) else { return };
+        let (name, words) = (session.kind.name, session.last_words());
+        prompt["seen"] = match session.problem.is_object() || words.is_empty() {
+            true => "You cannot see pictures, and nobody could say what is on the ones that were sent. Say so.".into(),
+            false => {
+                format!("You cannot see pictures. This is what {name} says is on the ones that were sent:\n\n{words}")
+                    .into()
+            }
+        };
+        if let Some(child) = self.marks.children.get_mut(child) {
+            child.closed = true;
+        }
+        self.save_marks();
+        let sid = text_of(&prompt, "sid").to_owned();
+        if let Some(session) = self.sessions.get_mut(&sid) {
+            (session.busy, session.note) = (false, None);
+        }
+        self.client_prompt(conn, &sid, &prompt);
     }
 
     fn tell_parent(&mut self, parent: &str, sid: &str, made: &[PathBuf]) {

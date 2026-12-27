@@ -401,10 +401,9 @@ enum Mark: Int { case blocked, working, unseen }
         prefs.agent = model.agent
         if model.agent != "pi" { prefs.remember(model.agent, "model", model.fields) }
         if meta.agent != model.agent && !messages.isEmpty {
-            Core.call("hand_over", ["agent": model.agent, "model": model.fields])
-        } else {
-            command("set_model", model.fields)
+            toast = "\(agents.first { $0.id == model.agent }?.name ?? "It") goes on from here, and knows what was said"
         }
+        command("set_model", model.fields)
     }
 
     private static func agents(_ u: J) -> [String: [Started]] {

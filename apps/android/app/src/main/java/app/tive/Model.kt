@@ -189,6 +189,8 @@ data class Message(
     val removed: Int = 0,
     /** A tool that made a picture: an answer of its own. */
     val made: Boolean = false,
+    /** Who said it, in a chat that went from one agent to another. */
+    val agent: String? = null,
     /** Files that a tool put here for the user. */
     val shows: List<ShownFile> = emptyList(),
     /** A tool that has other agents do something. */

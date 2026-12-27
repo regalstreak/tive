@@ -131,7 +131,7 @@ fun ChatPage(store: Store, nav: Navigator, shared: Intent?, onShared: () -> Unit
                 item("tail") { Tail(store) }
                 items(items, { it.key }) { item ->
                     Column {
-                    if (item.head) Head(store)
+                    if (item.head) Head(store, (item as? Item.Said)?.message?.agent ?: (item as? Item.Work)?.steps?.first()?.agent)
                     when (item) {
                         is Item.Said -> {
                             // Also for its last lines, and the buttons below it.
@@ -482,10 +482,10 @@ private fun FileCard(store: Store, nav: Navigator, file: ShownFile) {
 
 /** Who answers. */
 @Composable
-private fun Head(store: Store) = Row(
+private fun Head(store: Store, agent: String?) = Row(
     Modifier.padding(top = 2.dp, bottom = 6.dp), Arrangement.spacedBy(8.dp), Alignment.CenterVertically,
 ) {
-    val id = store.meta.agent
+    val id = agent ?: store.meta.agent
     Icon("agent-$id", size = 16.dp, color = colors.soft)
     Txt(store.agents.firstOrNull { it.id == id }?.name ?: id, size = 13.5.sp, color = colors.muted, weight = FontWeight.Medium)
 }

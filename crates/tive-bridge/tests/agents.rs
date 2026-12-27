@@ -136,16 +136,64 @@ fn access_decides_what_is_asked() {
 }
 
 #[test]
-fn models_change_within_a_chat_but_agents_do_not() {
+fn models_change_within_a_chat() {
     let bridge = Bridge::start_with_acp(&[]);
     let mut app = bridge.connect();
     let sid = new_chat(&mut app, json!({}));
     ask(&mut app, &sid, "one");
     app.send(json!({"type": "set_model", "sid": sid, "provider": "opencode", "modelId": "large", "label": "Large"}));
     assert_eq!(ask(&mut app, &sid, "two"), "large: two");
-    let from = app.frames.len();
-    app.send(json!({"type": "set_model", "sid": sid, "agent": "pi", "provider": "fakeprov", "modelId": "fake-fast"}));
-    app.wait_type(from, "error");
+}
+
+#[test]
+fn a_chat_goes_from_one_agent_to_another_and_back() {
+    let mut bridge = Bridge::start_with_acp(&[]);
+    let mut app = bridge.connect();
+    app.wait(0, "the model catalog", |f| f["models"].as_array().is_some_and(|models| !models.is_empty()));
+    let (sid, _) = app.new_chat(&bridge.project("a"));
+    let from = app.prompt(&sid, "the word is plum", "p");
+    app.wait_done(from, &sid);
+    let to = |app: &mut Client, agent: &str, provider: &str, model: &str| {
+        let from = app.frames.len();
+        app.send(json!({"type": "set_model", "sid": sid, "agent": agent, "provider": provider, "modelId": model}));
+        app.wait(from, "the other agent", |f| {
+            f["type"] == "session" && f["sid"] == *sid && f["meta"]["agent"] == *agent
+        });
+    };
+    to(&mut app, "opencode", "opencode", "large");
+    let said = ask(&mut app, &sid, "go on");
+    assert!(said.contains("the word is plum") && said.ends_with("go on"), "{said}");
+    assert_eq!(ask(&mut app, &sid, "and on"), "large: and on", "it is told once");
+
+    // Kept as one chat, by whoever it is with now.
+    bridge.restart();
+    let mut app = bridge.connect();
+    app.open(&sid);
+    let whose: Vec<_> =
+        app.messages(&sid).iter().filter(|m| m["role"] == "assistant").map(|m| m["agent"].clone()).collect();
+    assert_eq!(whose[0], "pi");
+    assert_eq!(app.messages(&sid).len(), 6);
+    let list = app.wait(0, "the list", |f| {
+        f["type"] == "sessions" && f["sessions"].as_array().is_some_and(|all| all.iter().any(|s| s["sid"] == *sid))
+    });
+    let rows: Vec<_> =
+        list["sessions"].as_array().unwrap().iter().filter(|s| s["sid"] == *sid).map(|s| s["agent"].clone()).collect();
+    assert_eq!(rows, ["opencode"]);
+
+    to(&mut app, "pi", "fakeprov", "fake-fast");
+    let from = app.prompt(&sid, "back again", "b");
+    app.wait_done(from, &sid);
+    let said = last_said(&mut app, &sid);
+    assert!(said.contains("and on") && said.contains("back again"), "{said}");
+    let from = app.prompt(&sid, "once more", "c");
+    app.wait_done(from, &sid);
+    assert_eq!(last_said(&mut app, &sid), "Echo: once more");
+    // It is not one of pi's own chats, which it would show up as.
+    bridge.restart();
+    let mut app = bridge.connect();
+    app.listen(std::time::Duration::from_millis(1500));
+    let list = app.frames.iter().rfind(|f| f["type"] == "sessions").unwrap();
+    assert_eq!(list["sessions"].as_array().unwrap().len(), 1, "{list}");
 }
 
 #[test]

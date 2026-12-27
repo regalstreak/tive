@@ -1164,7 +1164,7 @@ impl Transcript {
         if ix >= self.tail() {
             return self.render_tail(theme, cx);
         }
-        let head = self.starts_answer(ix).then(|| self.render_head(theme));
+        let head = self.starts_answer(ix).then(|| self.render_head(ix, theme));
         let run = self.run_of(ix);
         if !run.is_empty() {
             let activity = self.render_activity(ix, run, theme, cx);
@@ -1378,8 +1378,10 @@ impl Transcript {
     }
 
     /// Who answers.
-    fn render_head(&self, theme: &Theme) -> AnyElement {
-        let agent = self.replica.current_agent();
+    fn render_head(&self, ix: usize, theme: &Theme) -> AnyElement {
+        // In a chat that changed agent, each message says whose it is.
+        let own = self.replica.messages[ix].agent.as_deref();
+        let agent = own.map_or_else(|| self.replica.current_agent(), |own| self.replica.agent(own));
         let name = agent.map_or_else(|| self.replica.meta.agent.clone(), |agent| agent.name.clone());
         let id = agent.map_or("pi", |agent| &agent.id);
         let line = div()

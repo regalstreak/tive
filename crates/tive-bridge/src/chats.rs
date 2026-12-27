@@ -29,6 +29,8 @@ pub struct Head {
     pub access: Option<String>,
     pub origin: Value,
     pub usage: Value,
+    /// It went from one agent to another, and is kept by us alone.
+    pub moved: bool,
     /// Found in the agent's own list; its messages have not been fetched.
     pub is_listed_only: bool,
 }

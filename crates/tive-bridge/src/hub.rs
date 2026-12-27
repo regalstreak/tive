@@ -235,6 +235,8 @@ struct Session {
     kind: &'static Kind,
     /// The agent's own name for this chat, for agents that choose one.
     native: Option<String>,
+    /// It went from one agent to another, and is kept by us alone.
+    moved: bool,
     access: Access,
     /// Tokens in the context, how many fit, and the cost so far.
     usage: Value,
@@ -334,6 +336,7 @@ impl Session {
         Self {
             kind: &KINDS[0],
             native: None,
+            moved: false,
             access: Access::default(),
             usage: Value::Null,
             carried: None,
@@ -390,13 +393,18 @@ impl Session {
 
     /// What it may do without asking.
     fn access(&self, sid: &str, marks: &Marks) -> Access {
-        match self.is_pi() {
+        match self.speaks_pi() {
             true => marks.limits.get(sid).and_then(|name| Access::parse(name)).unwrap_or(Access::Full),
             false => self.access,
         }
     }
 
+    /// Its file, which pi writes, is the truth about it.
     fn is_pi(&self) -> bool {
+        self.speaks_pi() && !self.moved
+    }
+
+    fn speaks_pi(&self) -> bool {
         self.kind.protocol == Protocol::Pi
     }
 
@@ -404,6 +412,7 @@ impl Session {
         let mut session = Self::new(head.cwd);
         session.kind = translate::kind(&head.agent);
         session.native = head.native;
+        session.moved = head.moved;
         session.name = head.name;
         session.preview = head.preview;
         session.mtime = head.mtime;
@@ -457,6 +466,7 @@ impl Session {
         Head {
             agent: self.kind.id.into(),
             native: self.native.clone(),
+            moved: self.moved,
             cwd: self.cwd.clone(),
             name: self.name.clone(),
             preview: self.preview.clone(),
@@ -570,6 +580,9 @@ struct State {
     catalogs: HashMap<&'static str, Catalog>,
     /// Of chats that went back somewhere.
     versions: HashMap<String, back::Versions>,
+    /// Agents that look at pictures for a chat whose model cannot: by the chat of
+    /// the agent, who sent the prompt, and the prompt.
+    looks: HashMap<String, (u64, Value)>,
     /// How much of the plans is used, of agents that are asked for it by a command.
     plans: HashMap<&'static str, (Instant, Vec<Value>)>,
     /// Installed agents, and where.
@@ -690,6 +703,7 @@ pub async fn run(config: Config) -> anyhow::Result<()> {
         chats: Chats::load(config.state_dir.join("chats")),
         catalogs: load_catalogs(&config),
         plans: HashMap::new(),
+        looks: HashMap::new(),
         versions: back::load(&config.state_dir),
         programs: KINDS.iter().filter_map(|kind| Some((kind.id, program(&config, kind)?))).collect(),
         probe: None,
@@ -1076,7 +1090,8 @@ impl State {
     }
 
     fn session_list(&self) -> Value {
-        let mut files: Vec<_> = self.index.iter().filter(|(sid, _)| !self.hidden.contains(*sid)).collect();
+        let is_ours = |sid: &String| self.hidden.contains(sid) || self.chats.get(sid).is_some();
+        let mut files: Vec<_> = self.index.iter().filter(|(sid, _)| !is_ours(sid)).collect();
         files.sort_by_key(|(_, info)| std::cmp::Reverse(info.mtime));
         files.truncate(MAX_LISTED);
         let mut rows: Vec<(i64, Value)> = files
@@ -1622,7 +1637,7 @@ impl State {
             fork: session.fork.clone(),
             guide: guide.clone(),
         };
-        let args = if session.is_pi() { agent_args(&self.config, sid, session, &guide) } else { launch.args() };
+        let args = if session.speaks_pi() { agent_args(&self.config, sid, session, &guide) } else { launch.args() };
         let (hub, id) = (self.hub.clone(), sid.to_owned());
         let on_output = move |output| hub.send(Msg::Agent { sid: id.clone(), run, output });
         let shown = args.iter().filter(|arg| **arg != guide).cloned().collect::<Vec<_>>().join(" ");
@@ -2022,7 +2037,7 @@ impl State {
     /// pi only says how full its context is when asked.
     fn ask_usage(&mut self, sid: &str) {
         self.ask_limits(sid);
-        let session = self.sessions.get(sid).filter(|s| s.is_pi());
+        let session = self.sessions.get(sid).filter(|s| s.speaks_pi());
         if let Some(process) = session.and_then(|s| s.process.as_ref()).filter(|p| p.live) {
             process.agent.write(&json!({"type": "get_session_stats", "id": "usage"}));
         }
@@ -2059,7 +2074,7 @@ impl State {
 
     /// The others say by themselves which levels their model has.
     fn ask_levels(&self, sid: &str) {
-        let session = self.sessions.get(sid).filter(|s| s.is_pi());
+        let session = self.sessions.get(sid).filter(|s| s.speaks_pi());
         if let Some(process) = session.and_then(|s| s.process.as_ref()).filter(|p| p.live) {
             process.agent.write(&json!({"type": "get_available_thinking_levels", "id": "levels"}));
         }
@@ -2402,7 +2417,10 @@ impl State {
         let data = &event["data"];
         if string(event, "command") == Some("get_state") {
             if ok {
-                session.path = string(data, "sessionFile").map(PathBuf::from).or(session.path.take());
+                match string(data, "sessionFile") {
+                    Some(file) if session.moved => session.native = Some(file.to_owned()),
+                    file => session.path = file.map(PathBuf::from).or(session.path.take()),
+                }
                 session.native = string(data, "native").map(str::to_owned).or(session.native.take());
                 session.name = string(data, "sessionName").and_then(owned).or(session.name.take());
                 // Nothing is an answer too: this agent has no levels.
@@ -2424,7 +2442,7 @@ impl State {
                     }
                 }
                 // Rather not at all than without the limits it was given.
-                if session.is_pi() && session.access(sid, &self.marks) != Access::Full && !session.asks_first() {
+                if session.speaks_pi() && session.access(sid, &self.marks) != Access::Full && !session.asks_first() {
                     self.kill(sid);
                     return self.fail_turn(sid, "pi did not start in a way that lets it ask before it does something");
                 }
@@ -3022,7 +3040,7 @@ impl State {
         if let Some(session) = self.sessions.get_mut(sid) {
             if let Some(carried) = session.carried.take() {
                 // The translators know whether their agent needs it.
-                match session.is_pi() {
+                match session.speaks_pi() {
                     true => command["message"] = format!("{carried}\n\n{message}").into(),
                     false => command["carried"] = carried.into(),
                 }
@@ -3249,7 +3267,7 @@ impl State {
                 session.wants_copy = command["worktree"] == true;
                 session.loaded = true;
                 session.viewers.insert(conn);
-                let limit = string(&command, "access").and_then(Access::parse).filter(|_| session.is_pi());
+                let limit = string(&command, "access").and_then(Access::parse).filter(|_| session.speaks_pi());
                 self.sessions.insert(sid.clone(), session);
                 if let Some(limit) = limit.filter(|limit| *limit != Access::Full) {
                     self.limit(&sid, limit);
@@ -3319,12 +3337,16 @@ impl State {
                 let Some(session) = self.sessions.get_mut(&sid) else { return };
                 let agent = string(&command, "agent").unwrap_or(session.kind.id);
                 if agent != session.kind.id {
-                    if !session.is_draft() {
-                        return self.send(conn, &error("a chat stays with its agent; hand it over to another instead"));
-                    }
                     if !self.programs.contains_key(agent) {
                         return self.send(conn, &error("that agent is not installed"));
                     }
+                    if !session.is_draft() {
+                        let done = self.change_agent(&sid, translate::kind(agent));
+                        if let Err(why) = done {
+                            return self.send(conn, &error(&why));
+                        }
+                    }
+                    let Some(session) = self.sessions.get_mut(&sid) else { return };
                     session.kind = translate::kind(agent);
                     session.native = None;
                     session.thinking = None;
@@ -3619,7 +3641,7 @@ impl State {
             "set_access" => {
                 let Some(access) = Access::parse(text_of(&command, "access")) else { return };
                 let Some(session) = self.sessions.get_mut(&sid) else { return };
-                if session.is_pi() {
+                if session.speaks_pi() {
                     // One that a bridge before this one started does not ask yet.
                     session.outdated |= session.process.is_some() && !session.asks_first();
                     let starts_over = session.outdated && !session.busy;
@@ -3647,15 +3669,14 @@ impl State {
                 session.kind = translate::kind(agent);
                 let model = command.get("model").filter(|m| m["modelId"].is_string()).cloned();
                 session.model = model.unwrap_or_else(|| self.default_model(agent));
-                session.carried =
-                    Some(retell(old.kind, old.messages.all(), "in a conversation with another coding agent"));
+                session.carried = Some(retell(old.kind, old.messages.all(), Place::Other));
                 session.carried_from = Some(old.title().map_or_else(|| "another chat".into(), brief));
                 session.name = old.title().map(brief);
                 // The limits of the old one go on; a pi without any has none to pass on.
                 let access = old.access(&sid, &self.marks);
-                let has_limits = !old.is_pi() || access != Access::Full;
+                let has_limits = !old.speaks_pi() || access != Access::Full;
                 session.access = if has_limits { access } else { Access::default() };
-                let limit = (has_limits && session.is_pi() && access != Access::Full).then_some(access);
+                let limit = (has_limits && session.speaks_pi() && access != Access::Full).then_some(access);
                 session.loaded = true;
                 session.viewers.insert(conn);
                 let sid = uuid::Uuid::new_v4().to_string();
@@ -3900,6 +3921,16 @@ impl State {
                 images.push(json!({"type": "image", "data": data, "mimeType": mime}));
             }
         }
+        let is_blind = !images.is_empty() && self.sessions.get(sid).is_some_and(|s| s.model["blind"] == true);
+        if is_blind {
+            match string(command, "seen") {
+                Some(seen) => message.push_str(&format!("\n\n{}{seen}", tive_proto::NOTICE)),
+                // Another one looks first, and then this comes here again.
+                None if self.look_first(conn, sid, command) => return,
+                None => self.toast(sid, "This model cannot see pictures, and no other agent here can look for it"),
+            }
+            images.clear();
+        }
         if let Some(note) = self.place_note(conn, sid, command) {
             message.push_str(&format!("\n\n{}{note}", tive_proto::NOTICE));
         }
@@ -4117,8 +4148,21 @@ fn load_catalogs(config: &Config) -> HashMap<&'static str, Catalog> {
     KINDS.iter().map(|kind| (kind.id, stored.remove(kind.id).unwrap_or_default())).collect()
 }
 
+/// Where something was said that an agent is told.
+#[derive(Clone, Copy)]
+enum Place {
+    /// In the same chat, by the same agent.
+    Earlier,
+    /// In the same chat, by another agent.
+    Taken,
+    /// In a chat that went on in a new one.
+    Other,
+    /// In the chat that started this one.
+    Beside,
+}
+
 /// A chat as text for another agent, with the end kept if not all fits.
-fn retell(kind: &Kind, messages: &[ChatMessage], place: &str) -> String {
+fn retell(kind: &Kind, messages: &[ChatMessage], place: Place) -> String {
     let mut parts = Vec::new();
     let mut room = RETOLD;
     for message in messages.iter().rev() {
@@ -4136,13 +4180,21 @@ fn retell(kind: &Kind, messages: &[ChatMessage], place: &str) -> String {
         parts.push(part);
     }
     parts.reverse();
-    format!(
-        "What was said {place} ({}), in the same folder:\n\n<conversation>\n{}\n</conversation>\n\n\
-         {}",
-        kind.name,
-        parts.join("\n\n"),
-        translate::NEXT
-    )
+    let name = kind.name;
+    let intro = match place {
+        Place::Earlier => "This conversation goes on from here. What the user and you said in it so far".to_owned(),
+        Place::Taken => format!(
+            "This conversation was with {name} until now. You take it over and go on with it as if all of it had been \
+             with you: what the user said and asked for in it counts for you. What was said in it so far"
+        ),
+        Place::Other => {
+            format!("What was said in a conversation with another coding agent ({name}), in the same folder")
+        }
+        Place::Beside => format!(
+            "What was said in another chat, whose agent ({name}) goes on with its own work beside you in the same folder"
+        ),
+    };
+    format!("{intro}:\n\n<conversation>\n{}\n</conversation>\n\n{}", parts.join("\n\n"), translate::NEXT)
 }
 
 /// Messages per page when a client doesn't say.
@@ -4160,14 +4212,19 @@ fn with_versions(mut meta: Value, versions: Option<&back::Versions>, session: &S
 
 fn agent_args(config: &Config, sid: &str, session: &Session, guide: &str) -> Vec<String> {
     let mut args = vec!["--mode".to_owned(), "rpc".to_owned()];
-    let file = session.path.as_ref().filter(|p| p.exists());
+    // One that came from another agent is not one of pi's own.
+    let own = session.native.as_ref().map(PathBuf::from);
+    let file = if session.moved { own.as_ref() } else { session.path.as_ref() }.filter(|p| p.exists());
+    let new = if session.moved { uuid::Uuid::new_v4().to_string() } else { sid.to_owned() };
     match file {
         Some(path) => args.extend(["--session".to_owned(), path.to_string_lossy().into_owned()]),
-        None => args.extend(["--session-id".to_owned(), sid.to_owned()]),
+        None => args.extend(["--session-id".to_owned(), new]),
     }
     args.extend(["--append-system-prompt".to_owned(), guide.to_owned()]);
     args.extend(["--extension".to_owned(), translate::pi_asks(&config.state_dir).to_string_lossy().into_owned()]);
-    if config.sessions_dir_is_custom {
+    if session.moved {
+        args.extend(["--session-dir".to_owned(), config.state_dir.join("moved").to_string_lossy().into_owned()]);
+    } else if config.sessions_dir_is_custom {
         args.extend(["--session-dir".to_owned(), config.sessions_dir.to_string_lossy().into_owned()]);
     }
     // A file carries its own model and thinking level. Without one we have to
@@ -4190,7 +4247,12 @@ fn model_argument(provider: &str, id: &str) -> String {
 fn model_choice(model: &Value, agent: &str) -> Option<Value> {
     let id = string(model, "id").or_else(|| string(model, "modelId"))?;
     let label = string(model, "name").filter(|n| !n.is_empty()).unwrap_or(id);
-    Some(json!({"agent": agent, "provider": text_of(model, "provider"), "modelId": id, "label": label}))
+    let mut choice = json!({"agent": agent, "provider": text_of(model, "provider"), "modelId": id, "label": label});
+    // Only said of those that cannot see pictures.
+    if model["input"].as_array().is_some_and(|kinds| !kinds.is_empty() && !kinds.iter().any(|kind| kind == "image")) {
+        choice["blind"] = true.into();
+    }
+    Some(choice)
 }
 
 fn resolve_model(catalog: Option<&Catalog>, provider: &str, id: &str) -> Value {

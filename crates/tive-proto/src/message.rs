@@ -13,8 +13,7 @@ pub const NOTICE: &str = "[From Tive] ";
 
 /// What the user typed, without what Tive added for the agent below it.
 pub fn typed(text: &str) -> &str {
-    let added = text.rfind(NOTICE).filter(|at| text[..*at].ends_with("\n\n"));
-    added.map_or(text, |at| text[..at].trim_end())
+    text.split_once(&format!("\n\n{NOTICE}")).map_or(text, |(typed, _)| typed.trim_end())
 }
 
 /// Before the files that `tive show` puts into a chat, each in a line of its own.
@@ -52,6 +51,9 @@ pub struct ChatMessage {
     pub tool_result: String,
     #[serde(default)]
     pub is_streaming: bool,
+    /// Who said or did it, in a chat that went from one agent to another.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent: Option<String>,
 }
 
 impl ChatMessage {
@@ -68,6 +70,7 @@ impl ChatMessage {
             tool_diff: String::new(),
             tool_result: String::new(),
             is_streaming: false,
+            agent: None,
         }
     }
 

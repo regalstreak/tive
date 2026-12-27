@@ -9,15 +9,19 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use tive_proto::ChatMessage;
 
-use super::{Msg, Role, Session, State, now_ms, retell, string, text_of};
+use super::{Msg, Place, Role, Session, State, now_ms, retell, string, text_of};
 use crate::git::{Repo, WentBack};
-use crate::translate::{Fork, Protocol};
+use crate::translate::{self, Access, Fork, Kind, Protocol};
 
 /// The chat as it went on after some prompt.
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 #[serde(default)]
 struct Version {
     native: Option<String>,
+    /// Its agent and model, as both can change in a chat.
+    agent: String,
+    model: Value,
+    moved: bool,
     fork: Option<Fork>,
     carried: Option<String>,
     /// Where pi keeps it.
@@ -61,7 +65,7 @@ pub fn goes_on_from(old: &Session, end: usize) -> (Option<Fork>, Option<String>)
         return (None, None);
     }
     let kept = &messages[..end];
-    let carried = retell(old.kind, kept, "earlier in this conversation");
+    let carried = retell(old.kind, kept, Place::Earlier);
     // It may not have started on its own yet.
     let native = old.fork.as_ref().map(|fork| fork.native.clone()).or_else(|| old.native.clone());
     let fork = native.map(|native| {
@@ -144,6 +148,7 @@ impl State {
         }
         let version = &mut known.all[at];
         version.native.clone_from(&session.native);
+        (version.agent, version.model, version.moved) = (session.kind.id.into(), session.model.clone(), session.moved);
         version.fork.clone_from(&session.fork);
         version.carried.clone_from(&session.carried);
         (version.path, version.used) = (path, now_ms());
@@ -159,7 +164,8 @@ impl State {
         let messages: Vec<ChatMessage> = serde_json::from_slice(&messages).map_err(|error| error.to_string())?;
         self.kill(sid);
         let session = self.sessions.get_mut(sid).ok_or("no such session")?;
-        if session.is_pi() {
+        // As it is now, which the version may not be.
+        if session.is_pi() && !version.moved {
             match &version.path {
                 Some(path) => {
                     std::fs::copy(folder.join(format!("{at}.jsonl")), path).map_err(|error| error.to_string())?;
@@ -167,6 +173,10 @@ impl State {
                 None => session.path.iter().for_each(|path| drop(std::fs::remove_file(path))),
             }
             session.path.clone_from(&version.path);
+        }
+        if !version.agent.is_empty() {
+            session.kind = translate::kind(&version.agent);
+            (session.model, session.moved) = (version.model, version.moved);
         }
         (session.native, session.fork, session.carried) = (version.native, version.fork, version.carried);
         session.messages.replace(messages);
@@ -200,6 +210,51 @@ impl State {
         let from = messages.iter().position(|one| one.id == message).ok_or("no such message")?;
         let at = messages.iter().skip(from).position(is_prompt).ok_or("that is where the chat is")? + from;
         Ok((at, messages[..at].iter().filter(|one| is_prompt(one)).count()))
+    }
+
+    /// Goes on with another agent in the same chat, which is told what was said.
+    pub(super) fn change_agent(&mut self, sid: &str, kind: &'static Kind) -> Result<(), String> {
+        let session = self.sessions.get(sid).ok_or("no such session")?;
+        if session.busy {
+            return Err("stop the agent first".into());
+        }
+        if session.terminal.is_some() {
+            return Err("this chat runs in a terminal, with the agent that is there".into());
+        }
+        let (old, is_pi, path) = (session.kind, session.is_pi(), session.path.clone());
+        let access = session.access(sid, &self.marks);
+        let mut messages = session.messages.all().to_vec();
+        for message in messages.iter_mut().filter(|message| message.role != Role::User) {
+            message.agent.get_or_insert_with(|| old.id.to_owned());
+        }
+        // The file of pi, which has the pictures, is not looked into any more.
+        for picture in messages.iter_mut().flat_map(|message| &mut message.attachments) {
+            if picture.data.is_empty()
+                && let Some(data) = path.as_deref().and_then(|path| super::read_picture(path, picture, is_pi))
+            {
+                picture.data = data;
+            }
+        }
+        self.kill(sid);
+        let carried = retell(old, &messages, Place::Taken);
+        let session = self.sessions.get_mut(sid).ok_or("no such session")?;
+        session.messages.replace(messages);
+        (session.kind, session.moved, session.loaded) = (kind, true, true);
+        (session.native, session.fork) = (None, None);
+        (session.carried, session.carried_from) = (Some(carried), None);
+        (session.thinking, session.thinking_levels) = (None, None);
+        (session.usage, session.limits) = (Value::Null, Vec::new());
+        // A pi without limits has none to pass on; all others are kept.
+        let had_none = old.protocol == Protocol::Pi && access == Access::Full;
+        session.access = if had_none { Access::default() } else { access };
+        if kind.protocol == Protocol::Pi {
+            self.limit(sid, access);
+        }
+        self.save_chat(sid);
+        let viewers = self.sessions.get(sid).map(|session| session.viewers.clone()).unwrap_or_default();
+        viewers.into_iter().for_each(|conn| self.send_snapshot(conn, sid));
+        self.schedule_scan();
+        Ok(())
     }
 
     /// The commands about it. False if it is none of them.
@@ -307,7 +362,13 @@ impl State {
         let kept = &session.messages.all()[..at];
         let known = self.versions.get_mut(sid).ok_or("no versions")?;
         let to = known.all.len();
-        let mut version = Version { used: now_ms(), ..Version::default() };
+        let mut version = Version {
+            used: now_ms(),
+            agent: session.kind.id.into(),
+            model: session.model.clone(),
+            moved: session.moved,
+            ..Version::default()
+        };
         if session.is_pi() {
             let prompts = kept.iter().filter(|one| one.role == Role::User).count();
             if prompts > 0 {

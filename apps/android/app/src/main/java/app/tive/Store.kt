@@ -581,19 +581,15 @@ class Store(private val context: Context) {
     fun choose(model: Model) {
         prefs.agent = model.agent
         if (model.agent != "pi") prefs.remember(model.agent) { it.copy(model = model) }
-        val same = meta.agent == model.agent
-        val fields = json.encodeToJsonElement(Model.serializer(), model)
-        if (!same && messages.isNotEmpty()) {
-            tell("hand_over", "agent" to text(model.agent), "model" to fields)
-        } else {
-            command(
-                "set_model",
-                "agent" to text(model.agent),
-                "provider" to text(model.provider),
-                "modelId" to text(model.modelId),
-                "label" to text(model.label),
-            )
-        }
+        val name = agents.firstOrNull { it.id == model.agent }?.name ?: "It"
+        if (meta.agent != model.agent && messages.isNotEmpty()) toast = "$name goes on from here, and knows what was said"
+        command(
+            "set_model",
+            "agent" to text(model.agent),
+            "provider" to text(model.provider),
+            "modelId" to text(model.modelId),
+            "label" to text(model.label),
+        )
     }
 
     fun answer(value: String?) {

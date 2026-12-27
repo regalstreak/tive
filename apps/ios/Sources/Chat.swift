@@ -24,6 +24,13 @@ private enum Item: Identifiable {
         }
     }
 
+    var first: Message? {
+        switch self {
+        case .said(let message): message
+        case .work(let steps, _): steps.first
+        }
+    }
+
     static func all(_ messages: [Message], busy: Bool, started: [String: [Started]]) -> [Item] {
         var out: [Item] = [], steps: [Message] = []
         for message in messages {
@@ -90,7 +97,7 @@ private struct Talk: View {
                 if store.earlier > 0 { Working().frame(maxWidth: .infinity).padding(16) }
                 ForEach(items) { item in
                     Kept {
-                        if heads.contains(where: item.has) { Head() }
+                        if heads.contains(where: item.has) { Head(own: item.first?.agent) }
                         switch item {
                         case .said(let message) where store.started[message.id] != nil: Agents(message: message.id)
                         case .said(let message): Said(message: message).equatable().environment(\.writing, message.streaming).modifier(Written(streaming: message.streaming))
@@ -525,11 +532,13 @@ private struct FileCard: View {
 /// Who answers.
 private struct Head: View {
     @Environment(Store.self) private var store
+    let own: String?
 
     var body: some View {
         HStack(spacing: 8) {
-            Icon("agent-" + store.meta.agent, 16, .soft)
-            Text(store.agent?.name ?? store.meta.agent).type(13.5, .muted, .medium)
+            let id = own ?? store.meta.agent
+            Icon("agent-" + id, 16, .soft)
+            Text(store.agents.first { $0.id == id }?.name ?? id).type(13.5, .muted, .medium)
         }.frame(maxWidth: .infinity, alignment: .leading).padding(.top, 2).padding(.bottom, 6)
     }
 }

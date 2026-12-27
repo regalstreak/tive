@@ -490,7 +490,8 @@ impl Workspace {
                 let transcript = self.transcript.read(cx);
                 let same = transcript.replica.current_agent().is_none_or(|agent| agent.id == model.agent);
                 if !same && !transcript.is_empty() {
-                    return self.hand_over(model, window, cx);
+                    let name = transcript.replica.agent(&model.agent).map_or("It", |agent| &agent.name).to_owned();
+                    self.show_toast(format!("{name} goes on from here, and knows what was said"), cx);
                 }
                 let fields = json!({"agent": model.agent, "provider": model.provider, "modelId": model.model_id,
                     "label": model.label});

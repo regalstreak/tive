@@ -148,7 +148,7 @@ fn message(message: &ChatMessage, live: Option<&Live>) -> Value {
         "id": message.id, "role": message.role, "text": message.text, "thinking": message.thinking,
         "streaming": message.is_streaming || live.is_some_and(|live| live.stream.is_behind()), "blocks": blocks, "files": files.collect::<Vec<_>>(),
         "tool": message.tool_name, "path": message.tool_path, "command": message.tool_command,
-        "starts": message.starts_agents(), "shows": message.shows(), "notice": message.notice(),
+        "agent": message.agent, "starts": message.starts_agents(), "shows": message.shows(), "notice": message.notice(),
         "made": message.is_picture(), "diff": message.tool_diff, "result": message.tool_result, "added": count('+'), "removed": count('-'),
     })
 }
