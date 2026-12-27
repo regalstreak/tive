@@ -268,6 +268,8 @@ struct Session {
     limits: Vec<Value>,
     /// When it was told to do what it does now.
     since: i64,
+    /// Where the user was when they last wrote, as far as the agent was told.
+    place: String,
     /// A turn is pending or running.
     busy: bool,
     /// The agent has said the turn started, and not yet that it settled.
@@ -346,6 +348,7 @@ impl Session {
             thinking_levels: None,
             limits: Vec::new(),
             since: 0,
+            place: String::new(),
             busy: false,
             turn_active: false,
             turn_retried: false,
@@ -2252,7 +2255,7 @@ impl State {
             }
             "past_prompt" => {
                 let mut prompt = ChatMessage::new(format!("h{}", session.messages.all().len()), Role::User);
-                prompt.text = text_of(&event, "text").to_owned();
+                prompt.text = tive_proto::typed(text_of(&event, "text")).to_owned();
                 session.preview = session.preview.take().or_else(|| owned(&brief(&prompt.text)));
                 let op = session.messages.upsert(prompt);
                 return self.emit(sid, op);
@@ -2554,7 +2557,8 @@ impl State {
             ..Launch::default()
         };
         let files: Vec<_> = path.into_iter().filter(|_| is_edit).collect();
-        if launch.allows(false, &files) {
+        let is_ours = tool == "bash" && command.is_some_and(translate::is_ours);
+        if is_ours || launch.allows(false, &files) {
             if let Some(process) = &session.process {
                 process.agent.write(&json!({"type": "extension_ui_response", "id": id, "value": ONCE}));
             }
@@ -3867,6 +3871,9 @@ impl State {
                 images.push(json!({"type": "image", "data": data, "mimeType": mime}));
             }
         }
+        if let Some(note) = self.place_note(conn, sid, command) {
+            message.push_str(&format!("\n\n{}{note}", tive_proto::NOTICE));
+        }
         // The client's own id, so its optimistic copy and ours are the same row.
         let id = string(command, "localId").and_then(owned).unwrap_or_else(|| format!("u{:x}", now_ms()));
         let ack = json!({"type": "ack", "id": command["id"], "localId": command["localId"], "sid": sid});
@@ -3954,6 +3961,32 @@ impl State {
         }
         self.send(conn, &ack);
         self.schedule_scan();
+    }
+
+    /// What the agent has to know of where the user is now, if that changed. It
+    /// takes them to be at this computer until it hears otherwise.
+    fn place_note(&mut self, conn: u64, sid: &str, command: &Value) -> Option<String> {
+        let device = string(command, "from")?;
+        let is_here = self.connections.get(&conn).is_none_or(|connection| connection.local);
+        let place = if is_here { "" } else { device };
+        // One that waits is told once it is sent.
+        let session = self.sessions.get_mut(sid)?;
+        if session.place == place || (command["whenDone"] == true && session.busy) {
+            return None;
+        }
+        session.place = place.to_owned();
+        let phone = ["Android phone", "iPhone"].contains(&place);
+        Some(match place {
+            "" => "The user is back at this computer.".into(),
+            _ if phone => format!(
+                "The user writes this on their {place}, away from this computer: they see neither its screen nor its \
+                 files. Give them files with `tive show FILE`, not as a path, and keep it short."
+            ),
+            _ => format!(
+                "The user writes this on another computer ({place}): they do not see the screen of this one. Give them \
+                 files with `tive show FILE`."
+            ),
+        })
     }
 
     /// Takes a chat off the list. The agent's file is left alone.

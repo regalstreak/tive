@@ -9,4 +9,4 @@ pub mod link;
 mod message;
 pub mod seal;
 
-pub use message::{Attachment, ChatMessage, NOTICE, Role};
+pub use message::{Attachment, ChatMessage, NOTICE, Role, SHOWN, Shown, typed};

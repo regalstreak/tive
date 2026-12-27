@@ -209,7 +209,7 @@ impl Fork {
     fn find<'a>(&self, prompts: impl Iterator<Item = &'a str>) -> Option<usize> {
         let (text, nth) = self.before.as_ref()?;
         let is_it = |prompt: &str| {
-            let prompt = prompt.trim();
+            let prompt = tive_proto::typed(prompt).trim();
             prompt == text || prompt.strip_suffix(&**text).is_some_and(|rest| rest.trim_end().ends_with(NEXT))
         };
         prompts.enumerate().filter(|(_, prompt)| is_it(prompt)).nth(*nth).map(|(at, _)| at)
@@ -667,6 +667,32 @@ fn diff_lines(patch: &str) -> String {
         !starts && (in_hunk && !line.starts_with('\\') || !is_header(line))
     });
     lines.collect::<Vec<_>>().join("\n")
+}
+
+/// Whether a line for the shell is nothing but a command of ours that is free to
+/// use: it shows something to the user, or has to do with agents, which get no
+/// more access than the one that starts them. Never `tive run` and the like.
+pub fn is_ours(line: &str) -> bool {
+    let (mut words, mut word, mut quote) = (Vec::new(), String::new(), None);
+    let mut letters = line.trim().chars();
+    while let Some(letter) = letters.next() {
+        match (quote, letter) {
+            (Some(open), _) if open == letter => quote = None,
+            // The shell does something of its own with these, even there.
+            (Some('"') | None, '$' | '`' | '\\') => return false,
+            (Some(_), _) => word.push(letter),
+            (None, '"' | '\'') => quote = Some(letter),
+            (None, ';' | '&' | '|' | '<' | '>' | '(' | ')' | '\n' | '{' | '}' | '*' | '?' | '!' | '#') => return false,
+            (None, _) if letter.is_whitespace() => words.push(std::mem::take(&mut word)),
+            (None, _) => word.push(letter),
+        }
+    }
+    words.push(word);
+    let mut words = words.iter().filter(|word| !word.is_empty());
+    let free = ["help", "show", "list", "read", "wait", "agent", "tell", "close"];
+    quote.is_none()
+        && words.next().is_some_and(|word| word == "tive")
+        && words.next().is_some_and(|word| free.contains(&&**word))
 }
 
 /// Shows where the shell hides the actual command: `/bin/zsh -lc '…'`.

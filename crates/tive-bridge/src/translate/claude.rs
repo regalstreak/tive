@@ -8,8 +8,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use super::{
-    Access, Asked, Fork, Launch, Out, Tool, Translate, explain, images, keeps_its_state, limit, milliseconds, pictures,
-    told, tool_args,
+    Access, Asked, Fork, Launch, Out, Tool, Translate, explain, images, is_ours, keeps_its_state, limit, milliseconds,
+    pictures, told, tool_args,
 };
 use crate::transcript::string;
 
@@ -245,7 +245,8 @@ impl Claude {
         let astray = pattern.is_some_and(|pattern| pattern.starts_with(['/', '~']) || pattern.contains(".."));
         let files: Vec<_> = known.or((matches!(name, "Grep" | "Glob")).then_some(".")).into_iter().collect();
         let files = if is_edit && !astray { &files[..] } else { &[] };
-        if self.launch.allows(is_read, files) {
+        let is_ours = name == "Bash" && string(&input, "command").is_some_and(is_ours);
+        if is_ours || self.launch.allows(is_read, files) {
             return self.decide(id, json!({"behavior": "allow", "updatedInput": input}), out);
         }
         let args = tool_args(&input);
@@ -345,7 +346,7 @@ fn typed(line: &Value) -> Option<String> {
         Value::Array(parts) => parts.iter().filter_map(|p| string(p, "text")).collect::<Vec<_>>().join("\n"),
         _ => return None,
     };
-    let text = text.trim();
+    let text = tive_proto::typed(&text).trim();
     // Slash commands and their output are wrapped in tags.
     (!text.is_empty() && !text.starts_with('<')).then(|| text.to_owned())
 }

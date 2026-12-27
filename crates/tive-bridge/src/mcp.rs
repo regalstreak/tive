@@ -46,6 +46,13 @@ fn tools() -> Value {
             json!({"id": text("Start of its id"), "text": text("What to tell it")}),
             &["id", "text"]
         ),
+        tool(
+            "file_show",
+            "Gives the user a file, such as a report or a picture, in the chat: to open, save and share on \
+            whatever device they are. Use it instead of saying where a file is.",
+            json!({"path": text("The file")}),
+            &["path"]
+        ),
         tool("agent_read", "What an agent you started said last.", json!({"id": text("Start of its id")}), &["id"]),
         tool(
             "terminal_run",
@@ -151,6 +158,7 @@ fn command(name: &str, given: &Value) -> Option<Vec<String>> {
             return Some([vec!["tell".to_owned()], soon.to_vec(), vec![word("id")?, word("text")?]].concat());
         }
         "agent_read" => return Some(vec!["read".to_owned(), word("id")?]),
+        "file_show" => return Some(vec!["show".to_owned(), word("path")?]),
         _ => {}
     }
     let (tool, action) = name.split_once('_')?;
@@ -248,7 +256,7 @@ mod tests {
 
     #[test]
     fn every_tool_is_a_command() {
-        let given = json!({"task": "draw", "command": "make", "id": "ab", "text": "npm run dev", "key": "enter", "address": "a.b", "number": 3});
+        let given = json!({"task": "draw", "path": "a.txt", "command": "make", "id": "ab", "text": "npm run dev", "key": "enter", "address": "a.b", "number": 3});
         for tool in tools().as_array().unwrap() {
             let name = tool["name"].as_str().unwrap();
             assert!(command(name, &given).is_some(), "{name}");

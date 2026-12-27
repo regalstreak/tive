@@ -298,6 +298,32 @@ impl State {
         self.command(0, prompt, false);
     }
 
+    /// Files for the user. They show where the command was called, which lists
+    /// them; whoever is away hears of it.
+    fn show_files(&mut self, sid: &str, paths: Vec<PathBuf>, id: &Value) -> Value {
+        let mut files = Vec::new();
+        for path in paths {
+            let found = path.metadata().ok().filter(std::fs::Metadata::is_file);
+            let Some(found) = found else {
+                let why = format!("there is no file {}", path.display());
+                return json!({"type": "error", "id": id, "sid": sid, "message": why});
+            };
+            files.push(json!({"path": path, "size": found.len()}));
+        }
+        let name = |file: &Value| text_of(file, "path").rsplit(['/', '\\']).next().unwrap_or_default().to_owned();
+        let names: Vec<_> = files.iter().map(name).collect();
+        if let Some(session) = self.sessions.get(sid).filter(|session| session.viewers.is_empty()) {
+            let what = match &names[..] {
+                [one] => one.clone(),
+                all => format!("{} files", all.len()),
+            };
+            let text = format!("{} sent you {what}", session.kind.name);
+            let title = session.title().unwrap_or("Chat").to_owned();
+            self.remote.notify(&json!({"sid": sid, "title": title, "text": text, "blocked": false}));
+        }
+        json!({"type": "file_shown", "id": id, "files": files})
+    }
+
     /// Stops what works; puts away what does not.
     fn close_block(&mut self, conn: u64, block: &str) {
         if self.pages.has(block) {
@@ -334,6 +360,10 @@ impl State {
                 Ok(block) => json!({"type": "started_beside", "id": id, "sid": sid, "block": block}),
                 Err(why) => error(why),
             },
+            "show_file" => {
+                let paths = command["paths"].as_array().into_iter().flatten().filter_map(Value::as_str);
+                self.show_files(sid, paths.map(PathBuf::from).collect(), id)
+            }
             "blocks" => {
                 let awaited = string(command, "for").and_then(|child| self.marks.children.get_mut(child));
                 if let Some(child) = awaited.filter(|child| child.by == sid) {

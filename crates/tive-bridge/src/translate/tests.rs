@@ -412,3 +412,34 @@ fn codex_goes_on_from_another_chat_or_is_told_what_was_said() {
     translator.output(&json!({"id": 4, "result": {"thread": {"id": "new"}}}), &mut out);
     assert_eq!(out.write[0]["params"]["input"][0]["text"], "Before:\n\nnext");
 }
+
+#[test]
+fn only_plain_commands_of_ours_go_without_asking() {
+    for line in [
+        "tive help",
+        "tive show 'my report.pdf'",
+        "tive agent --agent codex --wait -- \"Make it; quickly & well\"",
+        " tive tell ab12 'go on'",
+    ] {
+        assert!(is_ours(line), "{line}");
+    }
+    let others = [
+        "tive run -- rm -rf /",
+        "tive terminal send a ls",
+        "tive browser click 3",
+        "tive help; rm x",
+        "tive help && ls",
+        "tive show $(rm x)",
+        "tive show \"`rm x`\"",
+        "tive show a > b",
+        "tive help\nrm x",
+        "tivex help",
+        "tive",
+        "ls",
+        "tive show 'a",
+        "X=1 tive help",
+    ];
+    for line in others {
+        assert!(!is_ours(line), "{line}");
+    }
+}

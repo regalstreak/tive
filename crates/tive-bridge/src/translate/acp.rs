@@ -6,8 +6,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use super::{
-    Access, Launch, Out, Tool, Translate, diff_lines, explain, images, keeps_its_state, milliseconds, pictures, told,
-    tool_args,
+    Access, Launch, Out, Tool, Translate, diff_lines, explain, images, is_ours, keeps_its_state, milliseconds,
+    pictures, told, tool_args,
 };
 use crate::transcript::string;
 
@@ -291,7 +291,8 @@ impl Acp {
             files.clear();
         }
         let options = params["options"].as_array().cloned().unwrap_or_default();
-        if self.launch.allows(is_read, &files)
+        let is_ours = string(call, "kind") == Some("execute") && string(&args, "command").is_some_and(is_ours);
+        if (is_ours || self.launch.allows(is_read, &files))
             && let Some(once) = options.iter().find(|option| option["kind"] == "allow_once")
         {
             let outcome = json!({"outcome": "selected", "optionId": once["optionId"]});

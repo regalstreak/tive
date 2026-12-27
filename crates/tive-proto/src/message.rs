@@ -11,6 +11,22 @@ pub enum Role {
 /// Stands before what Tive tells an agent by itself.
 pub const NOTICE: &str = "[From Tive] ";
 
+/// What the user typed, without what Tive added for the agent below it.
+pub fn typed(text: &str) -> &str {
+    let added = text.rfind(NOTICE).filter(|at| text[..*at].ends_with("\n\n"));
+    added.map_or(text, |at| text[..at].trim_end())
+}
+
+/// Before the files that `tive show` puts into a chat, each in a line of its own.
+pub const SHOWN: &str = "Shown to the user:";
+
+/// A file for the user: where it is on the computer, and its size in bytes.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Shown {
+    pub path: String,
+    pub size: u64,
+}
+
 /// One display-ready transcript row. Clients draw it; they never parse agent
 /// output themselves.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -60,6 +76,21 @@ impl ChatMessage {
         let by_command = self.tool_command.as_deref().is_some_and(|command| command.contains("tive agent "));
         let by_name = self.tool_name.as_deref().is_some_and(|name| name.ends_with("agent_run"));
         self.role == Role::Tool && (by_command || by_name)
+    }
+
+    /// The files it put into the chat for the user: `tive show ..`.
+    pub fn shows(&self) -> Vec<Shown> {
+        let by_command = self.tool_command.as_deref().is_some_and(|command| command.contains("tive show "));
+        let by_name = self.tool_name.as_deref().is_some_and(|name| name.ends_with("file_show"));
+        if self.role != Role::Tool || !(by_command || by_name) {
+            return Vec::new();
+        }
+        let lines = self.tool_result.lines().skip_while(|line| line.trim() != SHOWN).skip(1);
+        let files = lines.map_while(|line| {
+            let (size, path) = line.strip_prefix("- ")?.split_once(" bytes: ")?;
+            Some(Shown { path: path.trim().to_owned(), size: size.parse().ok()? })
+        });
+        files.collect()
     }
 
     /// What Tive told the agent by itself, in one line. Nobody typed it.

@@ -381,6 +381,12 @@ private fun Said(store: Store, nav: Navigator, message: Message) {
         }
         return
     }
+    if (message.shows.isNotEmpty()) {
+        Column(Modifier.fillMaxWidth().padding(vertical = 8.dp), Arrangement.spacedBy(8.dp)) {
+            message.shows.forEach { FileCard(store, nav, it) }
+        }
+        return
+    }
     if (message.role == "user") {
         Column(Modifier.fillMaxWidth().padding(top = 22.dp, bottom = 14.dp), Arrangement.spacedBy(8.dp), Alignment.End) {
             message.files.forEach { Picture(store, it) }
@@ -422,6 +428,45 @@ private fun Said(store: Store, nav: Navigator, message: Message) {
                     store.toast = "A branch: the original chat stays as it is"
                 }
             }
+        }
+    }
+}
+
+/** A file for the user, wherever they are. Nothing opens by itself. */
+@Composable
+private fun FileCard(store: Store, nav: Navigator, file: ShownFile) {
+    val context = LocalContext.current
+    val thing = store.thing(file.path)
+    val save = store.saves.of(thing)
+    fun open() {
+        if (store.look(file.path)) return
+        store.readFile(file.path.removePrefix(store.meta.cwd.orEmpty()).removePrefix("/"))
+        nav.show(Tool.Files)
+    }
+    Column(
+        Modifier.fillMaxWidth().tap(shrink = 0.985f, label = "Open ${thing.name}") { open() }
+            .lit(Lit.Card, RoundedCornerShape(16.dp)).padding(12.dp),
+        Arrangement.spacedBy(12.dp),
+    ) {
+        Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+            Box(Modifier.size(40.dp).clip(RoundedCornerShape(12.dp)).background(colors.active), Alignment.Center) {
+                FileIcon(thing.name, size = 20.dp)
+            }
+            Column(Modifier.weight(1f)) {
+                Txt(thing.name, size = 15.sp, weight = FontWeight.Medium, lines = 1)
+                val under = when {
+                    save?.saved != null -> "In Downloads"
+                    save != null && save.size > 0 -> "Saving ${save.got * 100 / save.size}%"
+                    save != null -> "Saving…"
+                    else -> megabytes(file.size)
+                }
+                Txt(under, size = 13.sp, color = if (save == null) colors.faint else colors.accent, lines = 1)
+            }
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Pill("Open", Modifier.weight(1f), height = 40.dp) { open() }
+            Pill("Save", Modifier.weight(1f), height = 40.dp, enabled = save == null) { store.saves.start(thing) }
+            Pill("Share", Modifier.weight(1f), height = 40.dp) { store.saves.hand(context, thing, true) }
         }
     }
 }

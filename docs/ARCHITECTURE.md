@@ -81,6 +81,11 @@ Env: `PORT`, `PI_TOKEN` (comma-separated allowlist), `PI_CWD`, `PI_BIN`,
   starts with `NOTICE`. Pictures of the parent's last prompt go along; those a child makes are put in
   `made/`. Apps show a child in the message that started it: the tool's result has its id
   (`Replica::started_by`), and `Block::say` words it the same everywhere. Lists only show its parent.
+- **Where the user is.** Every prompt says what the app runs on (`from`). When that changes, the agent is told
+  below what was typed, after `NOTICE`; `tive_proto::typed` takes it off wherever a chat is read back.
+  `tive show FILE` (`file_show`) puts a file into the chat: its output lists it, and apps draw a card
+  from that (`ChatMessage::shows`). Phones are notified if nobody looks at the chat.
+- **Free commands.** `tive help`, `show`, `list` and those about agents are never asked about (`is_ours`).
 - **Plans.** `meta.limits [{name, used, resetsAt}]` says how much of the plan of a chat's agent is
   used (0 to 1). Claude (`get_usage`) and Codex (`account/rateLimits/read`) are asked in the chat
   after each turn, Antigravity by a command (`Kind::limits`) that all its chats share for a minute.

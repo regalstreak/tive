@@ -7,8 +7,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use super::{
-    Access, Asked, Fork, Launch, Out, Tool, Translate, data_url, diff_lines, explain, images, keeps_its_state, limit,
-    pictures, told, unwrap_shell,
+    Access, Asked, Fork, Launch, Out, Tool, Translate, data_url, diff_lines, explain, images, is_ours, keeps_its_state,
+    limit, pictures, told, unwrap_shell,
 };
 use crate::files::picture_part;
 use crate::transcript::string;
@@ -368,7 +368,8 @@ impl Codex {
                 let mut files: Vec<_> = paths.into_iter().flatten().filter_map(Value::as_str).collect();
                 // It may ask for a whole folder at once.
                 files.extend(string(params, "grantRoot").filter(|_| !files.is_empty()));
-                if self.launch.allows(false, &files) {
+                let command = string(params, "command").map(unwrap_shell);
+                if self.launch.allows(false, &files) || command.is_some_and(|command| is_ours(&command)) {
                     return out.write.push(json!({"id": id, "result": {"decision": "accept"}}));
                 }
                 let tool = string(params, "itemId").and_then(|item| self.tools.get(item));

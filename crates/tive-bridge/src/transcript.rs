@@ -317,7 +317,8 @@ pub fn from_agent_message(message: &Value, id: &str) -> Option<ChatMessage> {
         _ => {}
     }
     row.attachments = pictures(message, id);
-    row.text = trim(&text).to_owned();
+    let text = if role == Role::User { tive_proto::typed(&text) } else { &text };
+    row.text = trim(text).to_owned();
     row.thinking = trim(&thinking).to_owned();
     if role == Role::Tool {
         row.tool_name = Some(tool_name(string(message, "toolName")));

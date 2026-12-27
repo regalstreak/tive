@@ -167,6 +167,8 @@ struct Attached: Equatable {
     }
 }
 
+struct ShownFile: Equatable { let path: String, size: Int }
+
 struct Message: Equatable, Identifiable {
     let id: String, role: String, text: String, thinking: String, files: [Attached]
     private(set) var streaming: Bool, blocks: [Block]
@@ -174,6 +176,8 @@ struct Message: Equatable, Identifiable {
 
     /// A tool that made a picture: an answer of its own.
     let made: Bool
+    /// Files that a tool put here for the user.
+    let shows: [ShownFile]
     /// What Tive told the agent by itself, in one line.
     let notice: String?
     /// Work on the way to an answer, rather than something said.
@@ -189,8 +193,9 @@ struct Message: Equatable, Identifiable {
         blocks = j["blocks"].list.map(Block.init); files = j["files"].list.map(Attached.init); tool = j["tool"].text
         path = j["path"].text; command = j["command"].text; diff = j["diff"].str; result = j["result"].str
         added = j["added"].int; removed = j["removed"].int
+        shows = j["shows"].list.map { ShownFile(path: $0["path"].str, size: $0["size"].int) }
         made = j["made"].flag; notice = j["notice"].text
-        isActivity = (role == "tool" && !made) || (role == "assistant" && text.allSatisfy(\.isWhitespace))
+        isActivity = (role == "tool" && !made && shows.isEmpty) || (role == "assistant" && text.allSatisfy(\.isWhitespace))
     }
 }
 

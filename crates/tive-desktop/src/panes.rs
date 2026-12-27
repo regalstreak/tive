@@ -356,16 +356,6 @@ fn site_of(page: &WKWebView) -> String {
     unsafe { page.URL() }.and_then(|url| url.host()).map(|host| host.to_string()).unwrap_or_default()
 }
 
-/// Where a download goes: the usual folder, without replacing anything.
-fn place_for(name: &str) -> PathBuf {
-    let folder = std::env::home_dir().unwrap_or_default().join("Downloads");
-    let name = std::path::Path::new(name).file_name().map_or("download".into(), |name| name.to_string_lossy());
-    let (stem, end) = name.split_once('.').filter(|(stem, _)| !stem.is_empty()).unwrap_or((&name, ""));
-    let end = if end.is_empty() { String::new() } else { format!(".{end}") };
-    let names = std::iter::once(name.to_string()).chain((2..).map(|n| format!("{stem} {n}{end}")));
-    names.map(|name| folder.join(name)).find(|path| !path.exists()).unwrap_or(folder)
-}
-
 /// What a tab wants, and what the user was asked because of it.
 struct Asked {
     wishes: UnboundedSender<Wish>,
@@ -487,7 +477,7 @@ define_class!(
                 if !saves {
                     return decide.call((std::ptr::null_mut(),));
                 }
-                let path = place_for(&name);
+                let path = crate::files::place_for(&name);
                 let url = NSURL::fileURLWithPath(&NSString::from_str(&path.to_string_lossy()));
                 let name = path.file_name().unwrap_or_default().to_string_lossy().into_owned();
                 wishes.unbounded_send(Wish::Say(format!("Saving {name} to Downloads"))).ok();
@@ -841,13 +831,13 @@ fn png(image: &NSImage) -> Option<Vec<u8>> {
 
 #[cfg(test)]
 mod tests {
-    use super::place_for;
+    use crate::files::place_for;
 
     #[test]
     fn downloads_stay_in_their_folder() {
-        let name = |given: &str| place_for(given).file_name().unwrap().to_string_lossy().into_owned();
+        let name = |given: &str| crate::files::place_for(given).file_name().unwrap().to_string_lossy().into_owned();
         assert_eq!(name("../../.zshrc-of-nobody"), ".zshrc-of-nobody");
         assert_eq!(name("never-there.tar.gz"), "never-there.tar.gz");
-        assert!(place_for("a/b").parent().unwrap().ends_with("Downloads"));
+        assert!(crate::files::place_for("a/b").parent().unwrap().ends_with("Downloads"));
     }
 }

@@ -198,6 +198,15 @@ pub struct Model {
     pub label: String,
 }
 
+/// What this app runs on, for the agent to know what the user can see.
+pub const DEVICE: &str = match () {
+    () if cfg!(target_os = "android") => "Android phone",
+    () if cfg!(target_os = "ios") => "iPhone",
+    () if cfg!(target_os = "macos") => "Mac",
+    () if cfg!(windows) => "Windows computer",
+    () => "Linux computer",
+};
+
 /// An agent installed next to the bridge, and what it offers.
 #[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq)]
 #[serde(rename_all = "camelCase", default)]
@@ -835,7 +844,7 @@ impl Replica {
         let waits = self.meta.busy && self.open.is_some();
         let count = attachments.len();
         let prompt = json!({"type": "prompt", "sid": self.open, "localId": id, "text": text,
-            "attachments": attachments, "whenDone": waits});
+            "attachments": attachments, "whenDone": waits, "from": DEVICE});
         self.unsent.push_back(prompt.clone());
         if self.open.is_some() {
             self.outbox.push(prompt);

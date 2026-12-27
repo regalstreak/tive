@@ -418,6 +418,8 @@ private struct Said: View, Equatable {
         if let notice = message.notice {
             HStack(spacing: 8) { Icon("check", 14, .faint); Text(notice).type(13, .faint).lineLimit(1) }
                 .frame(maxWidth: .infinity, alignment: .leading).padding(.vertical, 10)
+        } else if !message.shows.isEmpty {
+            VStack(spacing: 8) { ForEach(message.shows, id: \.path) { FileCard(file: $0) } }.padding(.vertical, 8)
         } else if message.role == "user" {
             VStack(alignment: .trailing, spacing: 8) {
                 ForEach(message.files.indices, id: \.self) { Picture(file: message.files[$0]) }
@@ -449,6 +451,54 @@ private struct Said: View, Equatable {
                 }
             }.frame(maxWidth: .infinity, alignment: .leading).padding(.vertical, 6)
         }
+    }
+}
+
+/// A file for the user, wherever they are. Nothing opens by itself.
+private struct FileCard: View {
+    @Environment(Store.self) private var store
+    @Environment(Navigator.self) private var nav
+    let file: ShownFile
+    @State private var sharing: URL?
+    @State private var getting = false
+
+    var body: some View {
+        let thing = store.thing(file.path), save = store.saves.of(thing)
+        VStack(spacing: 12) {
+            HStack(spacing: 12) {
+                FileIcon(thing.name, 20).frame(width: 40, height: 40).background(Color.active, in: .rect(cornerRadius: 12, style: .continuous))
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(thing.name).type(15, .ink, .medium).lineLimit(1)
+                    Text(under(save)).type(13, save == nil ? .faint : .accent).lineLimit(1)
+                }.frame(maxWidth: .infinity, alignment: .leading)
+            }
+            HStack(spacing: 8) {
+                Pill("Open", wide: true) { open() }
+                Pill("Save", wide: true, enabled: save == nil) { store.saves.start(thing) }
+                Pill("Share", wide: true, enabled: !getting) {
+                    getting = true
+                    Task {
+                        do { sharing = try await store.saves.copy(thing) } catch { store.toast = "Could not get \(thing.name): \(error.localizedDescription)" }
+                        getting = false
+                    }
+                }
+            }
+        }
+        .padding(12).lit(.card, 16).tap("Open \(thing.name)", shrink: 0.985) { open() }
+        .sheet(item: $sharing) { Sharing(file: $0).presentationDetents([.medium, .large]) }
+    }
+
+    private func open() {
+        if store.look(file.path) { return }
+        let folder = store.meta.cwd ?? ""
+        store.readFile(file.path.hasPrefix(folder + "/") ? String(file.path.dropFirst(folder.count + 1)) : file.path)
+        nav.show(.files)
+    }
+
+    private func under(_ save: Save?) -> String {
+        guard let save else { return megabytes(file.size) }
+        if save.saved != nil { return "In Files, under Tive" }
+        return save.size == 0 ? "Saving…" : "Saving \(save.got * 100 / save.size)%"
     }
 }
 

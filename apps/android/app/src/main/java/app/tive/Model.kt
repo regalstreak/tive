@@ -65,6 +65,10 @@ data class Agent(
     val problem: String? = null,
 )
 
+@Immutable
+@Serializable
+data class ShownFile(val path: String = "", val size: Long = 0)
+
 /** How much of a plan is used, from 0 to 1, and when that starts over. */
 @Serializable
 data class Limit(val name: String = "", val used: Float = 0f, val resetsAt: Long? = null) {
@@ -178,13 +182,15 @@ data class Message(
     val removed: Int = 0,
     /** A tool that made a picture: an answer of its own. */
     val made: Boolean = false,
+    /** Files that a tool put here for the user. */
+    val shows: List<ShownFile> = emptyList(),
     /** A tool that has other agents do something. */
     val starts: Boolean = false,
     /** What Tive told the agent by itself, in one line. */
     val notice: String? = null,
 ) {
     /** Work on the way to an answer, rather than something said. */
-    val isActivity get() = (role == "tool" && !made) || (role == "assistant" && text.isBlank())
+    val isActivity get() = (role == "tool" && !made && shows.isEmpty()) || (role == "assistant" && text.isBlank())
 }
 
 @Immutable

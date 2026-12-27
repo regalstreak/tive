@@ -329,7 +329,9 @@ impl Transcript {
         self.replica.messages.get(ix).is_some_and(|m| match m.role {
             Role::User => false,
             Role::Assistant => m.text.trim().is_empty(),
-            Role::Tool => !m.is_picture() && (!m.starts_agents() || self.replica.started_by(m).is_empty()),
+            Role::Tool => {
+                !m.is_picture() && m.shows().is_empty() && (!m.starts_agents() || self.replica.started_by(m).is_empty())
+            }
         })
     }
 
@@ -1312,6 +1314,7 @@ impl Transcript {
                 answer
             }
             Role::Tool if self.replica.messages[ix].starts_agents() => self.render_started(ix, theme, cx),
+            Role::Tool if !self.replica.messages[ix].shows().is_empty() => self.render_shown(ix, theme, cx),
             // A picture it made; any other tool is activity.
             Role::Tool => {
                 let pictures = self.render_attachments(ix, PICTURE, theme, cx);
@@ -1343,6 +1346,53 @@ impl Transcript {
             .child(ui::agent_icon(id, theme).size(px(14.)).text_color(theme.soft))
             .child(name);
         row(px(4.), line.into_any_element())
+    }
+
+    /// The files that a tool put here for the user.
+    fn render_shown(&mut self, ix: usize, theme: &Theme, cx: &mut Context<Self>) -> AnyElement {
+        let hover = theme.raised;
+        let files = self.replica.messages[ix].shows().into_iter().enumerate().map(|(at, file)| {
+            let name = file.path.rsplit(['/', '\\']).next().unwrap_or(&file.path).to_owned();
+            let id = |what: &str| SharedString::from(format!("{what} {ix} {at}"));
+            let [opens, shows, saves] = [(); 3].map(|()| file.path.clone());
+            let button = |what: &'static str| ui::button(id(what), what, theme);
+            div()
+                .id(id("shown"))
+                .px(px(12.))
+                .py(px(10.))
+                .glass(Glass::Card, 14., theme)
+                .cursor_pointer()
+                .hover(move |s| s.bg(hover))
+                .on_click(cx.listener(move |_, _, _, cx| cx.emit(Asked::File(opens.clone()))))
+                .flex()
+                .items_center()
+                .gap(px(11.))
+                .child(
+                    div()
+                        .flex_none()
+                        .size(px(34.))
+                        .rounded(px(10.))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .bg(theme.active)
+                        .child(ui::file_icon(&name, theme).size(px(17.))),
+                )
+                .child(
+                    div().flex_1().min_w_0().child(div().truncate().font_weight(FontWeight::MEDIUM).child(name)).child(
+                        div().text_size(px(12.5)).text_color(theme.faint).child(crate::files::weight(file.size)),
+                    ),
+                )
+                .child(button("Open").on_click(cx.listener(move |_, _, _, cx| {
+                    cx.stop_propagation();
+                    cx.emit(Asked::File(shows.clone()));
+                })))
+                .child(button("Save").on_click(cx.listener(move |_, _, _, cx| {
+                    cx.stop_propagation();
+                    cx.emit(Asked::Save(saves.clone()));
+                })))
+        });
+        div().flex().flex_col().gap_2().children(files.collect::<Vec<_>>()).into_any_element()
     }
 
     /// The agents that a tool started, each with what it does and asks and the
