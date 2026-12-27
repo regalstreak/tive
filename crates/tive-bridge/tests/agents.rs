@@ -41,6 +41,19 @@ fn lists_what_is_installed_and_what_it_offers() {
 }
 
 #[test]
+fn it_hears_a_message_while_it_works() {
+    let bridge = Bridge::start_with_acp(&[]);
+    let mut app = bridge.connect();
+    let sid = new_chat(&mut app, json!({}));
+    // This one never ends by itself.
+    let from = app.prompt(&sid, "HANG", "L1");
+    app.wait(from, "it works", |f| f["type"] == "m" && f["msg"]["role"] == "assistant");
+    app.prompt(&sid, "this instead", "L2");
+    app.wait_done(from, &sid);
+    assert_eq!(last_said(&mut app, &sid), "small: this instead");
+}
+
+#[test]
 fn a_chat_is_kept_and_goes_on_after_a_restart() {
     let mut bridge = Bridge::start_with_acp(&[]);
     let mut app = bridge.connect();

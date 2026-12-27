@@ -131,6 +131,14 @@ pub const KINDS: &[Kind] = &[
         login: "gemini",
     },
     Kind {
+        id: "antigravity",
+        name: "Antigravity",
+        program: "agy",
+        protocol: Protocol::Acp,
+        args: &["acp"],
+        login: "agy acp --login",
+    },
+    Kind {
         id: "copilot",
         name: "Copilot",
         program: "copilot",

@@ -65,7 +65,8 @@ Env: `PORT`, `PI_TOKEN` (comma-separated allowlist), `PI_CWD`, `PI_BIN`,
   sees a gap opens the chat again; there is no replay buffer.
 - **Turn watchdog.** A prompt with no `agent_start` in 30 s restarts pi and is
   retried once. A slash command pi reports as `handled` ends its turn instead.
-- **Steering.** A prompt sent during a turn is written as a steer.
+- **Steering.** A prompt sent during a turn is written as a steer. ACP has no such thing: `acp.rs`
+  cancels the turn and goes on with all that was said meanwhile, as one prompt.
 - **Pictures** go by reference; an app asks with `blob` once it shows one. A tool's
   result keeps its pictures (`attachments` of the tool message), shown when the step is
   opened, or in the chat itself if the tool made them (`ChatMessage::is_picture`). A

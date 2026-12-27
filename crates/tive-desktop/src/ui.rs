@@ -84,6 +84,7 @@ const ICONS: &[(&str, &str)] = &[
     ("agent-opencode", "M6 3.5h12v17H6zM10 8h4v8h-4z"),
     ("agent-cursor", "M12 3l8 4.5v9L12 21l-8-4.5v-9zM4 7.5l8 4.5 8-4.5M12 12v9"),
     ("agent-gemini", "M12 3c.8 5.5 3.5 8.2 9 9-5.5.8-8.2 3.5-9 9-.8-5.5-3.5-8.2-9-9 5.5-.8 8.2-3.5 9-9z"),
+    ("agent-antigravity", "M12 14V4M7.5 8.5L12 4l4.5 4.5M5 19h14"),
     ("agent-copilot", "M4 13a8 6 0 0 1 16 0v3a3 3 0 0 1-3 3H7a3 3 0 0 1-3-3zM9.5 13.5v2.5M14.5 13.5v2.5"),
     ("changes", "M12 4.5v9M7.5 9h9M7.5 19.5h9"),
     (

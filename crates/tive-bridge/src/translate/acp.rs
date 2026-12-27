@@ -29,7 +29,8 @@ pub struct Acp {
     /// Commands that came before the session was open.
     held: Vec<Value>,
     active: bool,
-    /// Prompts for when this turn is over: the protocol cannot steer.
+    /// Said while it worked. The protocol cannot add to a turn, so that one is
+    /// ended and it goes on with these.
     next: VecDeque<Value>,
     tools: HashMap<String, Tool>,
     /// Permission requests by dialog id: their JSON-RPC id and options.
@@ -213,13 +214,36 @@ impl Acp {
         for tool in std::mem::take(&mut self.tools).into_values() {
             out.end_tool(&tool, true);
         }
-        match self.next.pop_front() {
+        match self.take_next() {
             Some(prompt) => {
                 out.end_message();
                 self.prompt(&prompt, out);
             }
             None => out.settle(),
         }
+    }
+
+    /// All that was said meanwhile, as one.
+    fn take_next(&mut self) -> Option<Value> {
+        let all = std::mem::take(&mut self.next);
+        if all.is_empty() {
+            return None;
+        }
+        let texts: Vec<_> = all.iter().filter_map(|prompt| string(prompt, "message")).collect();
+        let images: Vec<_> = all.iter().flat_map(images).cloned().collect();
+        Some(json!({"message": texts.join("\n\n"), "images": images}))
+    }
+
+    /// Ends the turn. What it had asked is not answered any more.
+    fn cancel(&mut self, out: &mut Out) {
+        self.cancelled = true;
+        for (dialog, (request, _)) in std::mem::take(&mut self.asks) {
+            let outcome = json!({"outcome": {"outcome": "cancelled"}});
+            out.write.push(json!({"jsonrpc": "2.0", "id": request, "result": outcome}));
+            out.event(json!({"type": "dialog_closed", "id": dialog}));
+        }
+        let params = json!({"sessionId": self.session});
+        out.write.push(json!({"jsonrpc": "2.0", "method": "session/cancel", "params": params}));
     }
 
     fn answer(&mut self, command: &Value, out: &mut Out) {
@@ -437,19 +461,16 @@ impl Translate for Acp {
                 out.respond(command, Value::Null);
                 if self.active {
                     self.next.push_back(command.clone());
+                    if !self.cancelled {
+                        self.cancel(out);
+                    }
                 } else {
                     self.prompt(command, out);
                 }
             }
             "abort" => {
                 self.next.clear();
-                self.cancelled = true;
-                for (_, (request, _)) in std::mem::take(&mut self.asks) {
-                    let outcome = json!({"outcome": {"outcome": "cancelled"}});
-                    out.write.push(json!({"jsonrpc": "2.0", "id": request, "result": outcome}));
-                }
-                let params = json!({"sessionId": self.session});
-                out.write.push(json!({"jsonrpc": "2.0", "method": "session/cancel", "params": params}));
+                self.cancel(out);
             }
             "set_model" => self.set("model", string(command, "modelId").unwrap_or_default(), command.clone(), out),
             "set_thinking_level" => {
