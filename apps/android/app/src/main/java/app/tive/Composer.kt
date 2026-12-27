@@ -122,8 +122,11 @@ fun Composer(store: Store, nav: Navigator, shared: Intent?, onShared: () -> Unit
     LaunchedEffect(word) {
         if (word.startsWith("@")) store.command("files", "query" to JsonPrimitive(word.drop(1)))
     }
+    // What the agent did to files since goes back as well.
+    var undoesFiles by remember(nav.editing) { mutableStateOf(false) }
     fun stopEditing() {
         nav.editing = null
+        store.stay()
         draft.put("")
     }
     BackHandler(nav.editing != null) { stopEditing() }
@@ -131,9 +134,10 @@ fun Composer(store: Store, nav: Navigator, shared: Intent?, onShared: () -> Unit
     fun send() {
         val text = draft.text.trim()
         if (text.isEmpty() && draft.files.isEmpty()) return
-        nav.editing?.let { store.branch(it.id, true) }
+        val again = nav.editing
         nav.editing = null
-        store.send(text, draft.files.toList())
+        if (again == null) store.send(text, draft.files.toList()) else store.sayAgain(again.id, text, draft.files.toList(), undoesFiles)
+        undoesFiles = false
         store.prefs.keepDraft(sid, "")
         draft.put("")
         draft.files.clear()
@@ -182,10 +186,19 @@ fun Composer(store: Store, nav: Navigator, shared: Intent?, onShared: () -> Unit
             Running(store, nav)
             Waiting(store, nav)
             if (nav.editing != null) {
-                Strip("edit", "Sends as a branch from this point") {
+                val changed = store.going?.files ?: 0
+                val what = if (changed == 0) "The replies after it are put aside" else "Also undo $changed ${if (changed == 1) "file" else "files"}"
+                Strip("edit", what) {
+                    if (changed > 0) Toggle(undoesFiles, what) { undoesFiles = it }
                     RoundButton("close", "Stop editing", size = 36.dp, glyph = 15.dp) { stopEditing() }
                 }
             }
+            store.undone?.let { undone ->
+                Strip("undo", undone) {
+                    Pill("Bring back", Modifier.padding(end = 2.dp), height = 34.dp) { store.command("bring_back") }
+                }
+            }
+            store.going?.takeIf { nav.editing == null }?.let { GoingBack(store, it) }
             Spacer(Modifier)
         }
         val style = TextStyle(color = colors.text, fontSize = 16.5.sp, lineHeight = 1.4.em)
@@ -310,6 +323,28 @@ private fun Strip(icon: String, text: String, modifier: Modifier = Modifier, det
     Txt(text, if (detail.isEmpty()) Modifier.weight(1f) else Modifier.widthIn(max = 215.dp), size = 14.sp, color = colors.soft, lines = 1)
     if (detail.isNotEmpty()) Txt(detail, Modifier.weight(1f), size = 13.sp, color = colors.faint, lines = 1)
     end()
+}
+
+/** Asked before anything goes back. */
+@Composable
+private fun GoingBack(store: Store, going: Going) = Column(
+    Modifier.appears().fillMaxWidth().glass(RoundedCornerShape(24.dp)).padding(16.dp), Arrangement.spacedBy(10.dp),
+) {
+    Txt("Go back to here?", size = 16.sp, weight = FontWeight.SemiBold)
+    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        Txt(going.says, size = 14.sp, color = colors.muted)
+        going.stays?.let { Txt(it, size = 14.sp, color = colors.faint) }
+    }
+    if (going.files == 0) {
+        Pill("Go back", Modifier.fillMaxWidth(), primary = true) { store.goBack(going.message, chat = true, files = false) }
+    } else {
+        Pill("Chat and files", Modifier.fillMaxWidth(), primary = true) { store.goBack(going.message, chat = true, files = true) }
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            Pill("Only the chat", Modifier.weight(1f)) { store.goBack(going.message, chat = true, files = false) }
+            Pill("Only the files", Modifier.weight(1f)) { store.goBack(going.message, chat = false, files = true) }
+        }
+    }
+    Pill("Cancel", Modifier.fillMaxWidth()) { store.stay() }
 }
 
 /** What was started from this chat, agents and commands alike: how it stands, and a tap away. */

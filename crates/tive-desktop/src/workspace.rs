@@ -94,6 +94,7 @@ pub struct Workspace {
     pub slash: Option<SlashMenu>,
     pub row_menu: Option<RowMenu>,
     pub settings_tab: SettingsTab,
+    pub new_agent: Option<crate::settings::NewAgent>,
     pub progress: Progress,
     /// Since when the bridge does not answer.
     pub lost_since: Option<std::time::Instant>,
@@ -114,6 +115,9 @@ pub struct Workspace {
     /// All that the chat started is shown, not only the first few.
     pub all_blocks: bool,
     pub editing: Option<String>,
+    /// What the agent did to files since goes back as well.
+    pub undoes_files: bool,
+    pub message_menu: Option<(String, gpui::Point<gpui::Pixels>)>,
     pub usage_open: bool,
     /// What the panel at the right shows, if it is open.
     pub panel: Option<Tool>,
@@ -268,6 +272,7 @@ impl Workspace {
             slash: None,
             row_menu: None,
             settings_tab: SettingsTab::default(),
+            new_agent: None,
             progress: Progress::default(),
             lost_since: None,
             bridge_stopped: false,
@@ -279,6 +284,8 @@ impl Workspace {
             stopping_bridge: false,
             all_blocks: false,
             editing: None,
+            undoes_files: false,
+            message_menu: None,
             usage_open: false,
             panel: None,
             last_tool: Tool::Changes,
@@ -398,6 +405,15 @@ impl Workspace {
         for change in changes {
             match change {
                 Change::Toast(text) => self.show_toast(text, cx),
+                // What was asked there can be asked in another way.
+                Change::Registry(listed, problem) => self.show_registry(listed, problem, cx),
+                Change::AgentAdded(name) => self.agent_was_added(&name, cx),
+                Change::WentBack(text) => {
+                    if let Some(composer) = self.composer.as_ref().filter(|composer| composer.text().trim().is_empty())
+                    {
+                        composer.set_text(&text);
+                    }
+                }
                 Change::Sessions => {
                     self.meet_projects(window, cx);
                     self.update_bridge(cx);
@@ -643,16 +659,9 @@ impl Workspace {
             model_id,
             label,
         });
-        let access = (agent != "pi").then(|| choices.access.unwrap_or_else(|| "edits".into()));
-        Start { cwd, agent: agent.to_owned(), model, thinking: choices.thinking, access }
-    }
-
-    pub fn hand_over(&mut self, model: Model, window: &mut Window, cx: &mut Context<Self>) {
-        self.stash_draft(cx);
-        self.drop_attachments(cx);
-        self.replica(cx, |r| r.hand_over(&model.agent.clone(), Some(model)));
-        self.flush(cx);
-        self.focus_main(window, cx);
+        // pi has no limits unless it is given some.
+        let access = choices.access.unwrap_or_else(|| if agent == "pi" { "full" } else { "edits" }.into());
+        Start { cwd, agent: agent.to_owned(), model, thinking: choices.thinking, access: Some(access) }
     }
 
     /// Puts the keyboard where typing makes sense on this page.
@@ -685,7 +694,13 @@ impl Workspace {
         self.drop_attachments(cx);
         self.warmed = false;
         if let Some(message) = self.editing.take() {
-            self.replica(cx, |r| r.branch(&message, true));
+            let files = std::mem::take(&mut self.undoes_files);
+            self.replica(cx, |r| {
+                r.say_again(&message, text, attachments, files);
+                Vec::new()
+            });
+            self.transcript.update(cx, |t, _| t.list.scroll_to_end());
+            return self.flush(cx);
         }
         // Without a chat, as after closing the last one, it would go nowhere.
         let replica = &self.transcript.read(cx).replica;
@@ -991,6 +1006,7 @@ impl Workspace {
             self.stop_editing(cx);
         } else if std::mem::take(&mut self.usage_open)
             || self.row_menu.take().is_some()
+            || self.message_menu.take().is_some()
             || self.icon_panel.take().is_some()
             || self.form.take().is_some()
         {
@@ -1780,6 +1796,7 @@ impl Render for Workspace {
             .children(self.render_split_drag(cx))
             .children(self.render_palette(theme, window, cx))
             .children(self.render_row_menu(theme, window, cx))
+            .children(self.render_message_menu(theme, window, cx))
             .children(self.render_icon_panel(theme, window, cx))
             .children(has_strip.then(|| crate::frame::strip(card_left, &theme)))
             .children(toast)

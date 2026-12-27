@@ -516,8 +516,24 @@ impl App {
                 thinking: optional("thinking"),
                 access: optional("access"),
             }),
-            "hand_over" => replica.hand_over(text("agent"), model),
             "branch" => replica.branch(text("message"), call["edit"] == true),
+            "ask_back" => {
+                replica.ask_back(text("message"));
+                Vec::new()
+            }
+            "go_back" => {
+                replica.go_back(text("message"), call["chat"] == true, call["files"] == true);
+                vec![tive_core::replica::Change::Meta]
+            }
+            "stay" => {
+                replica.going = None;
+                vec![tive_core::replica::Change::Meta]
+            }
+            "say_again" => {
+                let attachments = call["attachments"].as_array().cloned().unwrap_or_default();
+                replica.say_again(text("message"), text("text"), attachments, call["files"] == true);
+                vec![tive_core::replica::Change::Meta]
+            }
             "send" => replica.send(text("text"), call["attachments"].as_array().cloned().unwrap_or_default()),
             "earlier" => {
                 replica.load_earlier();

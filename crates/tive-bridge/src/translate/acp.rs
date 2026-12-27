@@ -5,7 +5,10 @@ use std::collections::{HashMap, VecDeque};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-use super::{Access, Launch, Out, Tool, Translate, diff_lines, explain, images, keeps_its_state, pictures, tool_args};
+use super::{
+    Access, Launch, Out, Tool, Translate, diff_lines, explain, images, is_ours, keeps_its_state, milliseconds,
+    pictures, told, tool_args,
+};
 use crate::transcript::string;
 
 #[derive(Serialize, Deserialize)]
@@ -14,6 +17,7 @@ enum Waiting {
     Open,
     /// Opening a chat again failed; this is a new one in its place.
     OpenInstead,
+    Fork,
     Prompt,
     Change(Value),
     List,
@@ -29,7 +33,8 @@ pub struct Acp {
     /// Commands that came before the session was open.
     held: Vec<Value>,
     active: bool,
-    /// Prompts for when this turn is over: the protocol cannot steer.
+    /// Said while it worked. The protocol cannot add to a turn, so that one is
+    /// ended and it goes on with these.
     next: VecDeque<Value>,
     tools: HashMap<String, Tool>,
     /// Permission requests by dialog id: their JSON-RPC id and options.
@@ -37,18 +42,25 @@ pub struct Acp {
     /// The latest permission request: its tool, JSON-RPC id and parameters.
     asked: Option<(String, Value, Value)>,
     config: Vec<Value>,
+    /// How it says one signs in.
+    #[serde(default)]
+    ways_in: String,
     can_load: bool,
     can_resume: bool,
     can_list: bool,
+    #[serde(default)]
+    can_fork: bool,
+    /// It takes something to add to its own instructions.
+    #[serde(default)]
+    can_be_told: bool,
+    /// It took on the memory of the chat that this one goes on from.
+    #[serde(default)]
+    knows: bool,
     /// The agent is telling an old chat again.
     replaying: bool,
     past_prompt: String,
     commands: Vec<String>,
     cancelled: bool,
-}
-
-fn milliseconds(date: &str) -> Option<i64> {
-    chrono::DateTime::parse_from_rfc3339(date).ok().map(|at| at.timestamp_millis())
 }
 
 impl Acp {
@@ -65,9 +77,13 @@ impl Acp {
             asks: HashMap::new(),
             asked: None,
             config: Vec::new(),
+            ways_in: String::new(),
             can_load: false,
             can_resume: false,
             can_list: false,
+            can_fork: false,
+            can_be_told: false,
+            knows: false,
             replaying: false,
             past_prompt: String::new(),
             commands: Vec::new(),
@@ -83,8 +99,18 @@ impl Acp {
 
     fn open(&mut self, out: &mut Out) {
         let cwd = self.launch.cwd.clone();
+        // The protocol copies a chat only as a whole.
+        let whole = self.launch.fork.as_ref().filter(|fork| self.can_fork && fork.before.is_none());
+        if let Some(other) = whole.filter(|_| self.launch.native.is_none()).map(|fork| fork.native.clone()) {
+            let params = json!({"sessionId": other, "cwd": cwd, "mcpServers": self.launch.tools});
+            return self.call("session/fork", params, Waiting::Fork, out);
+        }
         let Some(native) = self.launch.native.clone() else {
-            return self.call("session/new", json!({"cwd": cwd, "mcpServers": self.launch.tools}), Waiting::Open, out);
+            let mut params = json!({"cwd": cwd, "mcpServers": self.launch.tools});
+            if self.can_be_told {
+                params["_meta"] = json!({"antigravity": {"systemPrompt": {"append": self.launch.guide}}});
+            }
+            return self.call("session/new", params, Waiting::Open, out);
         };
         let resume = self.can_resume && !self.launch.replay;
         if !resume && !self.can_load {
@@ -181,7 +207,7 @@ impl Acp {
     }
 
     fn prompt(&mut self, command: &Value, out: &mut Out) {
-        let mut content = vec![json!({"type": "text", "text": command["message"]})];
+        let mut content = vec![json!({"type": "text", "text": told(command, self.knows)})];
         content.extend(images(command).cloned());
         self.active = true;
         self.cancelled = false;
@@ -189,18 +215,33 @@ impl Acp {
         self.call("session/prompt", json!({"sessionId": self.session, "prompt": content}), Waiting::Prompt, out);
     }
 
+    fn explain(&self, error: &str) -> String {
+        let kind = self.launch.kind;
+        // Of one that the user added, only it knows how.
+        if !kind.login.is_empty() || !super::is_login_error(error) {
+            return explain(kind, error);
+        }
+        match self.ways_in.as_str() {
+            "" => format!("{} is not signed in. Its website says how, then try again.", kind.name),
+            ways => format!("{} is not signed in. It says: {ways}", kind.name),
+        }
+    }
+
     fn turn_ended(&mut self, result: Result<&Value, String>, out: &mut Out) {
         self.active = false;
         match result {
             Err(error) => {
                 out.end_message();
-                out.say(&explain(self.launch.kind, &error));
+                out.say(&self.explain(&error));
             }
             // Some agents hide what went wrong, such as an expired key.
             Ok(result) if !out.spoke && !self.cancelled => {
                 let why = match string(result, "stopReason") {
                     Some("refusal") => "refused to answer.".to_owned(),
                     Some("max_tokens") => "ran out of room before answering.".to_owned(),
+                    _ if self.launch.kind.login.is_empty() => {
+                        "stopped without an answer. It may not be signed in.".to_owned()
+                    }
                     _ => format!(
                         "stopped without an answer. Its sign-in may have expired: try `{}` in a terminal.",
                         self.launch.kind.login
@@ -213,13 +254,36 @@ impl Acp {
         for tool in std::mem::take(&mut self.tools).into_values() {
             out.end_tool(&tool, true);
         }
-        match self.next.pop_front() {
+        match self.take_next() {
             Some(prompt) => {
                 out.end_message();
                 self.prompt(&prompt, out);
             }
             None => out.settle(),
         }
+    }
+
+    /// All that was said meanwhile, as one.
+    fn take_next(&mut self) -> Option<Value> {
+        let all = std::mem::take(&mut self.next);
+        if all.is_empty() {
+            return None;
+        }
+        let texts: Vec<_> = all.iter().filter_map(|prompt| string(prompt, "message")).collect();
+        let images: Vec<_> = all.iter().flat_map(images).cloned().collect();
+        Some(json!({"message": texts.join("\n\n"), "images": images}))
+    }
+
+    /// Ends the turn. What it had asked is not answered any more.
+    fn cancel(&mut self, out: &mut Out) {
+        self.cancelled = true;
+        for (dialog, (request, _)) in std::mem::take(&mut self.asks) {
+            let outcome = json!({"outcome": {"outcome": "cancelled"}});
+            out.write.push(json!({"jsonrpc": "2.0", "id": request, "result": outcome}));
+            out.event(json!({"type": "dialog_closed", "id": dialog}));
+        }
+        let params = json!({"sessionId": self.session});
+        out.write.push(json!({"jsonrpc": "2.0", "method": "session/cancel", "params": params}));
     }
 
     fn answer(&mut self, command: &Value, out: &mut Out) {
@@ -246,7 +310,8 @@ impl Acp {
             files.clear();
         }
         let options = params["options"].as_array().cloned().unwrap_or_default();
-        if self.launch.allows(is_read, &files)
+        let is_ours = string(call, "kind") == Some("execute") && string(&args, "command").is_some_and(is_ours);
+        if (is_ours || self.launch.allows(is_read, &files))
             && let Some(once) = options.iter().find(|option| option["kind"] == "allow_once")
         {
             let outcome = json!({"outcome": "selected", "optionId": once["optionId"]});
@@ -437,19 +502,16 @@ impl Translate for Acp {
                 out.respond(command, Value::Null);
                 if self.active {
                     self.next.push_back(command.clone());
+                    if !self.cancelled {
+                        self.cancel(out);
+                    }
                 } else {
                     self.prompt(command, out);
                 }
             }
             "abort" => {
                 self.next.clear();
-                self.cancelled = true;
-                for (_, (request, _)) in std::mem::take(&mut self.asks) {
-                    let outcome = json!({"outcome": {"outcome": "cancelled"}});
-                    out.write.push(json!({"jsonrpc": "2.0", "id": request, "result": outcome}));
-                }
-                let params = json!({"sessionId": self.session});
-                out.write.push(json!({"jsonrpc": "2.0", "method": "session/cancel", "params": params}));
+                self.cancel(out);
             }
             "set_model" => self.set("model", string(command, "modelId").unwrap_or_default(), command.clone(), out),
             "set_thinking_level" => {
@@ -494,10 +556,17 @@ impl Translate for Acp {
         let result = &line["result"];
         match (waiting, error) {
             (Waiting::Initialize, None) => {
+                let ways = result["authMethods"].as_array().into_iter().flatten();
+                let ways = ways.filter_map(|way| string(way, "description").or_else(|| string(way, "name")));
+                self.ways_in = ways.take(3).collect::<Vec<_>>().join(", or ");
                 let can = &result["agentCapabilities"];
                 self.can_load = can["loadSession"] == true;
                 self.can_resume = can["sessionCapabilities"]["resume"].is_object();
                 self.can_list = can["sessionCapabilities"]["list"].is_object();
+                self.can_fork = can["sessionCapabilities"]["fork"].is_object();
+                self.can_be_told = can["_meta"]["antigravity"]["systemPrompt"]["append"] == true;
+                let sees = can["promptCapabilities"]["image"] == true;
+                out.event(json!({"type": "can", "pictures": sees, "resume": self.can_load || self.can_resume}));
                 self.open(out);
             }
             (Waiting::Open, Some(error)) if self.launch.native.is_some() && !super::is_login_error(&error) => {
@@ -508,9 +577,18 @@ impl Translate for Acp {
                 self.call("session/new", params, Waiting::OpenInstead, out);
             }
             (Waiting::Initialize | Waiting::Open | Waiting::OpenInstead, Some(error)) => {
-                out.fail(explain(self.launch.kind, &error));
+                out.fail(self.explain(&error));
             }
             (Waiting::Open, None) => self.opened(result, out),
+            (Waiting::Fork, None) => {
+                self.knows = true;
+                self.opened(result, out);
+            }
+            // Then it starts afresh, and is told what was said.
+            (Waiting::Fork, Some(_)) => {
+                let params = json!({"cwd": self.launch.cwd, "mcpServers": self.launch.tools});
+                self.call("session/new", params, Waiting::Open, out);
+            }
             (Waiting::OpenInstead, None) => {
                 self.opened(result, out);
                 out.forgot(&self.launch);

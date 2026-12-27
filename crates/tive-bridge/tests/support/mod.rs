@@ -116,7 +116,8 @@ impl Bridge {
             .env("PORT", self.port.to_string())
             // Never the agents of whoever runs the tests.
             .envs(
-                ["CLAUDE", "CODEX", "OPENCODE", "CURSOR", "GEMINI", "COPILOT"].map(|id| (format!("TIVE_{id}_BIN"), "")),
+                ["CLAUDE", "CODEX", "OPENCODE", "CURSOR", "GEMINI", "ANTIGRAVITY", "COPILOT"]
+                    .map(|id| (format!("TIVE_{id}_BIN"), "")),
             )
             .env("PI_TOKEN", TOKEN)
             .env("TIVE_TRUSTED", &self.dir)

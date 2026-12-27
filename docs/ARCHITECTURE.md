@@ -66,7 +66,53 @@ Env: `PORT`, `PI_TOKEN` (comma-separated allowlist), `PI_CWD`, `PI_BIN`,
   sees a gap opens the chat again; there is no replay buffer.
 - **Turn watchdog.** A prompt with no `agent_start` in 30 s restarts pi and is
   retried once. A slash command pi reports as `handled` ends its turn instead.
-- **Steering.** A prompt sent during a turn is written as a steer.
+- **Steering.** A prompt sent during a turn is written as a steer. ACP has no such thing: `acp.rs`
+  cancels the turn and goes on with all that was said meanwhile, as one prompt.
+- **Branching.** pi's file is copied up to the prompt. Others get a `Fork`: the chat they go on
+  from, and the first prompt left out. Claude resumes it with `--fork-session`
+  (`--resume-session-at`), Codex cuts it after a turn (`thread/fork`), ACP copies it whole
+  (`session/fork`). The first prompt also has what was said as text (`carried`), and the
+  translator adds that only if its agent could not take on the memory.
+- **Questions.** An agent may ask several at once; they are shown one by one (`Asked`).
+- **Agents that use others.** `tive agent` (`agent_run` for agents that speak ACP) starts a chat that belongs to
+  the one it is called from (`marks.json`, `Child`). The guide an agent gets names the others here and
+  what they can do (`Kind::can`); one that was started by another is told to do its task itself and
+  cannot pass it on. Its limits are never wider than its parent's. Whoever waits (`--wait`) polls
+  `blocks {for}`; after 100 s it gives up, and once the child is done the parent is told by a prompt that
+  starts with `NOTICE`. Pictures of the parent's last prompt go along; those a child makes are put in
+  `made/`. Apps show a child in the message that started it: the tool's result has its id
+  (`Replica::started_by`), and `Block::say` words it the same everywhere. Lists only show its parent.
+- **Where the user is.** Every prompt says what the app runs on (`from`). When that changes, the agent is told
+  below what was typed, after `NOTICE`; `tive_proto::typed` takes it off wherever a chat is read back.
+  `tive show FILE` (`file_show`) puts a file into the chat: its output lists it, and apps draw a card
+  from that (`ChatMessage::shows`). Phones are notified if nobody looks at the chat.
+- **Free commands.** `tive help`, `show`, `list` and those about agents are never asked about (`is_ours`).
+- **Going back** (`hub/back.rs`). `go_back {message, chat?, files?, then?}` takes a chat back to before a prompt,
+  in place; `then` is a prompt to send at once, for one that is said in another way. What it was stays as
+  a version (`versions/<sid>/`), and `meta.versions` says which prompts have others (`version {message,
+  to}`). Files go back by the trees kept for every turn (`refs/tive/<sid>/`, with the number of its
+  prompt), latest first, but for those that changed since. `going_back` says beforehand what would
+  happen, `bring_back` takes the last step back back until something is said again (`meta.undone`).
+- **Added agents** (`added.rs`, `agents.json`). By a command, or from the registry of the Agent Client Protocol
+  (`agent_registry`, `agent_add {entry | command, name}`, `agent_remove`). They speak ACP. Tive downloads
+  nothing: `npx` and `uvx` get their packages, pinned to the version that was listed; others have to be installed.
+  Their sign-in is their own, so what they say about it is shown. `cannot` lists what one says it does not do.
+- **Another agent in the same chat.** `set_model` with another `agent` makes the chat one that Tive keeps itself
+  (`Head::moved`, also with pi, whose file is then not the truth: `is_pi` is about the file, `speaks_pi`
+  about the protocol). The new one is told what was said (`Place::Taken`); each message keeps whose it is.
+- **Pictures for the blind.** A model that says it takes no pictures is marked `blind`. Then another agent looks
+  first (`look_first`), and what it says goes along with the prompt.
+- **Pull requests** (`pulls.rs`). `pull` tells of the one of the branch, by way of `gh`; `pull_merge` merges it, and
+  `pull_task {about, pull}` hands failing checks, comments or conflicts to the agent of the chat.
+- **What is left behind.** Agents list all their chats. Those a chat of ours left, by going back or to another
+  agent, are in `marks.left` and not shown.
+- **Plans.** `meta.limits [{name, used, resetsAt}]` says how much of the plan of a chat's agent is
+  used (0 to 1). Claude (`get_usage`) and Codex (`account/rateLimits/read`) are asked in the chat
+  after each turn, Antigravity by a command (`Kind::limits`) that all its chats share for a minute.
+- **Limits of pi.** pi asks nobody, so each gets an extension (`translate/pi-asks.ts`) that says
+  what it is about to do. The bridge answers what the user allowed and shows the rest. Without a
+  choice pi has no limits; one is kept in `marks.json`. A pi with limits that did not load the
+  extension is stopped before its first prompt. What an agent starts never gets more than it has.
 - **Pictures** go by reference; an app asks with `blob` once it shows one. A tool's
   result keeps its pictures (`attachments` of the tool message), shown when the step is
   opened, or in the chat itself if the tool made them (`ChatMessage::is_picture`). A
@@ -149,7 +195,7 @@ Transport: WS text frames, one JSON object each. Auth via `?token=`.
 | `discard {sid, path}` / `undo_turn {sid, path?}` | Take a file, or a turn, back. Files changed since the turn are left alone. |
 | `commit {sid, message, paths?, branch?, push?}` / `push {sid}` / `pull_request {sid, title, body}` | Answered with `changes` and a `note`, or the address of the pull request. |
 | `abort {sid, id}` | Stop the current turn; replies `aborted {id, sid, busy}`. |
-| `set_model {sid, provider, modelId, label}` / `set_thinking {sid, level}` | Applied live, or at next spawn if no pi is running. |
+| `set_model {sid, provider, modelId, label}` / `set_thinking {sid, level}` | Applied live, or at next spawn if no pi is running. An agent settles for the nearest level its model has, so it is asked afterwards: `meta.thinkingLevel` is the one in use (null if it has none), `meta.thinkingLevels` those of the chat's model (null until the agent has said). |
 | `set_cwd {sid, cwd}` | Move a chat with no messages to another folder. Refused once it has messages: pi binds cwd at session creation. |
 | `ui_response {sid, id, value\|confirmed\|cancelled}` | Answer an extension dialog. |
 | `list_sessions`, `models`, `list_dir {sid?, path?}` | Sidebar, catalog, folder picker. |

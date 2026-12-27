@@ -5,9 +5,9 @@ use serde_json::{Value, json};
 use tokio::io::{AsyncBufReadExt as _, AsyncWriteExt as _, BufReader};
 
 /// What an agent is given when a chat opens (`mcpServers` of ACP).
-pub fn server(state: &std::path::Path, sid: &str) -> Value {
+pub fn server(state: &std::path::Path, sid: &str, guide: &str) -> Value {
     let program = crate::cli::folder(state).join(if cfg!(windows) { "tive.exe" } else { "tive" });
-    let env = [("TIVE_CHAT", json!(sid)), ("TIVE_HOME", json!(state))];
+    let env = [("TIVE_CHAT", json!(sid)), ("TIVE_HOME", json!(state)), ("TIVE_GUIDE", json!(guide))];
     let env: Vec<_> = env.into_iter().map(|(name, value)| json!({"name": name, "value": value})).collect();
     json!({"name": "tive", "command": program, "args": ["mcp"], "env": env})
 }
@@ -21,7 +21,39 @@ fn tools() -> Value {
     let text = |about: &str| json!({"type": "string", "description": about});
     let number = |about: &str| json!({"type": "integer", "description": about});
     let id = || text("Start of the id, from terminal_list or terminal_new");
+    // Which there are, from the end of the guide.
+    let guide = std::env::var("TIVE_GUIDE").unwrap_or_default();
+    let others = guide.split_once(crate::cli::OTHERS).map(|(_, others)| others).unwrap_or_default();
+    let flag = |about: &str| json!({"type": "boolean", "description": about});
     json!([
+        tool(
+            "agent_run",
+            &format!(
+                "Has another agent do a part of the task, in the same project and chat, where the user sees it: if \
+             they want that, if it clearly helps, or for what you cannot do yourself. Returns its id, what it says at \
+             the end and the pictures it made. If it takes long you are told later. Agents here: {others}"
+            ),
+            json!({"task": text("All it has to know: what to do, which files matter, what to answer"),
+                "agent": text("Its id, such as codex; the same as you if left out"),
+                "name": text("Two to four words for the user, such as Sunset picture"),
+                "fresh": flag("It is not told what was said in this chat"),
+                "copy": flag("Works in a copy of the project on a branch: if both of you change files")}),
+            &["task", "name"]
+        ),
+        tool(
+            "agent_tell",
+            "Says more to an agent you started, which remembers all of it. Returns its answer.",
+            json!({"id": text("Start of its id"), "text": text("What to tell it")}),
+            &["id", "text"]
+        ),
+        tool(
+            "file_show",
+            "Gives the user a file, such as a report or a picture, in the chat: to open, save and share on \
+            whatever device they are. Use it instead of saying where a file is.",
+            json!({"path": text("The file")}),
+            &["path"]
+        ),
+        tool("agent_read", "What an agent you started said last.", json!({"id": text("Start of its id")}), &["id"]),
         tool(
             "terminal_run",
             "Runs a command in a terminal of its own that the user can watch. Use it for what keeps running, such as \
@@ -153,8 +185,25 @@ fn command(name: &str, given: &Value) -> Option<Vec<String>> {
         words.extend(["--".to_owned(), word("command")?]);
         return Some(words);
     }
-    if name == "file_open" {
-        return Some(vec!["open".into(), word("path")?]);
+    // Some agents give up on a tool after a minute.
+    let soon = ["--wait", "--seconds", "50"].map(str::to_owned);
+    match name {
+        "agent_run" => {
+            let mut words = vec!["agent".to_owned()];
+            words.extend(option("--agent", "agent"));
+            words.extend(option("--name", "name"));
+            words.extend(["fresh", "copy"].iter().filter(|flag| given[**flag] == true).map(|flag| format!("--{flag}")));
+            words.extend(soon);
+            words.extend(["--".to_owned(), word("task")?]);
+            return Some(words);
+        }
+        "agent_tell" => {
+            return Some([vec!["tell".to_owned()], soon.to_vec(), vec![word("id")?, word("text")?]].concat());
+        }
+        "agent_read" => return Some(vec!["read".to_owned(), word("id")?]),
+        "file_open" => return Some(vec!["open".into(), word("path")?]),
+        "file_show" => return Some(vec!["show".to_owned(), word("path")?]),
+        _ => {}
     }
     let (tool, action) = name.split_once('_')?;
     let mut words = vec![tool.to_owned(), action.to_owned()];
@@ -207,9 +256,20 @@ async fn answer(asked: &Value) -> Result<Value, Value> {
     let params = &asked["params"];
     match asked["method"].as_str().unwrap_or_default() {
         "initialize" => Ok(json!({"protocolVersion": params["protocolVersion"], "capabilities": {"tools": {}},
-            "serverInfo": {"name": "tive", "version": env!("CARGO_PKG_VERSION")}})),
+            "serverInfo": {"name": "tive", "version": env!("CARGO_PKG_VERSION")},
+            "instructions": std::env::var("TIVE_GUIDE").unwrap_or_default()})),
         "ping" => Ok(json!({})),
-        "tools/list" => Ok(json!({"tools": tools()})),
+        "tools/list" => {
+            let mut tools = tools();
+            // One that another agent started asks nobody.
+            if !std::env::var("TIVE_GUIDE").is_ok_and(|guide| guide.contains(crate::cli::OTHERS)) {
+                let all = tools.as_array_mut().into_iter();
+                all.for_each(|all| {
+                    all.retain(|tool| !tool["name"].as_str().is_some_and(|name| name.starts_with("agent_")))
+                });
+            }
+            Ok(json!({"tools": tools}))
+        }
         "tools/call" => {
             let (text, failed) = call(params["name"].as_str().unwrap_or_default(), &params["arguments"]).await;
             Ok(json!({"content": [{"type": "text", "text": text}], "isError": failed}))
@@ -245,7 +305,7 @@ mod tests {
 
     #[test]
     fn every_tool_is_a_command() {
-        let given = json!({"command": "make", "id": "ab", "text": "npm run dev", "key": "enter", "address": "a.b", "number": 3, "path": "a", "name": "board", "method": "add"});
+        let given = json!({"task": "draw", "command": "make", "id": "ab", "text": "npm run dev", "key": "enter", "address": "a.b", "number": 3, "path": "a", "name": "board", "method": "add"});
         for tool in tools().as_array().unwrap() {
             let name = tool["name"].as_str().unwrap();
             assert!(command(name, &given).is_some(), "{name}");

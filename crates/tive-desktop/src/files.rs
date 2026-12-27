@@ -133,8 +133,18 @@ fn path_of<'a>(path: &'a str, entry: Option<(&str, &'a str)>) -> &'a str {
     entry.map_or(path, |(_, entry)| entry)
 }
 
+/// Where a download goes: the usual folder, without replacing anything.
+pub fn place_for(name: &str) -> std::path::PathBuf {
+    let folder = std::env::home_dir().unwrap_or_default().join("Downloads");
+    let name = Path::new(name).file_name().map_or("download".into(), |name| name.to_string_lossy());
+    let (stem, end) = name.split_once('.').filter(|(stem, _)| !stem.is_empty()).unwrap_or((&name, ""));
+    let end = if end.is_empty() { String::new() } else { format!(".{end}") };
+    let names = std::iter::once(name.to_string()).chain((2..).map(|n| format!("{stem} {n}{end}")));
+    names.map(|name| folder.join(name)).find(|path| !path.exists()).unwrap_or(folder)
+}
+
 /// "3.4 MB", or in smaller units.
-fn weight(bytes: u64) -> String {
+pub fn weight(bytes: u64) -> String {
     match bytes as f64 {
         size if size >= 1e9 => format!("{:.1} GB", size / 1e9),
         size if size >= 1e6 => format!("{:.1} MB", size / 1e6),
@@ -414,6 +424,28 @@ impl Workspace {
         files.shown = Some(Shown::new(entry.unwrap_or(path)));
         self.load_media(path, entry, is_picture, window, cx);
         cx.notify();
+    }
+
+    /// A copy of a file of the bridge's computer, in Downloads of this one.
+    pub fn save_copy(&mut self, path: &str, cx: &mut Context<Self>) {
+        let name = path.rsplit(['/', '\\']).next().unwrap_or(path).to_owned();
+        let Some(gate) = self.gate() else { return self.show_toast("Your computer cannot be reached".into(), cx) };
+        let address = gate.address(path, &[]);
+        let to = place_for(&name);
+        let saving = cx.background_executor().spawn(async move {
+            // The way there stays open until that is done.
+            let _gate = gate;
+            let bytes = tive_core::gate::fetch(&address).map_err(|error| error.to_string())?;
+            std::fs::write(&to, bytes).map_err(|error| error.to_string())
+        });
+        cx.spawn(async move |this, cx| {
+            let said = match saving.await {
+                Ok(()) => "Saved to Downloads".to_owned(),
+                Err(why) => format!("Could not save {name}: {why}"),
+            };
+            this.update(cx, |this, cx| this.show_toast(said, cx)).ok();
+        })
+        .detach();
     }
 
     /// Fills what is shown from the address of a file.

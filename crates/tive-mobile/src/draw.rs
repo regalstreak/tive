@@ -50,6 +50,7 @@ pub fn changes(replica: &Replica, live: Option<&Live>, changes: Vec<Change>, out
             },
             Change::Removed(at) => json!({"t": "remove", "at": at}),
             Change::Toast(text) => json!({"t": "toast", "text": text}),
+            Change::WentBack(text) => json!({"t": "went_back", "text": text}),
             Change::Done { sid, title, snippet } => {
                 json!({"t": "done", "sid": sid, "title": title, "snippet": snippet})
             }
@@ -80,7 +81,7 @@ pub fn changes(replica: &Replica, live: Option<&Live>, changes: Vec<Change>, out
                 json!({"t": "transcribed", "id": frame["id"], "text": frame["text"], "problem": frame["problem"]})
             }
             // Only asked for on a computer.
-            Change::Listing(_) => continue,
+            Change::Listing(_) | Change::Registry(..) | Change::AgentAdded(_) => continue,
             Change::File(frame) => crate::tools::file(frame),
             Change::Servers(frame) => json!({"t": "servers", "servers": frame["servers"]}),
             Change::Git(frame) => json!({"t": "git", "frame": frame}),
@@ -97,7 +98,7 @@ fn status(replica: &Replica) -> Value {
 
 fn sessions(replica: &Replica) -> Value {
     let sessions = tive_core::replica::nested(replica.sessions.clone());
-    json!({"t": "sessions", "sessions": sessions, "blocks": replica.blocks()})
+    json!({"t": "sessions", "sessions": sessions, "blocks": replica.blocks(), "started": replica.started()})
 }
 
 /// Pages of the computer's own browser.
@@ -152,7 +153,9 @@ fn terminals(replica: &Replica) -> Value {
 fn meta(replica: &Replica) -> Value {
     let parent = replica.parent().map(|row| json!({"sid": row.sid, "title": row.title()}));
     json!({"t": "meta", "open": replica.open, "creating": replica.is_creating(), "loading": replica.is_loading(),
-        "meta": replica.meta, "blocks": replica.blocks(), "parent": parent})
+        "meta": replica.meta, "blocks": replica.blocks(), "started": replica.started(), "parent": parent,
+        "undone": replica.meta.undone.map(|undone| undone.says()), "going": replica.going.as_ref().map(|going| json!({
+            "message": going.message, "files": going.files.len(), "says": going.says(), "stays": going.stays()}))})
 }
 
 fn reset(replica: &Replica, live: Option<&Live>) -> Value {
@@ -195,6 +198,7 @@ fn message(message: &ChatMessage, live: Option<&Live>) -> Value {
         "id": message.id, "role": message.role, "text": message.text, "thinking": message.thinking,
         "streaming": message.is_streaming || live.is_some_and(|live| live.stream.is_behind()), "blocks": blocks, "files": files.collect::<Vec<_>>(),
         "tool": message.tool_name, "path": message.tool_path, "command": message.tool_command,
+        "agent": message.agent, "starts": message.starts_agents(), "shows": message.shows(), "notice": message.notice(),
         "made": message.is_picture(), "diff": message.tool_diff, "result": message.tool_result, "added": count('+'), "removed": count('-'),
     })
 }

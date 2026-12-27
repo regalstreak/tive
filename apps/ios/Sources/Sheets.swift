@@ -117,7 +117,7 @@ private struct Thinking: View {
 
     var body: some View {
         let meta = store.meta
-        let offered = (store.agent?.thinkingLevels ?? []) + (meta.agent == "pi" ? ["off", "low", "medium", "high"] : []) + [meta.thinkingLevel ?? ""]
+        let offered = meta.thinkingLevels ?? (store.agent?.thinkingLevels ?? []) + (meta.agent == "pi" ? ["off", "low", "medium", "high"] : []) + [meta.thinkingLevel ?? ""]
         VStack(spacing: 0) {
             SheetTitle("Thinking")
             ForEach(["off", "minimal", "low", "medium", "high", "xhigh", "max"].filter(offered.contains), id: \.self) { level in
@@ -316,12 +316,19 @@ private struct UsageSheet: View {
         let usage = store.meta.usage, share = usage?.share ?? 0
         VStack(alignment: .leading, spacing: 14) {
             Text("Context").type(18, .ink, .semibold)
-            GeometryReader { room in
-                Capsule().fill(Color.active).overlay(alignment: .leading) { Capsule().fill(share > 0.8 ? Color.working : .accent).frame(width: room.size.width * max(share, 0.015)) }
-            }.frame(height: 7)
+            bar(share)
             line("Used", "\(thousands(usage?.used)) of \(thousands(usage?.size))")
             line("Left", "\(Int((1 - share) * 100))%")
             if let cost = usage?.cost, cost > 0 { line("Cost", cost < 0.01 ? "under $0.01" : String(format: "$%.2f", cost)) }
+            Text("Your plan").type(18, .ink, .semibold).padding(.top, 6)
+            ForEach(store.meta.limits, id: \.name) { limit in
+                VStack(alignment: .leading, spacing: 7) {
+                    line(limit.name, "\(Int(limit.used * 100))% used")
+                    bar(limit.used)
+                    if let when = limit.startsOver { Text(when).type(13, .faint) }
+                }
+            }
+            if store.meta.limits.isEmpty { Text("\(store.agent?.name ?? "The agent") does not say how much is left").type(15, .muted) }
             Pill("Compact", wide: true, enabled: !store.meta.busy) { store.command("compact"); dismiss() }
             Text("Sums the conversation up to make room").type(13, .faint)
         }.padding(.horizontal, 22)
@@ -329,6 +336,12 @@ private struct UsageSheet: View {
 
     private func line(_ name: String, _ value: String) -> some View {
         HStack { Text(name).type(15, .muted); Spacer(); Text(value).type(15) }.accessibilityElement(children: .combine)
+    }
+
+    private func bar(_ share: Double) -> some View {
+        GeometryReader { room in
+            Capsule().fill(Color.active).overlay(alignment: .leading) { Capsule().fill(share > 0.8 ? Color.working : .accent).frame(width: room.size.width * min(1, max(share, 0.015))) }
+        }.frame(height: 7)
     }
 
     private func thousands(_ count: Double?) -> String {
@@ -392,8 +405,15 @@ private struct SaidMenu: View {
 
     var body: some View {
         VStack(spacing: 0) {
+            Option("Edit and send again", "The replies after it are put aside", icon: "edit") {
+                // Whether there are files to go back with it.
+                store.askBack(message.id)
+                nav.editing = message
+                dismiss()
+            }
+            Option("Go back to here…", "The chat, the files or both", icon: "undo") { store.askBack(message.id); dismiss() }
+            Option("Branch into a new chat", "This one stays as it is", icon: "fork") { store.branch(message.id, edit: false); dismiss() }
             Option("Copy", icon: "copy") { store.copy(message.text); dismiss() }
-            Option("Edit and send again", "In a new chat, from this point", icon: "edit") { nav.editing = message; dismiss() }
         }.padding(.horizontal, 8)
     }
 }

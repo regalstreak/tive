@@ -16,7 +16,7 @@ use serde_json::{Value, json};
 use crate::transcript::string;
 
 /// How much an agent may do without asking.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Access {
     /// Asks before changing files and running commands.
     Ask,
@@ -64,12 +64,30 @@ pub struct Kind {
     args: &'static [&'static str],
     /// What to run in a terminal to sign in.
     pub login: &'static str,
+    /// Its command that tells how much of the plan is used, if it does not say
+    /// so in a chat.
+    pub limits: &'static [&'static str],
+    /// What it can do that others may not, for these to know.
+    pub can: &'static str,
+    /// Set for its process.
+    env: &'static [(&'static str, &'static str)],
 }
 
 /// `TIVE_CHAT` in a process of several chats, where the agent says which it is.
 pub const SHARED: &str = "shared";
 
 impl Kind {
+    /// One that the user added, which speaks ACP.
+    pub fn added(
+        id: &'static str,
+        name: &'static str,
+        program: &'static str,
+        args: &'static [&'static str],
+        env: &'static [(&'static str, &'static str)],
+    ) -> Self {
+        Self { id, name, program, protocol: Protocol::Acp, args, login: "", limits: &[], can: "", env }
+    }
+
     /// Whether one process serves all its chats. That pays off for OpenCode, which
     /// takes 250 MB for the first and 20 for each other. It also tells the commands
     /// it runs which chat they are of (`OPENCODE_SESSION_ID`), as `tive` has to know.
@@ -79,7 +97,17 @@ impl Kind {
 }
 
 pub const KINDS: &[Kind] = &[
-    Kind { id: "pi", name: "Pi", program: "pi", protocol: Protocol::Pi, args: &[], login: "pi, then /login" },
+    Kind {
+        id: "pi",
+        name: "Pi",
+        program: "pi",
+        protocol: Protocol::Pi,
+        args: &[],
+        login: "pi, then /login",
+        limits: &[],
+        can: "",
+        env: &[],
+    },
     Kind {
         id: "claude",
         name: "Claude Code",
@@ -97,6 +125,9 @@ pub const KINDS: &[Kind] = &[
             "stdio",
         ],
         login: "claude auth login",
+        limits: &[],
+        can: "",
+        env: &[],
     },
     Kind {
         id: "codex",
@@ -105,6 +136,9 @@ pub const KINDS: &[Kind] = &[
         protocol: Protocol::Codex,
         args: &["app-server"],
         login: "codex login",
+        limits: &[],
+        can: "makes pictures",
+        env: &[],
     },
     Kind {
         id: "opencode",
@@ -113,6 +147,9 @@ pub const KINDS: &[Kind] = &[
         protocol: Protocol::Acp,
         args: &["acp"],
         login: "opencode auth login",
+        limits: &[],
+        can: "",
+        env: &[],
     },
     Kind {
         id: "cursor",
@@ -121,6 +158,9 @@ pub const KINDS: &[Kind] = &[
         protocol: Protocol::Acp,
         args: &["acp"],
         login: "cursor-agent login",
+        limits: &[],
+        can: "",
+        env: &[],
     },
     Kind {
         id: "gemini",
@@ -129,6 +169,20 @@ pub const KINDS: &[Kind] = &[
         protocol: Protocol::Acp,
         args: &["--acp"],
         login: "gemini",
+        limits: &[],
+        can: "",
+        env: &[],
+    },
+    Kind {
+        id: "antigravity",
+        name: "Antigravity",
+        program: "agy",
+        protocol: Protocol::Acp,
+        args: &["acp"],
+        login: "agy acp --login",
+        limits: &["usage", "--json"],
+        can: "makes pictures",
+        env: &[],
     },
     Kind {
         id: "copilot",
@@ -137,11 +191,132 @@ pub const KINDS: &[Kind] = &[
         protocol: Protocol::Acp,
         args: &["--acp"],
         login: "copilot login",
+        limits: &[],
+        can: "",
+        env: &[],
     },
 ];
 
 pub fn kind(id: &str) -> &'static Kind {
-    KINDS.iter().find(|kind| kind.id == id).unwrap_or(&KINDS[0])
+    let ours = KINDS.iter().find(|kind| kind.id == id);
+    ours.or_else(|| crate::added::kind(id)).unwrap_or(&KINDS[0])
+}
+
+/// Stands before what the user says, after what was said elsewhere.
+pub const NEXT: &str = "The user's next message:";
+
+/// What makes pi ask before it does something, for `--extension`.
+pub fn pi_asks(state: &Path) -> PathBuf {
+    state.join("pi-asks.ts")
+}
+
+/// Puts that in place.
+pub fn install(state: &Path) {
+    if let Err(error) = crate::config::write_private(&pi_asks(state), include_bytes!("pi-asks.ts")) {
+        crate::log!("chats of pi cannot have limits: {error}");
+    }
+}
+
+/// Another chat of the same agent that this one goes on from, with its memory.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Fork {
+    /// The agent's own name for it.
+    pub native: String,
+    /// The first prompt that is left out, and how many like it came before.
+    pub before: Option<(String, usize)>,
+}
+
+impl Fork {
+    /// Which of its prompts is the first that is left out.
+    fn find<'a>(&self, prompts: impl Iterator<Item = &'a str>) -> Option<usize> {
+        let (text, nth) = self.before.as_ref()?;
+        let is_it = |prompt: &str| {
+            let prompt = tive_proto::typed(prompt).trim();
+            prompt == text || prompt.strip_suffix(&**text).is_some_and(|rest| rest.trim_end().ends_with(NEXT))
+        };
+        prompts.enumerate().filter(|(_, prompt)| is_it(prompt)).nth(*nth).map(|(at, _)| at)
+    }
+}
+
+/// What to tell the agent: with what was said before, unless it knows.
+fn told(command: &Value, knows: bool) -> String {
+    let message = string(command, "message").unwrap_or_default();
+    match string(command, "carried").filter(|_| !knows) {
+        Some(carried) => format!("{carried}\n\n{message}"),
+        None => message.to_owned(),
+    }
+}
+
+/// How much of a plan is used, from 0 to 1, and when that starts over.
+fn limit(name: String, used: f64, resets_at: Option<i64>) -> Value {
+    json!({"name": name, "used": used.clamp(0., 1.), "resetsAt": resets_at})
+}
+
+fn milliseconds(date: &str) -> Option<i64> {
+    chrono::DateTime::parse_from_rfc3339(date).ok().map(|at| at.timestamp_millis())
+}
+
+/// What `agy usage --json` says.
+pub fn limits_of_antigravity(said: &Value) -> Vec<Value> {
+    let groups = said["command"]["data"]["groups"].as_array().cloned().unwrap_or_default();
+    let buckets = groups.iter().flat_map(|group| {
+        let of = string(group, "name").filter(|_| groups.len() > 1).map(|name| format!(", {name}")).unwrap_or_default();
+        let buckets = group["buckets"].as_array().into_iter().flatten();
+        buckets.filter_map(move |bucket| {
+            let name = if bucket["window"] == "weekly" { "Week" } else { "5 hours" };
+            let used = 1. - bucket["remaining_fraction"].as_f64()?;
+            Some(limit(format!("{name}{of}"), used, string(bucket, "reset_time").and_then(milliseconds)))
+        })
+    });
+    buckets.collect()
+}
+
+/// Questions of an agent to the user, put one after the other.
+#[derive(Debug, Default, Serialize, Deserialize)]
+struct Asked {
+    questions: Vec<Value>,
+    answers: Vec<String>,
+}
+
+impl Asked {
+    fn new(questions: &Value) -> Self {
+        Self { questions: questions.as_array().cloned().unwrap_or_default(), answers: Vec::new() }
+    }
+
+    /// The dialog that this answers is one of these.
+    fn id(dialog: &str) -> &str {
+        dialog.split_once('#').map_or(dialog, |(id, _)| id)
+    }
+
+    fn is_answered(&self) -> bool {
+        self.answers.len() >= self.questions.len()
+    }
+
+    fn show(&self, id: &str, out: &mut Out) {
+        let at = self.answers.len();
+        let Some(question) = self.questions.get(at) else { return };
+        let title = string(question, "header").unwrap_or("Question");
+        let title = match self.questions.len() {
+            0 | 1 => title.to_owned(),
+            all => format!("{title} ({} of {all})", at + 1),
+        };
+        let text = string(question, "question").unwrap_or_default();
+        let options = question["options"].as_array().into_iter().flatten().filter_map(|o| string(o, "label"));
+        let options: Vec<_> = options.collect();
+        // Another one each time, or the apps would not see that it changed.
+        let id = if at == 0 { id.to_owned() } else { format!("{id}#{at}") };
+        if options.is_empty() {
+            out.ask_text(&id, &title, text);
+        } else {
+            out.ask(&id, &title, text, &options);
+        }
+    }
+
+    /// What identifies each question, and the answer to it.
+    fn pairs(&self, key: &str) -> impl Iterator<Item = (String, &String)> {
+        let keys = self.questions.iter().map(move |question| string(question, key).unwrap_or_default().to_owned());
+        keys.zip(&self.answers)
+    }
 }
 
 /// What a chat needs its agent to know when it starts.
@@ -162,6 +337,9 @@ pub struct Launch {
     pub replay: bool,
     /// Servers of tools (MCP), for agents that take them when a chat opens.
     pub tools: Value,
+    pub fork: Option<Fork>,
+    /// What it is told of Tive.
+    pub guide: String,
 }
 
 impl Default for Launch {
@@ -177,6 +355,8 @@ impl Default for Launch {
             was_answered: false,
             replay: false,
             tools: Value::Null,
+            fork: None,
+            guide: String::new(),
         }
     }
 }
@@ -226,7 +406,7 @@ fn leads_to(path: &Path) -> Option<PathBuf> {
 impl Launch {
     /// Whether an agent may do this without being asked about it. `files` are all
     /// that it reads or changes, or nothing if that is not known.
-    fn allows(&self, is_read: bool, files: &[&str]) -> bool {
+    pub fn allows(&self, is_read: bool, files: &[&str]) -> bool {
         match self.access {
             Access::Full => true,
             Access::Ask => false,
@@ -243,18 +423,32 @@ impl Launch {
         is_read || !inside.components().any(runs)
     }
 
+    /// The chat that Claude goes on from and where to cut it, if it can and did
+    /// not do so yet.
+    fn claude_fork(&self) -> Option<(&str, Option<String>)> {
+        let fork = self.fork.as_ref()?;
+        let is_new = !claude::is_stored(self.native.as_ref().unwrap_or(&self.sid));
+        Some((&*fork.native, claude::cut(fork)?)).filter(|_| is_new)
+    }
+
     pub fn args(&self) -> Vec<String> {
         let mut args: Vec<String> = self.kind.args.iter().map(|arg| (*arg).to_owned()).collect();
         if self.kind.protocol == Protocol::Claude {
             // It only keeps a chat in which something was said, and does not
             // start if it is told to go on with any other.
             let chat = self.native.as_ref().unwrap_or(&self.sid);
-            let how = if claude::is_stored(chat) { "--resume" } else { "--session-id" };
-            args.extend([how.to_owned(), chat.clone()]);
+            if let Some((other, cut)) = self.claude_fork() {
+                args.extend(["--resume".to_owned(), other.to_owned(), "--fork-session".to_owned()]);
+                args.extend(["--session-id".to_owned(), chat.clone()]);
+                args.extend(cut.into_iter().flat_map(|at| ["--resume-session-at".to_owned(), at]));
+            } else {
+                let how = if claude::is_stored(chat) { "--resume" } else { "--session-id" };
+                args.extend([how.to_owned(), chat.clone()]);
+            }
             // `acceptEdits` also lets commands through that write files. In this
             // mode it asks about both, and we answer for edits.
             args.extend(["--permission-mode".to_owned(), "default".to_owned()]);
-            args.extend(["--append-system-prompt".to_owned(), crate::cli::GUIDE.to_owned()]);
+            args.extend(["--append-system-prompt".to_owned(), self.guide.clone()]);
             args.extend(self.model.iter().flat_map(|model| ["--model".to_owned(), model.clone()]));
             args.extend(self.thinking.iter().flat_map(|level| ["--effort".to_owned(), level.clone()]));
         }
@@ -265,6 +459,7 @@ impl Launch {
         // OpenCode runs anything by default. Told to ask, it asks us.
         let chat = if self.kind.is_shared() { SHARED.to_owned() } else { self.sid.clone() };
         let mut env = vec![("TIVE_CHAT", chat)];
+        env.extend(self.kind.env.iter().map(|(name, value)| (*name, (*value).to_owned())));
         if self.kind.id == "opencode" {
             env.push(("OPENCODE_PERMISSION", r#"{"bash":"ask","edit":"ask"}"#.into()));
         }
@@ -396,6 +591,11 @@ impl Out {
         self.event(json!({"type": "usage", "used": used, "size": size, "cost": cost}));
     }
 
+    /// How much of the plan is used. Each is made by `limit`.
+    fn limits(&mut self, list: Vec<Value>, plan: Option<&str>) {
+        self.event(json!({"type": "limits", "list": list, "plan": plan}));
+    }
+
     fn start_tool(&mut self, tool: &Tool) {
         self.spoke = true;
         self.end_message();
@@ -491,6 +691,32 @@ fn diff_lines(patch: &str) -> String {
         !starts && (in_hunk && !line.starts_with('\\') || !is_header(line))
     });
     lines.collect::<Vec<_>>().join("\n")
+}
+
+/// Whether a line for the shell is nothing but a command of ours that is free to
+/// use: it shows something to the user, or has to do with agents, which get no
+/// more access than the one that starts them. Never `tive run` and the like.
+pub fn is_ours(line: &str) -> bool {
+    let (mut words, mut word, mut quote) = (Vec::new(), String::new(), None);
+    let mut letters = line.trim().chars();
+    while let Some(letter) = letters.next() {
+        match (quote, letter) {
+            (Some(open), _) if open == letter => quote = None,
+            // The shell does something of its own with these, even there.
+            (Some('"') | None, '$' | '`' | '\\') => return false,
+            (Some(_), _) => word.push(letter),
+            (None, '"' | '\'') => quote = Some(letter),
+            (None, ';' | '&' | '|' | '<' | '>' | '(' | ')' | '\n' | '{' | '}' | '*' | '?' | '!' | '#') => return false,
+            (None, _) if letter.is_whitespace() => words.push(std::mem::take(&mut word)),
+            (None, _) => word.push(letter),
+        }
+    }
+    words.push(word);
+    let mut words = words.iter().filter(|word| !word.is_empty());
+    let free = ["help", "show", "list", "read", "wait", "agent", "tell", "close"];
+    quote.is_none()
+        && words.next().is_some_and(|word| word == "tive")
+        && words.next().is_some_and(|word| free.contains(&&**word))
 }
 
 /// Shows where the shell hides the actual command: `/bin/zsh -lc '…'`.

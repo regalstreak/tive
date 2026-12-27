@@ -1,5 +1,6 @@
 //! The one task that owns all chat state. See the crate docs.
 
+mod back;
 mod blocks;
 
 use std::collections::{BTreeSet, HashMap, HashSet};
@@ -12,6 +13,7 @@ use serde_json::{Value, json};
 use tive_proto::{Attachment, ChatMessage, Role};
 use tokio::sync::{mpsc, watch};
 
+use crate::added::kinds;
 use crate::agent::{Agent, Output, Spawn, find_program};
 use crate::chats::{self, Chats, Head};
 use crate::config::{Config, write_private};
@@ -45,6 +47,9 @@ const TRANSCRIPT_TTL: Duration = Duration::from_secs(30 * 60);
 /// Chats nobody has open that stay in memory, so switching back is instant.
 const MAX_RESTING: usize = 4;
 const MAX_LISTED: usize = 300;
+/// How long what an agent said about its plan is good for.
+const PLAN_AGE: Duration = Duration::from_secs(60);
+
 const CATALOG_COMMANDS: [&str; 3] = ["get_available_models", "get_available_thinking_levels", "get_commands"];
 const BLOCKED_MODELS: [&str; 1] = ["fable"];
 
@@ -142,6 +147,15 @@ pub enum Msg {
         tree: Option<String>,
     },
     /// What is uncommitted where a chat works.
+    WentBack {
+        conn: u64,
+        command: Value,
+        files: Result<crate::git::WentBack, String>,
+    },
+    Limits {
+        agent: &'static str,
+        list: Vec<Value>,
+    },
     Changed {
         sid: String,
         totals: Value,
@@ -198,6 +212,8 @@ struct Process {
     turn_watch: u64,
     /// Command id -> (model before, model requested).
     model_changes: HashMap<String, (Value, Value)>,
+    /// A pi that asks us before it does something (`pi-asks.ts`).
+    asks: bool,
 }
 
 struct Terminal {
@@ -220,11 +236,15 @@ struct Session {
     kind: &'static Kind,
     /// The agent's own name for this chat, for agents that choose one.
     native: Option<String>,
+    /// It went from one agent to another, and is kept by us alone.
+    moved: bool,
     access: Access,
     /// Tokens in the context, how many fit, and the cost so far.
     usage: Value,
     /// An earlier chat this one goes on from, told with the first prompt.
     carried: Option<String>,
+    /// The chat it goes on from, until its agent has that in a chat of its own.
+    fork: Option<translate::Fork>,
     /// What that chat was called.
     carried_from: Option<String>,
     /// The first message makes a copy of the project to work in.
@@ -235,6 +255,10 @@ struct Session {
     tasks: HashMap<String, String>,
     /// The working tree when the current turn started.
     began: Option<String>,
+    /// The number of the prompt that this turn began with.
+    began_at: usize,
+    /// The last step back, until something is said again.
+    undone: Option<back::Undone>,
     /// Files and lines that are not committed.
     changes: Value,
     /// Prompts for when the agent is done, oldest first.
@@ -251,6 +275,14 @@ struct Session {
     mtime: i64,
     model: Value,
     thinking: Option<String>,
+    /// Those its model has, once the agent has said so.
+    thinking_levels: Option<Vec<Value>>,
+    /// How much of the plan of its agent is used.
+    limits: Vec<Value>,
+    /// When it was told to do what it does now.
+    since: i64,
+    /// Where the user was when they last wrote, as far as the agent was told.
+    place: String,
     /// A turn is pending or running.
     busy: bool,
     /// The agent has said the turn started, and not yet that it settled.
@@ -305,14 +337,18 @@ impl Session {
         Self {
             kind: &KINDS[0],
             native: None,
+            moved: false,
             access: Access::default(),
             usage: Value::Null,
             carried: None,
+            fork: None,
             carried_from: None,
             wants_copy: false,
             worktree: Value::Null,
             tasks: HashMap::new(),
             began: None,
+            began_at: 0,
+            undone: None,
             changes: Value::Null,
             queue: Vec::new(),
             queue_held: false,
@@ -325,6 +361,10 @@ impl Session {
             mtime: now_ms(),
             model: Value::Null,
             thinking: None,
+            thinking_levels: None,
+            limits: Vec::new(),
+            since: 0,
+            place: String::new(),
             busy: false,
             turn_active: false,
             turn_retried: false,
@@ -352,7 +392,20 @@ impl Session {
         }
     }
 
+    /// What it may do without asking.
+    fn access(&self, sid: &str, marks: &Marks) -> Access {
+        match self.speaks_pi() {
+            true => marks.limits.get(sid).and_then(|name| Access::parse(name)).unwrap_or(Access::Full),
+            false => self.access,
+        }
+    }
+
+    /// Its file, which pi writes, is the truth about it.
     fn is_pi(&self) -> bool {
+        self.speaks_pi() && !self.moved
+    }
+
+    fn speaks_pi(&self) -> bool {
         self.kind.protocol == Protocol::Pi
     }
 
@@ -360,6 +413,7 @@ impl Session {
         let mut session = Self::new(head.cwd);
         session.kind = translate::kind(&head.agent);
         session.native = head.native;
+        session.moved = head.moved;
         session.name = head.name;
         session.preview = head.preview;
         session.mtime = head.mtime;
@@ -375,12 +429,13 @@ impl Session {
     fn live(&self) -> Value {
         let process = self.process.as_ref().map(|process| {
             json!({"run": process.run, "ready": process.ready, "live": process.live, "engaged": process.engaged,
-                "queued": process.queued})
+                "queued": process.queued, "asks": process.asks})
         });
         json!({"head": self.head(), "path": self.path, "messages": self.messages.state(), "process": process,
             "busy": self.busy, "turnActive": self.turn_active, "note": self.note, "problem": self.problem,
-            "dialog": self.dialog, "mayUseTools": self.may_use_tools, "tasks": self.tasks, "began": self.began,
+            "dialog": self.dialog, "mayUseTools": self.may_use_tools, "tasks": self.tasks, "began": self.began, "beganAt": self.began_at,
             "outstanding": self.outstanding, "changes": self.changes, "carried": self.carried,
+            "fork": self.fork,
             "carriedFrom": self.carried_from, "queueHeld": self.queue_held})
     }
 
@@ -399,9 +454,11 @@ impl Session {
         session.may_use_tools = live["mayUseTools"] == true;
         session.tasks = serde_json::from_value(live["tasks"].clone()).unwrap_or_default();
         session.began = text("began");
+        session.began_at = live["beganAt"].as_u64().unwrap_or(0) as usize;
         session.outstanding = serde_json::from_value(live["outstanding"].clone()).unwrap_or_default();
         session.changes = live["changes"].clone();
         (session.carried, session.carried_from) = (text("carried"), text("carriedFrom"));
+        session.fork = serde_json::from_value(live["fork"].clone()).unwrap_or_default();
         session.queue_held = live["queueHeld"] == true;
         Some(session)
     }
@@ -410,6 +467,7 @@ impl Session {
         Head {
             agent: self.kind.id.into(),
             native: self.native.clone(),
+            moved: self.moved,
             cwd: self.cwd.clone(),
             name: self.name.clone(),
             preview: self.preview.clone(),
@@ -461,21 +519,27 @@ impl Session {
         string(&self.problem, "title").map_or_else(|| self.messages.snippet(), str::to_owned)
     }
 
+    fn asks_first(&self) -> bool {
+        self.process.as_ref().is_some_and(|process| process.asks)
+    }
+
     fn title(&self) -> Option<&str> {
         self.name.as_deref().or(self.preview.as_deref())
     }
 
-    fn meta(&self, sid: &str) -> Value {
+    fn meta(&self, sid: &str, marks: &Marks) -> Value {
         json!({
             "sid": sid, "path": self.path, "cwd": self.cwd, "name": self.name, "preview": self.preview,
-            "mtime": self.mtime, "model": self.model, "thinkingLevel": self.thinking, "busy": self.busy,
+            "mtime": self.mtime, "model": self.model, "thinkingLevel": self.thinking,
+            "thinkingLevels": self.thinking_levels, "busy": self.busy,
             "note": self.note, "problem": if self.busy { &Value::Null } else { &self.problem }, "dialog": self.dialog, "origin": self.origin,
             "live": self.process.is_some() || self.terminal.is_some(),
             "attached": self.terminal.is_some(),
             "agent": self.kind.id,
-            // pi never asks, so there is nothing to choose.
-            "access": (!self.is_pi()).then(|| self.access.name()),
+            "access": self.access(sid, marks).name(),
             "usage": self.usage,
+            "limits": self.limits,
+            "undone": self.undone.as_ref().map(back::Undone::wire),
             "changes": self.changes,
             "queue": self.queue.iter().map(|prompt| {
                 let files = prompt["attachments"].as_array().map_or(0, Vec::len);
@@ -496,6 +560,10 @@ struct Catalog {
     default_model: Value,
     /// Why it could not be asked, such as not being signed in.
     problem: Option<String>,
+    /// What the user pays for, if it says so.
+    plan: Option<String>,
+    /// What it says it cannot do, in words.
+    cannot: Vec<String>,
     asked: i64,
 }
 
@@ -513,6 +581,13 @@ struct State {
     chats: Chats,
     /// By agent; pi's is always there.
     catalogs: HashMap<&'static str, Catalog>,
+    /// Of chats that went back somewhere.
+    versions: HashMap<String, back::Versions>,
+    /// Agents that look at pictures for a chat whose model cannot: by the chat of
+    /// the agent, who sent the prompt, and the prompt.
+    looks: HashMap<String, (u64, Value)>,
+    /// How much of the plans is used, of agents that are asked for it by a command.
+    plans: HashMap<&'static str, (Instant, Vec<Value>)>,
     /// Installed agents, and where.
     programs: HashMap<&'static str, PathBuf>,
     /// Processes that serve all chats of their agent.
@@ -546,6 +621,11 @@ struct Marks {
     children: HashMap<String, blocks::Child>,
     /// The user does not let agents use a browser.
     no_browsing: bool,
+    /// Chats, by the names their agents have for them, that a chat of ours left
+    /// behind when it went back or to another agent. Agents still list them.
+    left: HashSet<String>,
+    /// What chats of pi may do, which has no limits of its own. Not in here: all.
+    limits: HashMap<String, String>,
 }
 
 /// Where the output of a task goes that has no file of its own.
@@ -585,6 +665,8 @@ pub async fn run(config: Config) -> anyhow::Result<()> {
     let lock = Lock::acquire(&config, &instance);
     if lock.held {
         crate::cli::install(&config.state_dir);
+        translate::install(&config.state_dir);
+        crate::added::load(&config.state_dir);
         log!("single-instance lock acquired: {}", config.state_dir.join("bridge.lock").display());
     } else {
         log!("STANDBY: lock held by pid {}; serving /health only", lock.owner["pid"]);
@@ -629,7 +711,10 @@ pub async fn run(config: Config) -> anyhow::Result<()> {
         hidden,
         chats: Chats::load(config.state_dir.join("chats")),
         catalogs: load_catalogs(&config),
-        programs: KINDS.iter().filter_map(|kind| Some((kind.id, program(&config, kind)?))).collect(),
+        plans: HashMap::new(),
+        looks: HashMap::new(),
+        versions: back::load(&config.state_dir),
+        programs: kinds().into_iter().filter_map(|kind| Some((kind.id, program(&config, kind)?))).collect(),
         probe: None,
         to_probe: Vec::new(),
         runs: 0,
@@ -804,6 +889,12 @@ impl State {
                         if event["type"] == "agent_failed" {
                             catalog.problem = string(&event, "error").map(str::to_owned);
                         }
+                        if event["type"] == "can" {
+                            catalog.cannot = cannot(&event);
+                        }
+                        if event["type"] == "limits" {
+                            catalog.plan = string(&event, "plan").map(str::to_owned).or(catalog.plan.take());
+                        }
                         let state = &event["data"]["model"];
                         if let Some(model) = model_choice(state, agent).filter(|_| event["command"] == "get_state") {
                             catalog.default_model = model;
@@ -890,6 +981,13 @@ impl State {
                 if let Some(session) = self.sessions.get_mut(&sid) {
                     session.began = tree;
                 }
+            }
+            Msg::WentBack { conn, command, files } => self.files_went_back(conn, command, files),
+            Msg::Limits { agent, list } => {
+                self.plans.insert(agent, (Instant::now(), list.clone()));
+                let chats = self.sessions.iter_mut().filter(|(_, session)| session.kind.id == agent);
+                let chats: Vec<_> = chats.map(|(sid, session)| (sid.clone(), session.limits = list.clone())).collect();
+                chats.iter().for_each(|(sid, ())| self.emit_meta(sid));
             }
             Msg::Changed { sid, totals } => {
                 if let Some(session) = self.sessions.get_mut(&sid).filter(|s| s.changes != totals) {
@@ -994,13 +1092,14 @@ impl State {
     fn catalog_frame(&self) -> Value {
         let empty = Catalog::default();
         let of = |id: &str| self.catalogs.get(id).unwrap_or(&empty);
-        let agents = KINDS.iter().filter(|kind| self.programs.contains_key(kind.id)).map(|kind| {
+        let agents = kinds().into_iter().filter(|kind| self.programs.contains_key(kind.id)).map(|kind| {
             let c = of(kind.id);
             json!({"id": kind.id, "name": kind.name, "models": c.models, "thinkingLevels": c.thinking_levels,
-                "commands": c.commands, "defaultModel": c.default_model, "problem": c.problem, "login": kind.login})
+                "commands": c.commands, "defaultModel": c.default_model, "problem": c.problem, "login": kind.login,
+                "cannot": c.cannot, "added": crate::added::is_added(kind.id)})
         });
         let agents: Vec<_> = agents.collect();
-        let missing = KINDS.iter().filter(|kind| !self.programs.contains_key(kind.id));
+        let missing = kinds().into_iter().filter(|kind| !self.programs.contains_key(kind.id));
         let missing: Vec<_> = missing.map(|kind| json!({"id": kind.id, "name": kind.name})).collect();
         let pi = of("pi");
         json!({"type": "models", "models": pi.models, "thinkingLevels": pi.thinking_levels,
@@ -1008,7 +1107,8 @@ impl State {
     }
 
     fn session_list(&self) -> Value {
-        let mut files: Vec<_> = self.index.iter().filter(|(sid, _)| !self.hidden.contains(*sid)).collect();
+        let is_ours = |sid: &String| self.hidden.contains(sid) || self.chats.get(sid).is_some();
+        let mut files: Vec<_> = self.index.iter().filter(|(sid, _)| !is_ours(sid)).collect();
         files.sort_by_key(|(_, info)| std::cmp::Reverse(info.mtime));
         files.truncate(MAX_LISTED);
         let mut rows: Vec<(i64, Value)> = files
@@ -1070,6 +1170,7 @@ impl State {
             row["archived"] = self.marks.archived.contains(&sid).into();
             if let Some(parent) = self.marks.parent(&sid) {
                 row["by"] = parent.into();
+                self.about_child(&sid, row);
                 if let Some(session) = self.sessions.get(&sid).filter(|session| !session.busy) {
                     row["failed"] = session.problem.is_object().into();
                     row["outcome"] = brief(&session.outcome()).into();
@@ -1090,7 +1191,7 @@ impl State {
         let Some(session) = self.sessions.get(sid) else { return Value::Null };
         let all = session.messages.all();
         let start = limit.map_or(0, |limit| all.len().saturating_sub(limit));
-        let mut snapshot = json!({"type": "session", "sid": sid, "seq": session.seq, "meta": session.meta(sid)});
+        let mut snapshot = json!({"type": "session", "sid": sid, "seq": session.seq, "meta": with_versions(session.meta(sid, &self.marks), self.versions.get(sid), session)});
         if limit.is_some() {
             snapshot["start"] = start.into();
             snapshot["total"] = all.len().into();
@@ -1175,7 +1276,7 @@ impl State {
     fn emit_meta(&mut self, sid: &str) {
         self.note_worktree(sid);
         if let Some(session) = self.sessions.get(sid) {
-            let meta = session.meta(sid);
+            let meta = with_versions(session.meta(sid, &self.marks), self.versions.get(sid), session);
             self.sequenced(sid, json!({"type": "meta", "meta": meta}));
         }
     }
@@ -1209,6 +1310,8 @@ impl State {
         }
         let mut status =
             json!({"type": "status", "sid": sid, "busy": session.busy, "blocked": blocked, "activity": activity});
+        self.about_child(sid, &mut status);
+        let Some(session) = self.sessions.get(sid) else { return };
         if done {
             status["done"] = true.into();
             status["name"] = session.title().unwrap_or("Chat").into();
@@ -1452,8 +1555,7 @@ impl State {
             _ => false,
         };
         let Some(session) = self.sessions.get_mut(sid).filter(|_| acts) else { return false };
-        // Neither of these ever asks.
-        if session.may_use_tools || session.is_pi() || session.access == Access::Full {
+        if session.may_use_tools || session.access(sid, &self.marks) == Access::Full {
             return false;
         }
         session.tool_asks.push((conn, command.clone()));
@@ -1533,6 +1635,7 @@ impl State {
             log!("proc cap {}: reaping idle pi for {}", self.config.max_processes, short(&sid));
             self.kill(&sid);
         }
+        let guide = self.guide(sid);
         let Some(session) = self.sessions.get_mut(sid) else { return false };
         let kind = session.kind;
         let Some(program) = self.programs.get(kind.id).cloned() else {
@@ -1550,14 +1653,17 @@ impl State {
             model: string(&session.model, "modelId").map(str::to_owned),
             thinking: session.thinking.clone(),
             access: session.access,
-            was_answered: session.messages.all().iter().any(|m| m.role == Role::Assistant),
+            // In a branch those were answers of another chat, which it is told of.
+            was_answered: session.carried.is_none() && session.messages.all().iter().any(|m| m.role == Role::Assistant),
             replay: self.chats.get(sid).is_some_and(|head| head.is_listed_only) && session.messages.all().is_empty(),
-            tools: json!([crate::mcp::server(&self.config.state_dir, sid)]),
+            tools: json!([crate::mcp::server(&self.config.state_dir, sid, &guide)]),
+            fork: session.fork.clone(),
+            guide: guide.clone(),
         };
-        let args = if session.is_pi() { agent_args(&self.config, sid, session) } else { launch.args() };
+        let args = if session.speaks_pi() { agent_args(&self.config, sid, session, &guide) } else { launch.args() };
         let (hub, id) = (self.hub.clone(), sid.to_owned());
         let on_output = move |output| hub.send(Msg::Agent { sid: id.clone(), run, output });
-        let shown = args.iter().filter(|arg| *arg != crate::cli::GUIDE).cloned().collect::<Vec<_>>().join(" ");
+        let shown = args.iter().filter(|arg| **arg != guide).cloned().collect::<Vec<_>>().join(" ");
         log!("spawn {} {} ({shown}) cwd={}", kind.id, short(sid), session.cwd.display());
         // One that serves many chats is spoken to by way of a seat for each.
         let myself = std::env::current_exe().ok().filter(|_| kind.is_shared());
@@ -1586,6 +1692,7 @@ impl State {
             queued: Vec::new(),
             turn_watch: 0,
             model_changes: HashMap::new(),
+            asks: false,
         });
         self.hub.after(BOOT_SILENT, Msg::BootSilent { sid: sid.to_owned(), run });
         self.hub.after(BOOT_DEAD, Msg::BootDead { sid: sid.to_owned(), run });
@@ -1666,6 +1773,7 @@ impl State {
     }
 
     fn reattach(&mut self, sid: &str, live: &Value, held: Value) {
+        let guide = self.guide(sid);
         let Some(session) = self.sessions.get_mut(sid) else { return };
         let past = &live["process"];
         let run = past["run"].as_u64().unwrap_or(0);
@@ -1680,7 +1788,9 @@ impl State {
             access: session.access,
             was_answered: true,
             replay: false,
-            tools: json!([crate::mcp::server(&self.config.state_dir, sid)]),
+            tools: json!([crate::mcp::server(&self.config.state_dir, sid, &guide)]),
+            fork: session.fork.clone(),
+            guide,
         };
         let spawn = Spawn {
             program: Path::new(""),
@@ -1703,8 +1813,11 @@ impl State {
             queued: past["queued"].as_array().cloned().unwrap_or_default(),
             turn_watch: 0,
             model_changes: HashMap::new(),
+            asks: past["asks"] == true,
         });
         log!("goes on with {} {} busy={}", session.kind.id, short(sid), session.busy);
+        self.ask_levels(sid);
+        let Some(session) = self.sessions.get(sid) else { return };
         // Had it been told something that it never began with.
         let waiting = session.outstanding.values().next().filter(|_| session.busy && !session.turn_active);
         if let Some(command) = waiting.cloned() {
@@ -1832,6 +1945,9 @@ impl State {
         }
         self.broadcast_status(sid, was_busy);
         self.save_chat(sid);
+        if was_busy {
+            self.child_settled(sid);
+        }
         self.schedule_scan();
         self.publish_health();
     }
@@ -1890,12 +2006,16 @@ impl State {
             }
             session.loaded = keep == 0;
         } else {
-            session.carried = (end > 0).then(|| retell(old.kind, &kept, "earlier in this conversation"));
+            (session.fork, session.carried) = back::goes_on_from(old, end);
             session.messages.replace(kept);
             session.loaded = true;
         }
         session.viewers.insert(conn);
         self.sessions.insert(new.clone(), session);
+        if let Some(limit) = self.marks.limits.get(sid).cloned() {
+            self.marks.limits.insert(new.clone(), limit);
+            self.save_marks();
+        }
         self.set_viewing(conn, Some(&new));
         let created = json!({"type": "created", "id": command["id"], "localId": command["localId"], "sid": new});
         self.send(conn, &created);
@@ -1909,8 +2029,10 @@ impl State {
 
     /// Records how a turn finds the working tree. The agent takes longer to
     /// start than this does, so it is not made to wait.
-    fn turn_begins(&self, sid: &str) {
-        let Some(session) = self.sessions.get(sid) else { return };
+    fn turn_begins(&mut self, sid: &str) {
+        let Some(session) = self.sessions.get_mut(sid) else { return };
+        let prompts = session.messages.all().iter().filter(|m| m.role == Role::User && m.notice().is_none()).count();
+        session.began_at = prompts.saturating_sub(1);
         let (hub, sid, cwd) = (self.hub.clone(), sid.to_owned(), session.cwd.clone());
         tokio::task::spawn_blocking(move || {
             let tree = Repo::find(&cwd).and_then(|repo| repo.snapshot().ok());
@@ -1921,12 +2043,13 @@ impl State {
     fn turn_ended(&mut self, sid: &str) {
         let Some(session) = self.sessions.get_mut(sid) else { return };
         let (hub, sid, cwd, began) = (self.hub.clone(), sid.to_owned(), session.cwd.clone(), session.began.take());
+        let at = session.began_at;
         tokio::task::spawn_blocking(move || {
             let Some(repo) = Repo::find(&cwd) else { return };
             if let Some(before) = began
                 && let Ok(after) = repo.snapshot()
                 && before != after
-                && let Err(error) = repo.keep(&sid, &Turn { before, after })
+                && let Err(error) = repo.keep(&sid, &Turn { before, after }, at)
             {
                 log!("could not keep a snapshot: {error}");
             }
@@ -1935,10 +2058,48 @@ impl State {
     }
 
     /// pi only says how full its context is when asked.
-    fn ask_usage(&self, sid: &str) {
-        let session = self.sessions.get(sid).filter(|s| s.is_pi());
+    fn ask_usage(&mut self, sid: &str) {
+        self.ask_limits(sid);
+        let session = self.sessions.get(sid).filter(|s| s.speaks_pi());
         if let Some(process) = session.and_then(|s| s.process.as_ref()).filter(|p| p.live) {
             process.agent.write(&json!({"type": "get_session_stats", "id": "usage"}));
+        }
+    }
+
+    /// For an agent that has a command for it. It takes seconds, so all its chats
+    /// share the answer for a while.
+    fn ask_limits(&mut self, sid: &str) {
+        let kind = self.sessions.get(sid).map(|s| s.kind).filter(|kind| !kind.limits.is_empty());
+        let Some((kind, program)) = kind.and_then(|kind| Some((kind, self.programs.get(kind.id)?.clone()))) else {
+            return;
+        };
+        let known = self.plans.get(kind.id).cloned();
+        if let Some((_, list)) = &known
+            && let Some(session) = self.sessions.get_mut(sid)
+            && session.limits != *list
+        {
+            session.limits = list.clone();
+            self.emit_meta(sid);
+        }
+        if known.as_ref().is_some_and(|(asked, _)| asked.elapsed() < PLAN_AGE) {
+            return;
+        }
+        self.plans.insert(kind.id, (Instant::now(), known.map(|(_, list)| list).unwrap_or_default()));
+        let hub = self.hub.clone();
+        tokio::spawn(async move {
+            let mut command = tokio::process::Command::new(program);
+            let asked = command.args(kind.limits).stdin(std::process::Stdio::null()).kill_on_drop(true).output();
+            let Ok(Ok(said)) = tokio::time::timeout(Duration::from_secs(20), asked).await else { return };
+            let said = serde_json::from_slice(&said.stdout).unwrap_or_default();
+            hub.send(Msg::Limits { agent: kind.id, list: translate::limits_of_antigravity(&said) });
+        });
+    }
+
+    /// The others say by themselves which levels their model has.
+    fn ask_levels(&self, sid: &str) {
+        let session = self.sessions.get(sid).filter(|s| s.speaks_pi());
+        if let Some(process) = session.and_then(|s| s.process.as_ref()).filter(|p| p.live) {
+            process.agent.write(&json!({"type": "get_available_thinking_levels", "id": "levels"}));
         }
     }
 
@@ -2088,6 +2249,7 @@ impl State {
         self.toast(sid, &format!("Message not delivered: {why}. Try again."));
         self.emit_meta(sid);
         self.broadcast_status(sid, false);
+        self.child_settled(sid);
     }
 
     fn agent_event(&mut self, sid: &str, event: Value) {
@@ -2112,6 +2274,22 @@ impl State {
                 self.kill(sid);
                 return self.fail_turn(sid, &error);
             }
+            "can" => {
+                self.catalogs.entry(session.kind.id).or_default().cannot = cannot(&event);
+                return;
+            }
+            "limits" => {
+                if let Some(plan) = string(&event, "plan") {
+                    let catalog = self.catalogs.entry(session.kind.id).or_default();
+                    if catalog.plan.as_deref() != Some(plan) {
+                        catalog.plan = Some(plan.to_owned());
+                        self.save_catalogs();
+                    }
+                }
+                let Some(session) = self.sessions.get_mut(sid) else { return };
+                session.limits = event["list"].as_array().cloned().unwrap_or_default();
+                return self.emit_meta(sid);
+            }
             "usage" => {
                 // Agents tell the parts at different times.
                 for key in ["used", "size", "cost"].into_iter().filter(|key| !event[*key].is_null()) {
@@ -2122,19 +2300,23 @@ impl State {
             "state_changed" => {
                 let data = &event["data"];
                 session.native = string(data, "native").map(str::to_owned).or(session.native.take());
-                session.thinking = string(data, "thinkingLevel").map(str::to_owned).or(session.thinking.take());
+                if let Some(level) = data.get("thinkingLevel") {
+                    session.thinking = level.as_str().map(str::to_owned);
+                }
                 session.model = model_choice(&data["model"], session.kind.id).unwrap_or(session.model.take());
                 return self.emit_meta(sid);
             }
             "past_prompt" => {
                 let mut prompt = ChatMessage::new(format!("h{}", session.messages.all().len()), Role::User);
-                prompt.text = text_of(&event, "text").to_owned();
+                prompt.text = tive_proto::typed(text_of(&event, "text")).to_owned();
                 session.preview = session.preview.take().or_else(|| owned(&brief(&prompt.text)));
                 let op = session.messages.upsert(prompt);
                 return self.emit(sid, op);
             }
             "dialog_closed" => {
-                if session.dialog["id"] == event["id"] {
+                // One of several questions has the number of it behind that.
+                let shown = text_of(&session.dialog, "id");
+                if shown.split('#').next() == event["id"].as_str() {
                     session.dialog = Value::Null;
                     self.emit_meta(sid);
                     self.announce(sid);
@@ -2155,6 +2337,7 @@ impl State {
                 return self.broadcast_status(sid, false);
             }
             "agent_settled" => {
+                session.fork = None;
                 session.turn_active = false;
                 session.busy = false;
                 session.note = None;
@@ -2182,12 +2365,17 @@ impl State {
                 self.broadcast_status(sid, true);
                 self.ask_usage(sid);
                 self.schedule_scan();
+                self.child_settled(sid);
                 if self.sessions.get(sid).is_some_and(|s| !s.queue_held) {
                     self.send_queued(sid, None);
                 }
                 return;
             }
             "session_info_changed" => {
+                // The one that started it gave it a name for the user.
+                if self.marks.children.contains_key(sid) && session.name.is_some() {
+                    return;
+                }
                 session.name = string(&event, "name").map(str::to_owned).or(session.name.take());
                 self.emit_meta(sid);
                 self.save_chat(sid);
@@ -2256,10 +2444,16 @@ impl State {
         let data = &event["data"];
         if string(event, "command") == Some("get_state") {
             if ok {
-                session.path = string(data, "sessionFile").map(PathBuf::from).or(session.path.take());
+                match string(data, "sessionFile") {
+                    Some(file) if session.moved => session.native = Some(file.to_owned()),
+                    file => session.path = file.map(PathBuf::from).or(session.path.take()),
+                }
                 session.native = string(data, "native").map(str::to_owned).or(session.native.take());
                 session.name = string(data, "sessionName").and_then(owned).or(session.name.take());
-                session.thinking = string(data, "thinkingLevel").map(str::to_owned).or(session.thinking.take());
+                // Nothing is an answer too: this agent has no levels.
+                if let Some(level) = data.get("thinkingLevel") {
+                    session.thinking = level.as_str().map(str::to_owned);
+                }
                 if let Some(model) = model_choice(&data["model"], agent) {
                     let catalog = self.catalogs.entry(agent).or_default();
                     if catalog.default_model.is_null() {
@@ -2274,6 +2468,12 @@ impl State {
                         process.agent.write(&json!({"type": command, "id": command}));
                     }
                 }
+                // Rather not at all than without the limits it was given.
+                if session.speaks_pi() && session.access(sid, &self.marks) != Access::Full && !session.asks_first() {
+                    self.kill(sid);
+                    return self.fail_turn(sid, "pi did not start in a way that lets it ask before it does something");
+                }
+                let Some(process) = self.sessions.get_mut(sid).and_then(|s| s.process.as_mut()) else { return };
                 let queued = std::mem::take(&mut process.queued);
                 if self.chats.get(sid).is_some_and(|head| head.is_listed_only) {
                     self.fetched(sid);
@@ -2282,6 +2482,7 @@ impl State {
                 for command in queued {
                     self.write(sid, command);
                 }
+                self.ask_levels(sid);
                 return self.ask_usage(sid);
             }
             return self.emit_meta(sid);
@@ -2325,6 +2526,11 @@ impl State {
                     self.toast(sid, &format!("Model change failed: {error}"));
                 }
                 self.emit_meta(sid);
+                if ok {
+                    // Another model can have other levels, and then takes the nearest.
+                    self.ask_levels(sid);
+                    self.write(sid, json!({"type": "get_state", "id": "thinking"}));
+                }
             }
             "get_session_stats" if ok => {
                 let context = &data["contextUsage"];
@@ -2334,7 +2540,24 @@ impl State {
             }
             "get_session_stats" => {}
             "compact" if !ok => self.toast(sid, &format!("Could not compact: {error}")),
-            "set_thinking_level" if !ok => self.toast(sid, &format!("Thinking level change failed: {error}")),
+            "set_thinking_level" => {
+                if !ok {
+                    self.toast(sid, &format!("Thinking level change failed: {error}"));
+                }
+                // It settles for the nearest level its model has, without saying so.
+                self.write(sid, json!({"type": "get_state", "id": "thinking"}));
+            }
+            "get_available_thinking_levels" if ok => {
+                session.thinking_levels = data["levels"].as_array().cloned();
+                self.emit_meta(sid);
+                // Those of all its chats are the ones of its default model.
+                if self.catalogs.get(agent).is_none_or(|c| c.thinking_levels.is_empty())
+                    && self.absorb_catalog(agent, event)
+                {
+                    self.save_catalogs();
+                    self.broadcast(&self.catalog_frame());
+                }
+            }
             _ => {
                 if self.absorb_catalog(agent, event) {
                     self.save_catalogs();
@@ -2342,6 +2565,79 @@ impl State {
                 }
             }
         }
+    }
+
+    /// What an agent is told of Tive, and of the others it can ask. One that
+    /// another agent started asks nobody: they would pass a task around.
+    fn guide(&self, sid: &str) -> String {
+        let Some(kind) = self.sessions.get(sid).map(|session| session.kind) else { return String::new() };
+        if self.marks.parent(sid).is_some() {
+            return format!("{} {}", crate::cli::GUIDE, crate::cli::ALONE);
+        }
+        let is_ready = |other: &&'static Kind| {
+            let problem = self.catalogs.get(other.id).is_some_and(|catalog| catalog.problem.is_some());
+            other.id != kind.id && self.programs.contains_key(other.id) && !problem
+        };
+        let others = kinds().into_iter().filter(is_ready).map(|other| match self.can(other) {
+            "" => other.id.to_owned(),
+            can => format!("{} ({can})", other.id),
+        });
+        let others: Vec<_> = others.collect();
+        let can = match self.can(kind) {
+            "" => String::new(),
+            can => format!("; you are {}, which {can} itself", kind.id),
+        };
+        if others.is_empty() {
+            return crate::cli::GUIDE.to_owned();
+        }
+        format!("{} {}{}{}{can}.", crate::cli::GUIDE, crate::cli::AGENTS, crate::cli::OTHERS, others.join(", "))
+    }
+
+    /// Codex says that it makes pictures on any plan, but has nothing to do it
+    /// with on the one that is free.
+    fn can(&self, kind: &Kind) -> &'static str {
+        let is_free = self.catalogs.get(kind.id).is_some_and(|catalog| catalog.plan.as_deref() == Some("free"));
+        if is_free { "" } else { kind.can }
+    }
+
+    /// Every chat of pi says what it is about to do. What the user allowed is
+    /// answered right here.
+    fn pi_asks(&mut self, sid: &str, id: &str, wanted: &Value) {
+        const ONCE: &str = "Allow once";
+        let Some(session) = self.sessions.get_mut(sid) else { return };
+        let (tool, path, command) = (text_of(wanted, "tool"), string(wanted, "path"), string(wanted, "command"));
+        let is_edit = wanted["isOfPi"] == true && matches!(tool, "edit" | "write");
+        let launch = Launch {
+            cwd: session.cwd.to_string_lossy().into_owned(),
+            access: session.access(sid, &self.marks),
+            ..Launch::default()
+        };
+        let files: Vec<_> = path.into_iter().filter(|_| is_edit).collect();
+        let is_ours = tool == "bash" && command.is_some_and(translate::is_ours);
+        if is_ours || launch.allows(false, &files) {
+            if let Some(process) = &session.process {
+                process.agent.write(&json!({"type": "extension_ui_response", "id": id, "value": ONCE}));
+            }
+            return;
+        }
+        let title = match tool {
+            _ if is_edit => "Change this file?".to_owned(),
+            "bash" => "Run this command?".to_owned(),
+            _ => format!("Use {tool}?"),
+        };
+        session.dialog = json!({"id": id, "method": "select", "title": title, "prefill": "",
+            "message": command.or(path).unwrap_or(tool), "options": [ONCE, "Don't allow"]});
+        self.emit_meta(sid);
+        self.announce(sid);
+    }
+
+    /// Only chats of pi are kept here; others have it with them.
+    fn limit(&mut self, sid: &str, access: Access) {
+        match access {
+            Access::Full => drop(self.marks.limits.remove(sid)),
+            _ => drop(self.marks.limits.insert(sid.to_owned(), access.name().to_owned())),
+        }
+        self.save_marks();
     }
 
     fn dialog(&mut self, sid: &str, event: &Value) {
@@ -2352,10 +2648,19 @@ impl State {
             "confirm" => ("confirm", "Confirm"),
             "input" | "editor" => ("input", "Input"),
             "notify" if !message.is_empty() => return self.toast(sid, message),
+            "setStatus" if event["statusKey"] == "tive-asks" => {
+                if let Some(process) = self.sessions.get_mut(sid).and_then(|s| s.process.as_mut()) {
+                    process.asks = true;
+                }
+                return;
+            }
             _ => return,
         };
         let title = string(event, "title").unwrap_or(title);
         let id = event["id"].as_str().map_or_else(|| event["id"].to_string(), str::to_owned);
+        if let Some(wanted) = title.strip_prefix("tive-asks ") {
+            return self.pi_asks(sid, &id, &serde_json::from_str(wanted).unwrap_or_default());
+        }
         let options: Vec<_> =
             event["options"].as_array().into_iter().flatten().filter(|o| o.is_string()).cloned().collect();
         let Some(session) = self.sessions.get_mut(sid) else { return };
@@ -2407,8 +2712,8 @@ impl State {
     /// process each. pi every time; the others keep a list of chats that this
     /// would add to, so only when what we know is old, or on request.
     fn probe_catalogs(&mut self, all: bool) {
-        self.to_probe = KINDS
-            .iter()
+        self.to_probe = kinds()
+            .into_iter()
             .rev()
             .filter(|kind| self.programs.contains_key(kind.id))
             .filter(|kind| {
@@ -2441,6 +2746,8 @@ impl State {
             access: Access::default(),
             replay: false,
             tools: json!([]),
+            fork: None,
+            guide: String::new(),
         };
         let is_pi = launch.kind.protocol == Protocol::Pi;
         let args = if is_pi { ["--mode", "rpc", "--no-session"].map(String::from).to_vec() } else { launch.args() };
@@ -2478,7 +2785,9 @@ impl State {
     /// Lists chats that were had with an agent elsewhere.
     fn found_chats(&mut self, agent: &str, found: Vec<Value>) {
         for chat in found {
-            let Some(native) = string(&chat, "native").filter(|native| !self.chats.knows(agent, native)) else {
+            let Some(native) = string(&chat, "native")
+                .filter(|native| !self.chats.knows(agent, native) && !self.marks.left.contains(*native))
+            else {
                 continue;
             };
             let (cwd, mtime) = (text_of(&chat, "cwd"), chat["mtime"].as_i64().unwrap_or(0));
@@ -2758,6 +3067,13 @@ impl State {
             command["images"] = images.into();
         }
         if let Some(session) = self.sessions.get_mut(sid) {
+            if let Some(carried) = session.carried.take() {
+                // The translators know whether their agent needs it.
+                match session.speaks_pi() {
+                    true => command["message"] = format!("{carried}\n\n{message}").into(),
+                    false => command["carried"] = carried.into(),
+                }
+            }
             session.outstanding.insert(id.to_owned(), command.clone());
         }
         self.write(sid, command)
@@ -2844,18 +3160,37 @@ impl State {
                 | "diff"
                 | "discard"
                 | "undo_turn"
+                | "going_back"
+                | "go_back"
+                | "bring_back"
+                | "version"
                 | "commit"
                 | "push"
                 | "pull_request"
+                | "pull"
+                | "pull_merge"
+                | "pull_task"
         );
         let is_block = !text_of(&command, "block").is_empty();
         if (needs_session || is_block && about != sid) && !self.ensure_session(&about) {
             return self.send(conn, &error("no such session"));
         }
-        let needs_transcript =
-            matches!(kind, "prompt" | "history" | "hand_over" | "branch" | "send_queued" | "find" | "start_beside")
-                || (matches!(kind, "block_text" | "block_tell") && about != sid)
-                || (kind == "open" && !sid.is_empty());
+        let needs_transcript = matches!(
+            kind,
+            "prompt"
+                | "history"
+                | "hand_over"
+                | "branch"
+                | "send_queued"
+                | "find"
+                | "start_beside"
+                | "going_back"
+                | "go_back"
+                | "bring_back"
+                | "version"
+                | "pull_task"
+        ) || (matches!(kind, "block_text" | "block_tell") && about != sid)
+            || (kind == "open" && !sid.is_empty());
         if needs_transcript {
             if kind == "open" {
                 let limit = command["limit"].as_u64();
@@ -2880,6 +3215,9 @@ impl State {
             }
         }
         if self.block_command(conn, &sid, &command) {
+            return;
+        }
+        if self.back_command(conn, &sid, &command) {
             return;
         }
         match kind {
@@ -2952,7 +3290,7 @@ impl State {
                 let sid = uuid::Uuid::new_v4().to_string();
                 let mut session = Session::new(cwd);
                 let agent = string(&command, "agent").filter(|id| self.programs.contains_key(id));
-                let first = || KINDS.iter().map(|kind| kind.id).find(|id| self.programs.contains_key(id));
+                let first = || kinds().into_iter().map(|kind| kind.id).find(|id| self.programs.contains_key(id));
                 let agent = agent.or_else(first).unwrap_or("pi");
                 session.kind = translate::kind(agent);
                 let model = command.get("model").filter(|m| m["modelId"].is_string()).cloned();
@@ -2962,7 +3300,11 @@ impl State {
                 session.wants_copy = command["worktree"] == true;
                 session.loaded = true;
                 session.viewers.insert(conn);
+                let limit = string(&command, "access").and_then(Access::parse).filter(|_| session.speaks_pi());
                 self.sessions.insert(sid.clone(), session);
+                if let Some(limit) = limit.filter(|limit| *limit != Access::Full) {
+                    self.limit(&sid, limit);
+                }
                 self.set_viewing(conn, Some(&sid));
                 self.send(conn, &json!({"type": "created", "id": id, "localId": command["localId"], "sid": sid}));
                 let snapshot = self.snapshot(&sid, None);
@@ -3028,12 +3370,16 @@ impl State {
                 let Some(session) = self.sessions.get_mut(&sid) else { return };
                 let agent = string(&command, "agent").unwrap_or(session.kind.id);
                 if agent != session.kind.id {
-                    if !session.is_draft() {
-                        return self.send(conn, &error("a chat stays with its agent; hand it over to another instead"));
-                    }
                     if !self.programs.contains_key(agent) {
                         return self.send(conn, &error("that agent is not installed"));
                     }
+                    if !session.is_draft() {
+                        let done = self.change_agent(&sid, translate::kind(agent));
+                        if let Err(why) = done {
+                            return self.send(conn, &error(&why));
+                        }
+                    }
+                    let Some(session) = self.sessions.get_mut(&sid) else { return };
                     session.kind = translate::kind(agent);
                     session.native = None;
                     session.thinking = None;
@@ -3331,12 +3677,66 @@ impl State {
                 }
                 self.send_all(frames);
             }
-            "changes" | "diff" | "discard" | "undo_turn" | "commit" | "push" | "pull_request" => {
+            "changes" | "diff" | "discard" | "undo_turn" | "commit" | "push" | "pull_request" | "pull"
+            | "pull_merge" => {
                 self.git_command(conn, &sid, command);
+            }
+            // Agents that could be added, and adding one by its entry there or by a command.
+            "agent_registry" => {
+                let hub = self.hub.clone();
+                tokio::spawn(async move {
+                    let frame = match crate::added::registry().await {
+                        Ok(agents) => json!({"type": "agent_registry", "id": id, "agents": agents}),
+                        Err(why) => json!({"type": "agent_registry", "id": id, "agents": [], "problem": why}),
+                    };
+                    hub.send(Msg::Reply { conn, frame });
+                });
+            }
+            "agent_add" => {
+                let state = &self.config.state_dir;
+                let made = match string(&command, "command") {
+                    Some(line) => crate::added::add_command(state, line, text_of(&command, "name")),
+                    None => crate::added::add_listed(state, &command["entry"]),
+                };
+                let kind = match made {
+                    Ok(kind) => kind,
+                    Err(why) => return self.send(conn, &error(&why)),
+                };
+                self.programs.extend(program(&self.config, kind).map(|path| (kind.id, path)));
+                self.catalogs.insert(kind.id, Catalog::default());
+                self.send(conn, &json!({"type": "agent_added", "id": id, "agent": kind.id, "name": kind.name}));
+                self.broadcast(&self.catalog_frame());
+                self.to_probe.push(kind.id);
+                self.probe_next();
+            }
+            "agent_remove" => {
+                let agent = text_of(&command, "agent");
+                if let Err(why) = crate::added::remove(&self.config.state_dir, agent) {
+                    return self.send(conn, &error(&why));
+                }
+                self.broadcast(&self.catalog_frame());
+            }
+            // What is wrong with a pull request, for the agent to see to.
+            "pull_task" => {
+                let text = crate::pulls::task(&command["pull"], text_of(&command, "about"));
+                let local = uuid::Uuid::new_v4().to_string();
+                let prompt = json!({"type": "prompt", "sid": sid, "text": text, "localId": local, "whenDone": true,
+                    "from": command["from"]});
+                self.client_prompt(conn, &sid, &prompt);
             }
             "set_access" => {
                 let Some(access) = Access::parse(text_of(&command, "access")) else { return };
-                let Some(session) = self.sessions.get_mut(&sid).filter(|s| !s.is_pi()) else { return };
+                let Some(session) = self.sessions.get_mut(&sid) else { return };
+                if session.speaks_pi() {
+                    // One that a bridge before this one started does not ask yet.
+                    session.outdated |= session.process.is_some() && !session.asks_first();
+                    let starts_over = session.outdated && !session.busy;
+                    self.limit(&sid, access);
+                    if starts_over {
+                        self.kill(&sid);
+                    }
+                    return self.emit_meta(&sid);
+                }
                 session.access = access;
                 if let Some(process) = &session.process {
                     process.agent.write(&json!({"type": "set_access", "access": access.name()}));
@@ -3355,14 +3755,21 @@ impl State {
                 session.kind = translate::kind(agent);
                 let model = command.get("model").filter(|m| m["modelId"].is_string()).cloned();
                 session.model = model.unwrap_or_else(|| self.default_model(agent));
-                session.carried =
-                    Some(retell(old.kind, old.messages.all(), "in a conversation with another coding agent"));
+                session.carried = Some(retell(old.kind, old.messages.all(), Place::Other));
                 session.carried_from = Some(old.title().map_or_else(|| "another chat".into(), brief));
                 session.name = old.title().map(brief);
+                // The limits of the old one go on; a pi without any has none to pass on.
+                let access = old.access(&sid, &self.marks);
+                let has_limits = !old.speaks_pi() || access != Access::Full;
+                session.access = if has_limits { access } else { Access::default() };
+                let limit = (has_limits && session.speaks_pi() && access != Access::Full).then_some(access);
                 session.loaded = true;
                 session.viewers.insert(conn);
                 let sid = uuid::Uuid::new_v4().to_string();
                 self.sessions.insert(sid.clone(), session);
+                if let Some(limit) = limit {
+                    self.limit(&sid, limit);
+                }
                 self.set_viewing(conn, Some(&sid));
                 self.send(conn, &json!({"type": "created", "id": id, "localId": command["localId"], "sid": sid}));
                 let snapshot = self.snapshot(&sid, None);
@@ -3529,7 +3936,8 @@ impl State {
             "models" => {
                 self.send(conn, &self.catalog_frame());
                 if command["refresh"] == true {
-                    let installed = KINDS.iter().filter_map(|kind| Some((kind.id, program(&self.config, kind)?)));
+                    let installed =
+                        kinds().into_iter().filter_map(|kind| Some((kind.id, program(&self.config, kind)?)));
                     self.programs = installed.collect();
                     return self.probe_catalogs(true);
                 }
@@ -3600,6 +4008,19 @@ impl State {
                 images.push(json!({"type": "image", "data": data, "mimeType": mime}));
             }
         }
+        let is_blind = !images.is_empty() && self.sessions.get(sid).is_some_and(|s| s.model["blind"] == true);
+        if is_blind {
+            match string(command, "seen") {
+                Some(seen) => message.push_str(&format!("\n\n{}{seen}", tive_proto::NOTICE)),
+                // Another one looks first, and then this comes here again.
+                None if self.look_first(conn, sid, command) => return,
+                None => self.toast(sid, "This model cannot see pictures, and no other agent here can look for it"),
+            }
+            images.clear();
+        }
+        if let Some(note) = self.place_note(conn, sid, command) {
+            message.push_str(&format!("\n\n{}{note}", tive_proto::NOTICE));
+        }
         // The client's own id, so its optimistic copy and ours are the same row.
         let id = string(command, "localId").and_then(owned).unwrap_or_else(|| format!("u{:x}", now_ms()));
         let ack = json!({"type": "ack", "id": command["id"], "localId": command["localId"], "sid": sid});
@@ -3669,11 +4090,13 @@ impl State {
         }
         self.show_prompt(sid, prompt);
         if let Some(session) = self.sessions.get_mut(sid) {
-            session.busy = true;
-            session.queue_held = false;
-            if let Some(carried) = session.carried.take() {
-                message = format!("{carried}\n\n{message}");
+            // What is said meanwhile does not start it anew.
+            if !session.busy {
+                session.since = now_ms();
             }
+            session.busy = true;
+            session.undone = None;
+            session.queue_held = false;
         }
         self.save_chat(sid);
         if self.sessions.get(sid).is_some_and(|s| !s.turn_active) {
@@ -3686,6 +4109,33 @@ impl State {
         }
         self.send(conn, &ack);
         self.schedule_scan();
+    }
+
+    /// What the agent has to know of where the user is now, if that changed. It
+    /// takes them to be at this computer until it hears otherwise.
+    fn place_note(&mut self, conn: u64, sid: &str, command: &Value) -> Option<String> {
+        let device = string(command, "from")?;
+        let is_here = self.connections.get(&conn).is_none_or(|connection| connection.local);
+        let place = if is_here { "" } else { device };
+        // One that waits is told once it is sent.
+        let session = self.sessions.get_mut(sid)?;
+        if session.place == place || (command["whenDone"] == true && session.busy) {
+            return None;
+        }
+        session.place = place.to_owned();
+        let phone = ["Android phone", "iPhone"].contains(&place);
+        Some(match place {
+            "" => "The user is back at this computer.".into(),
+            _ if phone => format!(
+                "The user writes this on their {place}, away from this computer: they see neither its screen nor its \
+                 files. If they ask for a file, or one is what they need to see, give it with `tive show FILE`; not \
+                 every file you change. Keep it short."
+            ),
+            _ => format!(
+                "The user writes this on another computer ({place}): they do not see the screen of this one. If they \
+                 ask for a file, give it with `tive show FILE`."
+            ),
+        })
     }
 
     /// Takes a chat off the list. The agent's file is left alone.
@@ -3742,6 +4192,12 @@ fn run_git(cwd: &Path, sid: &str, kind: &str, command: &Value) -> Result<Value, 
             repo.push()?;
             note = "Pushed".into();
         }
+        "pull" => return Ok(json!({"type": "pull", "pull": crate::pulls::read(repo.root())?})),
+        "pull_merge" => {
+            crate::pulls::merge(repo.root(), command["number"].as_u64().ok_or("which one?")?)?;
+            let pull = crate::pulls::read(repo.root()).unwrap_or_default();
+            return Ok(json!({"type": "pull", "pull": pull, "note": "Merged"}));
+        }
         "pull_request" => {
             repo.push()?;
             let url = repo.pull_request(text_of(command, "title"), text_of(command, "body"))?;
@@ -3779,14 +4235,33 @@ fn program(config: &Config, kind: &Kind) -> Option<PathBuf> {
     }
 }
 
+/// What an agent says it does not do, of what others here do.
+fn cannot(can: &Value) -> Vec<String> {
+    let all = [("pictures", "see pictures"), ("resume", "go on with a chat it no longer runs")];
+    all.into_iter().filter(|(key, _)| can[*key] == false).map(|(_, words)| words.to_owned()).collect()
+}
+
 fn load_catalogs(config: &Config) -> HashMap<&'static str, Catalog> {
     let stored = std::fs::read(config.state_dir.join("catalogs.json")).unwrap_or_default();
     let mut stored: HashMap<String, Catalog> = serde_json::from_slice(&stored).unwrap_or_default();
-    KINDS.iter().map(|kind| (kind.id, stored.remove(kind.id).unwrap_or_default())).collect()
+    kinds().into_iter().map(|kind| (kind.id, stored.remove(kind.id).unwrap_or_default())).collect()
+}
+
+/// Where something was said that an agent is told.
+#[derive(Clone, Copy)]
+enum Place {
+    /// In the same chat, by the same agent.
+    Earlier,
+    /// In the same chat, by another agent.
+    Taken,
+    /// In a chat that went on in a new one.
+    Other,
+    /// In the chat that started this one.
+    Beside,
 }
 
 /// A chat as text for another agent, with the end kept if not all fits.
-fn retell(kind: &Kind, messages: &[ChatMessage], place: &str) -> String {
+fn retell(kind: &Kind, messages: &[ChatMessage], place: Place) -> String {
     let mut parts = Vec::new();
     let mut room = RETOLD;
     for message in messages.iter().rev() {
@@ -3804,12 +4279,21 @@ fn retell(kind: &Kind, messages: &[ChatMessage], place: &str) -> String {
         parts.push(part);
     }
     parts.reverse();
-    format!(
-        "What was said {place} ({}), in the same folder:\n\n<conversation>\n{}\n</conversation>\n\n\
-         The user's next message:",
-        kind.name,
-        parts.join("\n\n")
-    )
+    let name = kind.name;
+    let intro = match place {
+        Place::Earlier => "This conversation goes on from here. What the user and you said in it so far".to_owned(),
+        Place::Taken => format!(
+            "This conversation was with {name} until now. You take it over and go on with it as if all of it had been \
+             with you: what the user said and asked for in it counts for you. What was said in it so far"
+        ),
+        Place::Other => {
+            format!("What was said in a conversation with another coding agent ({name}), in the same folder")
+        }
+        Place::Beside => format!(
+            "What was said in another chat, whose agent ({name}) goes on with its own work beside you in the same folder"
+        ),
+    };
+    format!("{intro}:\n\n<conversation>\n{}\n</conversation>\n\n{}", parts.join("\n\n"), translate::NEXT)
 }
 
 /// Messages per page when a client doesn't say.
@@ -3819,15 +4303,27 @@ fn boot_id(run: u64) -> String {
     format!("boot_{run}")
 }
 
-fn agent_args(config: &Config, sid: &str, session: &Session) -> Vec<String> {
+/// Adds which prompts were said in several ways.
+fn with_versions(mut meta: Value, versions: Option<&back::Versions>, session: &Session) -> Value {
+    meta["versions"] = versions.map_or(Value::Null, |versions| versions.marks(session.messages.all()));
+    meta
+}
+
+fn agent_args(config: &Config, sid: &str, session: &Session, guide: &str) -> Vec<String> {
     let mut args = vec!["--mode".to_owned(), "rpc".to_owned()];
-    let file = session.path.as_ref().filter(|p| p.exists());
+    // One that came from another agent is not one of pi's own.
+    let own = session.native.as_ref().map(PathBuf::from);
+    let file = if session.moved { own.as_ref() } else { session.path.as_ref() }.filter(|p| p.exists());
+    let new = if session.moved { uuid::Uuid::new_v4().to_string() } else { sid.to_owned() };
     match file {
         Some(path) => args.extend(["--session".to_owned(), path.to_string_lossy().into_owned()]),
-        None => args.extend(["--session-id".to_owned(), sid.to_owned()]),
+        None => args.extend(["--session-id".to_owned(), new]),
     }
-    args.extend(["--append-system-prompt".to_owned(), crate::cli::GUIDE.to_owned()]);
-    if config.sessions_dir_is_custom {
+    args.extend(["--append-system-prompt".to_owned(), guide.to_owned()]);
+    args.extend(["--extension".to_owned(), translate::pi_asks(&config.state_dir).to_string_lossy().into_owned()]);
+    if session.moved {
+        args.extend(["--session-dir".to_owned(), config.state_dir.join("moved").to_string_lossy().into_owned()]);
+    } else if config.sessions_dir_is_custom {
         args.extend(["--session-dir".to_owned(), config.sessions_dir.to_string_lossy().into_owned()]);
     }
     // A file carries its own model and thinking level. Without one we have to
@@ -3850,7 +4346,12 @@ fn model_argument(provider: &str, id: &str) -> String {
 fn model_choice(model: &Value, agent: &str) -> Option<Value> {
     let id = string(model, "id").or_else(|| string(model, "modelId"))?;
     let label = string(model, "name").filter(|n| !n.is_empty()).unwrap_or(id);
-    Some(json!({"agent": agent, "provider": text_of(model, "provider"), "modelId": id, "label": label}))
+    let mut choice = json!({"agent": agent, "provider": text_of(model, "provider"), "modelId": id, "label": label});
+    // Only said of those that cannot see pictures.
+    if model["input"].as_array().is_some_and(|kinds| !kinds.is_empty() && !kinds.iter().any(|kind| kind == "image")) {
+        choice["blind"] = true.into();
+    }
+    Some(choice)
 }
 
 fn resolve_model(catalog: Option<&Catalog>, provider: &str, id: &str) -> Value {

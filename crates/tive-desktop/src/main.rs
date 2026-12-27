@@ -28,6 +28,7 @@ mod parts;
 mod plugins;
 mod prefs;
 mod projects;
+mod pulls;
 mod schedules;
 mod service;
 mod settings;

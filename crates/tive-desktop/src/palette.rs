@@ -355,12 +355,15 @@ impl Workspace {
                     })
                     .collect()
             }
-            // The bridge names the levels of the default model. Others differ,
-            // and the agent settles for the nearest one it has.
+            // Until the agent has said which its model has, those of its default
+            // model have to do; it settles for the nearest one.
             Kind::Thinking => ["off", "minimal", "low", "medium", "high", "xhigh", "max"]
                 .map(str::to_owned)
                 .iter()
                 .filter(|level| {
+                    if let Some(levels) = &replica.meta.thinking_levels {
+                        return levels.contains(level);
+                    }
                     let agent = replica.current_agent();
                     let is_pi = agent.is_none_or(|agent| agent.id == "pi");
                     let usual = is_pi && ["off", "low", "medium", "high"].contains(&level.as_str());
@@ -510,14 +513,18 @@ impl Workspace {
                 let transcript = self.transcript.read(cx);
                 let same = transcript.replica.current_agent().is_none_or(|agent| agent.id == model.agent);
                 if !same && !transcript.is_empty() {
-                    return self.hand_over(model, window, cx);
+                    let name = transcript.replica.agent(&model.agent).map_or("It", |agent| &agent.name).to_owned();
+                    self.show_toast(format!("{name} goes on from here, and knows what was said"), cx);
                 }
                 let fields = json!({"agent": model.agent, "provider": model.provider, "modelId": model.model_id,
                     "label": model.label});
                 self.command("set_model", fields, cx);
             }
             Choice::Thinking(level) => {
-                self.remember(cx, |choices| choices.thinking = Some(level.clone()));
+                // pi keeps its own default.
+                if !matches!(&*self.transcript.read(cx).replica.meta.agent, "" | "pi") {
+                    self.remember(cx, |choices| choices.thinking = Some(level.clone()));
+                }
                 self.command("set_thinking", json!({"level": level}), cx);
             }
             Choice::Access(access) => {
@@ -549,7 +556,7 @@ impl Workspace {
     /// Keeps a choice for the next chat with this agent.
     fn remember(&self, cx: &mut Context<Self>, change: impl FnOnce(&mut Choices)) {
         let agent = self.transcript.read(cx).replica.meta.agent.clone();
-        if !agent.is_empty() && agent != "pi" {
+        if !agent.is_empty() {
             Prefs::change(cx, |prefs| change(prefs.choices.entry(agent).or_default()));
         }
     }

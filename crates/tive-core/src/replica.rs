@@ -61,6 +61,12 @@ pub enum Change {
     Page(Value),
     /// An agent wants something of the browser.
     BrowserAsk(Value),
+    /// Agents that could be added, or why that is not known.
+    Registry(Vec<Listed>, Option<String>),
+    /// One was added, of this name.
+    AgentAdded(String),
+    /// The chat is back at before a prompt, which this said.
+    WentBack(String),
     /// `terminal_started`, `terminal_output` or `terminal_size`.
     Terminal(Value),
     /// What serves something on the machine of the bridge.
@@ -123,6 +129,13 @@ pub struct SessionRow {
     /// How it ended, if that was not well, and in a few words.
     pub failed: bool,
     pub outcome: String,
+    /// Of one that another started: what it asks, since when it works, in
+    /// milliseconds, and the pictures it made, as files next to the bridge.
+    pub dialog: Option<Dialog>,
+    pub since: i64,
+    pub made: Vec<String>,
+    /// How many that it started work right now. Set by `nested`.
+    pub helpers: usize,
 }
 
 /// A chat in which something was said.
@@ -166,6 +179,21 @@ pub fn nested(rows: Vec<SessionRow>) -> Vec<SessionRow> {
     top.into_iter().for_each(|row| place(row, &mut children, &mut all));
     // Only what goes around in circles is left.
     all.extend(children);
+    // Lists show only the ones on top, which speak for those below.
+    let mut top = 0;
+    for at in 0..all.len() {
+        if all[at].by.is_none() {
+            top = at;
+            continue;
+        }
+        let (busy, asks) = (all[at].busy, all[at].blocked.then(|| all[at].activity.clone()));
+        if let Some(row) = all.get_mut(top).filter(|row| row.by.is_none()) {
+            row.helpers += usize::from(busy);
+            if let Some(asks) = asks.filter(|_| !row.blocked) {
+                (row.blocked, row.activity) = (true, asks);
+            }
+        }
+    }
     all
 }
 
@@ -186,6 +214,15 @@ pub struct Model {
     pub label: String,
 }
 
+/// What this app runs on, for the agent to know what the user can see.
+pub const DEVICE: &str = match () {
+    () if cfg!(target_os = "android") => "Android phone",
+    () if cfg!(target_os = "ios") => "iPhone",
+    () if cfg!(target_os = "macos") => "Mac",
+    () if cfg!(windows) => "Windows computer",
+    () => "Linux computer",
+};
+
 /// An agent installed next to the bridge, and what it offers.
 #[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq)]
 #[serde(rename_all = "camelCase", default)]
@@ -200,6 +237,29 @@ pub struct Agent {
     pub problem: Option<String>,
     /// What signs in, in a terminal.
     pub login: String,
+    /// What it says it cannot do, in words.
+    pub cannot: Vec<String>,
+    /// By the user, who can remove it again.
+    pub added: bool,
+}
+
+/// An agent that could be added.
+#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct Listed {
+    pub id: String,
+    pub name: String,
+    pub about: String,
+    pub license: Option<String>,
+    pub site: Option<String>,
+    /// The command that runs it, unless it needs something first.
+    pub runs: Option<String>,
+    pub needs: Option<String>,
+    pub added: bool,
+    /// There is a newer one than was added.
+    pub newer: bool,
+    /// As the bridge wants it back.
+    pub entry: Value,
 }
 
 /// A message for when the agent is done with what it is doing.
@@ -228,6 +288,155 @@ pub struct Usage {
     pub used: Option<u64>,
     pub size: Option<u64>,
     pub cost: Option<f64>,
+}
+
+/// The pull request of a branch, as the bridge tells it.
+#[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq)]
+#[serde(default)]
+pub struct Pull {
+    pub number: u64,
+    pub title: String,
+    pub url: String,
+    /// `open`, `draft`, `merged` or `closed`.
+    pub state: String,
+    pub base: String,
+    pub head: String,
+    pub additions: u32,
+    pub deletions: u32,
+    pub files: u32,
+    pub checks: Vec<Check>,
+    pub failed: usize,
+    pub running: usize,
+    /// `approved`, `changes`, `waiting` or `none`.
+    pub review: String,
+    pub comments: Vec<Comment>,
+    /// Older comments that are only on GitHub.
+    pub earlier: usize,
+    /// Why it cannot be merged.
+    pub blocks: Option<String>,
+    pub conflicts: bool,
+}
+
+#[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq)]
+#[serde(default)]
+pub struct Check {
+    pub name: String,
+    /// The workflow it is of.
+    pub of: Option<String>,
+    /// `failed`, `running`, `passed` or `skipped`.
+    pub state: String,
+    pub url: Option<String>,
+}
+
+#[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq)]
+#[serde(default)]
+pub struct Comment {
+    pub by: String,
+    pub text: String,
+    pub at: Option<i64>,
+    pub path: Option<String>,
+    pub line: Option<u64>,
+    pub url: Option<String>,
+}
+
+impl Pull {
+    /// "3 passed, 1 failed"
+    pub fn checks_say(&self) -> String {
+        let count = |state: &str| self.checks.iter().filter(|check| check.state == state).count();
+        let parts = [("failed", "failed"), ("running", "running"), ("passed", "passed"), ("skipped", "skipped")];
+        let parts = parts.into_iter().map(|(state, word)| (count(state), word)).filter(|(many, _)| *many > 0);
+        parts.map(|(many, word)| format!("{many} {word}")).collect::<Vec<_>>().join(", ")
+    }
+
+    pub fn review_says(&self) -> &'static str {
+        match &*self.review {
+            "approved" => "Approved",
+            "changes" => "Changes were asked for",
+            "waiting" => "Waiting for a review",
+            _ => "No review yet",
+        }
+    }
+}
+
+/// How much went back: messages, and files.
+#[derive(Clone, Copy, Debug, Default, Deserialize, Serialize, PartialEq)]
+#[serde(default)]
+pub struct Undone {
+    pub messages: usize,
+    pub files: usize,
+}
+
+/// What going back to before a message would do.
+#[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq)]
+#[serde(default)]
+pub struct Going {
+    pub message: String,
+    pub messages: usize,
+    /// Files the agent changed since, and those it would leave alone.
+    pub files: Vec<String>,
+    pub left: Vec<String>,
+}
+
+fn count(count: usize, one: &str) -> String {
+    format!("{count} {one}{}", if count == 1 { "" } else { "s" })
+}
+
+impl Undone {
+    /// "Put aside: 4 messages, 5 files"
+    pub fn says(&self) -> String {
+        let parts = [(self.messages, "message"), (self.files, "file")];
+        let parts = parts.into_iter().filter(|(many, _)| *many > 0).map(|(many, one)| count(many, one));
+        format!("Put aside: {}", parts.collect::<Vec<_>>().join(", "))
+    }
+}
+
+impl Going {
+    /// "4 messages are put aside. 5 files were changed since."
+    pub fn says(&self) -> String {
+        let are = |many: usize| if many == 1 { "is" } else { "are" };
+        let were = |many: usize| if many == 1 { "was" } else { "were" };
+        let mut said = format!("{} {} put aside.", count(self.messages, "message"), are(self.messages));
+        if !self.files.is_empty() {
+            said += &format!(" {} {} changed since.", count(self.files.len(), "file"), were(self.files.len()));
+        }
+        said
+    }
+
+    /// "notes.txt stays as it is, because it was changed again."
+    pub fn stays(&self) -> Option<String> {
+        let name = |path: &String| path.rsplit('/').next().unwrap_or(path).to_owned();
+        let names: Vec<_> = self.left.iter().map(name).collect();
+        match &names[..] {
+            [] => None,
+            [one] => Some(format!("{one} stays as it is, because it was changed again.")),
+            [one, more @ ..] => {
+                Some(format!("{one} and {} more stay as they are, because they were changed again.", more.len()))
+            }
+        }
+    }
+}
+
+/// How much of a plan is used, from 0 to 1.
+#[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Limit {
+    pub name: String,
+    pub used: f32,
+    /// When it starts over, in milliseconds.
+    pub resets_at: Option<i64>,
+}
+
+impl Limit {
+    /// "starts over in 3 days"
+    pub fn starts_over(&self, now: i64) -> Option<String> {
+        let minutes = (self.resets_at? - now).max(0) / 60_000;
+        let (count, unit) = match minutes {
+            0..60 => (minutes.max(1), "minute"),
+            60..2_880 => ((minutes + 30) / 60, "hour"),
+            _ => ((minutes + 720) / 1_440, "day"),
+        };
+        Some(format!("starts over in {count} {unit}{}", if count == 1 { "" } else { "s" }))
+    }
 }
 
 /// Something `/name` can run: an extension command, prompt template or skill.
@@ -275,6 +484,8 @@ pub struct Meta {
     pub preview: Option<String>,
     pub model: Option<Model>,
     pub thinking_level: Option<String>,
+    /// Those its model has, once the agent has said so.
+    pub thinking_levels: Option<Vec<String>>,
     pub busy: bool,
     pub note: Option<String>,
     /// Why the last turn ended early.
@@ -286,6 +497,12 @@ pub struct Meta {
     /// `ask`, `edits` or `full`; nothing for an agent that never asks.
     pub access: Option<String>,
     pub usage: Option<Usage>,
+    /// Of the plan of its agent; empty if that does not say.
+    pub limits: Vec<Limit>,
+    /// The last step back, as long as it can be taken back.
+    pub undone: Option<Undone>,
+    /// By the id of a prompt that was said in several ways: which of how many.
+    pub versions: Option<HashMap<String, [usize; 2]>>,
     /// Nothing outside of a git repository.
     pub changes: Option<Totals>,
     pub queue: Vec<Queued>,
@@ -422,9 +639,39 @@ pub struct Block {
     pub agent: String,
     /// It works in a copy of the project, on this branch.
     pub branch: Option<String>,
+    /// What a chat asks, since when it works, and the pictures it made.
+    pub dialog: Option<Dialog>,
+    pub since: i64,
+    pub made: Vec<String>,
+    /// All of it as a sentence about an agent, the same in every app: "Codex",
+    /// "is working on", "“Sunset picture”".
+    pub name: String,
+    pub verb: String,
+    pub about: String,
 }
 
 impl Block {
+    /// What a chat does, for the one that started it.
+    fn say(mut self, name: &str) -> Self {
+        let title = format!("“{}”", self.title.trim());
+        let asked = self.dialog.as_ref().map(|dialog| (dialog.title.clone(), dialog.message.clone()));
+        let (verb, about) = match (self.state, asked) {
+            (BlockState::Waiting, Some((title, message))) if title.starts_with("Run this") => ("wants to run", message),
+            (BlockState::Waiting, Some((title, message))) if title.starts_with("Change this") => {
+                ("wants to change", message)
+            }
+            (BlockState::Waiting, Some((title, message))) => {
+                self.detail = message;
+                ("asks:", title)
+            }
+            (BlockState::Waiting | BlockState::Working, _) => ("is working on", title),
+            (BlockState::Failed, _) => ("could not finish", title),
+            _ => ("finished", title),
+        };
+        (self.name, self.verb, self.about) = (name.to_owned(), verb.to_owned(), about);
+        self
+    }
+
     fn of_chat(row: &SessionRow) -> Self {
         let state = match () {
             () if row.blocked => BlockState::Waiting,
@@ -433,14 +680,22 @@ impl Block {
             () => BlockState::Done,
         };
         let detail = if row.busy || row.blocked { &row.activity } else { &row.outcome };
+        // One line of what was written for a page.
+        let detail = detail.replace(['`', '*', '#'], "");
         Self {
             id: row.sid.clone(),
             kind: BlockKind::Chat,
             title: row.title().to_owned(),
-            detail: detail.clone(),
+            detail,
             state,
             agent: row.agent.clone(),
             branch: row.worktree.clone(),
+            dialog: row.dialog.clone(),
+            since: row.since,
+            made: row.made.clone(),
+            name: String::new(),
+            verb: String::new(),
+            about: String::new(),
         }
     }
 
@@ -460,6 +715,12 @@ impl Block {
             state,
             agent: String::new(),
             branch: None,
+            dialog: None,
+            since: 0,
+            made: Vec::new(),
+            name: String::new(),
+            verb: String::new(),
+            about: String::new(),
         }
     }
 
@@ -478,6 +739,12 @@ impl Block {
             state,
             agent: String::new(),
             branch: None,
+            dialog: None,
+            since: 0,
+            made: Vec::new(),
+            name: String::new(),
+            verb: String::new(),
+            about: String::new(),
         }
     }
 
@@ -495,6 +762,12 @@ impl Block {
             state,
             agent: String::new(),
             branch: None,
+            dialog: None,
+            since: 0,
+            made: Vec::new(),
+            name: String::new(),
+            verb: String::new(),
+            about: String::new(),
         }
     }
 
@@ -594,6 +867,8 @@ impl Pane {
 pub struct Replica {
     pub connected: bool,
     pub sessions: Vec<SessionRow>,
+    /// What going back would do, once it was asked.
+    pub going: Option<Going>,
     pub agents: Vec<Agent>,
     /// Agents that Tive knows but this machine does not have.
     pub missing: Vec<Agent>,
@@ -700,11 +975,24 @@ impl Replica {
         self.create(command, start)
     }
 
-    /// Goes on with the open chat in a new one, with another agent.
-    pub fn hand_over(&mut self, agent: &str, model: Option<Model>) -> Vec<Change> {
-        let command = json!({"type": "hand_over", "sid": self.open, "agent": agent, "model": wire(&model)});
-        let start = Start { cwd: self.meta.cwd.clone(), agent: agent.to_owned(), model, ..Start::default() };
-        self.create(command, start)
+    /// Asks what going back to before a message would do; see `going`.
+    pub fn ask_back(&mut self, message: &str) {
+        self.going = None;
+        self.command("going_back", json!({"message": message}));
+    }
+
+    pub fn go_back(&mut self, message: &str, chat: bool, files: bool) {
+        self.going = None;
+        self.command("go_back", json!({"message": message, "chat": chat, "files": files}));
+    }
+
+    /// Says a message in another way. What came of the first is put aside.
+    pub fn say_again(&mut self, message: &str, text: &str, attachments: Vec<Value>, files: bool) {
+        self.going = None;
+        let id = uuid::Uuid::new_v4().to_string();
+        let then = json!({"type": "prompt", "sid": self.open, "localId": id, "text": text,
+            "attachments": attachments, "from": DEVICE});
+        self.command("go_back", json!({"message": message, "chat": true, "files": files, "then": then}));
     }
 
     /// Goes on from a message in a new chat: after its turn, or, to `edit` it,
@@ -776,7 +1064,7 @@ impl Replica {
         let waits = self.meta.busy && self.open.is_some();
         let count = attachments.len();
         let prompt = json!({"type": "prompt", "sid": self.open, "localId": id, "text": text,
-            "attachments": attachments, "whenDone": waits});
+            "attachments": attachments, "whenDone": waits, "from": DEVICE});
         self.unsent.push_back(prompt.clone());
         if self.open.is_some() {
             self.outbox.push(prompt);
@@ -813,10 +1101,46 @@ impl Replica {
         self.terminals.iter().filter(|shell| Some(&shell.folder) == self.meta.cwd.as_ref())
     }
 
-    /// What was started from the open chat, as far as it still matters: agents
-    /// first, then commands.
+    fn children(&self) -> impl Iterator<Item = &SessionRow> {
+        self.sessions.iter().filter(|row| row.by.is_some() && row.by == self.open && !row.archived)
+    }
+
+    /// The agents that a tool of the open chat started. It says their ids, but
+    /// some only once it has ended; until then it is who nobody else started.
+    pub fn started_by(&self, message: &ChatMessage) -> Vec<Block> {
+        if !message.starts_agents() {
+            return Vec::new();
+        }
+        fn names(message: &ChatMessage, row: &SessionRow) -> bool {
+            let start = row.sid.get(..8).unwrap_or(&row.sid);
+            message.tool_result.split(|c: char| !c.is_ascii_alphanumeric()).any(|word| word == start)
+        }
+        let mut found: Vec<_> = self.children().filter(|row| names(message, row)).collect();
+        if found.is_empty() && message.is_streaming {
+            let starters: Vec<_> = self.messages.iter().filter(|message| message.starts_agents()).collect();
+            let is_free = |row: &&SessionRow| !starters.iter().any(|one| names(one, row));
+            found = self.children().filter(is_free).filter(|row| row.busy).collect();
+        }
+        found.sort_by_key(|row| row.since);
+        let name =
+            |row: &SessionRow| self.agent(&row.agent).map_or_else(|| row.agent.clone(), |agent| agent.name.clone());
+        found.into_iter().map(|row| Block::of_chat(row).say(&name(row))).collect()
+    }
+
+    /// The same for all messages that started any, by their id.
+    pub fn started(&self) -> std::collections::BTreeMap<String, Vec<Block>> {
+        let all = self.messages.iter().filter(|message| message.starts_agents());
+        all.map(|message| (message.id.clone(), self.started_by(message)))
+            .filter(|(_, blocks)| !blocks.is_empty())
+            .collect()
+    }
+
+    /// What was started from the open chat, as far as it still matters and does
+    /// not show in the chat itself: agents first, then commands.
     pub fn blocks(&self) -> Vec<Block> {
-        let chats = self.sessions.iter().filter(|row| row.by.is_some() && row.by == self.open && !row.archived);
+        let starters = self.messages.iter().filter(|message| message.starts_agents());
+        let shown: Vec<_> = starters.flat_map(|message| self.started_by(message)).map(|block| block.id).collect();
+        let chats = self.children().filter(|row| !shown.contains(&row.sid));
         let of_chat = |job: &Job| job.by.is_some() && job.by == self.open && job.matters();
         let shells = self.terminals.iter().filter(|shell| shell.job.as_ref().is_some_and(of_chat));
         // The one that was started last is at the end, as in the terminals.
@@ -1006,6 +1330,17 @@ impl Replica {
                 if is_new { vec![Change::View(id)] } else { Vec::new() }
             }
             "view_opened" | "file_opened" | "view_says" | "view_text" => vec![Change::Plugin(frame)],
+            "going_back" if ours => {
+                self.going = Some(parse(&frame));
+                vec![Change::Meta]
+            }
+            "went_back" if ours => {
+                self.going = None;
+                match frame["chat"] == true && frame["then"] != true {
+                    true => vec![Change::WentBack(parse(&frame["text"])), Change::Meta],
+                    false => vec![Change::Meta],
+                }
+            }
             "servers" if ours => vec![Change::Servers(frame)],
             "dir_listing" => vec![Change::Listing(frame)],
             "speech" => {
@@ -1053,13 +1388,17 @@ impl Replica {
             }],
             "matches" if ours => vec![Change::Matches { query: parse(&frame["query"]), at: parse(&frame["at"]) }],
             "files" if ours => vec![Change::Files { query: parse(&frame["query"]), files: parse(&frame["files"]) }],
-            "changes" | "diff" | "pull_request" | "merged" if ours => vec![Change::Git(frame)],
+            "changes" | "diff" | "pull_request" | "pull" | "merged" if ours => vec![Change::Git(frame)],
+            "agent_registry" => vec![Change::Registry(parse(&frame["agents"]), parse(&frame["problem"]))],
+            "agent_added" => vec![Change::AgentAdded(parse(&frame["name"]))],
             "toast" if ours => vec![Change::Toast(parse(&frame["text"]))],
             "error" => {
                 self.unsent.retain(|p| p["localId"] != frame["localId"]);
                 let toast = Change::Toast(parse(&frame["message"]));
-                let is_git =
-                    matches!(frame["cmd"].as_str(), Some("commit" | "push" | "pull_request" | "undo_turn" | "merge"));
+                let is_git = matches!(
+                    frame["cmd"].as_str(),
+                    Some("commit" | "push" | "pull_request" | "pull" | "pull_merge" | "undo_turn" | "merge")
+                );
                 if is_git { vec![toast, Change::Git(frame)] } else { vec![toast] }
             }
             _ => Vec::new(),
@@ -1074,6 +1413,10 @@ impl Replica {
             row.busy = busy;
             row.blocked = frame["blocked"] == true;
             row.activity = parse(&frame["activity"]);
+            row.dialog = parse(&frame["dialog"]);
+            if frame["since"].is_i64() {
+                (row.since, row.made) = (parse(&frame["since"]), parse(&frame["made"]));
+            }
             if frame["done"] == true {
                 row.outcome = parse(&frame["snippet"]);
             }
@@ -1087,6 +1430,7 @@ impl Replica {
 
     fn snapshot(&mut self, mut frame: Value) -> Vec<Change> {
         self.loading = false;
+        self.going = None;
         self.seq = frame["seq"].as_u64().unwrap_or(0);
         self.meta = parse(&frame["meta"]);
         self.earlier = frame["start"].as_u64().unwrap_or(0) as usize;

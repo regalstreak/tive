@@ -10,4 +10,4 @@ mod message;
 pub mod patch;
 pub mod seal;
 
-pub use message::{Attachment, ChatMessage, Role};
+pub use message::{Attachment, ChatMessage, NOTICE, Role, SHOWN, Shown, typed};

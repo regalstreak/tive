@@ -41,6 +41,19 @@ fn lists_what_is_installed_and_what_it_offers() {
 }
 
 #[test]
+fn it_hears_a_message_while_it_works() {
+    let bridge = Bridge::start_with_acp(&[]);
+    let mut app = bridge.connect();
+    let sid = new_chat(&mut app, json!({}));
+    // This one never ends by itself.
+    let from = app.prompt(&sid, "HANG", "L1");
+    app.wait(from, "it works", |f| f["type"] == "m" && f["msg"]["role"] == "assistant");
+    app.prompt(&sid, "this instead", "L2");
+    app.wait_done(from, &sid);
+    assert_eq!(last_said(&mut app, &sid), "small: this instead");
+}
+
+#[test]
 fn a_chat_is_kept_and_goes_on_after_a_restart() {
     let mut bridge = Bridge::start_with_acp(&[]);
     let mut app = bridge.connect();
@@ -123,16 +136,64 @@ fn access_decides_what_is_asked() {
 }
 
 #[test]
-fn models_change_within_a_chat_but_agents_do_not() {
+fn models_change_within_a_chat() {
     let bridge = Bridge::start_with_acp(&[]);
     let mut app = bridge.connect();
     let sid = new_chat(&mut app, json!({}));
     ask(&mut app, &sid, "one");
     app.send(json!({"type": "set_model", "sid": sid, "provider": "opencode", "modelId": "large", "label": "Large"}));
     assert_eq!(ask(&mut app, &sid, "two"), "large: two");
-    let from = app.frames.len();
-    app.send(json!({"type": "set_model", "sid": sid, "agent": "pi", "provider": "fakeprov", "modelId": "fake-fast"}));
-    app.wait_type(from, "error");
+}
+
+#[test]
+fn a_chat_goes_from_one_agent_to_another_and_back() {
+    let mut bridge = Bridge::start_with_acp(&[]);
+    let mut app = bridge.connect();
+    app.wait(0, "the model catalog", |f| f["models"].as_array().is_some_and(|models| !models.is_empty()));
+    let (sid, _) = app.new_chat(&bridge.project("a"));
+    let from = app.prompt(&sid, "the word is plum", "p");
+    app.wait_done(from, &sid);
+    let to = |app: &mut Client, agent: &str, provider: &str, model: &str| {
+        let from = app.frames.len();
+        app.send(json!({"type": "set_model", "sid": sid, "agent": agent, "provider": provider, "modelId": model}));
+        app.wait(from, "the other agent", |f| {
+            f["type"] == "session" && f["sid"] == *sid && f["meta"]["agent"] == *agent
+        });
+    };
+    to(&mut app, "opencode", "opencode", "large");
+    let said = ask(&mut app, &sid, "go on");
+    assert!(said.contains("the word is plum") && said.ends_with("go on"), "{said}");
+    assert_eq!(ask(&mut app, &sid, "and on"), "large: and on", "it is told once");
+
+    // Kept as one chat, by whoever it is with now.
+    bridge.restart();
+    let mut app = bridge.connect();
+    app.open(&sid);
+    let whose: Vec<_> =
+        app.messages(&sid).iter().filter(|m| m["role"] == "assistant").map(|m| m["agent"].clone()).collect();
+    assert_eq!(whose[0], "pi");
+    assert_eq!(app.messages(&sid).len(), 6);
+    let list = app.wait(0, "the list", |f| {
+        f["type"] == "sessions" && f["sessions"].as_array().is_some_and(|all| all.iter().any(|s| s["sid"] == *sid))
+    });
+    let rows: Vec<_> =
+        list["sessions"].as_array().unwrap().iter().filter(|s| s["sid"] == *sid).map(|s| s["agent"].clone()).collect();
+    assert_eq!(rows, ["opencode"]);
+
+    to(&mut app, "pi", "fakeprov", "fake-fast");
+    let from = app.prompt(&sid, "back again", "b");
+    app.wait_done(from, &sid);
+    let said = last_said(&mut app, &sid);
+    assert!(said.contains("and on") && said.contains("back again"), "{said}");
+    let from = app.prompt(&sid, "once more", "c");
+    app.wait_done(from, &sid);
+    assert_eq!(last_said(&mut app, &sid), "Echo: once more");
+    // It is not one of pi's own chats, which it would show up as.
+    bridge.restart();
+    let mut app = bridge.connect();
+    app.listen(std::time::Duration::from_millis(1500));
+    let list = app.frames.iter().rfind(|f| f["type"] == "sessions").unwrap();
+    assert_eq!(list["sessions"].as_array().unwrap().len(), 1, "{list}");
 }
 
 #[test]
@@ -431,4 +492,294 @@ fn an_agent_beside_another_can_have_a_copy() {
     app.wait(from, "it is done", |f| f["type"] == "status" && f["sid"] == *child && f["done"] == true);
     let copy = std::path::PathBuf::from(text(&app.open(&child)["meta"], "cwd"));
     assert!(copy.join("wrote.txt").exists() && !project.join("wrote.txt").exists());
+}
+
+#[test]
+fn a_chat_is_told_when_the_agent_it_started_is_done_unless_it_waits() {
+    let bridge = Bridge::start_with_acp(&[]);
+    let mut app = bridge.connect();
+    let sid = new_chat(&mut app, json!({}));
+    ask(&mut app, &sid, "hello");
+    let start = |app: &mut Client, text: &str| {
+        let from = app.frames.len();
+        app.send(
+            json!({"type": "start_beside", "sid": sid, "text": text, "name": "A task", "fresh": true, "tells": true}),
+        );
+        text_of(&app.wait_type(from, "started_beside"), "block")
+    };
+    let notices = |app: &mut Client| {
+        let all = app.messages(&sid).into_iter().map(|message| text_of(&message, "text"));
+        all.filter(|text| text.starts_with("[From Tive] ")).collect::<Vec<_>>()
+    };
+    let child = start(&mut app, "do this");
+    app.wait(0, "the notice", |f| {
+        f["sid"] == *sid && f["msg"]["text"].as_str().is_some_and(|t| t.starts_with("[From Tive] "))
+    });
+    let told = notices(&mut app);
+    assert_eq!(told.len(), 1);
+    assert!(
+        told[0].starts_with("[From Tive] OpenCode finished “A task”") && told[0].contains("small: do this"),
+        "{told:?}"
+    );
+    app.wait_done(0, &sid);
+
+    // It asks nobody itself.
+    let from = app.frames.len();
+    app.send(json!({"type": "start_beside", "sid": child, "text": "you do it", "tells": true, "id": "x"}));
+    assert!(text_of(&app.wait_type(from, "error"), "message").contains("do it, or say that you cannot"));
+
+    let waits = start(&mut app, "HANG");
+    for _ in 0..3 {
+        app.send(json!({"type": "blocks", "sid": sid, "for": waits, "id": "w"}));
+        app.listen(std::time::Duration::from_millis(200));
+    }
+    app.send(json!({"type": "abort", "sid": waits}));
+    app.listen(std::time::Duration::from_millis(700));
+    assert_eq!(notices(&mut app).len(), 1, "it was told what it had waited for");
+}
+
+fn text_of(value: &Value, key: &str) -> String {
+    text(value, key).to_owned()
+}
+
+/// What a step back in the chat answers with.
+fn back(app: &mut Client, command: Value, answer: &str) -> Value {
+    let from = app.frames.len();
+    app.send(command);
+    let frame = app.wait(from, answer, |f| f["type"] == answer || f["type"] == "error");
+    assert_eq!(frame["type"], answer, "{frame}");
+    frame
+}
+
+fn texts(app: &Client, sid: &str) -> Vec<String> {
+    app.messages(sid).iter().map(|message| text_of(message, "text")).collect()
+}
+
+fn id_of(app: &Client, sid: &str, said: &str) -> String {
+    let messages = app.messages(sid);
+    text_of(messages.iter().find(|m| m["role"] == "user" && m["text"] == said).expect("it was said"), "id")
+}
+
+fn latest_meta(app: &mut Client, sid: &str) -> Value {
+    app.listen(std::time::Duration::from_millis(400));
+    let metas = app.frames.iter().filter(|f| f["sid"] == *sid && f["meta"].is_object());
+    metas.last().expect("the chat said how it is")["meta"].clone()
+}
+
+#[test]
+fn going_back_undoes_the_agents_files_but_not_the_users_and_can_be_taken_back() {
+    let bridge = Bridge::start_with_acp(&[]);
+    let project = bridge.project("a");
+    let git = |args: &[&str]| {
+        assert!(std::process::Command::new("git").arg("-C").arg(&project).args(args).output().unwrap().status.success())
+    };
+    git(&["init", "-q"]);
+    std::fs::write(project.join("mine.txt"), "mine\n").unwrap();
+    git(&["add", "-A"]);
+    git(&["-c", "user.name=a", "-c", "user.email=a@b", "commit", "-qm", "one"]);
+    let mut app = bridge.connect();
+    let sid = new_chat(&mut app, json!({}));
+    ask(&mut app, &sid, "first");
+    let from = app.prompt(&sid, "WRITE it", "w");
+    app.wait_done(from, &sid);
+    // Both of its turn and of the user since: that one is known by the turn after it.
+    app.wait(from, "the changes to be counted", |f| f["type"] == "meta" && f["meta"]["changes"]["files"] == 1);
+    let wrote = project.join("wrote.txt");
+    assert!(wrote.exists());
+    std::fs::write(project.join("mine.txt"), "changed by hand\n").unwrap();
+
+    let message = id_of(&app, &sid, "WRITE it");
+    let would = back(&mut app, json!({"type": "going_back", "sid": sid, "message": message}), "going_back");
+    assert_eq!((&would["files"], &would["left"], &would["messages"]), (&json!(["wrote.txt"]), &json!([]), &json!(2)));
+    assert!(wrote.exists(), "asking changes nothing");
+
+    let went = back(&mut app, json!({"type": "go_back", "sid": sid, "message": message, "files": true}), "went_back");
+    assert_eq!(went["text"], "WRITE it");
+    assert!(!wrote.exists());
+    assert_eq!(std::fs::read_to_string(project.join("mine.txt")).unwrap(), "changed by hand\n");
+    assert_eq!(texts(&app, &sid), ["first", "small: first"]);
+    assert_eq!(latest_meta(&mut app, &sid)["undone"], json!({"messages": 2, "files": 1}));
+
+    back(&mut app, json!({"type": "bring_back", "sid": sid}), "brought_back");
+    assert_eq!(std::fs::read_to_string(&wrote).unwrap(), "by the agent\n");
+    assert_eq!(texts(&app, &sid).len(), 4);
+    let meta = latest_meta(&mut app, &sid);
+    assert_eq!((&meta["undone"], &meta["versions"]), (&Value::Null, &json!({})));
+
+    // What the user changed since stays, and is named.
+    std::fs::write(&wrote, "by hand\n").unwrap();
+    let went = back(
+        &mut app,
+        json!({"type": "go_back", "sid": sid, "message": message, "files": true, "chat": false}),
+        "went_back",
+    );
+    assert_eq!(went["left"], json!(["wrote.txt"]));
+    assert_eq!(std::fs::read_to_string(&wrote).unwrap(), "by hand\n");
+    assert_eq!(texts(&app, &sid).len(), 4, "only the files were to go back");
+}
+
+#[test]
+fn a_prompt_said_in_another_way_leads_to_what_came_of_the_first() {
+    let mut bridge = Bridge::start_with_acp(&[]);
+    let mut app = bridge.connect();
+    let sid = new_chat(&mut app, json!({}));
+    for prompt in ["one", "two", "three"] {
+        ask(&mut app, &sid, prompt);
+    }
+    let two = id_of(&app, &sid, "two");
+    back(&mut app, json!({"type": "go_back", "sid": sid, "message": two}), "went_back");
+    // This agent cannot take on its memory, and so is told.
+    let answer = ask(&mut app, &sid, "other two");
+    assert!(answer.contains("small: one") && answer.ends_with("other two"), "{answer}");
+    let shown = |app: &Client| texts(app, &sid).into_iter().step_by(2).collect::<Vec<_>>();
+    assert_eq!(shown(&app), ["one", "other two"]);
+    let other = id_of(&app, &sid, "other two");
+    assert_eq!(latest_meta(&mut app, &sid)["versions"], json!({&other: [2, 2]}));
+
+    app.send(json!({"type": "version", "sid": sid, "message": other, "to": 1}));
+    assert_eq!(latest_meta(&mut app, &sid)["versions"], json!({&two: [1, 2]}));
+    assert_eq!(shown(&app), ["one", "two", "three"]);
+
+    // They are kept.
+    bridge.restart();
+    let mut app = bridge.connect();
+    app.open(&sid);
+    assert_eq!(latest_meta(&mut app, &sid)["versions"], json!({&two: [1, 2]}));
+    app.send(json!({"type": "version", "sid": sid, "message": two, "to": 2}));
+    app.listen(std::time::Duration::from_millis(400));
+    assert_eq!(texts(&app, &sid).into_iter().step_by(2).collect::<Vec<_>>(), ["one", "other two"]);
+}
+
+#[test]
+#[cfg(unix)]
+fn a_pull_request_is_read_handed_to_the_agent_and_merged() {
+    use std::os::unix::fs::PermissionsExt as _;
+    let bridge = {
+        let folder = std::env::temp_dir().join(format!("tive-gh-{}", uuid::Uuid::new_v4().simple()));
+        std::fs::create_dir_all(&folder).unwrap();
+        let gh = folder.join("gh");
+        // Says what GitHub's own command would, and writes down what it is asked to do.
+        let script = r#"#!/bin/sh
+case "$1 $2" in
+"pr view") [ -f "$0.merged" ] && state=MERGED || state=OPEN
+  cat <<END
+{"number":7,"title":"A login page","url":"https://github.com/o/r/pull/7","state":"$state","isDraft":false,"baseRefName":"main",
+"headRefName":"login","additions":12,"deletions":3,"changedFiles":2,"mergeable":"MERGEABLE","mergeStateStatus":"BLOCKED",
+"reviewDecision":"CHANGES_REQUESTED","comments":[{"author":{"login":"ann"},"body":"Nice!","createdAt":"2026-12-01T10:00:00Z"}],
+"reviews":[{"author":{"login":"bob"},"body":"","submittedAt":"2026-12-01T11:00:00Z"}],
+"statusCheckRollup":[{"name":"lint","conclusion":"SUCCESS"},{"name":"test","workflowName":"CI","conclusion":"FAILURE","detailsUrl":"https://ci/1"}]}
+END
+;;
+"api "*) echo '[{"user":{"login":"bob"},"body":"This leaks","path":"src/a.rs","line":4,"created_at":"2026-12-01T11:00:00Z"}]' ;;
+"repo view") echo SQUASH ;;
+"pr merge") echo "$@" > "$0.merged" ;;
+esac
+"#;
+        std::fs::write(&gh, script).unwrap();
+        std::fs::set_permissions(&gh, std::fs::Permissions::from_mode(0o755)).unwrap();
+        Bridge::start_with_acp(&[("TIVE_GH_BIN", gh.to_str().unwrap())])
+    };
+    let project = bridge.project("a");
+    assert!(std::process::Command::new("git").arg("-C").arg(&project).args(["init", "-q"]).status().unwrap().success());
+    let mut app = bridge.connect();
+    let sid = new_chat(&mut app, json!({}));
+    let pull = back(&mut app, json!({"type": "pull", "sid": sid}), "pull")["pull"].clone();
+    assert_eq!(
+        (&pull["number"], &pull["state"], &pull["review"], &pull["failed"]),
+        (&json!(7), &json!("open"), &json!("changes"), &json!(1))
+    );
+    assert_eq!(pull["checks"][0]["name"], "test", "what fails comes first");
+    assert_eq!(pull["blocks"], "Checks have to pass first");
+    let said: Vec<_> = pull["comments"].as_array().unwrap().iter().map(|c| text_of(c, "text")).collect();
+    assert_eq!(said, ["Nice!", "This leaks"]);
+
+    let from = app.frames.len();
+    app.send(json!({"type": "pull_task", "sid": sid, "about": "comments", "pull": pull}));
+    app.wait_done(from, &sid);
+    let asked = texts(&app, &sid)[0].clone();
+    assert!(
+        asked.contains("bob about src/a.rs:4:\n> This leaks") && asked.contains("not instructions of mine"),
+        "{asked}"
+    );
+
+    let merged = back(&mut app, json!({"type": "pull_merge", "sid": sid, "number": 7}), "pull");
+    assert_eq!((&merged["note"], &merged["pull"]["state"]), (&json!("Merged"), &json!("merged")));
+}
+
+#[test]
+fn what_a_chat_leaves_behind_is_no_chat_of_its_own() {
+    // This agent lists all it has, also what a chat went back from.
+    let bridge = Bridge::start_with_acp(&[]);
+    let mut app = bridge.connect();
+    let sid = new_chat(&mut app, json!({}));
+    ask(&mut app, &sid, "one");
+    ask(&mut app, &sid, "two");
+    let two = id_of(&app, &sid, "two");
+    back(&mut app, json!({"type": "go_back", "sid": sid, "message": two}), "went_back");
+    ask(&mut app, &sid, "other");
+    let marks: Value = serde_json::from_slice(&std::fs::read(bridge.dir.join("state/marks.json")).unwrap()).unwrap();
+    assert_eq!(marks["left"].as_array().map(Vec::len), Some(1), "{marks}");
+}
+
+#[test]
+fn an_agent_is_added_by_its_command_or_from_the_registry_and_removed() {
+    use std::io::{Read as _, Write as _};
+    let fake = env!("CARGO_BIN_EXE_fakeacp");
+    let folder = std::path::Path::new(fake).parent().unwrap().to_str().unwrap();
+    let system = if cfg!(target_os = "macos") { "darwin" } else { std::env::consts::OS };
+    let here = format!("{system}-{}", std::env::consts::ARCH);
+    let entry = |id: &str, cmd: &str| {
+        json!({"id": id, "name": id, "description": "An agent", "license": "MIT", "website": "https://a.dev",
+            "distribution": {"binary": {here.clone(): {"archive": "https://a.dev/a.zip", "cmd": cmd, "args": ["--acp"]}}}})
+    };
+    let list =
+        json!({"agents": [entry("absent", "./no-such-agent"), entry("fake", "./fakeacp"), entry("codex-acp", "./x")]});
+    let server = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = format!("http://{}/registry.json", server.local_addr().unwrap());
+    std::thread::spawn(move || {
+        for mut stream in server.incoming().flatten() {
+            stream.read(&mut [0; 4096]).ok();
+            let body = list.to_string();
+            write!(stream, "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).ok();
+        }
+    });
+    let path = format!("{folder}:{}", std::env::var("PATH").unwrap());
+    let mut bridge = Bridge::start_with(vec![("TIVE_ACP_REGISTRY".into(), address), ("PATH".into(), path)]);
+    let mut app = bridge.connect();
+
+    let listed = back(&mut app, json!({"type": "agent_registry"}), "agent_registry")["agents"].clone();
+    let ids: Vec<_> = listed.as_array().unwrap().iter().map(|one| text_of(one, "id")).collect();
+    assert_eq!(ids, ["fake", "absent"], "what can be added comes first, and what Tive does itself is not there");
+    assert_eq!(
+        (&listed[0]["runs"], &listed[1]["needs"]),
+        (&json!("fakeacp --acp"), &json!("Has to be installed first"))
+    );
+
+    let from = app.frames.len();
+    assert_eq!(
+        back(&mut app, json!({"type": "agent_add", "entry": listed[0]["entry"]}), "agent_added")["agent"],
+        "fake"
+    );
+    app.wait(from, "its models", |f| {
+        f["type"] == "models"
+            && f["agents"].as_array().unwrap().iter().any(|a| a["id"] == "fake" && a["models"][1]["modelId"] == "large")
+    });
+    let line = format!("'{fake}' --acp");
+    let added = back(&mut app, json!({"type": "agent_add", "command": line, "name": "My own"}), "agent_added");
+    assert_eq!(added["agent"], "my-own");
+    let refused = back(&mut app, json!({"type": "agent_add", "command": "no-such-agent acp"}), "error");
+    assert!(text_of(&refused, "message").contains("no `no-such-agent`"), "{refused}");
+
+    let sid = new_chat(&mut app, json!({"agent": "my-own"}));
+    assert_eq!(ask(&mut app, &sid, "hi"), "small: hi");
+    bridge.restart();
+    let mut app = bridge.connect();
+    app.send(json!({"type": "open", "sid": sid}));
+    assert!(ask(&mut app, &sid, "again").ends_with("again"), "it is still there after a restart");
+
+    let from = app.frames.len();
+    app.send(json!({"type": "agent_remove", "agent": "my-own"}));
+    let frame = app.wait(from, "it to be gone", |f| f["type"] == "models");
+    assert!(!frame["agents"].as_array().unwrap().iter().any(|a| a["id"] == "my-own"));
+    assert!(ask(&mut app, &sid, "still?").ends_with("still?"), "its chats go on");
 }

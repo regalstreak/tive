@@ -105,8 +105,8 @@ fn agents_browse_without_an_app_and_apps_can_watch() {
     app.wait(from, "the next page", |f| {
         f["type"] == "pages" && f["pages"][0]["title"] == "Next" && f["pages"][0]["back"] == true
     });
-    app.send(json!({"type": "page_go", "page": id, "to": "back"}));
     let from = app.mark();
+    app.send(json!({"type": "page_go", "page": id, "to": "back"}));
     app.wait(from, "back again", listed);
 
     // One that a page opens stands beside it.

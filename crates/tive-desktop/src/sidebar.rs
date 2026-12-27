@@ -229,7 +229,8 @@ impl Workspace {
         let is_open = |s: &SessionRow| self.is_shown(&s.sid, cx);
         // A chat nobody has said anything in yet is not worth a row.
         let is_draft = |s: &SessionRow| s.name.is_none() && s.preview.is_none();
-        let sessions = replica.sessions.iter().filter(|s| !is_draft(s) || is_open(s));
+        let all = nested(replica.sessions.clone());
+        let sessions = all.iter().filter(|s| !is_draft(s) || is_open(s));
 
         let query = self.search.read(cx).text().trim();
         if !query.is_empty() {
@@ -250,6 +251,8 @@ impl Workspace {
             }
             return rows;
         }
+        // Those that a chat started show in that one.
+        let sessions = sessions.filter(|s| s.by.is_none());
         if let Some(filter) = self.filter {
             let chats = sessions.filter(|s| self.mark_of(s) == Some(filter));
             return chats.map(|s| Row::Found(s.clone(), Some(filter), None)).collect();
@@ -308,11 +311,7 @@ impl Workspace {
             rows.push(Row::Project { name: name.to_owned(), path: path.to_owned(), folded, mark, more, terminal });
             if !folded {
                 let shown = chats.iter().enumerate().filter(|(ix, s)| all || brief((*ix, s)));
-                let shown = nested(shown.map(|(_, s)| (*s).clone()).collect());
-                rows.extend(shown.into_iter().map(|s| {
-                    let mark = self.mark_of(&s);
-                    Row::Chat(s, mark)
-                }));
+                rows.extend(shown.map(|(_, s)| Row::Chat((*s).clone(), self.mark_of(s))));
             }
         }
         if older > 0 && !self.show_older {
@@ -781,21 +780,31 @@ impl Workspace {
                     .then(|| ui::agent_icon(&session.agent, &theme).size(px(12.)).text_color(theme.faint));
                 let copy = session.worktree.is_some();
                 let copy = copy.then(|| ui::icon("branch", &theme).size(px(12.)).text_color(theme.faint));
+                // How many agents work for it right now.
+                let helpers = (session.helpers > 0).then(|| {
+                    let icon = ui::icon("parallel", &theme).size(px(12.)).text_color(theme.muted);
+                    let count = div().text_size(px(11.5)).text_color(theme.muted).child(session.helpers.to_string());
+                    div().flex().items_center().gap(px(3.)).child(icon).child(count)
+                });
                 let end = match mark {
                     Some(mark) => render_mark(mark, &theme),
                     None => quiet(ago(session.mtime)).into_any_element(),
                 };
                 let title = div().truncate().child(tidy_title(session.title()));
-                // Below the chat that started it.
-                let line = line.when(session.by.is_some(), |d| {
-                    d.pl(px(30.)).child(div().absolute().left(px(17.)).top_0().bottom_0().w(px(1.)).bg(theme.hairline))
-                });
                 self.chat_row(line, &session, live, theme, cx)
                     .gap(px(10.))
                     .when(mark.is_some(), |d| d.text_color(theme.text))
                     .child(div().min_w_0().flex_1().line_height(px(18.)).child(title).children(detail))
                     .child(
-                        div().flex_none().flex().items_center().gap(px(7.)).children(copy).children(agent).child(end),
+                        div()
+                            .flex_none()
+                            .flex()
+                            .items_center()
+                            .gap(px(7.))
+                            .children(helpers)
+                            .children(copy)
+                            .children(agent)
+                            .child(end),
                     )
                     .into_any_element()
             }
@@ -822,7 +831,8 @@ impl Workspace {
     /// How many chats work and how many wait; a click lists only those.
     fn render_filters(&self, theme: Theme, cx: &mut Context<Self>) -> Option<AnyElement> {
         let sessions = &self.transcript.read(cx).replica.sessions;
-        let count = |mark| sessions.iter().filter(|s| self.mark_of(s) == Some(mark)).count();
+        let own = || sessions.iter().filter(|s| s.by.is_none());
+        let count = |mark| own().filter(|s| self.mark_of(s) == Some(mark)).count();
         let filters = [
             (Mark::Blocked, count(Mark::Blocked), "needs you", "need you"),
             (Mark::Working, count(Mark::Working), "working", "working"),

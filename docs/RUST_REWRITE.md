@@ -75,7 +75,7 @@ GPUI keeps anything it decodes itself until told otherwise.
 ### Agents
 
 pi, Claude Code, Codex, and anything that speaks the Agent Client Protocol
-(OpenCode, Cursor, Gemini, Copilot). Tive starts the programs that are installed
+(OpenCode, Cursor, Gemini, Antigravity, Copilot). Tive starts the programs that are installed
 and signed in; it never signs in or holds a key. A chat stays with its agent.
 Choosing another one hands over: a new chat whose agent is told, with its first
 prompt, what was said. The picker has a tab per agent, and settings an agent

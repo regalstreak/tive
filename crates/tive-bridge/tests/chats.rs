@@ -234,6 +234,78 @@ fn a_model_can_be_chosen_before_the_first_message() {
 }
 
 #[test]
+fn the_thinking_level_shown_is_the_one_in_use() {
+    if !fake() {
+        return;
+    }
+    let bridge = Bridge::start();
+    let mut app = bridge.connect();
+    app.wait(0, "the model catalog", |f| f["models"].as_array().is_some_and(|models| !models.is_empty()));
+    let (sid, _) = app.new_chat(&bridge.project("a"));
+    let all = json!(["off", "low", "medium", "high"]);
+    app.wait_meta(0, &sid, "the levels of the default model", |meta| meta["thinkingLevels"] == all);
+    app.send(json!({"type": "set_thinking", "sid": sid, "level": "medium"}));
+
+    // This model has no medium.
+    let from = app.mark();
+    app.send(json!({"type": "set_model", "sid": sid, "provider": "fakeprov", "modelId": "fake-smart", "label": "Fake Smart"}));
+    app.wait_meta(from, &sid, "the levels of the other model", |meta| {
+        meta["thinkingLevels"] == json!(["low", "high"]) && meta["thinkingLevel"] == "high"
+    });
+    let from = app.mark();
+    app.send(json!({"type": "set_thinking", "sid": sid, "level": "low"}));
+    app.wait_meta(from, &sid, "a level it has", |meta| meta["thinkingLevel"] == "low");
+    app.send(json!({"type": "set_thinking", "sid": sid, "level": "medium"}));
+    app.listen(Duration::from_millis(500));
+    let latest = app.frames[from..].iter().rfind(|f| f["type"] == "meta" && f["sid"] == *sid).unwrap();
+    assert_eq!(latest["meta"]["thinkingLevel"], "high", "it shows a level that is not in use");
+}
+
+#[test]
+fn pi_asks_once_it_has_limits_and_keeps_them() {
+    if !fake() {
+        return;
+    }
+    let mut bridge = Bridge::start();
+    let mut app = bridge.connect();
+    let (sid, _) = app.new_chat(&bridge.project("a"));
+    app.wait_meta(0, &sid, "no limits", |meta| meta["access"] == "full");
+    app.turn(&sid, "TOOL one", "L1");
+    let last = |app: &mut support::Client| text(app.messages(&sid).last().unwrap(), "text").to_owned();
+    assert_eq!(last(&mut app), "The tool said hi.");
+
+    app.send(json!({"type": "set_access", "sid": sid, "access": "edits"}));
+    let from = app.prompt(&sid, "TOOL two", "L2");
+    let asked = app.wait_meta(from, &sid, "a question", |meta| meta["dialog"].is_object());
+    let dialog = &asked["dialog"];
+    assert_eq!((text(dialog, "title"), text(dialog, "message")), ("Run this command?", "echo hi"));
+    app.send(json!({"type": "ui_response", "sid": sid, "id": dialog["id"], "value": "Don't allow"}));
+    app.wait_done(from, &sid);
+    assert_eq!(last(&mut app), "It was refused.");
+
+    bridge.restart();
+    let mut app = bridge.connect();
+    app.open(&sid);
+    let is_limited = |f: &Value| f["type"] == "session" && f["sid"] == *sid && f["meta"]["access"] == "edits";
+    app.wait(0, "the limits of before", is_limited);
+}
+
+#[test]
+fn a_pi_with_limits_that_would_not_ask_is_not_used() {
+    if !fake() {
+        return;
+    }
+    let bridge = Bridge::start_with(vec![("FAKE_ASKS_NOT".into(), "1".into())]);
+    let mut app = bridge.connect();
+    let from = app.mark();
+    app.send(json!({"type": "new", "cwd": bridge.project("a"), "access": "ask", "localId": "n"}));
+    let sid = text(&app.wait_type(from, "created"), "sid").to_owned();
+    app.prompt(&sid, "TOOL", "L1");
+    app.wait(from, "that it was not delivered", |f| f["type"] == "toast" && f.to_string().contains("not delivered"));
+    assert!(app.messages(&sid).iter().all(|message| message["role"] == "user"));
+}
+
+#[test]
 fn only_an_empty_chat_can_change_folder() {
     if !fake() {
         return;
@@ -486,4 +558,36 @@ fn chats_are_found_by_what_was_said_and_can_be_put_aside() {
     bridge.restart();
     let mut app = bridge.connect();
     app.wait(0, "the marks after a restart", marked);
+}
+
+#[test]
+fn a_chat_of_pi_goes_back_and_forth_in_its_file() {
+    if !fake() {
+        return;
+    }
+    let bridge = Bridge::start();
+    let mut app = bridge.connect();
+    let (sid, _) = app.new_chat(&bridge.project("a"));
+    app.turn(&sid, "one", "L1");
+    app.turn(&sid, "two", "L2");
+    let from = app.mark();
+    app.send(json!({"type": "go_back", "sid": sid, "message": "L2"}));
+    assert_eq!(app.wait_type(from, "went_back")["text"], "two");
+    app.turn(&sid, "other", "L3");
+    let said = |app: &support::Client| {
+        let prompts = app.messages(&sid).into_iter().filter(|m| m["role"] == "user");
+        prompts.map(|m| text(&m, "text").to_owned()).collect::<Vec<_>>()
+    };
+    assert_eq!(said(&app), ["one", "other"]);
+    let file = std::fs::read_dir(bridge.dir.join("sessions"))
+        .unwrap()
+        .flatten()
+        .find(|f| f.file_name().to_string_lossy().contains(&*sid));
+    let written = std::fs::read_to_string(file.expect("one file, under the same name").path()).unwrap();
+    assert!(written.contains("other") && !written.contains("\"two\""), "{written}");
+    app.send(json!({"type": "version", "sid": sid, "message": "L3", "to": 1}));
+    app.listen(Duration::from_millis(500));
+    assert_eq!(said(&app), ["one", "two"]);
+    app.turn(&sid, "after two", "L4");
+    assert_eq!(said(&app), ["one", "two", "after two"]);
 }

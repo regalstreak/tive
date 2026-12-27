@@ -97,7 +97,7 @@ fn read_added(path: &Path, len: u64, info: &mut FileInfo) -> std::io::Result<()>
             Some("message") if string(&entry["message"], "role") == Some("user") => {
                 let text = from_agent_message(&entry["message"], "").map(|m| m.text).unwrap_or_default();
                 if !text.is_empty() {
-                    info.preview = Some(text.chars().take(120).collect());
+                    info.preview = Some(tive_proto::typed(&text).chars().take(120).collect());
                 }
             }
             _ => {}

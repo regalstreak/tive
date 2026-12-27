@@ -27,8 +27,21 @@ well, so that "stop at 30%" and "go on until you are on pace" work.
 
 ## Accounts, secrets, and Tive for other agents
 
-To be designed first. Several accounts for one agent, secrets that a command can use and no model
-reads, and an MCP server by which Grok Bot, ChatGPT or Claude can work with the chats here.
+Put off on 2026-12-27, as each is a lot of work. What was thought of so far:
+
+- **Accounts.** A folder for each (`CLAUDE_CONFIG_DIR`, `CODEX_HOME`), in which the agent signs in by
+  itself; checked that both then have a login of their own. Tive sees no password. One is the
+  default of a project, a chat or `tive agent --account` can take another. History, skills and
+  settings are shared, unless an account is to be kept apart. Never switched by itself when one
+  runs out, as that may be against the rules of the provider.
+- **Secrets.** The agent asks, a private card shows up, and `tive run --secret NAME -- COMMAND` runs
+  with it while its value is taken out of what the agent reads. Allowed once for each project
+  and exact command. Kept in a private file or 1Password, not the Keychain. It stops accidents, not
+  an agent that means harm: that could print it in disguise.
+- **For other agents (MCP).** Those in a cloud need a public address with OAuth. Our server would pass
+  the bytes on still encrypted, and only the bridge has the certificate. One approves it in Tive,
+  for some projects, to read or to start chats as well. Those never have full access unless the
+  user says so, and only the user answers what they ask: such a bot reads things written by others.
 
 ## Agents that make pictures, sounds and music
 

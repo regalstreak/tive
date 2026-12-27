@@ -11,6 +11,8 @@ struct Session: Identifiable, Equatable {
     var activity: String, agent: String, pinned: Bool, archived: Bool, project: String?, worktree: String?
     /// The chat above it in the list, which started it.
     var by: String?
+    /// How many agents work for it right now.
+    var helpers: Int
 
     /// Worked out once, as lists ask for it again and again.
     let title: String
@@ -22,7 +24,7 @@ struct Session: Identifiable, Equatable {
         sid = j["sid"].str; name = j["name"].text; preview = j["preview"].text; mtime = j["mtime"].number ?? 0
         cwd = j["cwd"].text; busy = j["busy"].flag; blocked = j["blocked"].flag; activity = j["activity"].str
         agent = j["agent"].text ?? "pi"; pinned = j["pinned"].flag; archived = j["archived"].flag
-        project = j["project"].text; worktree = j["worktree"].text; by = j["by"].text
+        project = j["project"].text; worktree = j["worktree"].text; by = j["by"].text; helpers = j["helpers"].int
         let said = (name ?? preview ?? "").split(whereSeparator: \.isNewline).first { !$0.allSatisfy(\.isWhitespace) }
         title = tidyTitle(said.map(String.init) ?? "New chat")
     }
@@ -85,12 +87,30 @@ struct Usage: Equatable {
 
 struct Totals: Equatable { let files: Int, additions: Int, deletions: Int }
 
+/// How much of a plan is used, from 0 to 1, and when that starts over.
+struct Limit: Equatable {
+    let name: String, used: Double, resetsAt: Double?
+
+    var startsOver: String? {
+        guard let resetsAt else { return nil }
+        let minutes = Int(max(0, resetsAt / 1000 - Date().timeIntervalSince1970) / 60)
+        let (count, unit) = minutes < 60 ? (max(1, minutes), "minute") : minutes < 2880 ? ((minutes + 30) / 60, "hour") : ((minutes + 720) / 1440, "day")
+        return "Starts over in \(count) \(unit)\(count == 1 ? "" : "s")"
+    }
+}
+
 struct Queued: Equatable, Identifiable { let id: String, text: String }
 
 struct Meta: Equatable {
     var cwd: String?, name: String?, preview: String?, model: Model?, thinkingLevel: String?, busy = false, note: String?
     var dialog: Dialog?, agent = "pi", access: String?, usage: Usage?, carriedFrom: String?, changes: Totals?
     var queue: [Queued] = [], branch: String?, isCopy = false, project = ""
+    /// Those its model has, once the agent has said so.
+    var thinkingLevels: [String]?
+    /// Of the plan of its agent; empty if that does not say.
+    var limits: [Limit] = []
+    /// By the id of a prompt that was said in several ways: which of how many.
+    var versions: [String: [Int]] = [:]
     /// Why the last turn ended early: a title, what can be done, what the agent said.
     var problem: [String]?
 
@@ -101,9 +121,12 @@ struct Meta: Equatable {
 
     init(_ j: J) {
         cwd = j["cwd"].text; name = j["name"].text; preview = j["preview"].text; model = Model(j["model"])
+        if j["thinkingLevels"].isThere { thinkingLevels = j["thinkingLevels"].list.map(\.str) }
         thinkingLevel = j["thinkingLevel"].text; busy = j["busy"].flag; note = j["note"].text; dialog = Dialog(j["dialog"])
         agent = j["agent"].text ?? "pi"; access = j["access"].text; carriedFrom = j["carriedFrom"].text
         let u = j["usage"], c = j["changes"], w = j["worktree"]
+        versions = (j["versions"].any as? [String: [Int]]) ?? [:]
+        limits = j["limits"].list.map { Limit(name: $0["name"].str, used: $0["used"].number ?? 0, resetsAt: $0["resetsAt"].number) }
         if u.isThere { usage = Usage(used: u["used"].number, size: u["size"].number, cost: u["cost"].number) }
         if c.isThere { changes = Totals(files: c["files"].int, additions: c["additions"].int, deletions: c["deletions"].int) }
         queue = j["queue"].list.map { Queued(id: $0["id"].str, text: $0["text"].str) }
@@ -136,10 +159,28 @@ struct Block: Equatable {
 struct Attached: Equatable {
     let name: String, mime: String, blob: String, isText: Bool, data: String
 
+    /// A picture next to the computer that a message leads to.
+    init(picture path: String, of message: String) {
+        name = path.split(separator: "/").last.map(String.init) ?? path
+        mime = "image/*"; blob = "picture/\(message)/\(path)"; isText = false; data = ""
+    }
+
     init(_ j: J) {
         name = j["name"].str; mime = j["mime"].str; blob = j["blob"].str; isText = j["isText"].flag; data = j["data"].str
     }
 }
+
+/// What going back to before a message would do, in words.
+struct Going: Equatable {
+    let message: String, files: Int, says: String, stays: String?
+
+    init?(_ j: J) {
+        if !j.isThere { return nil }
+        message = j["message"].str; files = j["files"].int; says = j["says"].str; stays = j["stays"].text
+    }
+}
+
+struct ShownFile: Equatable { let path: String, size: Int }
 
 struct Message: Equatable, Identifiable {
     let id: String, role: String, text: String, thinking: String, files: [Attached]
@@ -148,6 +189,12 @@ struct Message: Equatable, Identifiable {
 
     /// A tool that made a picture: an answer of its own.
     let made: Bool
+    /// Who said it, in a chat that went from one agent to another.
+    let agent: String?
+    /// Files that a tool put here for the user.
+    let shows: [ShownFile]
+    /// What Tive told the agent by itself, in one line.
+    let notice: String?
     /// Work on the way to an answer, rather than something said.
     private(set) var isActivity: Bool
 
@@ -161,8 +208,10 @@ struct Message: Equatable, Identifiable {
         blocks = j["blocks"].list.map(Block.init); files = j["files"].list.map(Attached.init); tool = j["tool"].text
         path = j["path"].text; command = j["command"].text; diff = j["diff"].str; result = j["result"].str
         added = j["added"].int; removed = j["removed"].int
-        made = j["made"].flag
-        isActivity = (role == "tool" && !made) || (role == "assistant" && text.allSatisfy(\.isWhitespace))
+        agent = j["agent"].text
+        shows = j["shows"].list.map { ShownFile(path: $0["path"].str, size: $0["size"].int) }
+        made = j["made"].flag; notice = j["notice"].text
+        isActivity = (role == "tool" && !made && shows.isEmpty) || (role == "assistant" && text.allSatisfy(\.isWhitespace))
     }
 }
 
@@ -179,6 +228,43 @@ struct ChangedFile: Equatable, Identifiable {
     init(_ j: J) {
         path = j["path"].str; oldPath = j["oldPath"].text; status = j["status"].str; additions = j["additions"].int
         deletions = j["deletions"].int; binary = j["binary"].flag
+    }
+}
+
+/// The pull request of a branch.
+struct PullRequest: Equatable {
+    /// `state`: open, draft, merged or closed. `review`: approved, changes, waiting or none.
+    let number: Int, title: String, url: String, state: String, base: String, head: String, additions: Int, deletions: Int
+    let checks: [Check], failed: Int, running: Int, review: String, comments: [Comment], earlier: Int
+    /// Why it cannot be merged.
+    let blocks: String?, conflicts: Bool
+
+    struct Check: Equatable { let name: String, of: String?, state: String, url: String? }
+    struct Comment: Equatable { let by: String, text: String, at: Double?, path: String?, line: Int?, url: String? }
+
+    init?(_ j: J) {
+        if !j.isThere { return nil }
+        number = j["number"].int; title = j["title"].str; url = j["url"].str; state = j["state"].str; base = j["base"].str
+        head = j["head"].str; additions = j["additions"].int; deletions = j["deletions"].int
+        checks = j["checks"].list.map { Check(name: $0["name"].str, of: $0["of"].text, state: $0["state"].str, url: $0["url"].text) }
+        failed = j["failed"].int; running = j["running"].int; review = j["review"].str; earlier = j["earlier"].int
+        comments = j["comments"].list.map {
+            Comment(by: $0["by"].str, text: $0["text"].str, at: $0["at"].number, path: $0["path"].text, line: $0["line"].number.map(Int.init), url: $0["url"].text)
+        }
+        blocks = j["blocks"].text; conflicts = j["conflicts"].flag
+    }
+
+    var isOpen: Bool { state == "open" || state == "draft" }
+
+    var checksSay: String {
+        ["failed", "running", "passed", "skipped"].compactMap { state in
+            let count = checks.count { $0.state == state }
+            return count == 0 ? nil : "\(count) \(state)"
+        }.joined(separator: ", ")
+    }
+
+    var reviewSays: String {
+        ["approved": "Approved", "changes": "Changes were asked for", "waiting": "Waiting for a review"][review] ?? "No review yet"
     }
 }
 
@@ -218,10 +304,14 @@ struct Shell: Identifiable, Equatable {
 struct Started: Identifiable, Equatable {
     /// `state`: working, waiting for an answer, done or failed.
     let id: String, title: String, detail: String, state: String, agent: String, branch: String?, isChat: Bool, isPage: Bool, isView: Bool
+    /// Of an agent: a sentence about it, what it asks, since when it works, and the pictures it made.
+    let name: String, verb: String, about: String, dialog: Dialog?, since: Double, made: [String]
     var runs: Bool { state == "working" || state == "waiting" }
 
     init(_ j: J) {
         id = j["id"].str; title = j["title"].str; detail = j["detail"].str; state = j["state"].str
+        name = j["name"].str; verb = j["verb"].str; about = j["about"].str; dialog = Dialog(j["dialog"])
+        since = j["since"].number ?? 0; made = j["made"].list.map(\.str)
         agent = j["agent"].str; branch = j["branch"].text; isChat = j["kind"].str == "chat"; isPage = j["kind"].str == "page"
         isView = j["kind"].str == "view"
     }

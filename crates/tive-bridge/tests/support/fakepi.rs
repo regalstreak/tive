@@ -43,6 +43,11 @@ struct Session {
     last_entry: Option<String>,
 }
 
+/// What the extension that Tive gives to pi does.
+fn asks_first() -> bool {
+    std::env::args().any(|arg| arg == "--extension") && std::env::var_os("FAKE_ASKS_NOT").is_none()
+}
+
 fn main() {
     let (sender, commands) = mpsc::channel();
     std::thread::spawn(move || {
@@ -58,6 +63,10 @@ fn main() {
         std::thread::sleep(BOOT);
         out(json!({"type": "extension_ui_request", "id": Uuid::new_v4().to_string(), "method": "setStatus",
             "statusKey": "fake", "statusText": "ready"}));
+        if asks_first() {
+            out(json!({"type": "extension_ui_request", "id": Uuid::new_v4().to_string(), "method": "setStatus",
+                "statusKey": "tive-asks", "statusText": "on"}));
+        }
     });
 
     let mut pi = FakePi {
@@ -207,6 +216,17 @@ impl FakePi {
         self.wait(Some(time), |_| false);
     }
 
+    fn levels(&self) -> &'static [&'static str] {
+        if self.model["id"] == "fake-smart" { &["low", "high"] } else { &["off", "low", "medium", "high"] }
+    }
+
+    /// Like pi, for the nearest level that the model has.
+    fn settle(&mut self) {
+        if !self.levels().contains(&self.thinking.as_str()) {
+            self.thinking = "high".into();
+        }
+    }
+
     fn handle(&mut self, command: Value) {
         let kind = text_of(&command, "type");
         let result = match kind {
@@ -218,11 +238,12 @@ impl FakePi {
             }
             "get_messages" => Ok(json!({"messages": self.session.messages})),
             "get_available_models" => Ok(json!({"models": models()})),
-            "get_available_thinking_levels" => Ok(json!({"levels": ["off", "low", "medium", "high"]})),
+            "get_available_thinking_levels" => Ok(json!({"levels": self.levels()})),
             "get_commands" => Ok(json!({"commands":
                 [{"name": "compact", "description": "Compact context", "source": "extension"}]})),
             "set_model" => {
                 if self.choose_model(text_of(&command, "modelId")) {
+                    self.settle();
                     self.write(
                         "model_change",
                         json!({"provider": self.model["provider"], "modelId": self.model["id"]}),
@@ -234,6 +255,7 @@ impl FakePi {
             }
             "set_thinking_level" => {
                 self.thinking = text_of(&command, "level").to_owned();
+                self.settle();
                 Ok(Value::Null)
             }
             "set_session_name" => {
@@ -346,6 +368,26 @@ impl FakePi {
         self.finish(self.reply(vec![text_block(&said), tool], "toolUse"));
         let event = |kind: &str| json!({"type": kind, "toolCallId": call, "toolName": "bash", "args": args});
         out(event("tool_execution_start"));
+        if asks_first() {
+            let id = Uuid::new_v4().to_string();
+            let wanted = json!({"tool": "bash", "isOfPi": true, "command": "echo hi"});
+            out(json!({"type": "extension_ui_request", "id": id, "method": "select",
+                "title": format!("tive-asks {wanted}"), "options": ["Allow once", "Don't allow"]}));
+            self.dialog = Some(id);
+            self.wait(None, |pi| pi.dialog.is_none());
+            if self.aborted {
+                return;
+            }
+            if self.answer.take().as_deref() != Some("Allow once") {
+                let mut end = event("tool_execution_end");
+                end["result"] = json!({"content": [text_block("The user said no to this.")]});
+                end["isError"] = true.into();
+                out(end);
+                out(json!({"type": "message_start", "message": self.reply(vec![], "stop")}));
+                let said = self.stream("It was refused.", word);
+                return self.finish(self.reply(vec![text_block(&said)], "stop"));
+            }
+        }
         self.pause(word * 3);
         let mut partial = event("tool_execution_update");
         partial["partialResult"] = json!({"content": [text_block("h")]});

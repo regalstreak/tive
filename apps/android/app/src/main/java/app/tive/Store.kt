@@ -100,6 +100,11 @@ class Store(private val context: Context) {
     var shells by mutableStateOf(emptyList<Shell>())
     /** What the agent of the open chat started. */
     var blocks by mutableStateOf(emptyList<Started>())
+    /** The last step back, in words, as long as it can be taken back. */
+    var undone by mutableStateOf<String?>(null)
+    var going by mutableStateOf<Going?>(null)
+    /** The agents that a message of the open chat started, by its id. */
+    var started by mutableStateOf(emptyMap<String, List<Started>>())
     var parent by mutableStateOf<Parent?>(null)
     var pages by mutableStateOf(emptyList<LivePage>())
     var sight by mutableStateOf<Sight?>(null)
@@ -216,10 +221,12 @@ class Store(private val context: Context) {
             }
         }
         "sessions" -> {
-            val started = update.read<List<Started>>("blocks").orEmpty()
+            val running = update.read<List<Started>>("blocks").orEmpty()
+            val agents = update.read<Map<String, List<Started>>>("started").orEmpty()
             val list = update.read<List<Session>>("sessions").orEmpty();
             {
-                blocks = started
+                blocks = running
+                started = agents
                 sessions = list
                 prefs.giveColors(list.map { it.folder })
                 openFirst()
@@ -230,8 +237,10 @@ class Store(private val context: Context) {
             { schedules = list }
         }
         "meta" -> {
-            val started = update.read<List<Started>>("blocks").orEmpty();
+            val running = update.read<List<Started>>("blocks").orEmpty();
+            val agents = update.read<Map<String, List<Started>>>("started").orEmpty()
             val above = update.read<Parent>("parent")
+            val asks = update.read<Going>("going")
             val next = update.read<Meta>("meta") ?: Meta();
             {
                 val before = meta
@@ -239,8 +248,11 @@ class Store(private val context: Context) {
                 open = update.text("open")
                 loading = update.flag("loading")
                 meta = next
-                blocks = started
+                blocks = running
+                started = agents
                 parent = above
+                undone = update.text("undone")
+                going = asks
                 if (isSame && next.dialog != null && next.dialog.id != before.dialog?.id) feel(Feel.Asked)
                 if (standing != null && before.changes != next.changes) refreshChanges()
             }
@@ -402,6 +414,8 @@ class Store(private val context: Context) {
             { speech = next }
         }
         "transcribed" -> ({ voice.written(update.text("id"), update.text("text"), update.text("problem"), sendDraft) })
+        // What was asked there can be asked in another way.
+        "went_back" -> ({ if (draft.text.isBlank()) draft.put(update.text("text").orEmpty()) })
         "toast" -> ({ toast = update.text("text"); gitBusy = false })
         "files" -> {
             val list = update.read<List<String>>("files").orEmpty();
@@ -442,6 +456,25 @@ class Store(private val context: Context) {
             val lines = json.decodeFromString<List<DiffLine>>(answer);
             { diffs[path] = lines }
         }
+        "pull" -> {
+            val next = frame["pull"]?.takeIf { it is JsonObject }?.let { json.decodeFromJsonElement<PullRequest>(it) }
+            val given = (frame["pull"] as? JsonObject);
+            {
+                pull = next
+                pullGiven = given
+                pullAsked = true
+                pullProblem = null
+                gitBusy = false
+                frame.text("note")?.let { toast = it }
+            }
+        }
+        "error" -> ({
+            gitBusy = false
+            if (frame.text("cmd") == "pull") {
+                pullAsked = true
+                pullProblem = frame.text("message")
+            }
+        })
         "pull_request" -> ({ gitBusy = false; frame.text("url")?.let(::webLink)?.let { openLink(context, it) } })
         "merged" -> ({ gitBusy = false; toast = "Merged into ${frame.text("into")}"; refreshChanges() })
         else -> ({ gitBusy = false })
@@ -578,24 +611,39 @@ class Store(private val context: Context) {
             "agent" to text(agent),
             "model" to choices.model?.let { json.encodeToJsonElement(Model.serializer(), it) },
             "thinking" to text(choices.thinking),
-            "access" to text(if (agent == "pi") null else choices.access ?: "edits"),
+            "access" to text(choices.access ?: if (agent == "pi") "full" else "edits"),
         )
     }
 
     fun send(message: String, outgoing: List<Outgoing>) {
         feel(Feel.Sent)
-        val files = outgoing.map {
-            buildJsonObject {
-                put("name", JsonPrimitive(it.name))
-                put("mimeType", JsonPrimitive(it.mime))
-                put("data", JsonPrimitive(it.data))
-                put("isText", JsonPrimitive(it.isText))
-            }
-        }
-        tell("send", "text" to text(message), "attachments" to JsonArray(files))
+        tell("send", "text" to text(message), "attachments" to wire(outgoing))
     }
 
+    private fun wire(outgoing: List<Outgoing>) = JsonArray(outgoing.map {
+        buildJsonObject {
+            put("name", JsonPrimitive(it.name))
+            put("mimeType", JsonPrimitive(it.mime))
+            put("data", JsonPrimitive(it.data))
+            put("isText", JsonPrimitive(it.isText))
+        }
+    })
+
     fun branch(message: String, edit: Boolean) = tell("branch", "message" to text(message), "edit" to JsonPrimitive(edit))
+
+    /** Asks what going back to before a message would do. */
+    fun askBack(message: String) = tell("ask_back", "message" to text(message))
+
+    fun goBack(message: String, chat: Boolean, files: Boolean) =
+        tell("go_back", "message" to text(message), "chat" to JsonPrimitive(chat), "files" to JsonPrimitive(files))
+
+    fun stay() = tell("stay")
+
+    /** Says a message in another way. What came of the first is put aside. */
+    fun sayAgain(message: String, text: String, outgoing: List<Outgoing>, files: Boolean) = tell(
+        "say_again", "message" to text(message), "text" to text(text),
+        "attachments" to wire(outgoing), "files" to JsonPrimitive(files),
+    )
 
     fun loadEarlier() = tell("earlier")
 
@@ -617,19 +665,15 @@ class Store(private val context: Context) {
     fun choose(model: Model) {
         prefs.agent = model.agent
         if (model.agent != "pi") prefs.remember(model.agent) { it.copy(model = model) }
-        val same = meta.agent == model.agent
-        val fields = json.encodeToJsonElement(Model.serializer(), model)
-        if (!same && messages.isNotEmpty()) {
-            tell("hand_over", "agent" to text(model.agent), "model" to fields)
-        } else {
-            command(
-                "set_model",
-                "agent" to text(model.agent),
-                "provider" to text(model.provider),
-                "modelId" to text(model.modelId),
-                "label" to text(model.label),
-            )
-        }
+        val name = agents.firstOrNull { it.id == model.agent }?.name ?: "It"
+        if (meta.agent != model.agent && messages.isNotEmpty()) toast = "$name goes on from here, and knows what was said"
+        command(
+            "set_model",
+            "agent" to text(model.agent),
+            "provider" to text(model.provider),
+            "modelId" to text(model.modelId),
+            "label" to text(model.label),
+        )
     }
 
     fun answer(value: String?) {
@@ -638,6 +682,14 @@ class Store(private val context: Context) {
         feel(if (value == null || refuses(value)) Feel.No else Feel.Yes)
         val confirmed = if (dialog.method == "confirm" && value != null) JsonPrimitive(value == "Allow") else null
         command("ui_response", "id" to text(dialog.id), reply, "confirmed" to confirmed)
+    }
+
+    /** An answer to what an agent asks that this chat started. */
+    fun answer(agent: Started, option: String) {
+        val dialog = agent.dialog ?: return
+        feel(if (refuses(option)) Feel.No else Feel.Yes)
+        val said = if (dialog.method == "confirm") "confirmed" to JsonPrimitive(option == "Allow") else "value" to JsonPrimitive(option)
+        request("ui_response", "sid" to text(agent.id), "id" to text(dialog.id), said)
     }
 
     fun picture(blob: String) {
@@ -818,6 +870,20 @@ class Store(private val context: Context) {
         context.getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("Tive", text))
 
     // --- changes ---
+
+    /** The pull request of the branch, as it was told, and why it could not be. */
+    var pull by mutableStateOf<PullRequest?>(null)
+    private var pullGiven: JsonObject? = null
+    var pullAsked by mutableStateOf(false)
+    var pullProblem by mutableStateOf<String?>(null)
+
+    fun askPull() = command("pull")
+
+    /** For the agent to see to: checks, comments or conflicts. */
+    fun pullTask(about: String) {
+        command("pull_task", "about" to text(about), "pull" to pullGiven)
+        toast = "Handed to the agent"
+    }
 
     fun refreshChanges() = command("changes", "scope" to if (turnOnly) text("turn") else null)
 

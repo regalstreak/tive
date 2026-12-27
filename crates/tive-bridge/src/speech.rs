@@ -133,10 +133,12 @@ fn read_json(path: &Path) -> Value {
     std::fs::read(path).ok().and_then(|raw| serde_json::from_slice(&raw).ok()).unwrap_or_default()
 }
 
-/// The key pi has for a provider. That of OpenRouter does not run out.
+/// The key pi has for a provider. Signing in to OpenRouter gives a key as well;
+/// with any other it is a session of pi's, which is not for us to use.
 fn key_of_pi(provider: &str) -> Option<String> {
     let known = &read_json(&home().join(".pi/agent/auth.json"))[provider];
-    known["key"].as_str().or(known["access"].as_str()).filter(|key| !key.is_empty()).map(str::to_owned)
+    let of_session = known["access"].as_str().filter(|_| provider == "openrouter");
+    known["key"].as_str().or(of_session).filter(|key| !key.is_empty()).map(str::to_owned)
 }
 
 fn key_of_openrouter() -> Option<String> {

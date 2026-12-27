@@ -51,12 +51,22 @@ enum Mark: Int { case blocked, working, unseen }
 
     private(set) var standing: Standing?
     private(set) var turnOnly = false
+    /// The pull request of the branch, as it was told, and why it could not be.
+    private(set) var pull: PullRequest?
+    @ObservationIgnored private var pullGiven: Any?
+    private(set) var pullAsked = false
+    private(set) var pullProblem: String?
     private(set) var diffs: [String: [DiffLine]] = [:]
     private(set) var gitBusy = false
 
     private(set) var shells: [Shell] = []
     /// What the agent of the open chat started.
     private(set) var blocks: [Started] = []
+    /// The last step back, in words, as long as it can be taken back.
+    private(set) var undone: String?
+    private(set) var going: Going?
+    /// The agents that a message of the open chat started, by its id.
+    private(set) var started: [String: [Started]] = [:]
     private(set) var parent: Parent?
     private(set) var pages: [LivePage] = []
     var sight: Sight?
@@ -149,9 +159,10 @@ enum Mark: Int { case blocked, working, unseen }
             let (id, text, why) = (u["id"].str, u["text"].text, u["problem"].text)
             return { [self] in voice.written(id, text, why) }
         case "sessions":
-            let list = u["sessions"].list.map(Session.init), started = u["blocks"].list.map(Started.init)
+            let list = u["sessions"].list.map(Session.init), running = u["blocks"].list.map(Started.init), agents = Self.agents(u)
             return { [self] in
-                if started != blocks { blocks = started }
+                if running != blocks { blocks = running }
+                if agents != started { started = agents }
                 if list != sessions { sessions = list }
                 prefs.giveColors(list.map(\.folder))
                 openFirst()
@@ -160,15 +171,18 @@ enum Mark: Int { case blocked, working, unseen }
             let list = u["schedules"].list.map(Schedule.init)
             return { [self] in schedules = list }
         case "meta":
-            let started = u["blocks"].list.map(Started.init)
-            let above = Parent(u["parent"])
+            let running = u["blocks"].list.map(Started.init), agents = Self.agents(u)
+            let above = Parent(u["parent"]), back = u["undone"].text, asks = Going(u["going"])
             let next = Meta(u["meta"]), sid = u["open"].text, loads = u["loading"].flag
             return { [self] in
                 let before = meta, isSame = open == sid && !loading
                 (open, loading) = (sid, loads)
                 if next != meta { meta = next }
-                if started != blocks { blocks = started }
+                if running != blocks { blocks = running }
+                if agents != started { started = agents }
                 if above != parent { parent = above }
+                if back != undone { undone = back }
+                if asks != going { going = asks }
                 if isSame, let dialog = next.dialog, dialog.id != before.dialog?.id { feel(.asked) }
                 if standing != nil && before.changes != next.changes { refreshChanges() }
             }
@@ -262,6 +276,8 @@ enum Mark: Int { case blocked, working, unseen }
             }
         case "plugin": return { [self] in pluginSaid(u["frame"]) }
         case "matches": return { [self] in matches = (u["query"].str, u["at"].list.map(\.int)) }
+        // What was asked there can be asked in another way.
+        case "went_back": return { [self] in if draft.text.allSatisfy(\.isWhitespace) { draft.put(u["text"].str) } }
         case "toast": return { [self] in toast = u["text"].text; gitBusy = false }
         case "files": return { [self] in files = (u["query"].str, u["files"].list.map(\.str)) }
         case "found":
@@ -294,6 +310,17 @@ enum Mark: Int { case blocked, working, unseen }
             let path = frame["path"].str
             let lines = Core.call("diff", ["diff": frame["diff"].str, "path": path]).list.map(DiffLine.init)
             return { [self] in diffs[path] = lines }
+        case "pull":
+            let next = PullRequest(frame["pull"]), given = frame["pull"].any
+            return { [self] in
+                (pull, pullGiven, pullAsked, pullProblem, gitBusy) = (next, given, true, nil, false)
+                if let note = frame["note"].text { toast = note }
+            }
+        case "error":
+            return { [self] in
+                gitBusy = false
+                if frame["cmd"].str == "pull" { (pullAsked, pullProblem) = (true, frame["message"].text) }
+            }
         case "pull_request":
             return { [self] in
                 gitBusy = false
@@ -388,14 +415,28 @@ enum Mark: Int { case blocked, working, unseen }
         let choices = prefs.choices(agent)
         Core.call("new", [
             "cwd": folder ?? (meta.folder.isEmpty ? defaultCwd : meta.folder), "agent": agent, "model": choices["model"],
-            "thinking": choices["thinking"], "access": agent == "pi" ? nil : choices["access"] ?? "edits",
+            "thinking": choices["thinking"], "access": choices["access"] ?? (agent == "pi" ? "full" : "edits"),
         ])
     }
 
     func send(_ message: String, _ outgoing: [Outgoing]) {
         feel(.sent)
-        let files = outgoing.map { ["name": $0.name, "mimeType": $0.mime, "data": $0.data, "isText": $0.isText] as [String: Any] }
-        Core.call("send", ["text": message, "attachments": files])
+        Core.call("send", ["text": message, "attachments": wire(outgoing)])
+    }
+
+    private func wire(_ outgoing: [Outgoing]) -> [[String: Any]] {
+        outgoing.map { ["name": $0.name, "mimeType": $0.mime, "data": $0.data, "isText": $0.isText] }
+    }
+
+    /// Asks what going back to before a message would do.
+    func askBack(_ message: String) { Core.call("ask_back", ["message": message]) }
+    func goBack(_ message: String, chat: Bool, files: Bool) { Core.call("go_back", ["message": message, "chat": chat, "files": files]) }
+    func stay() { Core.call("stay") }
+
+    /// Says a message in another way. What came of the first is put aside.
+    func sayAgain(_ message: String, _ text: String, _ outgoing: [Outgoing], files: Bool) {
+        feel(.sent)
+        Core.call("say_again", ["message": message, "text": text, "attachments": wire(outgoing), "files": files])
     }
 
     func branch(_ message: String, edit: Bool) { Core.call("branch", ["message": message, "edit": edit]) }
@@ -417,10 +458,21 @@ enum Mark: Int { case blocked, working, unseen }
         prefs.agent = model.agent
         if model.agent != "pi" { prefs.remember(model.agent, "model", model.fields) }
         if meta.agent != model.agent && !messages.isEmpty {
-            Core.call("hand_over", ["agent": model.agent, "model": model.fields])
-        } else {
-            command("set_model", model.fields)
+            toast = "\(agents.first { $0.id == model.agent }?.name ?? "It") goes on from here, and knows what was said"
         }
+        command("set_model", model.fields)
+    }
+
+    private static func agents(_ u: J) -> [String: [Started]] {
+        (u["started"].any as? [String: Any] ?? [:]).mapValues { J($0).list.map(Started.init) }
+    }
+
+    /// An answer to what an agent asks that this chat started.
+    func answer(_ agent: Started, _ option: String) {
+        guard let dialog = agent.dialog else { return }
+        feel(refuses(option) ? .no : .yes)
+        let confirms = dialog.method == "confirm"
+        request("ui_response", ["sid": agent.id, "id": dialog.id, "value": confirms ? nil : option, "confirmed": confirms ? option == "Allow" : nil])
     }
 
     func answer(_ value: String?) {
@@ -627,6 +679,15 @@ enum Mark: Int { case blocked, working, unseen }
     // MARK: Changes
 
     private var scope: String? { turnOnly ? "turn" : nil }
+    func askPull() { command("pull") }
+    func forgetPull() { (pull, pullGiven, pullAsked, pullProblem) = (nil, nil, false, nil) }
+
+    /// For the agent to see to: checks, comments or conflicts.
+    func pullTask(_ about: String) {
+        command("pull_task", ["about": about, "pull": pullGiven])
+        toast = "Handed to the agent"
+    }
+
     func refreshChanges() { command("changes", ["scope": scope]) }
     func loadDiff(_ path: String) { command("diff", ["path": path, "scope": scope]) }
 

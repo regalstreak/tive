@@ -60,7 +60,7 @@ fun Sheets(store: Store, nav: Navigator, pickers: Pickers, sheet: Sheet) {
         Sheet.Usage -> UsageSheet(store, close)
         Sheet.Dictation -> DictationSheet(store)
         is Sheet.Chat -> ChatMenu(store, sheet.session, { nav.finding = true }, close)
-        is Sheet.Said -> SaidMenu(sheet.message, nav, close)
+        is Sheet.Said -> SaidMenu(store, sheet.message, nav, close)
         is Sheet.Project -> ProjectMenu(store, sheet.folder, close)
         is Sheet.Queued -> QueuedMenu(store, sheet.message, close)
         is Sheet.Live -> LiveSheet(store, sheet.page, close)
@@ -117,7 +117,7 @@ private fun Thinking(store: Store, close: () -> Unit) = Column(Modifier.padding(
     val offered = store.agents.firstOrNull { it.id == meta.agent }?.thinkingLevels.orEmpty()
     val usual = if (meta.agent == "pi") listOf("off", "low", "medium", "high") else emptyList()
     listOf("off", "minimal", "low", "medium", "high", "xhigh", "max")
-        .filter { it in usual || it in offered || it == meta.thinkingLevel }
+        .filter { meta.thinkingLevels?.contains(it) ?: (it in usual || it in offered || it == meta.thinkingLevel) }
         .forEach { level ->
             Option(level.replaceFirstChar { it.uppercase() }, chosen = level == meta.thinkingLevel) {
                 store.feel(Feel.Step)
@@ -285,6 +285,21 @@ private fun UsageSheet(store: Store, close: () -> Unit) {
             "Cost" to cost,
         )
         lines.forEach { (name, value) -> if (value != null) Row { Txt(name, color = colors.muted); Gap(); Txt(value) } }
+        Txt("Your plan", Modifier.padding(top = 6.dp), size = 18.sp, weight = FontWeight.SemiBold)
+        store.meta.limits.forEach { limit ->
+            Column(verticalArrangement = Arrangement.spacedBy(7.dp)) {
+                Row { Txt(limit.name, color = colors.muted); Gap(); Txt("${(limit.used * 100).toInt()}% used") }
+                Box(Modifier.fillMaxWidth().height(7.dp).clip(CircleShape).background(colors.active)) {
+                    val full = if (limit.used > 0.8f) colors.working else colors.accent
+                    Box(Modifier.fillMaxWidth(limit.used.coerceIn(0.015f, 1f)).fillMaxHeight().clip(CircleShape).background(full))
+                }
+                limit.startsOver?.let { Txt(it, size = 13.sp, color = colors.faint) }
+            }
+        }
+        if (store.meta.limits.isEmpty()) {
+            val agent = store.agents.firstOrNull { it.id == store.meta.agent }?.name ?: "The agent"
+            Txt("$agent does not say how much is left", color = colors.muted)
+        }
         Pill("Compact", Modifier.fillMaxWidth(), enabled = !store.meta.busy) { store.command("compact"); close() }
         Txt("Sums the conversation up to make room", size = 13.sp, color = colors.faint)
     }
@@ -339,10 +354,20 @@ private fun ChatMenu(
 }
 
 @Composable
-private fun SaidMenu(message: Message, nav: Navigator, close: () -> Unit) = Column(Modifier.padding(horizontal = 8.dp)) {
+private fun SaidMenu(store: Store, message: Message, nav: Navigator, close: () -> Unit) = Column(Modifier.padding(horizontal = 8.dp)) {
     val copy = rememberCopy()
+    Option("Edit and send again", "The replies after it are put aside", "edit") {
+        // Whether there are files to go back with it.
+        store.askBack(message.id)
+        nav.editing = message
+        close()
+    }
+    Option("Go back to here…", "The chat, the files or both", "undo") { store.askBack(message.id); close() }
+    Option("Branch into a new chat", "This one stays as it is", "fork") {
+        store.branch(message.id, false)
+        close()
+    }
     Option("Copy", icon = "copy") { copy(message.text); close() }
-    Option("Edit and send again", "In a new chat, from this point", "edit") { nav.editing = message; close() }
 }
 
 @Composable

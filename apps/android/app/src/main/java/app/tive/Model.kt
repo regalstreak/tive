@@ -33,6 +33,8 @@ data class Session(
     val worktree: String? = null,
     /** The chat above it in the list, which started it. */
     val by: String? = null,
+    /** How many agents work for it right now. */
+    val helpers: Int = 0,
 ) {
     val folder get() = project ?: cwd ?: ""
     val title get() = tidyTitle((name ?: preview ?: "").lineSequence().firstOrNull { it.isNotBlank() } ?: "New chat")
@@ -62,6 +64,67 @@ data class Agent(
     val defaultModel: Model? = null,
     val problem: String? = null,
 )
+
+/** The pull request of a branch. */
+@Immutable
+@Serializable
+data class PullRequest(
+    val number: Long = 0, val title: String = "", val url: String = "",
+    /** `open`, `draft`, `merged` or `closed`. */
+    val state: String = "",
+    val base: String = "", val head: String = "", val additions: Int = 0, val deletions: Int = 0,
+    val checks: List<Check> = emptyList(), val failed: Int = 0, val running: Int = 0,
+    /** `approved`, `changes`, `waiting` or `none`. */
+    val review: String = "",
+    val comments: List<Comment> = emptyList(), val earlier: Int = 0,
+    /** Why it cannot be merged. */
+    val blocks: String? = null,
+    val conflicts: Boolean = false,
+) {
+    val isOpen get() = state == "open" || state == "draft"
+    val checksSay get() = listOf("failed", "running", "passed", "skipped").mapNotNull { state ->
+        checks.count { it.state == state }.takeIf { it > 0 }?.let { "$it $state" }
+    }.joinToString(", ")
+    val reviewSays get() = when (review) {
+        "approved" -> "Approved"
+        "changes" -> "Changes were asked for"
+        "waiting" -> "Waiting for a review"
+        else -> "No review yet"
+    }
+}
+
+@Immutable
+@Serializable
+data class Check(val name: String = "", val of: String? = null, val state: String = "", val url: String? = null)
+
+@Immutable
+@Serializable
+data class Comment(
+    val by: String? = null, val text: String = "", val at: Double? = null, val path: String? = null, val line: Int? = null, val url: String? = null,
+)
+
+/** What going back to before a message would do, in words. */
+@Immutable
+@Serializable
+data class Going(val message: String = "", val files: Int = 0, val says: String = "", val stays: String? = null)
+
+@Immutable
+@Serializable
+data class ShownFile(val path: String = "", val size: Long = 0)
+
+/** How much of a plan is used, from 0 to 1, and when that starts over. */
+@Serializable
+data class Limit(val name: String = "", val used: Float = 0f, val resetsAt: Long? = null) {
+    val startsOver: String? get() {
+        val minutes = ((resetsAt ?: return null) - System.currentTimeMillis()).coerceAtLeast(0) / 60_000
+        val (count, unit) = when {
+            minutes < 60 -> minutes.coerceAtLeast(1) to "minute"
+            minutes < 2880 -> (minutes + 30) / 60 to "hour"
+            else -> (minutes + 720) / 1440 to "day"
+        }
+        return "Starts over in $count $unit${if (count == 1L) "" else "s"}"
+    }
+}
 
 @Serializable
 data class Dialog(
@@ -95,6 +158,8 @@ data class Meta(
     val preview: String? = null,
     val model: Model? = null,
     val thinkingLevel: String? = null,
+    /** Those its model has, once the agent has said so. */
+    val thinkingLevels: List<String>? = null,
     val busy: Boolean = false,
     val note: String? = null,
     val dialog: Dialog? = null,
@@ -102,6 +167,10 @@ data class Meta(
     val agent: String = "pi",
     val access: String? = null,
     val usage: Usage? = null,
+    /** Of the plan of its agent; empty if that does not say. */
+    val limits: List<Limit> = emptyList(),
+    /** By the id of a prompt that was said in several ways: which of how many. */
+    val versions: Map<String, List<Int>>? = null,
     val carriedFrom: String? = null,
     val changes: Totals? = null,
     val queue: List<Queued> = emptyList(),
@@ -158,9 +227,17 @@ data class Message(
     val removed: Int = 0,
     /** A tool that made a picture: an answer of its own. */
     val made: Boolean = false,
+    /** Who said it, in a chat that went from one agent to another. */
+    val agent: String? = null,
+    /** Files that a tool put here for the user. */
+    val shows: List<ShownFile> = emptyList(),
+    /** A tool that has other agents do something. */
+    val starts: Boolean = false,
+    /** What Tive told the agent by itself, in one line. */
+    val notice: String? = null,
 ) {
     /** Work on the way to an answer, rather than something said. */
-    val isActivity get() = (role == "tool" && !made) || (role == "assistant" && text.isBlank())
+    val isActivity get() = (role == "tool" && !made && shows.isEmpty()) || (role == "assistant" && text.isBlank())
 }
 
 @Immutable
@@ -217,6 +294,9 @@ data class Started(
     val id: String = "", val kind: String = "", val title: String = "", val detail: String = "",
     /** working, waiting for an answer, done or failed. */
     val state: String = "", val agent: String = "", val branch: String? = null,
+    /** Of an agent: a sentence about it, what it asks, since when it works, and the pictures it made. */
+    val name: String = "", val verb: String = "", val about: String = "",
+    val dialog: Dialog? = null, val since: Long = 0, val made: List<String> = emptyList(),
 ) {
     val runs get() = state == "working" || state == "waiting"
     val isChat get() = kind == "chat"

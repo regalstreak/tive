@@ -36,6 +36,7 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
@@ -83,6 +84,7 @@ private sealed interface Row {
 @Composable
 fun Sidebar(store: Store, nav: Navigator, onOpened: () -> Unit) {
     var query by remember { mutableStateOf("") }
+    val focus = LocalFocusManager.current
     var filter by remember { mutableStateOf<Mark?>(null) }
     var older by remember { mutableStateOf(false) }
     var archived by remember { mutableStateOf(false) }
@@ -97,8 +99,9 @@ fun Sidebar(store: Store, nav: Navigator, onOpened: () -> Unit) {
     val rows by remember {
         derivedStateOf { rows(store, query.trim(), filter, older, archived, unfolded) }
     }
-    val waiting = store.sessions.count { store.markOf(it) == Mark.Blocked }
-    val working = store.sessions.count { store.markOf(it) == Mark.Working }
+    // Those that a chat started show in that one.
+    val waiting = store.sessions.count { it.by == null && store.markOf(it) == Mark.Blocked }
+    val working = store.sessions.count { it.by == null && store.markOf(it) == Mark.Working }
     if (filter == Mark.Blocked && waiting == 0 || filter == Mark.Working && working == 0) filter = null
 
     Column(Modifier.fillMaxHeight().statusBarsPadding().navigationBarsPadding()) {
@@ -135,7 +138,7 @@ fun Sidebar(store: Store, nav: Navigator, onOpened: () -> Unit) {
                             size = 13.sp, color = colors.muted, weight = FontWeight.Medium,
                         )
                         is Row.Project -> ProjectRow(store, nav, row, row == rows.first(), unfolded) { store.newChat(row.folder); onOpened() }
-                        is Row.Chat -> ChatRow(store, nav, row) { store.open(row.session.sid); query = ""; onOpened() }
+                        is Row.Chat -> ChatRow(store, nav, row) { focus.clearFocus(); store.open(row.session.sid); query = ""; onOpened() }
                         is Row.Rest -> Txt(
                             when {
                                 row.name == "older" -> if (older) "Hide older projects" else "${row.count} older projects"
@@ -188,7 +191,7 @@ fun Sidebar(store: Store, nav: Navigator, onOpened: () -> Unit) {
 private fun rows(
     store: Store, query: String, filter: Mark?, older: Boolean, archived: Boolean, unfolded: Map<String, Boolean>,
 ): List<Row> {
-    val all = store.sessions.filter { !it.isDraft || it.sid == store.open }
+    val all = store.sessions.filter { it.by == null && (!it.isDraft || it.sid == store.open) }
     if (query.isNotEmpty()) {
         val words = query.lowercase().split(' ').filter { it.isNotEmpty() }
         fun rank(session: Session): Int? {
@@ -324,8 +327,7 @@ private fun ChatRow(store: Store, nav: Navigator, row: Row.Chat, onTap: () -> Un
             .then(if (isOpen) Modifier.lit(Lit.Row, shape) else Modifier)
             .press(shape, onHold = { nav.sheet = Sheet.Chat(session) }, onTap = onTap)
             .heightIn(min = 42.dp)
-            // Below the chat that started it.
-            .padding(start = if (session.by != null && !row.away) 34.dp else 14.dp, end = 14.dp, top = 8.dp, bottom = 8.dp),
+            .padding(horizontal = 14.dp, vertical = 8.dp),
         Arrangement.spacedBy(10.dp), Alignment.CenterVertically,
     ) {
         if (row.away) ProjectTile(session.folder, store.prefs)
@@ -334,6 +336,12 @@ private fun ChatRow(store: Store, nav: Navigator, row: Row.Chat, onTap: () -> Un
             val detail = row.snippet ?: doing(session).takeIf { mark == Mark.Blocked || mark == Mark.Working }
             if (detail != null) {
                 Txt(detail, size = 12.5.sp, color = if (mark == Mark.Blocked) colors.soft else colors.faint, lines = 1)
+            }
+        }
+        if (session.helpers > 0) {
+            Row(horizontalArrangement = Arrangement.spacedBy(3.dp), verticalAlignment = Alignment.CenterVertically) {
+                Icon("parallel", size = 14.dp, color = colors.muted)
+                Txt("${session.helpers}", size = 12.5.sp, color = colors.muted)
             }
         }
         if (session.worktree != null) Icon("branch", size = 14.dp, color = colors.faint)
