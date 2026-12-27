@@ -6,6 +6,7 @@
 mod agents;
 mod bead;
 mod beside;
+mod blocks;
 mod browser;
 mod changes;
 mod computers;

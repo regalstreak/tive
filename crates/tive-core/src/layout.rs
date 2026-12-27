@@ -8,8 +8,9 @@ use serde::{Deserialize, Serialize};
 
 /// What two blocks have between them.
 pub const GAP: f32 = 1.;
-/// No block gets smaller by dragging an edge.
-pub const LEAST: f32 = 120.;
+/// No block gets narrower or lower than this by dragging an edge.
+pub const LEAST: f32 = 260.;
+const LOWEST: f32 = 110.;
 /// So close to the edge of the window, a block goes beside all others.
 const RIM: f32 = 18.;
 
@@ -160,6 +161,20 @@ impl Node {
         first.stack_of(block).or_else(|| second.stack_of(block))
     }
 
+    /// Gives the stack of a block so much of the split it is in.
+    fn give(&mut self, block: &str, part: f32) -> bool {
+        let Self::Split { ratio, first, second, .. } = self else { return false };
+        let is_it = |node: &Self| matches!(node, Self::Stack { blocks, .. } if blocks.iter().any(|one| one == block));
+        if is_it(first) {
+            *ratio = part;
+        } else if is_it(second) {
+            *ratio = 1. - part;
+        } else {
+            return first.give(block, part) || second.give(block, part);
+        }
+        true
+    }
+
     fn blocks(&self, into: &mut Vec<String>) {
         match self {
             Self::Stack { blocks, .. } => into.extend(blocks.iter().cloned()),
@@ -221,7 +236,7 @@ impl Node {
             }
             Self::Split { across, ratio, first, second } => {
                 let whole = if *across { room.w } else { room.h };
-                let at = share(*ratio, whole);
+                let at = share(*ratio, whole, *across);
                 edges.push(Edge { layer, path: path.clone(), across: *across, whole: room, at });
                 let rest = (whole - at - GAP).max(0.);
                 let (one, other) = match across {
@@ -239,8 +254,8 @@ impl Node {
 }
 
 /// How much of the room the first part gets, while both keep the least.
-fn share(ratio: f32, whole: f32) -> f32 {
-    let least = LEAST.min((whole - GAP).max(0.) / 2.);
+fn share(ratio: f32, whole: f32, across: bool) -> f32 {
+    let least = if across { LEAST } else { LOWEST }.min((whole - GAP).max(0.) / 2.);
     ((whole - GAP).max(0.) * ratio).clamp(least, (whole - GAP - least).max(least))
 }
 
@@ -377,6 +392,12 @@ impl Layout {
         self.zoomed = if self.zoomed.as_deref() == Some(block) { None } else { Some(block.to_owned()) };
     }
 
+    /// How much of what it shares with the block beside it one gets, from 0 to 1.
+    pub fn give(&mut self, block: &str, part: f32) {
+        let part = part.clamp(0.02, 0.98);
+        let _ = self.nodes().any(|node| node.give(block, part));
+    }
+
     /// Moves an edge to so far into its split.
     pub fn drag(&mut self, edge: &Edge, to: f32) {
         let tree = match edge.layer {
@@ -387,7 +408,7 @@ impl Layout {
         if let Some(Node::Split { ratio, .. }) = tree.and_then(|tree| tree.at(&edge.path))
             && whole > 0.
         {
-            *ratio = share(to / whole, whole + GAP) / whole;
+            *ratio = share(to / whole, whole + GAP, edge.across) / whole;
         }
     }
 
@@ -636,6 +657,16 @@ mod tests {
         assert_eq!((odd.zoomed.clone(), odd.places(ROOM).0[0].shown()), (None, "a"));
         let twice = r#"{"tiled":{"stack":{"blocks":["a","a"],"chosen":0}}}"#;
         assert!(read(twice).mended(|_| true).is_empty());
+    }
+
+    #[test]
+    fn a_block_is_given_its_part() {
+        let mut layout = usual();
+        layout.give("files", 0.25);
+        let (placed, _) = layout.places(ROOM);
+        let (files, chat) = (at(&placed, "files").bounds.w, at(&placed, "chat").bounds.w);
+        assert!((files / (files + chat) - 0.25).abs() < 0.12, "{files} {chat}");
+        assert!(files >= LEAST);
     }
 
     #[test]
