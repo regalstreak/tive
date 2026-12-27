@@ -28,6 +28,8 @@ enum Waiting {
     /// What still runs once a turn is over.
     Behind,
     Limits,
+    /// Before the list of chats.
+    LimitsFirst,
     /// Answered only if it fails.
     Command(Value),
 }
@@ -156,7 +158,7 @@ impl Codex {
             _ => ("untrusted", "workspace-write"),
         };
         let mut params = json!({"cwd": self.launch.cwd, "approvalPolicy": approval, "sandbox": sandbox,
-            "developerInstructions": crate::cli::GUIDE});
+            "developerInstructions": self.launch.guide});
         if let Some(model) = &self.model {
             params["model"] = model.clone().into();
         }
@@ -484,7 +486,8 @@ impl Translate for Codex {
                 let params = json!({"threadId": thread, "processId": command["task"]});
                 self.call("thread/backgroundTerminals/terminate", params, Waiting::Command(Value::Null), out);
             }
-            "list_chats" => self.call("thread/list", json!({"limit": 100}), Waiting::List, out),
+            // Whoever wants to know what is here also learns of the plan, and first.
+            "list_chats" => self.call("account/rateLimits/read", json!({}), Waiting::LimitsFirst, out),
             "extension_ui_response" => self.answer(command, out),
             _ => out.respond(command, Value::Null),
         }
@@ -615,8 +618,16 @@ impl Translate for Codex {
                     self.behind.push((item, process));
                 }
             }
-            (Waiting::Limits, None) => out.limits(Self::limits(result)),
+            (Waiting::Limits, None) => {
+                out.limits(Self::limits(result), string(&result["rateLimits"], "planType"));
+            }
             (Waiting::Limits, Some(_)) => {}
+            (Waiting::LimitsFirst, error) => {
+                if error.is_none() {
+                    out.limits(Self::limits(result), string(&result["rateLimits"], "planType"));
+                }
+                self.call("thread/list", json!({"limit": 100}), Waiting::List, out);
+            }
             (Waiting::Turn, None) => {
                 self.turn = string(&result["turn"], "id").map(str::to_owned).or(self.turn.take());
             }

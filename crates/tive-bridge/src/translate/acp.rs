@@ -47,6 +47,9 @@ pub struct Acp {
     can_list: bool,
     #[serde(default)]
     can_fork: bool,
+    /// It takes something to add to its own instructions.
+    #[serde(default)]
+    can_be_told: bool,
     /// It took on the memory of the chat that this one goes on from.
     #[serde(default)]
     knows: bool,
@@ -75,6 +78,7 @@ impl Acp {
             can_resume: false,
             can_list: false,
             can_fork: false,
+            can_be_told: false,
             knows: false,
             replaying: false,
             past_prompt: String::new(),
@@ -98,7 +102,11 @@ impl Acp {
             return self.call("session/fork", params, Waiting::Fork, out);
         }
         let Some(native) = self.launch.native.clone() else {
-            return self.call("session/new", json!({"cwd": cwd, "mcpServers": self.launch.tools}), Waiting::Open, out);
+            let mut params = json!({"cwd": cwd, "mcpServers": self.launch.tools});
+            if self.can_be_told {
+                params["_meta"] = json!({"antigravity": {"systemPrompt": {"append": self.launch.guide}}});
+            }
+            return self.call("session/new", params, Waiting::Open, out);
         };
         let resume = self.can_resume && !self.launch.replay;
         if !resume && !self.can_load {
@@ -533,6 +541,7 @@ impl Translate for Acp {
                 self.can_resume = can["sessionCapabilities"]["resume"].is_object();
                 self.can_list = can["sessionCapabilities"]["list"].is_object();
                 self.can_fork = can["sessionCapabilities"]["fork"].is_object();
+                self.can_be_told = can["_meta"]["antigravity"]["systemPrompt"]["append"] == true;
                 self.open(out);
             }
             (Waiting::Open, Some(error)) if self.launch.native.is_some() && !super::is_login_error(&error) => {

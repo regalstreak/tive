@@ -266,6 +266,8 @@ struct Session {
     thinking_levels: Option<Vec<Value>>,
     /// How much of the plan of its agent is used.
     limits: Vec<Value>,
+    /// When it was told to do what it does now.
+    since: i64,
     /// A turn is pending or running.
     busy: bool,
     /// The agent has said the turn started, and not yet that it settled.
@@ -343,6 +345,7 @@ impl Session {
             thinking: None,
             thinking_levels: None,
             limits: Vec::new(),
+            since: 0,
             busy: false,
             turn_active: false,
             turn_retried: false,
@@ -529,6 +532,8 @@ struct Catalog {
     default_model: Value,
     /// Why it could not be asked, such as not being signed in.
     problem: Option<String>,
+    /// What the user pays for, if it says so.
+    plan: Option<String>,
     asked: i64,
 }
 
@@ -837,6 +842,9 @@ impl State {
                         if event["type"] == "agent_failed" {
                             catalog.problem = string(&event, "error").map(str::to_owned);
                         }
+                        if event["type"] == "limits" {
+                            catalog.plan = string(&event, "plan").map(str::to_owned).or(catalog.plan.take());
+                        }
                         let state = &event["data"]["model"];
                         if let Some(model) = model_choice(state, agent).filter(|_| event["command"] == "get_state") {
                             catalog.default_model = model;
@@ -1109,6 +1117,7 @@ impl State {
             row["archived"] = self.marks.archived.contains(&sid).into();
             if let Some(parent) = self.marks.parent(&sid) {
                 row["by"] = parent.into();
+                self.about_child(&sid, row);
                 if let Some(session) = self.sessions.get(&sid).filter(|session| !session.busy) {
                     row["failed"] = session.problem.is_object().into();
                     row["outcome"] = brief(&session.outcome()).into();
@@ -1249,6 +1258,8 @@ impl State {
         }
         let mut status =
             json!({"type": "status", "sid": sid, "busy": session.busy, "blocked": blocked, "activity": activity});
+        self.about_child(sid, &mut status);
+        let Some(session) = self.sessions.get(sid) else { return };
         if done {
             status["done"] = true.into();
             status["name"] = session.title().unwrap_or("Chat").into();
@@ -1566,6 +1577,7 @@ impl State {
             log!("proc cap {}: reaping idle pi for {}", self.config.max_processes, short(&sid));
             self.kill(&sid);
         }
+        let guide = self.guide(sid);
         let Some(session) = self.sessions.get_mut(sid) else { return false };
         let kind = session.kind;
         let Some(program) = self.programs.get(kind.id).cloned() else {
@@ -1586,13 +1598,14 @@ impl State {
             // In a branch those were answers of another chat, which it is told of.
             was_answered: session.carried.is_none() && session.messages.all().iter().any(|m| m.role == Role::Assistant),
             replay: self.chats.get(sid).is_some_and(|head| head.is_listed_only) && session.messages.all().is_empty(),
-            tools: json!([crate::mcp::server(&self.config.state_dir, sid)]),
+            tools: json!([crate::mcp::server(&self.config.state_dir, sid, &guide)]),
             fork: session.fork.clone(),
+            guide: guide.clone(),
         };
-        let args = if session.is_pi() { agent_args(&self.config, sid, session) } else { launch.args() };
+        let args = if session.is_pi() { agent_args(&self.config, sid, session, &guide) } else { launch.args() };
         let (hub, id) = (self.hub.clone(), sid.to_owned());
         let on_output = move |output| hub.send(Msg::Agent { sid: id.clone(), run, output });
-        let shown = args.iter().filter(|arg| *arg != crate::cli::GUIDE).cloned().collect::<Vec<_>>().join(" ");
+        let shown = args.iter().filter(|arg| **arg != guide).cloned().collect::<Vec<_>>().join(" ");
         log!("spawn {} {} ({shown}) cwd={}", kind.id, short(sid), session.cwd.display());
         // One that serves many chats is spoken to by way of a seat for each.
         let myself = std::env::current_exe().ok().filter(|_| kind.is_shared());
@@ -1702,6 +1715,7 @@ impl State {
     }
 
     fn reattach(&mut self, sid: &str, live: &Value, held: Value) {
+        let guide = self.guide(sid);
         let Some(session) = self.sessions.get_mut(sid) else { return };
         let past = &live["process"];
         let run = past["run"].as_u64().unwrap_or(0);
@@ -1716,8 +1730,9 @@ impl State {
             access: session.access,
             was_answered: true,
             replay: false,
-            tools: json!([crate::mcp::server(&self.config.state_dir, sid)]),
+            tools: json!([crate::mcp::server(&self.config.state_dir, sid, &guide)]),
             fork: session.fork.clone(),
+            guide,
         };
         let spawn = Spawn {
             program: Path::new(""),
@@ -1872,6 +1887,9 @@ impl State {
         }
         self.broadcast_status(sid, was_busy);
         self.save_chat(sid);
+        if was_busy {
+            self.child_settled(sid);
+        }
         self.schedule_scan();
         self.publish_health();
     }
@@ -2179,6 +2197,7 @@ impl State {
         self.toast(sid, &format!("Message not delivered: {why}. Try again."));
         self.emit_meta(sid);
         self.broadcast_status(sid, false);
+        self.child_settled(sid);
     }
 
     fn agent_event(&mut self, sid: &str, event: Value) {
@@ -2204,6 +2223,14 @@ impl State {
                 return self.fail_turn(sid, &error);
             }
             "limits" => {
+                if let Some(plan) = string(&event, "plan") {
+                    let catalog = self.catalogs.entry(session.kind.id).or_default();
+                    if catalog.plan.as_deref() != Some(plan) {
+                        catalog.plan = Some(plan.to_owned());
+                        self.save_catalogs();
+                    }
+                }
+                let Some(session) = self.sessions.get_mut(sid) else { return };
                 session.limits = event["list"].as_array().cloned().unwrap_or_default();
                 return self.emit_meta(sid);
             }
@@ -2282,12 +2309,17 @@ impl State {
                 self.broadcast_status(sid, true);
                 self.ask_usage(sid);
                 self.schedule_scan();
+                self.child_settled(sid);
                 if self.sessions.get(sid).is_some_and(|s| !s.queue_held) {
                     self.send_queued(sid, None);
                 }
                 return;
             }
             "session_info_changed" => {
+                // The one that started it gave it a name for the user.
+                if self.marks.children.contains_key(sid) && session.name.is_some() {
+                    return;
+                }
                 session.name = string(&event, "name").map(str::to_owned).or(session.name.take());
                 self.emit_meta(sid);
                 self.save_chat(sid);
@@ -2476,6 +2508,39 @@ impl State {
         }
     }
 
+    /// What an agent is told of Tive, and of the others it can ask. One that
+    /// another agent started asks nobody: they would pass a task around.
+    fn guide(&self, sid: &str) -> String {
+        let Some(kind) = self.sessions.get(sid).map(|session| session.kind) else { return String::new() };
+        if self.marks.parent(sid).is_some() {
+            return format!("{} {}", crate::cli::GUIDE, crate::cli::ALONE);
+        }
+        let is_ready = |other: &&Kind| {
+            let problem = self.catalogs.get(other.id).is_some_and(|catalog| catalog.problem.is_some());
+            other.id != kind.id && self.programs.contains_key(other.id) && !problem
+        };
+        let others = KINDS.iter().filter(is_ready).map(|other| match self.can(other) {
+            "" => other.id.to_owned(),
+            can => format!("{} ({can})", other.id),
+        });
+        let others: Vec<_> = others.collect();
+        let can = match self.can(kind) {
+            "" => String::new(),
+            can => format!("; you are {}, which {can} itself", kind.id),
+        };
+        if others.is_empty() {
+            return crate::cli::GUIDE.to_owned();
+        }
+        format!("{} {}{}{}{can}.", crate::cli::GUIDE, crate::cli::AGENTS, crate::cli::OTHERS, others.join(", "))
+    }
+
+    /// Codex says that it makes pictures on any plan, but has nothing to do it
+    /// with on the one that is free.
+    fn can(&self, kind: &Kind) -> &'static str {
+        let is_free = self.catalogs.get(kind.id).is_some_and(|catalog| catalog.plan.as_deref() == Some("free"));
+        if is_free { "" } else { kind.can }
+    }
+
     /// Every chat of pi says what it is about to do. What the user allowed is
     /// answered right here.
     fn pi_asks(&mut self, sid: &str, id: &str, wanted: &Value) {
@@ -2622,6 +2687,7 @@ impl State {
             replay: false,
             tools: json!([]),
             fork: None,
+            guide: String::new(),
         };
         let is_pi = launch.kind.protocol == Protocol::Pi;
         let args = if is_pi { ["--mode", "rpc", "--no-session"].map(String::from).to_vec() } else { launch.args() };
@@ -3870,6 +3936,10 @@ impl State {
         }
         self.show_prompt(sid, prompt);
         if let Some(session) = self.sessions.get_mut(sid) {
+            // What is said meanwhile does not start it anew.
+            if !session.busy {
+                session.since = now_ms();
+            }
             session.busy = true;
             session.queue_held = false;
         }
@@ -4018,14 +4088,14 @@ fn boot_id(run: u64) -> String {
     format!("boot_{run}")
 }
 
-fn agent_args(config: &Config, sid: &str, session: &Session) -> Vec<String> {
+fn agent_args(config: &Config, sid: &str, session: &Session, guide: &str) -> Vec<String> {
     let mut args = vec!["--mode".to_owned(), "rpc".to_owned()];
     let file = session.path.as_ref().filter(|p| p.exists());
     match file {
         Some(path) => args.extend(["--session".to_owned(), path.to_string_lossy().into_owned()]),
         None => args.extend(["--session-id".to_owned(), sid.to_owned()]),
     }
-    args.extend(["--append-system-prompt".to_owned(), crate::cli::GUIDE.to_owned()]);
+    args.extend(["--append-system-prompt".to_owned(), guide.to_owned()]);
     args.extend(["--extension".to_owned(), translate::pi_asks(&config.state_dir).to_string_lossy().into_owned()]);
     if config.sessions_dir_is_custom {
         args.extend(["--session-dir".to_owned(), config.sessions_dir.to_string_lossy().into_owned()]);

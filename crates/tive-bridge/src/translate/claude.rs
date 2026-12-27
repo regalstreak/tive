@@ -484,7 +484,10 @@ impl Translate for Claude {
                     "initialize" => self.initialized(&response["response"], out),
                     "abort" => {}
                     "limits" if failed => {}
-                    "limits" => out.limits(Self::limits(&response["response"])),
+                    "limits" => out.limits(
+                        Self::limits(&response["response"]),
+                        string(&response["response"], "subscription_type"),
+                    ),
                     _ if failed => out.refuse(&command, error),
                     "set_model" => out.respond(&command, self.model_value()),
                     _ => out.respond(&command, Value::Null),

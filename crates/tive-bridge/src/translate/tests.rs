@@ -19,6 +19,7 @@ fn launch(id: &str, access: Access) -> Launch {
         replay: false,
         tools: serde_json::json!([]),
         fork: None,
+        guide: String::new(),
     }
 }
 
@@ -238,8 +239,9 @@ fn agents_list_and_retell_their_chats() {
     out.events.clear();
     translator.command(&json!({"type": "list_chats"}), &mut out);
     let thread = json!({"id": "a", "cwd": "/w", "preview": "hey", "name": null, "updatedAt": 5});
-    // The fourth asked for the limits of the plan.
-    translator.output(&json!({"id": 5, "result": {"data": [thread]}}), &mut out);
+    // The two before it asked for the limits of the plan.
+    translator.output(&json!({"id": 5, "error": {"message": "no plan"}}), &mut out);
+    translator.output(&json!({"id": 6, "result": {"data": [thread]}}), &mut out);
     let chats = json!([{"native": "a", "cwd": "/w", "title": "hey", "mtime": 5000}]);
     assert_eq!(out.events, [json!({"type": "chats", "chats": chats})]);
 }

@@ -67,6 +67,8 @@ pub struct Kind {
     /// Its command that tells how much of the plan is used, if it does not say
     /// so in a chat.
     pub limits: &'static [&'static str],
+    /// What it can do that others may not, for these to know.
+    pub can: &'static str,
 }
 
 /// `TIVE_CHAT` in a process of several chats, where the agent says which it is.
@@ -90,6 +92,7 @@ pub const KINDS: &[Kind] = &[
         args: &[],
         login: "pi, then /login",
         limits: &[],
+        can: "",
     },
     Kind {
         id: "claude",
@@ -109,6 +112,7 @@ pub const KINDS: &[Kind] = &[
         ],
         login: "claude auth login",
         limits: &[],
+        can: "",
     },
     Kind {
         id: "codex",
@@ -118,6 +122,7 @@ pub const KINDS: &[Kind] = &[
         args: &["app-server"],
         login: "codex login",
         limits: &[],
+        can: "makes pictures",
     },
     Kind {
         id: "opencode",
@@ -127,6 +132,7 @@ pub const KINDS: &[Kind] = &[
         args: &["acp"],
         login: "opencode auth login",
         limits: &[],
+        can: "",
     },
     Kind {
         id: "cursor",
@@ -136,6 +142,7 @@ pub const KINDS: &[Kind] = &[
         args: &["acp"],
         login: "cursor-agent login",
         limits: &[],
+        can: "",
     },
     Kind {
         id: "gemini",
@@ -145,6 +152,7 @@ pub const KINDS: &[Kind] = &[
         args: &["--acp"],
         login: "gemini",
         limits: &[],
+        can: "",
     },
     Kind {
         id: "antigravity",
@@ -154,6 +162,7 @@ pub const KINDS: &[Kind] = &[
         args: &["acp"],
         login: "agy acp --login",
         limits: &["usage", "--json"],
+        can: "makes pictures",
     },
     Kind {
         id: "copilot",
@@ -163,6 +172,7 @@ pub const KINDS: &[Kind] = &[
         args: &["--acp"],
         login: "copilot login",
         limits: &[],
+        can: "",
     },
 ];
 
@@ -306,6 +316,8 @@ pub struct Launch {
     /// Servers of tools (MCP), for agents that take them when a chat opens.
     pub tools: Value,
     pub fork: Option<Fork>,
+    /// What it is told of Tive.
+    pub guide: String,
 }
 
 impl Default for Launch {
@@ -322,6 +334,7 @@ impl Default for Launch {
             replay: false,
             tools: Value::Null,
             fork: None,
+            guide: String::new(),
         }
     }
 }
@@ -412,7 +425,7 @@ impl Launch {
             // `acceptEdits` also lets commands through that write files. In this
             // mode it asks about both, and we answer for edits.
             args.extend(["--permission-mode".to_owned(), "default".to_owned()]);
-            args.extend(["--append-system-prompt".to_owned(), crate::cli::GUIDE.to_owned()]);
+            args.extend(["--append-system-prompt".to_owned(), self.guide.clone()]);
             args.extend(self.model.iter().flat_map(|model| ["--model".to_owned(), model.clone()]));
             args.extend(self.thinking.iter().flat_map(|level| ["--effort".to_owned(), level.clone()]));
         }
@@ -555,8 +568,8 @@ impl Out {
     }
 
     /// How much of the plan is used. Each is made by `limit`.
-    fn limits(&mut self, list: Vec<Value>) {
-        self.event(json!({"type": "limits", "list": list}));
+    fn limits(&mut self, list: Vec<Value>, plan: Option<&str>) {
+        self.event(json!({"type": "limits", "list": list, "plan": plan}));
     }
 
     fn start_tool(&mut self, tool: &Tool) {

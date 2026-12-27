@@ -8,6 +8,9 @@ pub enum Role {
     Tool,
 }
 
+/// Stands before what Tive tells an agent by itself.
+pub const NOTICE: &str = "[From Tive] ";
+
 /// One display-ready transcript row. Clients draw it; they never parse agent
 /// output themselves.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -50,6 +53,19 @@ impl ChatMessage {
             tool_result: String::new(),
             is_streaming: false,
         }
+    }
+
+    /// Another agent was started with it: `tive agent ..`.
+    pub fn starts_agents(&self) -> bool {
+        let by_command = self.tool_command.as_deref().is_some_and(|command| command.contains("tive agent "));
+        let by_name = self.tool_name.as_deref().is_some_and(|name| name.ends_with("agent_run"));
+        self.role == Role::Tool && (by_command || by_name)
+    }
+
+    /// What Tive told the agent by itself, in one line. Nobody typed it.
+    pub fn notice(&self) -> Option<&str> {
+        let text = self.text.strip_prefix(NOTICE).filter(|_| self.role == Role::User)?;
+        text.lines().next()
     }
 
     /// A tool that made a picture, which is an answer rather than work on the way to one.

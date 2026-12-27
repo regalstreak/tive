@@ -3,8 +3,14 @@
 //! as cards; `tive` lists, reads, tells and ends them. An agent that works
 //! beside another is a chat that belongs to a chat, and nothing more.
 
+use std::path::PathBuf;
+use std::time::{Duration, Instant};
+
+use base64::Engine as _;
+use base64::prelude::BASE64_STANDARD;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
+use tive_proto::NOTICE;
 
 use super::{Marks, Role, Session, State, brief, retell, string, text_of};
 use crate::translate::{self, Access};
@@ -19,6 +25,15 @@ pub struct Child {
     /// Its card was put away. The chat stays.
     #[serde(default)]
     pub closed: bool,
+    /// The chat that started it wants to know once it is done.
+    #[serde(default)]
+    pub tells: bool,
+    /// The pictures of its last turn that made any, as files.
+    #[serde(default)]
+    pub made: Vec<PathBuf>,
+    /// When its state was last asked for by a command that waits for it.
+    #[serde(skip)]
+    waited: Option<Instant>,
 }
 
 impl Marks {
@@ -105,11 +120,17 @@ impl State {
         };
         let text = text_of(&given, "text");
         let has_files = given["attachments"].as_array().is_some_and(|files| !files.is_empty());
+        let attachments = match has_files || command["fresh"] == true || command["tells"] != true {
+            true => given["attachments"].clone(),
+            // What it is about may only be seen in what the user sent along.
+            false => self.pictures_sent(sid),
+        };
         if text.trim().is_empty() && !has_files {
             return Err("say what it is to do");
         }
-        if self.marks.depth(sid) >= DEEPEST {
-            return Err("agents that were started by agents cannot go on like this; do it yourself");
+        // A task that one agent gives to the next is done by nobody.
+        if self.marks.depth(sid) >= if command["tells"] == true { 1 } else { DEEPEST } {
+            return Err("you were started for this task yourself; do it, or say that you cannot");
         }
         let Some(old) = self.sessions.get(sid) else { return Err("no such session") };
         let agent = string(command, "agent").unwrap_or(old.kind.id);
@@ -144,10 +165,12 @@ impl State {
         if let Some(limit) = limit {
             self.limit(&id, limit);
         }
-        self.marks.children.insert(id.clone(), Child { by: sid.to_owned(), closed: false });
+        self.marks
+            .children
+            .insert(id.clone(), Child { by: sid.to_owned(), tells: command["tells"] == true, ..Child::default() });
         let local = string(command, "localId").map_or_else(|| uuid::Uuid::new_v4().to_string(), str::to_owned);
         let prompt = json!({"type": "prompt", "sid": id, "text": text, "localId": local,
-            "attachments": given["attachments"]});
+            "attachments": attachments});
         if let (Some(message), Some(session)) = (waits, self.sessions.get_mut(sid)) {
             session.queue.retain(|prompt| prompt["localId"] != *message);
             self.queue_changed(sid);
@@ -155,6 +178,124 @@ impl State {
         self.client_prompt(conn, &id, &prompt);
         self.save_marks();
         Ok(id)
+    }
+
+    /// For the chat that started it, which shows it in a line of its own.
+    pub(super) fn about_child(&self, sid: &str, row: &mut Value) {
+        let Some((child, session)) = self.marks.children.get(sid).zip(self.sessions.get(sid)) else { return };
+        row["dialog"] = session.dialog.clone();
+        row["since"] = session.since.into();
+        row["made"] = json!(child.made);
+    }
+
+    /// The pictures of a chat's messages from here on, with their bytes.
+    fn pictures_from(&self, sid: &str, from: usize, made: bool) -> Vec<(tive_proto::Attachment, String)> {
+        let Some(session) = self.sessions.get(sid) else { return Vec::new() };
+        let messages = session.messages.all().iter().skip(from);
+        let messages = messages.filter(|message| if made { message.is_picture() } else { message.role == Role::User });
+        let pictures = messages.flat_map(|message| &message.attachments).filter(|one| !one.is_text);
+        let known = |one: &tive_proto::Attachment| Some(one.data.clone()).filter(|data| !data.is_empty());
+        let pictures = pictures.filter_map(|one| {
+            let read = || super::read_picture(session.path.as_deref()?, one, session.is_pi());
+            Some((one.clone(), known(one).or_else(read)?))
+        });
+        pictures.collect()
+    }
+
+    /// Where the last turn of a chat starts.
+    fn last_prompt(&self, sid: &str) -> usize {
+        let messages = self.sessions.get(sid).map(|session| session.messages.all()).unwrap_or_default();
+        messages.iter().rposition(|message| message.role == Role::User).unwrap_or(0)
+    }
+
+    /// The pictures the user sent with the last message, to be sent along.
+    fn pictures_sent(&self, sid: &str) -> Value {
+        let pictures = self.pictures_from(sid, self.last_prompt(sid), false).into_iter();
+        pictures.map(|(one, data)| json!({"name": one.name, "mimeType": one.mime_type, "data": data})).collect()
+    }
+
+    /// The pictures of its last turn, put into files that other agents can use.
+    fn put_down(&self, sid: &str) -> Vec<PathBuf> {
+        let folder = self.config.state_dir.join("made");
+        crate::config::private_folder(&folder).ok();
+        let pictures = self.pictures_from(sid, self.last_prompt(sid), true).into_iter().enumerate();
+        let files = pictures.filter_map(|(at, (one, data))| {
+            let end = one.mime_type.rsplit('/').next().filter(|end| end.chars().all(char::is_alphanumeric))?;
+            let file = folder.join(format!("{}-{}-{at}.{end}", super::short(sid), super::now_ms()));
+            crate::config::write_private(&file, &BASE64_STANDARD.decode(data).ok()?).ok()?;
+            Some(file)
+        });
+        files.collect()
+    }
+
+    /// Pictures that its last words lead to. Some agents only save them.
+    fn pictures_named(&self, sid: &str) -> Vec<PathBuf> {
+        let Some(session) = self.sessions.get(sid) else { return Vec::new() };
+        let words = session.last_words();
+        let mut found: Vec<PathBuf> = Vec::new();
+        for word in words.split(|c: char| c.is_whitespace() || "()[]<>`\"'*,".contains(c)) {
+            let word = word.trim_start_matches("file://").trim_end_matches(['.', ':', ';']);
+            let is_picture = word
+                .rsplit_once('.')
+                .is_some_and(|(_, end)| ["png", "jpg", "jpeg", "webp", "gif", "svg"].contains(&&*end.to_lowercase()));
+            if !is_picture || word.contains("://") {
+                continue;
+            }
+            // The same one can be named in several ways.
+            if let Ok(file) = crate::config::real(&session.cwd.join(word))
+                && file.is_file()
+                && !found.contains(&file)
+            {
+                found.push(file);
+            }
+        }
+        found.truncate(4);
+        found
+    }
+
+    /// A turn of it is over, well or not. If it was started from another chat
+    /// and nobody waits there, that one is told.
+    pub(super) fn child_settled(&mut self, sid: &str) {
+        if !self.marks.children.contains_key(sid) {
+            return;
+        }
+        let mut made = self.put_down(sid);
+        if made.is_empty() {
+            made = self.pictures_named(sid);
+        }
+        let Some(child) = self.marks.children.get_mut(sid) else { return };
+        let is_awaited = child.waited.is_some_and(|at| at.elapsed() < Duration::from_secs(2));
+        let (parent, tells) = (child.by.clone(), std::mem::take(&mut child.tells));
+        if !made.is_empty() {
+            child.made.clone_from(&made);
+        }
+        self.save_marks();
+        if tells && !is_awaited {
+            self.tell_parent(&parent, sid, &made);
+        }
+    }
+
+    fn tell_parent(&mut self, parent: &str, sid: &str, made: &[PathBuf]) {
+        // The user stopped it, and has not said anything since.
+        if self.sessions.get(parent).is_some_and(|session| session.queue_held) {
+            return;
+        }
+        let Some(session) = self.sessions.get(sid) else { return };
+        let how = if session.problem.is_object() { "could not finish" } else { "finished" };
+        let title = brief(session.title().unwrap_or("its task"));
+        let words = match session.problem.is_object() {
+            true => session.outcome(),
+            false => session.last_words(),
+        };
+        let mut text = format!("{NOTICE}{} {how} “{title}”\n\nIts id is {}.", session.kind.name, super::short(sid));
+        text += &format!(" It said:\n\n{words}");
+        if !made.is_empty() {
+            let made: Vec<_> = made.iter().map(|file| file.to_string_lossy()).collect();
+            text += &format!("\n\nPictures it made, which the user already sees:\n{}", made.join("\n"));
+        }
+        let local = uuid::Uuid::new_v4().to_string();
+        let prompt = json!({"type": "prompt", "sid": parent, "text": text, "localId": local, "whenDone": true});
+        self.command(0, prompt, false);
     }
 
     /// Stops what works; puts away what does not.
@@ -193,16 +334,26 @@ impl State {
                 Ok(block) => json!({"type": "started_beside", "id": id, "sid": sid, "block": block}),
                 Err(why) => error(why),
             },
-            "blocks" => json!({"type": "blocks", "id": id, "blocks": self.blocks(sid, command)}),
+            "blocks" => {
+                let awaited = string(command, "for").and_then(|child| self.marks.children.get_mut(child));
+                if let Some(child) = awaited.filter(|child| child.by == sid) {
+                    child.waited = (command["left"] != true).then(Instant::now);
+                }
+                json!({"type": "blocks", "id": id, "blocks": self.blocks(sid, command)})
+            }
             "block_text" if is_chat => {
                 let text = self.sessions.get(block).map(Session::last_words);
-                json!({"type": "block_text", "id": id, "text": text})
+                let made = self.marks.children.get(block).map(|child| &child.made);
+                json!({"type": "block_text", "id": id, "text": text, "pictures": made})
             }
             "block_text" => match self.shells.text(block, command["lines"].as_u64().unwrap_or(100) as usize) {
                 Some(text) => json!({"type": "block_text", "id": id, "text": text}),
                 None => error("there is no such block"),
             },
             "block_tell" if is_chat => {
+                if let Some(child) = self.marks.children.get_mut(block) {
+                    child.tells |= command["tells"] == true;
+                }
                 let prompt = json!({"type": "prompt", "sid": block, "text": command["text"], "whenDone": true,
                     "localId": uuid::Uuid::new_v4().to_string()});
                 self.client_prompt(conn, block, &prompt);

@@ -445,3 +445,51 @@ fn an_agent_beside_another_can_have_a_copy() {
     let copy = std::path::PathBuf::from(text(&app.open(&child)["meta"], "cwd"));
     assert!(copy.join("wrote.txt").exists() && !project.join("wrote.txt").exists());
 }
+
+#[test]
+fn a_chat_is_told_when_the_agent_it_started_is_done_unless_it_waits() {
+    let bridge = Bridge::start_with_acp(&[]);
+    let mut app = bridge.connect();
+    let sid = new_chat(&mut app, json!({}));
+    ask(&mut app, &sid, "hello");
+    let start = |app: &mut Client, text: &str| {
+        let from = app.frames.len();
+        app.send(
+            json!({"type": "start_beside", "sid": sid, "text": text, "name": "A task", "fresh": true, "tells": true}),
+        );
+        text_of(&app.wait_type(from, "started_beside"), "block")
+    };
+    let notices = |app: &mut Client| {
+        let all = app.messages(&sid).into_iter().map(|message| text_of(&message, "text"));
+        all.filter(|text| text.starts_with("[From Tive] ")).collect::<Vec<_>>()
+    };
+    let child = start(&mut app, "do this");
+    app.wait(0, "the notice", |f| {
+        f["sid"] == *sid && f["msg"]["text"].as_str().is_some_and(|t| t.starts_with("[From Tive] "))
+    });
+    let told = notices(&mut app);
+    assert_eq!(told.len(), 1);
+    assert!(
+        told[0].starts_with("[From Tive] OpenCode finished “A task”") && told[0].contains("small: do this"),
+        "{told:?}"
+    );
+    app.wait_done(0, &sid);
+
+    // It asks nobody itself.
+    let from = app.frames.len();
+    app.send(json!({"type": "start_beside", "sid": child, "text": "you do it", "tells": true, "id": "x"}));
+    assert!(text_of(&app.wait_type(from, "error"), "message").contains("do it, or say that you cannot"));
+
+    let waits = start(&mut app, "HANG");
+    for _ in 0..3 {
+        app.send(json!({"type": "blocks", "sid": sid, "for": waits, "id": "w"}));
+        app.listen(std::time::Duration::from_millis(200));
+    }
+    app.send(json!({"type": "abort", "sid": waits}));
+    app.listen(std::time::Duration::from_millis(700));
+    assert_eq!(notices(&mut app).len(), 1, "it was told what it had waited for");
+}
+
+fn text_of(value: &Value, key: &str) -> String {
+    text(value, key).to_owned()
+}

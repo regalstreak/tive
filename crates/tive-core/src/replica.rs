@@ -113,6 +113,11 @@ pub struct SessionRow {
     /// How it ended, if that was not well, and in a few words.
     pub failed: bool,
     pub outcome: String,
+    /// Of one that another started: what it asks, since when it works, in
+    /// milliseconds, and the pictures it made, as files next to the bridge.
+    pub dialog: Option<Dialog>,
+    pub since: i64,
+    pub made: Vec<String>,
 }
 
 /// A chat in which something was said.
@@ -437,6 +442,10 @@ pub struct Block {
     pub agent: String,
     /// It works in a copy of the project, on this branch.
     pub branch: Option<String>,
+    /// What a chat asks, since when it works, and the pictures it made.
+    pub dialog: Option<Dialog>,
+    pub since: i64,
+    pub made: Vec<String>,
 }
 
 impl Block {
@@ -456,6 +465,9 @@ impl Block {
             state,
             agent: row.agent.clone(),
             branch: row.worktree.clone(),
+            dialog: row.dialog.clone(),
+            since: row.since,
+            made: row.made.clone(),
         }
     }
 
@@ -475,6 +487,9 @@ impl Block {
             state,
             agent: String::new(),
             branch: None,
+            dialog: None,
+            since: 0,
+            made: Vec::new(),
         }
     }
 
@@ -492,6 +507,9 @@ impl Block {
             state,
             agent: String::new(),
             branch: None,
+            dialog: None,
+            since: 0,
+            made: Vec::new(),
         }
     }
 
@@ -800,10 +818,36 @@ impl Replica {
         self.terminals.iter().filter(|shell| Some(&shell.folder) == self.meta.cwd.as_ref())
     }
 
-    /// What was started from the open chat, as far as it still matters: agents
-    /// first, then commands.
+    fn children(&self) -> impl Iterator<Item = &SessionRow> {
+        self.sessions.iter().filter(|row| row.by.is_some() && row.by == self.open && !row.archived)
+    }
+
+    /// The agents that a tool of the open chat started. It says their ids, but
+    /// some only once it has ended; until then it is who nobody else started.
+    pub fn started_by(&self, message: &ChatMessage) -> Vec<Block> {
+        if !message.starts_agents() {
+            return Vec::new();
+        }
+        fn names(message: &ChatMessage, row: &SessionRow) -> bool {
+            let start = row.sid.get(..8).unwrap_or(&row.sid);
+            message.tool_result.split(|c: char| !c.is_ascii_alphanumeric()).any(|word| word == start)
+        }
+        let mut found: Vec<_> = self.children().filter(|row| names(message, row)).collect();
+        if found.is_empty() && message.is_streaming {
+            let starters: Vec<_> = self.messages.iter().filter(|message| message.starts_agents()).collect();
+            let is_free = |row: &&SessionRow| !starters.iter().any(|one| names(one, row));
+            found = self.children().filter(is_free).filter(|row| row.busy).collect();
+        }
+        found.sort_by_key(|row| row.since);
+        found.into_iter().map(Block::of_chat).collect()
+    }
+
+    /// What was started from the open chat, as far as it still matters and does
+    /// not show in the chat itself: agents first, then commands.
     pub fn blocks(&self) -> Vec<Block> {
-        let chats = self.sessions.iter().filter(|row| row.by.is_some() && row.by == self.open && !row.archived);
+        let starters = self.messages.iter().filter(|message| message.starts_agents());
+        let shown: Vec<_> = starters.flat_map(|message| self.started_by(message)).map(|block| block.id).collect();
+        let chats = self.children().filter(|row| !shown.contains(&row.sid));
         let of_chat = |job: &Job| job.by.is_some() && job.by == self.open && job.matters();
         let shells = self.terminals.iter().filter(|shell| shell.job.as_ref().is_some_and(of_chat));
         // The one that was started last is at the end, as in the terminals.
@@ -992,6 +1036,10 @@ impl Replica {
             row.busy = busy;
             row.blocked = frame["blocked"] == true;
             row.activity = parse(&frame["activity"]);
+            row.dialog = parse(&frame["dialog"]);
+            if frame["since"].is_i64() {
+                (row.since, row.made) = (parse(&frame["since"]), parse(&frame["made"]));
+            }
             if frame["done"] == true {
                 row.outcome = parse(&frame["snippet"]);
             }
