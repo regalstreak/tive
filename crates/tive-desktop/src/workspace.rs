@@ -396,6 +396,7 @@ impl Workspace {
             match change {
                 Change::Toast(text) => self.show_toast(text, cx),
                 // What was asked there can be asked in another way.
+                Change::Views => self.views_listed(cx),
                 Change::Registry(listed, problem) => self.show_registry(listed, problem, cx),
                 Change::AgentAdded(name) => self.agent_was_added(&name, cx),
                 Change::WentBack(text) => {
@@ -1305,7 +1306,7 @@ impl Workspace {
         } else if self.is_in_browser(window, cx) {
             self.step_page(by, cx);
         } else if self.is_in_view(window, cx) {
-            self.step_view(by, cx);
+            self.step_view(by, window, cx);
         } else {
             self.step_chat(by, window, cx);
         }
@@ -1473,8 +1474,11 @@ impl Render for Workspace {
                 files.viewer().into_iter().for_each(|viewer| viewer.rest());
             }
         }
-        let views = sight(Tool::Plugins).filter(|_| is_chat).map(|one| one.stack.bounds.w);
-        self.prepare_views(views.is_some(), views.unwrap_or_default(), window, cx);
+        let views = drawn.iter().filter(|_| is_chat).filter_map(|one| match Block::parse(one.stack.shown()) {
+            Some(Block::View(id)) => Some((id, one.stack.bounds.w >= crate::parts::WIDE)),
+            _ => None,
+        });
+        self.prepare_views(views.collect(), window, cx);
         // Where the page of the chat ends.
         let bottom = self.page_at.1 + now.y + place.h + GAP + 1.;
         let mut composer_height = 0.;
@@ -1673,7 +1677,7 @@ impl Render for Workspace {
             }
             let beside = if is_corner(one) { beside_buttons } else { 0. };
             let block = Block::parse(one.stack.shown());
-            let is_tool = matches!(block, Some(Block::Tool(_)));
+            let is_tool = !matches!(block, Some(Block::Chat(_)) | None);
             let has_head = is_tool || one.stack.blocks.len() > 1 || one.stack.layer.is_some();
             let head = has_head.then(|| self.render_head(one, beside, theme, window, cx));
             let content = match block {
@@ -1686,7 +1690,11 @@ impl Render for Workspace {
                     let body = self.render_tool(tool, one.stack.bounds.w, theme, window, cx);
                     Some(div().flex_1().min_h_0().relative().overflow_hidden().child(body).into_any_element())
                 }
-                _ => None,
+                Some(Block::View(view)) => {
+                    let body = self.render_view(&view, one.stack.bounds.w, theme, cx);
+                    Some(div().flex_1().min_h_0().relative().overflow_hidden().child(body).into_any_element())
+                }
+                None => None,
             };
             let to = one.stack.bounds;
             // It is laid out as large as it will be, and shows as much as there is room for.

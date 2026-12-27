@@ -151,7 +151,10 @@ impl Blocks {
     /// Whether the stack of a block is where other tools can be opened: the first
     /// that has any, besides one with only terminals.
     pub fn offers(&self, id: &str) -> bool {
-        let is_tool = |id: &String| matches!(Block::parse(id), Some(Block::Tool(tool)) if tool != Tool::Terminal);
+        let is_tool = |id: &String| {
+            matches!(Block::parse(id), Some(Block::Tool(tool)) if tool != Tool::Terminal)
+                || matches!(Block::parse(id), Some(Block::View(_)))
+        };
         let first = self.layout.blocks().into_iter().find(is_tool);
         first.is_some_and(|first| self.stack_of(id).contains(&first))
     }
@@ -274,7 +277,10 @@ impl Blocks {
 
     /// Shows a tool: where it is, else with the other tools, else beside the chat.
     pub fn show_tool(&mut self, tool: Tool, chat: u64, share: f32) {
-        let id = Block::Tool(tool).id();
+        self.show(Block::Tool(tool).id(), chat, share);
+    }
+
+    fn show(&mut self, id: String, chat: u64, share: f32) {
         self.layout.zoomed = self.layout.zoomed.take().filter(|zoomed| *zoomed == id);
         if self.layout.has(&id) {
             return self.layout.choose(&id);
@@ -288,6 +294,16 @@ impl Blocks {
         if self.layout.place(&id, &spot) && is_beside {
             self.layout.give(&id, share);
         }
+    }
+
+    /// Shows a view of a plugin: where it is, else in the place of the list it
+    /// was opened from, else with other tools, else beside the chat.
+    pub fn show_view(&mut self, view: &str, chat: u64, share: f32) {
+        let (id, list) = (Block::View(view.to_owned()).id(), Block::Tool(Tool::Plugins).id());
+        if !self.layout.has(&id) && self.shows(&Block::Tool(Tool::Plugins)) {
+            return self.layout.replace(&list, &id);
+        }
+        self.show(id, chat, share);
     }
 
     /// Shows a tool where it is, else below the chat.
@@ -316,7 +332,8 @@ impl Blocks {
 
     /// From what was kept, or with nothing but the chat.
     pub fn restore(&mut self, kept: Option<Layout>, chat: u64) {
-        let known = |id: &str| matches!(Block::parse(id), Some(Block::Chat(0) | Block::Tool(_)));
+        // Views that are gone go once it is known which there are.
+        let known = |id: &str| matches!(Block::parse(id), Some(Block::Chat(0) | Block::Tool(_) | Block::View(_)));
         let mut layout = kept.unwrap_or_default().mended(known);
         let id = Block::Chat(chat).id();
         layout.replace("chat:0", &id);
@@ -360,6 +377,17 @@ mod tests {
     }
 
     #[test]
+    fn a_view_takes_the_place_of_the_list_it_was_opened_from() {
+        let mut blocks = blocks();
+        blocks.show_tool(Tool::Plugins, 3, 0.4);
+        blocks.show_view("a", 3, 0.4);
+        assert_eq!(blocks.layout.blocks(), ["chat:3", "view:a"]);
+        blocks.show_view("b", 3, 0.4);
+        assert_eq!(blocks.stack_of("view:a"), ["view:a", "view:b"]);
+        assert!(blocks.shows(&Block::View("b".into())));
+    }
+
+    #[test]
     fn a_layer_follows_the_hand_and_covers_what_is_below() {
         let mut blocks = blocks();
         blocks.layout.place("files", &Spot::Float(Rect::new(0.2, 0.2, 0.3, 0.3)));
@@ -377,14 +405,14 @@ mod tests {
     }
 
     #[test]
-    fn what_is_kept_has_one_chat_and_no_views() {
+    fn what_is_kept_has_one_chat() {
         let mut blocks = blocks();
         blocks.show_tool(Tool::Files, 3, 0.4);
         blocks.layout.place("chat:9", &Spot::Edge(Side::Right));
         blocks.layout.place("view:a", &Spot::With("files".into()));
         let kept = blocks.kept(3);
         blocks.restore(Some(kept), 5);
-        assert_eq!(blocks.layout.blocks(), ["chat:5", "files"]);
+        assert_eq!(blocks.layout.blocks(), ["chat:5", "files", "view:a"]);
     }
 
     #[test]

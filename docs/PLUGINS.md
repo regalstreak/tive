@@ -26,6 +26,22 @@ methods agents can call. There they are drawn like a terminal, and only on a Mac
   what runs, and waits until the user allows it. Those of a project (`.tive/plugins`) can only be
   allowed in a trusted folder, and agents with limits have to ask before they change one (`RUNS`).
 
+## Blocks on the desktop
+
+Everything on the page is a block with a place of its own: a chat (`chat:<column>`), a tool (`files`, `changes`,
+`browser`, `terminal`, `plugins`, which lists what there is to open), and every view of a plugin (`view:<id>`).
+
+- `tive-core/src/layout.rs` knows only names and places: a tree of splits whose ends are stacks (tabs), and layers that
+  float above, each with such a tree. `target` says where a held block would go, `mended` repairs what was stored.
+- `tive-desktop/src/blocks.rs` adds how they get there (all with one spring, so that edges always meet) and what a hand
+  does. `panel.rs` draws the frame: heads, edges, layers, the preview. What is in a block is drawn by whoever it is of.
+- A block is laid out at the size it will have and cut off meanwhile, so nothing is laid out anew while it moves.
+- Views of the system (message box, web pages, editor, players) lie above all we draw. One that a layer covers, or while
+  a block is held, hides; the message box leaves a stand-in.
+- The layout is kept in the settings of the app, with one chat, and follows whichever chat is looked at.
+
+Not there yet: the list of chats as a block, a canvas, agents that arrange blocks, and phones.
+
 ## Pieces
 
 | Where | What |

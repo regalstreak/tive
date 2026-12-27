@@ -194,7 +194,7 @@ impl Workspace {
         }
     }
 
-    fn choose_block(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
+    pub fn choose_block(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
         self.blocks.layout.choose(id);
         match Block::parse(id) {
             Some(Block::Tool(tool)) => self.tool_shown(tool, window, cx),
@@ -209,6 +209,9 @@ impl Workspace {
         if let Some(Block::Chat(column)) = Block::parse(id) {
             self.close_column(column, window, cx);
             return;
+        }
+        if let Some(Block::View(view)) = Block::parse(id) {
+            return self.close_view(&view, window, cx);
         }
         self.blocks.layout.remove(id);
         self.tools_shown(window, cx);
@@ -225,7 +228,11 @@ impl Workspace {
                 (name.to_owned(), icon)
             }
             Some(Block::Chat(column)) => (self.title_of(column, cx), "chat"),
-            _ => (String::new(), "puzzle"),
+            Some(Block::View(id)) => {
+                let Some(view) = self.view(&id, cx) else { return ("Closed".into(), "puzzle") };
+                (view.title, ui::known_icon(&view.icon))
+            }
+            None => (String::new(), "puzzle"),
         }
     }
 
@@ -243,7 +250,7 @@ impl Workspace {
         let shown = stack.shown().to_owned();
         let everywhere = self.blocks.layout.blocks();
         let is_tool = |id: &String| matches!(Block::parse(id), Some(Block::Tool(_)));
-        let has_tools = stack.blocks.iter().any(is_tool);
+        let has_tools = stack.blocks.iter().any(|id| !matches!(Block::parse(id), Some(Block::Chat(_)) | None));
         // Tools are always in the same order, wherever they were dropped.
         let mut ids: Vec<_> = stack.blocks.iter().filter(|id| !is_tool(id)).cloned().collect();
         let tools = TOOLS.iter().map(|(tool, ..)| Block::Tool(*tool).id());
@@ -261,6 +268,16 @@ impl Workspace {
                 _ => title.clone(),
             };
             let anchor = shown.clone();
+            let view = match Block::parse(&id) {
+                Some(Block::View(view)) => self.view(&view, cx),
+                _ => None,
+            };
+            let mark = match view.as_ref().map(|view| &*view.state) {
+                Some("working") => Some(ui::working("view-working", &theme).into_any_element()),
+                Some("waiting") => Some(ui::dot(theme.working).into_any_element()),
+                Some("failed") => Some(ui::dot(theme.removed).into_any_element()),
+                _ => None,
+            };
             div()
                 .id(gpui::ElementId::Name(format!("block {id}").into()))
                 .reachable(&theme)
@@ -281,6 +298,7 @@ impl Workspace {
                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                 .child(ui::icon(icon, &theme).size(px(14.)).when(chosen, |d| d.text_color(theme.text)))
                 .when(named || chosen, |d| d.child(div().min_w_0().truncate().child(title)))
+                .children(mark)
                 .on_drag(held, |held, _, _, cx| cx.new(|_| held.clone()))
                 .on_click(cx.listener(move |this, _, window, cx| {
                     if !this.blocks.layout.has(&id) {
@@ -374,7 +392,7 @@ impl Workspace {
             Tool::Files => self.render_files(width, theme, cx),
             Tool::Browser => self.render_browser(theme, window, cx),
             Tool::Terminal => self.render_terminal(theme, window, cx),
-            Tool::Plugins => self.render_views(width, theme, window, cx),
+            Tool::Plugins => self.render_launcher(&theme, cx),
         }
     }
 

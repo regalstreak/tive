@@ -233,10 +233,6 @@ impl Viewer {
         self.pane.set_visible(visible);
     }
 
-    pub fn set_opacity(&self, opacity: f32) {
-        self.pane.set_opacity(opacity);
-    }
-
     /// Nobody looks at it any more.
     pub fn rest(&self) {
         // SAFETY: As above.

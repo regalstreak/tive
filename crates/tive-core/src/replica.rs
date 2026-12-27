@@ -888,8 +888,8 @@ pub struct Replica {
     pub views: Vec<OpenView>,
     /// Those that are looked at, by id.
     pub seen: HashMap<String, Seen>,
-    /// There is room here for two things side by side.
-    is_wide: bool,
+    /// The views looked at, and which of them have much room.
+    wide: HashMap<String, bool>,
     pub terminal_tabs: Vec<Pane>,
     pub default_cwd: String,
     pub open: Option<String>,
@@ -1158,18 +1158,26 @@ impl Replica {
 
     /// Starts to look at a view, and stops with any other.
     pub fn look(&mut self, view: Option<&str>, wide: bool) {
-        let is_other = std::mem::replace(&mut self.is_wide, wide) != wide;
-        let others: Vec<_> = self.seen.keys().filter(|id| Some(&***id) != view).cloned().collect();
-        for id in others {
+        self.look_at_all(view.into_iter().map(|view| (view.to_owned(), wide)).collect());
+    }
+
+    /// Looks at these views, each with whether there is much room for it.
+    pub fn look_at_all(&mut self, views: HashMap<String, bool>) {
+        for id in self.seen.keys().filter(|id| !views.contains_key(*id)).cloned().collect::<Vec<_>>() {
             self.seen.remove(&id);
             self.outbox.push(json!({"type": "view_leave", "view": id}));
         }
-        if let Some(view) = view.filter(|view| !self.seen.contains_key(*view)) {
-            self.seen.insert(view.to_owned(), Seen::default());
-            self.outbox.push(json!({"type": "view_look", "view": view, "wide": wide}));
-        } else if let Some(view) = view.filter(|_| is_other) {
-            self.outbox.push(json!({"type": "view_look", "view": view, "wide": wide}));
+        for (view, wide) in &views {
+            if self.wide.get(view) != Some(wide) || !self.seen.contains_key(view) {
+                self.seen.entry(view.clone()).or_default();
+                self.outbox.push(json!({"type": "view_look", "view": view, "wide": wide}));
+            }
         }
+        self.wide = views;
+    }
+
+    fn is_wide(&self, view: &str) -> bool {
+        self.wide.get(view).copied().unwrap_or(false)
     }
 
     /// Whether a file is shown by a plugin rather than by the app.
@@ -1238,8 +1246,9 @@ impl Replica {
             self.outbox.push(json!({"type": "terminals"}));
             // The bridge knows nothing of who looked at what before.
             self.outbox.retain(|c| c["type"] != "view_look");
-            let wide = self.is_wide;
-            self.outbox.extend(self.seen.keys().map(|view| json!({"type": "view_look", "view": view, "wide": wide})));
+            let looks = |view: &String| json!({"type": "view_look", "view": view, "wide": self.is_wide(view)});
+            let looks: Vec<_> = self.seen.keys().map(looks).collect();
+            self.outbox.extend(looks);
             self.outbox.extend(self.unsent.iter().filter(|p| p["sid"].is_string()).cloned());
         }
         vec![Change::Status]
@@ -1319,7 +1328,8 @@ impl Replica {
                 let Some(seen) = self.seen.get_mut(&id) else { return Vec::new() };
                 if !seen.hear(&frame) {
                     // Something is missing in between.
-                    self.outbox.push(json!({"type": "view_look", "view": id, "wide": self.is_wide}));
+                    let wide = self.is_wide(&id);
+                    self.outbox.push(json!({"type": "view_look", "view": id, "wide": wide}));
                     return Vec::new();
                 }
                 vec![Change::View(id)]

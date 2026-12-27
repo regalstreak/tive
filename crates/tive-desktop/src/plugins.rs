@@ -12,8 +12,9 @@ use serde_json::{Value, json};
 use tive_core::gate::{self, Gate, Way};
 use tive_core::parts::{OpenView, Plugin};
 
+use crate::blocks::Block;
 use crate::glass::{Glass, Material as _};
-use crate::panel::{EDGE, Tool};
+use crate::panel::EDGE;
 use crate::parts::{Parts, PartsEvent};
 use crate::settings::tile;
 use crate::theme::Theme;
@@ -22,14 +23,10 @@ use crate::workspace::Workspace;
 
 #[derive(Default)]
 pub struct Views {
-    /// The one on show, by project; None is what there is to open. Until one chooses, it is
-    /// the view that was opened last.
-    chosen: HashMap<String, Option<String>>,
-    /// What draws it, which stays while the panel is closed.
-    shown: Option<Shown>,
+    /// What draws those on the page, by their id.
+    shown: HashMap<String, Shown>,
     /// What the bridge was told we look at, and over which connection.
-    looked: Option<(String, EntityId, bool)>,
-    strip: ui::Strip,
+    looked: Option<(HashMap<String, bool>, EntityId)>,
     /// Ours that one could get were asked for.
     has_asked: bool,
     /// The plugin whose Remove was clicked once.
@@ -37,7 +34,6 @@ pub struct Views {
 }
 
 struct Shown {
-    id: String,
     parts: Entity<Parts>,
     _events: Subscription,
 }
@@ -63,29 +59,36 @@ impl Workspace {
         replica.meta.cwd.clone().unwrap_or_else(|| replica.default_cwd.clone())
     }
 
-    /// Those of this project, and of this chat wherever it works.
-    fn views_here(&self, cx: &gpui::App) -> Vec<OpenView> {
-        let (project, replica) = (self.project(cx), &self.transcript.read(cx).replica);
-        let chosen = self.views.chosen.get(&project);
-        let is_here = |view: &&OpenView| {
-            view.folder == project
-                || (view.by.is_some() && view.by == replica.open)
-                || Some(&Some(view.id.clone())) == chosen
-        };
-        replica.views.iter().filter(is_here).cloned().collect()
+    /// The view that has the keyboard.
+    fn typed_view(&self, window: &Window, cx: &gpui::App) -> Option<String> {
+        let has_keys = |shown: &Shown| shown.parts.focus_handle(cx).contains_focused(window, cx);
+        self.views.shown.iter().find(|(_, shown)| has_keys(shown)).map(|(id, _)| id.clone())
     }
 
-    fn chosen_view(&self, cx: &gpui::App) -> Option<String> {
-        let views = self.views_here(cx);
-        match self.views.chosen.get(&self.project(cx)) {
-            Some(chosen) => chosen.clone().filter(|id| views.iter().any(|view| view.id == *id)),
-            None => views.last().map(|view| view.id.clone()),
+    /// Views that were closed, here or on another device, have no block.
+    pub fn views_listed(&mut self, cx: &mut Context<Self>) {
+        let views = &self.transcript.read(cx).replica.views;
+        let is_gone =
+            |id: &String| matches!(Block::parse(id), Some(Block::View(id)) if !views.iter().any(|view| view.id == id));
+        let gone: Vec<_> = self.blocks.layout.blocks().into_iter().filter(is_gone).collect();
+        for id in &gone {
+            self.blocks.layout.remove(id);
+        }
+        if !gone.is_empty() {
+            self.keep_layout(cx);
         }
     }
 
+    pub fn view(&self, id: &str, cx: &gpui::App) -> Option<OpenView> {
+        self.transcript.read(cx).replica.views.iter().find(|view| view.id == id).cloned()
+    }
+
     pub fn show_view(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
-        self.show_tool(Tool::Plugins, window, cx);
-        self.views.chosen.insert(self.project(cx), Some(id.to_owned()));
+        self.page = crate::workspace::Page::Chat;
+        let share = cx.global::<crate::prefs::Prefs>().changes_width / self.blocks.room().w.max(1.);
+        self.blocks.show_view(id, self.active, share.clamp(0.2, 0.6));
+        self.keep_layout(cx);
+        self.tools_shown(window, cx);
         cx.notify();
     }
 
@@ -97,61 +100,62 @@ impl Workspace {
     }
 
     /// Before each frame: the bridge only sends what someone sees.
-    pub fn prepare_views(&mut self, is_seen: bool, width: f32, window: &mut Window, cx: &mut Context<Self>) {
-        let wanted = if is_seen { self.chosen_view(cx) } else { None };
-        let shown = self.views.shown.as_ref();
+    pub fn prepare_views(&mut self, seen: HashMap<String, bool>, window: &mut Window, cx: &mut Context<Self>) {
         // Keys must not go to what is gone.
-        let had_keyboard = shown.is_some_and(|shown| shown.parts.focus_handle(cx).contains_focused(window, cx));
-        if let Some(id) = &wanted
-            && shown.is_none_or(|shown| shown.id != *id)
-        {
-            let (transcript, gate) = (self.transcript.clone(), self.gate());
-            let parts = cx.new(|cx| Parts::new(id.clone(), transcript, gate, cx));
-            let events = cx.subscribe_in(&parts, window, Self::part_used);
-            if had_keyboard {
-                window.focus(&parts.focus_handle(cx), cx);
-            }
-            self.views.shown = Some(Shown { id: id.clone(), parts, _events: events });
-        } else if wanted.is_none() && had_keyboard {
+        if self.typed_view(window, cx).is_some_and(|id| !seen.contains_key(&id)) {
             window.focus(&self.focus, cx);
         }
-        let is_wide = width >= crate::parts::WIDE;
-        let looks = wanted.clone().map(|id| (id, self.transcript.entity_id(), is_wide));
+        for id in seen.keys() {
+            if !self.views.shown.contains_key(id) {
+                let (transcript, gate, view) = (self.transcript.clone(), self.gate(), id.clone());
+                let parts = cx.new(|cx| Parts::new(id.clone(), transcript, gate, cx));
+                let events = cx.subscribe_in(&parts, window, move |this, _, event: &PartsEvent, window, cx| {
+                    this.part_used(&view, event, window, cx);
+                });
+                self.views.shown.insert(id.clone(), Shown { parts, _events: events });
+            }
+        }
+        // One that is behind another tab stays as it is until it is closed.
+        let layout = &self.blocks.layout;
+        self.views.shown.retain(|id, _| layout.has(&Block::View(id.clone()).id()));
+        let looks = Some((seen, self.transcript.entity_id()));
         if self.views.looked == looks {
             return;
         }
-        if let Some((shown, _)) = self.views.shown.as_ref().zip(looks.as_ref()) {
-            let transcript = self.transcript.clone();
-            shown.parts.update(cx, |parts, _| parts.look_through(transcript));
+        let transcript = self.transcript.clone();
+        for shown in self.views.shown.values() {
+            shown.parts.update(cx, |parts, _| parts.look_through(transcript.clone()));
         }
+        let seen = looks.as_ref().map(|(seen, _)| seen.clone()).unwrap_or_default();
         self.views.looked = looks;
         let columns: Vec<_> = self.columns.iter().map(|column| (column.id, column.transcript.clone())).collect();
         for (id, transcript) in columns {
-            let view = wanted.as_deref().filter(|_| id == self.active);
-            transcript.update(cx, |transcript, _| transcript.replica.look(view, is_wide));
+            let seen = if id == self.active { seen.clone() } else { HashMap::new() };
+            transcript.update(cx, |transcript, _| transcript.replica.look_at_all(seen));
             self.flush_column(id, cx);
         }
     }
 
     /// Something new of a view that is looked at.
     pub fn view_changed(&mut self, id: &str, cx: &mut Context<Self>) {
-        if let Some(shown) = self.views.shown.as_ref().filter(|shown| shown.id == id) {
+        if let Some(shown) = self.views.shown.get(id) {
             shown.parts.update(cx, Parts::refresh);
         }
     }
 
-    fn part_used(&mut self, _: &Entity<Parts>, event: &PartsEvent, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(view) = self.views.shown.as_ref().map(|shown| shown.id.clone()) else { return };
+    fn part_used(&mut self, view: &str, event: &PartsEvent, window: &mut Window, cx: &mut Context<Self>) {
         match event {
-            PartsEvent::Act { action, value } => self.view_event(&view, action, value.clone(), cx),
+            PartsEvent::Act { action, value } => self.view_event(view, action, value.clone(), cx),
             PartsEvent::Flush => self.flush_column(self.active, cx),
             PartsEvent::Look { path, entry, is_picture } => {
                 self.look_at_file(path, entry.as_deref(), *is_picture, window, cx);
             }
             PartsEvent::Dropped { action, paths } if self.is_here() => {
-                self.view_event(&view, action, json!(paths), cx);
+                self.view_event(view, action, json!(paths), cx);
             }
-            PartsEvent::Dropped { action, paths } => self.send_files(view, action.clone(), paths.clone(), cx),
+            PartsEvent::Dropped { action, paths } => {
+                self.send_files(view.to_owned(), action.clone(), paths.clone(), cx)
+            }
         }
     }
 
@@ -248,40 +252,37 @@ impl Workspace {
         self.request(change, cx);
     }
 
-    fn close_view(&mut self, id: &str, cx: &mut Context<Self>) {
-        let views = self.views_here(cx);
-        let at = views.iter().position(|view| view.id == id).unwrap_or(0);
-        let project = self.project(cx);
-        if self.chosen_view(cx).as_deref() == Some(id) {
-            let next = views.get(at + 1).or(at.checked_sub(1).and_then(|at| views.get(at)));
-            self.views.chosen.insert(project, next.map(|next| next.id.clone()));
-        }
+    pub fn close_view(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
         self.request(json!({"type": "view_close", "view": id}), cx);
+        self.blocks.layout.remove(&Block::View(id.to_owned()).id());
+        self.keep_layout(cx);
+        self.tools_shown(window, cx);
+        self.focus_main(window, cx);
+        cx.notify();
     }
 
     /// Whether the keyboard is in a view.
     pub fn is_in_view(&self, window: &Window, cx: &gpui::App) -> bool {
-        let shown = self.views.shown.as_ref().filter(|_| self.shows_tool(Tool::Plugins));
-        shown.is_some_and(|shown| shown.parts.focus_handle(cx).contains_focused(window, cx))
+        self.typed_view(window, cx).is_some()
     }
 
     pub fn is_typing_in_view(&self, window: &Window, cx: &gpui::App) -> bool {
-        self.views.shown.as_ref().is_some_and(|shown| shown.parts.read(cx).is_typing(window, cx))
+        self.views.shown.values().any(|shown| shown.parts.read(cx).is_typing(window, cx))
     }
 
     pub fn close_this_view(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(id) = self.chosen_view(cx) {
-            self.close_view(&id, cx);
-            self.focus_main(window, cx);
+        if let Some(id) = self.typed_view(window, cx) {
+            self.close_view(&id, window, cx);
         }
     }
 
-    pub fn step_view(&mut self, by: isize, cx: &mut Context<Self>) {
-        let views = self.views_here(cx);
-        let Some(at) = self.chosen_view(cx).and_then(|id| views.iter().position(|view| view.id == id)) else { return };
-        let next = (at as isize + by).rem_euclid(views.len() as isize) as usize;
-        self.views.chosen.insert(self.project(cx), Some(views[next].id.clone()));
-        cx.notify();
+    /// From one tab of its stack to the next.
+    pub fn step_view(&mut self, by: isize, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(id) = self.typed_view(window, cx).map(|id| Block::View(id).id()) else { return };
+        let stack = self.blocks.stack_of(&id);
+        let Some(at) = stack.iter().position(|one| *one == id) else { return };
+        let next = (at as isize + by).rem_euclid(stack.len() as isize) as usize;
+        self.choose_block(&stack[next], window, cx);
     }
 
     pub fn forget_views(&mut self) {
@@ -290,87 +291,18 @@ impl Workspace {
 
     // --- in the panel ---
 
-    pub fn render_views(&mut self, width: f32, theme: Theme, window: &Window, cx: &mut Context<Self>) -> AnyElement {
-        let views = self.views_here(cx);
-        let chosen = self.chosen_view(cx);
-        let shown = self.views.shown.as_ref().filter(|shown| chosen.as_ref() == Some(&shown.id));
-        let problem = views.iter().find(|view| Some(&view.id) == chosen.as_ref()).and_then(|view| view.problem.clone());
-        let body = match shown {
-            Some(shown) => {
-                shown.parts.update(cx, |parts, _| parts.width = width - 2. * EDGE);
-                let problem = problem.map(|why| self.render_problem(&views, chosen.as_deref(), why, &theme, cx));
-                let parts = div().flex_1().min_h_0().px(px(EDGE)).pb(px(EDGE)).child(shown.parts.clone());
-                div().size_full().flex().flex_col().children(problem).child(parts).into_any_element()
-            }
-            None => self.render_launcher(&theme, cx),
-        };
-        let at = views.iter().position(|view| Some(&view.id) == chosen.as_ref());
-        let tabs = views.iter().map(|view| {
-            let (opens, ends) = (view.id.clone(), view.id.clone());
-            let close = cx.listener(move |this: &mut Self, _: &gpui::ClickEvent, _, cx| {
-                cx.stop_propagation();
-                this.close_view(&ends, cx);
-            });
-            let id = SharedString::from(format!("view-tab {}", view.id));
-            let is_chosen = Some(&view.id) == chosen.as_ref();
-            let mark = match &*view.state {
-                "working" => Some(ui::working("view-working", &theme).into_any_element()),
-                "waiting" => Some(ui::dot(theme.working).into_any_element()),
-                "failed" => Some(ui::dot(theme.removed).into_any_element()),
-                _ => None,
-            };
-            ui::open_tab(id, view.title.clone(), is_chosen, "Close this view", close, &theme).children(mark).on_click(
-                cx.listener(move |this, _, _, cx| {
-                    this.views.chosen.insert(this.project(cx), Some(opens.clone()));
-                    cx.notify();
-                }),
-            )
-        });
-        let mut tabs: Vec<_> = tabs.collect();
-        let has_tabs = !tabs.is_empty();
-        if at.is_none() {
-            tabs.push(ui::tab("view-tab-new", "Open", true, &theme));
-        }
-        let plus = ui::icon_button("new-view", "plus", &theme)
-            .size(px(26.))
-            .flex_none()
-            .tooltip(ui::tip_of("Open something else"))
-            .on_click(cx.listener(|this, _, _, cx| {
-                this.views.chosen.insert(this.project(cx), None);
-                cx.notify();
-            }));
-        let strip = div()
-            .flex_none()
-            .pl(px(EDGE))
-            .pr(px(5.))
-            .h(px(32.))
-            .mb(px(4.))
-            .flex()
-            .items_center()
-            .gap(px(2.))
-            .text_size(px(12.))
-            .child(ui::tabs("view-tabs", &self.views.strip, at.unwrap_or(views.len()), tabs, &theme, window, cx))
-            .child(plus);
-        div()
-            .size_full()
-            .flex()
-            .flex_col()
-            .when(has_tabs, |d| d.child(strip))
-            .child(div().flex_1().min_h_0().child(body))
-            .into_any_element()
+    pub fn render_view(&mut self, id: &str, width: f32, theme: Theme, cx: &mut Context<Self>) -> AnyElement {
+        let Some(shown) = self.views.shown.get(id) else { return div().into_any_element() };
+        shown.parts.update(cx, |parts, _| parts.width = width - 2. * EDGE);
+        let parts = div().flex_1().min_h_0().px(px(EDGE)).pb(px(EDGE)).child(shown.parts.clone());
+        let view = self.view(id, cx);
+        let problem = view.and_then(|view| Some((view.plugin, view.problem?)));
+        let problem = problem.map(|(plugin, why)| self.render_problem(plugin, why, &theme, cx));
+        div().size_full().flex().flex_col().children(problem).child(parts).into_any_element()
     }
 
     /// Above a view whose plugin ended or does not start.
-    fn render_problem(
-        &self,
-        views: &[OpenView],
-        chosen: Option<&str>,
-        why: String,
-        theme: &Theme,
-        cx: &mut Context<Self>,
-    ) -> Div {
-        let plugin = views.iter().find(|view| Some(&*view.id) == chosen).map(|view| view.plugin.clone());
-        let plugin = plugin.unwrap_or_default();
+    fn render_problem(&self, plugin: String, why: String, theme: &Theme, cx: &mut Context<Self>) -> Div {
         let (again, fixes, about) = (plugin.clone(), plugin.clone(), why.clone());
         let again = ui::button("plugin-again", "Start again", theme).on_click(cx.listener(move |this, _, _, cx| {
             this.request(json!({"type": "plugin_restart", "plugin": again}), cx);
@@ -406,7 +338,7 @@ impl Workspace {
     }
 
     /// What there is to open, to allow and to get.
-    fn render_launcher(&self, theme: &Theme, cx: &mut Context<Self>) -> AnyElement {
+    pub fn render_launcher(&self, theme: &Theme, cx: &mut Context<Self>) -> AnyElement {
         let theme = *theme;
         let (project, replica) = (self.project(cx), &self.transcript.read(cx).replica);
         let is_here = |plugin: &&Plugin| plugin.project.is_none() || plugin.project.as_ref() == Some(&project);

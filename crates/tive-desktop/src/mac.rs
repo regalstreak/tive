@@ -693,12 +693,6 @@ impl Composer {
         !self.glass.isHidden() && self.had_keyboard.take() && !self.is_focused()
     }
 
-    pub fn set_opacity(&self, opacity: f32) {
-        if (self.glass.alphaValue() - f64::from(opacity)).abs() > 0.001 {
-            self.glass.setAlphaValue(opacity.into());
-        }
-    }
-
     pub fn set_labels(&self, model: &str, thinking: &str, access: &str) {
         let labels = [model, thinking, access].map(str::to_owned);
         if *self.labels.borrow() == labels {
