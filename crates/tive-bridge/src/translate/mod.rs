@@ -152,6 +152,87 @@ pub fn kind(id: &str) -> &'static Kind {
     KINDS.iter().find(|kind| kind.id == id).unwrap_or(&KINDS[0])
 }
 
+/// Stands before what the user says, after what was said elsewhere.
+pub const NEXT: &str = "The user's next message:";
+
+/// Another chat of the same agent that this one goes on from, with its memory.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Fork {
+    /// The agent's own name for it.
+    pub native: String,
+    /// The first prompt that is left out, and how many like it came before.
+    pub before: Option<(String, usize)>,
+}
+
+impl Fork {
+    /// Which of its prompts is the first that is left out.
+    fn find<'a>(&self, prompts: impl Iterator<Item = &'a str>) -> Option<usize> {
+        let (text, nth) = self.before.as_ref()?;
+        let is_it = |prompt: &str| {
+            let prompt = prompt.trim();
+            prompt == text || prompt.strip_suffix(&**text).is_some_and(|rest| rest.trim_end().ends_with(NEXT))
+        };
+        prompts.enumerate().filter(|(_, prompt)| is_it(prompt)).nth(*nth).map(|(at, _)| at)
+    }
+}
+
+/// What to tell the agent: with what was said before, unless it knows.
+fn told(command: &Value, knows: bool) -> String {
+    let message = string(command, "message").unwrap_or_default();
+    match string(command, "carried").filter(|_| !knows) {
+        Some(carried) => format!("{carried}\n\n{message}"),
+        None => message.to_owned(),
+    }
+}
+
+/// Questions of an agent to the user, put one after the other.
+#[derive(Debug, Default, Serialize, Deserialize)]
+struct Asked {
+    questions: Vec<Value>,
+    answers: Vec<String>,
+}
+
+impl Asked {
+    fn new(questions: &Value) -> Self {
+        Self { questions: questions.as_array().cloned().unwrap_or_default(), answers: Vec::new() }
+    }
+
+    /// The dialog that this answers is one of these.
+    fn id(dialog: &str) -> &str {
+        dialog.split_once('#').map_or(dialog, |(id, _)| id)
+    }
+
+    fn is_answered(&self) -> bool {
+        self.answers.len() >= self.questions.len()
+    }
+
+    fn show(&self, id: &str, out: &mut Out) {
+        let at = self.answers.len();
+        let Some(question) = self.questions.get(at) else { return };
+        let title = string(question, "header").unwrap_or("Question");
+        let title = match self.questions.len() {
+            0 | 1 => title.to_owned(),
+            all => format!("{title} ({} of {all})", at + 1),
+        };
+        let text = string(question, "question").unwrap_or_default();
+        let options = question["options"].as_array().into_iter().flatten().filter_map(|o| string(o, "label"));
+        let options: Vec<_> = options.collect();
+        // Another one each time, or the apps would not see that it changed.
+        let id = if at == 0 { id.to_owned() } else { format!("{id}#{at}") };
+        if options.is_empty() {
+            out.ask_text(&id, &title, text);
+        } else {
+            out.ask(&id, &title, text, &options);
+        }
+    }
+
+    /// What identifies each question, and the answer to it.
+    fn pairs(&self, key: &str) -> impl Iterator<Item = (String, &String)> {
+        let keys = self.questions.iter().map(move |question| string(question, key).unwrap_or_default().to_owned());
+        keys.zip(&self.answers)
+    }
+}
+
 /// What a chat needs its agent to know when it starts.
 #[derive(Clone, Debug)]
 pub struct Launch {
@@ -170,6 +251,7 @@ pub struct Launch {
     pub replay: bool,
     /// Servers of tools (MCP), for agents that take them when a chat opens.
     pub tools: Value,
+    pub fork: Option<Fork>,
 }
 
 impl Default for Launch {
@@ -185,6 +267,7 @@ impl Default for Launch {
             was_answered: false,
             replay: false,
             tools: Value::Null,
+            fork: None,
         }
     }
 }
@@ -250,14 +333,28 @@ impl Launch {
         is_read || !inside.components().any(runs)
     }
 
+    /// The chat that Claude goes on from and where to cut it, if it can and did
+    /// not do so yet.
+    fn claude_fork(&self) -> Option<(&str, Option<String>)> {
+        let fork = self.fork.as_ref()?;
+        let is_new = !claude::is_stored(self.native.as_ref().unwrap_or(&self.sid));
+        Some((&*fork.native, claude::cut(fork)?)).filter(|_| is_new)
+    }
+
     pub fn args(&self) -> Vec<String> {
         let mut args: Vec<String> = self.kind.args.iter().map(|arg| (*arg).to_owned()).collect();
         if self.kind.protocol == Protocol::Claude {
             // It only keeps a chat in which something was said, and does not
             // start if it is told to go on with any other.
             let chat = self.native.as_ref().unwrap_or(&self.sid);
-            let how = if claude::is_stored(chat) { "--resume" } else { "--session-id" };
-            args.extend([how.to_owned(), chat.clone()]);
+            if let Some((other, cut)) = self.claude_fork() {
+                args.extend(["--resume".to_owned(), other.to_owned(), "--fork-session".to_owned()]);
+                args.extend(["--session-id".to_owned(), chat.clone()]);
+                args.extend(cut.into_iter().flat_map(|at| ["--resume-session-at".to_owned(), at]));
+            } else {
+                let how = if claude::is_stored(chat) { "--resume" } else { "--session-id" };
+                args.extend([how.to_owned(), chat.clone()]);
+            }
             // `acceptEdits` also lets commands through that write files. In this
             // mode it asks about both, and we answer for edits.
             args.extend(["--permission-mode".to_owned(), "default".to_owned()]);

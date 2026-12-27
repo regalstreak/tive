@@ -7,7 +7,9 @@ use std::path::PathBuf;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-use super::{Access, Launch, Out, Tool, Translate, explain, images, keeps_its_state, pictures, tool_args};
+use super::{
+    Access, Asked, Fork, Launch, Out, Tool, Translate, explain, images, keeps_its_state, pictures, told, tool_args,
+};
 use crate::transcript::string;
 
 const ONCE: &str = "Allow once";
@@ -19,8 +21,8 @@ struct Ask {
     input: Value,
     /// Rules that would keep it from asking again.
     suggestions: Value,
-    /// Set for a question to the user rather than a permission.
-    question: Option<String>,
+    /// Set for questions to the user rather than a permission.
+    asked: Option<Asked>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -41,12 +43,16 @@ pub struct Claude {
     background: HashMap<String, (String, String)>,
     /// This message's text already came in pieces.
     streamed: bool,
+    /// It took on the memory of the chat that this one goes on from.
+    #[serde(default)]
+    knows: bool,
 }
 
 impl Claude {
     pub fn new(launch: Launch) -> Self {
         Self {
             model: launch.model.clone(),
+            knows: launch.claude_fork().is_some(),
             launch,
             ready: false,
             held: Vec::new(),
@@ -93,7 +99,7 @@ impl Claude {
         out.catalog("get_available_thinking_levels", "levels", levels);
         out.catalog("get_commands", "commands", response["commands"].as_array().cloned().unwrap_or_default());
         self.ready = true;
-        if self.launch.was_answered && !is_stored(self.native()) {
+        if self.launch.was_answered && !self.knows && !is_stored(self.native()) {
             out.forgot(&self.launch);
         }
         if self.launch.replay {
@@ -202,12 +208,9 @@ impl Claude {
         let input = request["input"].clone();
         let name = string(request, "tool_name").unwrap_or("tool");
         if name == "AskUserQuestion" {
-            let question = &input["questions"][0];
-            let text = string(question, "question").unwrap_or_default().to_owned();
-            let options: Vec<_> =
-                question["options"].as_array().into_iter().flatten().filter_map(|o| string(o, "label")).collect();
-            out.ask(id, string(question, "header").unwrap_or("Question"), &text, &options);
-            let ask = Ask { question: Some(text), input: input.clone(), suggestions: Value::Null };
+            let asked = Asked::new(&input["questions"]);
+            asked.show(id, out);
+            let ask = Ask { asked: Some(asked), input: input.clone(), suggestions: Value::Null };
             self.asks.insert(id.to_owned(), ask);
             return;
         }
@@ -239,7 +242,7 @@ impl Claude {
         let can_remember = !is_odd && suggestions.as_array().is_some_and(|list| !list.is_empty());
         let options: &[&str] = if can_remember { &[ONCE, ALWAYS, DENY] } else { &[ONCE, DENY] };
         out.ask(id, &title, message, options);
-        self.asks.insert(id.to_owned(), Ask { input, suggestions, question: None });
+        self.asks.insert(id.to_owned(), Ask { input, suggestions, asked: None });
     }
 
     fn decide(&self, id: &str, decision: Value, out: &mut Out) {
@@ -248,15 +251,24 @@ impl Claude {
     }
 
     fn answer(&mut self, command: &Value, out: &mut Out) {
-        let Some(id) = string(command, "id") else { return };
-        let Some(ask) = self.asks.remove(id) else { return };
+        let Some(id) = string(command, "id").map(Asked::id) else { return };
+        let Some(mut ask) = self.asks.remove(id) else { return };
         let value = string(command, "value").unwrap_or_default();
+        if let Some(asked) = ask.asked.as_mut().filter(|_| !value.is_empty()) {
+            asked.answers.push(value.to_owned());
+            if !asked.is_answered() {
+                asked.show(id, out);
+                self.asks.insert(id.to_owned(), ask);
+                return;
+            }
+        }
         let deny = json!({"behavior": "deny", "message": "The user said no to this."});
-        let decision = match ask.question {
+        let decision = match ask.asked {
             Some(_) if value.is_empty() => deny,
-            Some(question) => {
+            Some(asked) => {
                 let mut input = ask.input;
-                input["answers"] = json!({question: value});
+                input["answers"] =
+                    asked.pairs("question").map(|(question, answer)| (question, json!(answer))).collect();
                 json!({"behavior": "allow", "updatedInput": input})
             }
             None if value == ONCE => json!({"behavior": "allow", "updatedInput": ask.input}),
@@ -320,6 +332,29 @@ fn projects() -> impl Iterator<Item = std::fs::DirEntry> {
     std::fs::read_dir(config.join("projects")).into_iter().flatten().flatten()
 }
 
+/// The last answer to keep of a chat that another goes on from, or nothing in
+/// it if all is kept. Nothing at all if it cannot be cut there.
+pub fn cut(fork: &Fork) -> Option<Option<String>> {
+    let path = stored_files().find(|path| path.file_stem().is_some_and(|stem| *stem == *fork.native))?;
+    if fork.before.is_none() {
+        return Some(None);
+    }
+    let (mut prompts, mut last) = (Vec::new(), None);
+    for line in BufReader::new(std::fs::File::open(path).ok()?).lines().map_while(Result::ok) {
+        let Ok(line) = serde_json::from_str::<Value>(&line) else { continue };
+        if line["isSidechain"] == true || line["isMeta"] == true {
+            continue;
+        }
+        match string(&line, "type") {
+            Some("assistant") => last = string(&line, "uuid").map(str::to_owned),
+            Some("user") => prompts.extend(typed(&line).map(|prompt| (prompt, last.clone()))),
+            _ => {}
+        }
+    }
+    let at = fork.find(prompts.iter().map(|(prompt, _)| &**prompt))?;
+    prompts[at].1.clone().map(Some)
+}
+
 pub fn is_stored(chat: &str) -> bool {
     projects().any(|folder| folder.path().join(format!("{chat}.jsonl")).is_file())
 }
@@ -377,7 +412,7 @@ impl Translate for Claude {
                         json!({"type": "image", "source": source})
                     })
                     .collect();
-                content.push(json!({"type": "text", "text": command["message"]}));
+                content.push(json!({"type": "text", "text": told(command, self.knows)}));
                 out.write.push(json!({"type": "user", "message": {"role": "user", "content": content},
                     "parent_tool_use_id": null, "session_id": self.native()}));
             }

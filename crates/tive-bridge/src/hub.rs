@@ -225,6 +225,8 @@ struct Session {
     usage: Value,
     /// An earlier chat this one goes on from, told with the first prompt.
     carried: Option<String>,
+    /// The chat it goes on from, until its agent has that in a chat of its own.
+    fork: Option<translate::Fork>,
     /// What that chat was called.
     carried_from: Option<String>,
     /// The first message makes a copy of the project to work in.
@@ -310,6 +312,7 @@ impl Session {
             access: Access::default(),
             usage: Value::Null,
             carried: None,
+            fork: None,
             carried_from: None,
             wants_copy: false,
             worktree: Value::Null,
@@ -384,6 +387,7 @@ impl Session {
             "busy": self.busy, "turnActive": self.turn_active, "note": self.note, "problem": self.problem,
             "dialog": self.dialog, "mayUseTools": self.may_use_tools, "tasks": self.tasks, "began": self.began,
             "outstanding": self.outstanding, "changes": self.changes, "carried": self.carried,
+            "fork": self.fork,
             "carriedFrom": self.carried_from, "queueHeld": self.queue_held})
     }
 
@@ -405,6 +409,7 @@ impl Session {
         session.outstanding = serde_json::from_value(live["outstanding"].clone()).unwrap_or_default();
         session.changes = live["changes"].clone();
         (session.carried, session.carried_from) = (text("carried"), text("carriedFrom"));
+        session.fork = serde_json::from_value(live["fork"].clone()).unwrap_or_default();
         session.queue_held = live["queueHeld"] == true;
         Some(session)
     }
@@ -1542,9 +1547,11 @@ impl State {
             model: string(&session.model, "modelId").map(str::to_owned),
             thinking: session.thinking.clone(),
             access: session.access,
-            was_answered: session.messages.all().iter().any(|m| m.role == Role::Assistant),
+            // In a branch those were answers of another chat, which it is told of.
+            was_answered: session.carried.is_none() && session.messages.all().iter().any(|m| m.role == Role::Assistant),
             replay: self.chats.get(sid).is_some_and(|head| head.is_listed_only) && session.messages.all().is_empty(),
             tools: json!([crate::mcp::server(&self.config.state_dir, sid)]),
+            fork: session.fork.clone(),
         };
         let args = if session.is_pi() { agent_args(&self.config, sid, session) } else { launch.args() };
         let (hub, id) = (self.hub.clone(), sid.to_owned());
@@ -1673,6 +1680,7 @@ impl State {
             was_answered: true,
             replay: false,
             tools: json!([crate::mcp::server(&self.config.state_dir, sid)]),
+            fork: session.fork.clone(),
         };
         let spawn = Spawn {
             program: Path::new(""),
@@ -1884,7 +1892,16 @@ impl State {
             }
             session.loaded = keep == 0;
         } else {
+            // For an agent that cannot take on the memory of the other chat.
             session.carried = (end > 0).then(|| retell(old.kind, &kept, "earlier in this conversation"));
+            session.fork = old.native.clone().filter(|_| end > 0).map(|native| {
+                let before = messages.get(end).map(|left_out| {
+                    let text = left_out.text.trim();
+                    let alike = |m: &&ChatMessage| m.role == Role::User && m.text.trim() == text;
+                    (text.to_owned(), kept.iter().filter(alike).count())
+                });
+                translate::Fork { native, before }
+            });
             session.messages.replace(kept);
             session.loaded = true;
         }
@@ -2138,7 +2155,9 @@ impl State {
                 return self.emit(sid, op);
             }
             "dialog_closed" => {
-                if session.dialog["id"] == event["id"] {
+                // One of several questions has the number of it behind that.
+                let shown = text_of(&session.dialog, "id");
+                if shown.split('#').next() == event["id"].as_str() {
                     session.dialog = Value::Null;
                     self.emit_meta(sid);
                     self.announce(sid);
@@ -2159,6 +2178,7 @@ impl State {
                 return self.broadcast_status(sid, false);
             }
             "agent_settled" => {
+                session.fork = None;
                 session.turn_active = false;
                 session.busy = false;
                 session.note = None;
@@ -2471,6 +2491,7 @@ impl State {
             access: Access::default(),
             replay: false,
             tools: json!([]),
+            fork: None,
         };
         let is_pi = launch.kind.protocol == Protocol::Pi;
         let args = if is_pi { ["--mode", "rpc", "--no-session"].map(String::from).to_vec() } else { launch.args() };
@@ -2788,6 +2809,13 @@ impl State {
             command["images"] = images.into();
         }
         if let Some(session) = self.sessions.get_mut(sid) {
+            if let Some(carried) = session.carried.take() {
+                // The translators know whether their agent needs it.
+                match session.is_pi() {
+                    true => command["message"] = format!("{carried}\n\n{message}").into(),
+                    false => command["carried"] = carried.into(),
+                }
+            }
             session.outstanding.insert(id.to_owned(), command.clone());
         }
         self.write(sid, command)
@@ -3692,9 +3720,6 @@ impl State {
         if let Some(session) = self.sessions.get_mut(sid) {
             session.busy = true;
             session.queue_held = false;
-            if let Some(carried) = session.carried.take() {
-                message = format!("{carried}\n\n{message}");
-            }
         }
         self.save_chat(sid);
         if self.sessions.get(sid).is_some_and(|s| !s.turn_active) {
@@ -3827,9 +3852,10 @@ fn retell(kind: &Kind, messages: &[ChatMessage], place: &str) -> String {
     parts.reverse();
     format!(
         "What was said {place} ({}), in the same folder:\n\n<conversation>\n{}\n</conversation>\n\n\
-         The user's next message:",
+         {}",
         kind.name,
-        parts.join("\n\n")
+        parts.join("\n\n"),
+        translate::NEXT
     )
 }
 

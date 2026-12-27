@@ -67,6 +67,12 @@ Env: `PORT`, `PI_TOKEN` (comma-separated allowlist), `PI_CWD`, `PI_BIN`,
   retried once. A slash command pi reports as `handled` ends its turn instead.
 - **Steering.** A prompt sent during a turn is written as a steer. ACP has no such thing: `acp.rs`
   cancels the turn and goes on with all that was said meanwhile, as one prompt.
+- **Branching.** pi's file is copied up to the prompt. Others get a `Fork`: the chat they go on
+  from, and the first prompt left out. Claude resumes it with `--fork-session`
+  (`--resume-session-at`), Codex cuts it after a turn (`thread/fork`), ACP copies it whole
+  (`session/fork`). The first prompt also has what was said as text (`carried`), and the
+  translator adds that only if its agent could not take on the memory.
+- **Questions.** An agent may ask several at once; they are shown one by one (`Asked`).
 - **Pictures** go by reference; an app asks with `blob` once it shows one. A tool's
   result keeps its pictures (`attachments` of the tool message), shown when the step is
   opened, or in the chat itself if the tool made them (`ChatMessage::is_picture`). A

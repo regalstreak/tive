@@ -5,7 +5,9 @@ use std::collections::{HashMap, VecDeque};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-use super::{Access, Launch, Out, Tool, Translate, diff_lines, explain, images, keeps_its_state, pictures, tool_args};
+use super::{
+    Access, Launch, Out, Tool, Translate, diff_lines, explain, images, keeps_its_state, pictures, told, tool_args,
+};
 use crate::transcript::string;
 
 #[derive(Serialize, Deserialize)]
@@ -14,6 +16,7 @@ enum Waiting {
     Open,
     /// Opening a chat again failed; this is a new one in its place.
     OpenInstead,
+    Fork,
     Prompt,
     Change(Value),
     List,
@@ -41,6 +44,11 @@ pub struct Acp {
     can_load: bool,
     can_resume: bool,
     can_list: bool,
+    #[serde(default)]
+    can_fork: bool,
+    /// It took on the memory of the chat that this one goes on from.
+    #[serde(default)]
+    knows: bool,
     /// The agent is telling an old chat again.
     replaying: bool,
     past_prompt: String,
@@ -69,6 +77,8 @@ impl Acp {
             can_load: false,
             can_resume: false,
             can_list: false,
+            can_fork: false,
+            knows: false,
             replaying: false,
             past_prompt: String::new(),
             commands: Vec::new(),
@@ -84,6 +94,12 @@ impl Acp {
 
     fn open(&mut self, out: &mut Out) {
         let cwd = self.launch.cwd.clone();
+        // The protocol copies a chat only as a whole.
+        let whole = self.launch.fork.as_ref().filter(|fork| self.can_fork && fork.before.is_none());
+        if let Some(other) = whole.filter(|_| self.launch.native.is_none()).map(|fork| fork.native.clone()) {
+            let params = json!({"sessionId": other, "cwd": cwd, "mcpServers": self.launch.tools});
+            return self.call("session/fork", params, Waiting::Fork, out);
+        }
         let Some(native) = self.launch.native.clone() else {
             return self.call("session/new", json!({"cwd": cwd, "mcpServers": self.launch.tools}), Waiting::Open, out);
         };
@@ -182,7 +198,7 @@ impl Acp {
     }
 
     fn prompt(&mut self, command: &Value, out: &mut Out) {
-        let mut content = vec![json!({"type": "text", "text": command["message"]})];
+        let mut content = vec![json!({"type": "text", "text": told(command, self.knows)})];
         content.extend(images(command).cloned());
         self.active = true;
         self.cancelled = false;
@@ -519,6 +535,7 @@ impl Translate for Acp {
                 self.can_load = can["loadSession"] == true;
                 self.can_resume = can["sessionCapabilities"]["resume"].is_object();
                 self.can_list = can["sessionCapabilities"]["list"].is_object();
+                self.can_fork = can["sessionCapabilities"]["fork"].is_object();
                 self.open(out);
             }
             (Waiting::Open, Some(error)) if self.launch.native.is_some() && !super::is_login_error(&error) => {
@@ -532,6 +549,15 @@ impl Translate for Acp {
                 out.fail(explain(self.launch.kind, &error));
             }
             (Waiting::Open, None) => self.opened(result, out),
+            (Waiting::Fork, None) => {
+                self.knows = true;
+                self.opened(result, out);
+            }
+            // Then it starts afresh, and is told what was said.
+            (Waiting::Fork, Some(_)) => {
+                let params = json!({"cwd": self.launch.cwd, "mcpServers": self.launch.tools});
+                self.call("session/new", params, Waiting::Open, out);
+            }
             (Waiting::OpenInstead, None) => {
                 self.opened(result, out);
                 out.forgot(&self.launch);

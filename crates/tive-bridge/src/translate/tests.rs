@@ -18,6 +18,7 @@ fn launch(id: &str, access: Access) -> Launch {
         was_answered: false,
         replay: false,
         tools: serde_json::json!([]),
+        fork: None,
     }
 }
 
@@ -317,4 +318,94 @@ fn claude_tells_of_commands_in_the_background() {
     );
     assert_eq!(*tasks[1], json!({"type": "task_ended", "task": "b1", "how": "completed"}));
     assert_eq!(tasks.len(), 2);
+}
+
+/// Answers each question that shows with the first choice, and returns their titles.
+fn answer_all(translator: &mut Box<dyn Translate>, out: &mut Out) -> Vec<String> {
+    let mut titles = Vec::new();
+    while let Some(at) = out.events.iter().position(|event| event["type"] == "extension_ui_request") {
+        let asked = out.events.remove(at);
+        titles.push(asked["title"].as_str().unwrap().to_owned());
+        let reply = json!({"type": "extension_ui_response", "id": asked["id"], "value": asked["options"][0]});
+        translator.command(&reply, out);
+    }
+    titles
+}
+
+fn two_questions() -> Value {
+    json!([{"id": "f", "header": "Fruit", "question": "Which fruit?", "options": [{"label": "Apple"}, {"label": "Pear"}]},
+        {"id": "c", "header": "Color", "question": "Which color?", "options": [{"label": "Red"}, {"label": "Blue"}]}])
+}
+
+#[test]
+fn claude_asks_all_of_its_questions() {
+    let mut translator = launch("claude", Access::Ask).translator().unwrap();
+    let mut out = Out::default();
+    translator.output(
+        &json!({"type": "control_request", "request_id": "r", "request": {"subtype": "can_use_tool",
+            "tool_name": "AskUserQuestion", "input": {"questions": two_questions()}}}),
+        &mut out,
+    );
+    // It is not ready yet, and holds what comes before that.
+    translator.start(&mut out);
+    let ready =
+        json!({"type": "control_response", "response": {"subtype": "success", "request_id": "tive_1", "response": {}}});
+    translator.output(&ready, &mut out);
+    out.write.clear();
+    assert_eq!(answer_all(&mut translator, &mut out), ["Fruit (1 of 2)", "Color (2 of 2)"]);
+    let answers = &out.write[0]["response"]["response"]["updatedInput"]["answers"];
+    assert_eq!(out.write.len(), 1);
+    assert_eq!(*answers, json!({"Which fruit?": "Apple", "Which color?": "Red"}));
+}
+
+fn open_codex(fork: Option<Fork>) -> (Box<dyn Translate>, Out) {
+    let mut translator = Launch { fork, ..launch("codex", Access::Ask) }.translator().unwrap();
+    let mut out = Out::default();
+    translator.start(&mut out);
+    translator.output(&json!({"id": 1, "result": {}}), &mut out);
+    out.write.clear();
+    translator.output(&json!({"id": 2, "result": {"data": []}}), &mut out);
+    (translator, out)
+}
+
+#[test]
+fn codex_asks_all_of_its_questions() {
+    let (mut translator, mut out) = open_codex(None);
+    translator.output(&json!({"id": 3, "result": {"thread": {"id": "t"}}}), &mut out);
+    out.write.clear();
+    let asks = json!({"id": 9, "method": "item/tool/requestUserInput", "params": {"questions": two_questions()}});
+    translator.output(&asks, &mut out);
+    assert_eq!(answer_all(&mut translator, &mut out).len(), 2);
+    assert_eq!(
+        out.write,
+        [json!({"id": 9, "result": {"answers": {"f": {"answers": ["Apple"]}, "c": {"answers": ["Red"]}}}})]
+    );
+}
+
+#[test]
+fn codex_goes_on_from_another_chat_or_is_told_what_was_said() {
+    let turn = |id: &str, said: &str| json!({"id": id, "items": [{"type": "userMessage", "content": [{"type": "text", "text": said}]}]});
+    let turns = json!({"data": [turn("a", "go on"), turn("b", "go on"), turn("c", "other")]});
+    let prompt = json!({"type": "prompt", "id": "p", "message": "next", "carried": "Before:"});
+    // The second "go on" is left out, and all after it.
+    let fork = Fork { native: "old".into(), before: Some(("go on".into(), 1)) };
+    let (mut translator, mut out) = open_codex(Some(fork.clone()));
+    assert_eq!(out.write[0]["method"], "thread/turns/list");
+    translator.command(&prompt, &mut out);
+    out.write.clear();
+    translator.output(&json!({"id": 3, "result": turns}), &mut out);
+    assert_eq!((&out.write[0]["method"], &out.write[0]["params"]["lastTurnId"]), (&json!("thread/fork"), &json!("a")));
+    out.write.clear();
+    translator.output(&json!({"id": 4, "result": {"thread": {"id": "new"}}}), &mut out);
+    assert_eq!(out.write[0]["params"]["input"][0]["text"], "next");
+
+    // Forgotten by the agent: a new chat, which is told.
+    let (mut translator, mut out) = open_codex(Some(fork));
+    translator.command(&prompt, &mut out);
+    out.write.clear();
+    translator.output(&json!({"id": 3, "error": {"message": "no such thread"}}), &mut out);
+    assert_eq!(out.write[0]["method"], "thread/start");
+    out.write.clear();
+    translator.output(&json!({"id": 4, "result": {"thread": {"id": "new"}}}), &mut out);
+    assert_eq!(out.write[0]["params"]["input"][0]["text"], "Before:\n\nnext");
 }

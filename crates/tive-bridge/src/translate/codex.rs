@@ -7,8 +7,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use super::{
-    Access, Launch, Out, Tool, Translate, data_url, diff_lines, explain, images, keeps_its_state, pictures,
-    unwrap_shell,
+    Access, Asked, Fork, Launch, Out, Tool, Translate, data_url, diff_lines, explain, images, keeps_its_state,
+    pictures, told, unwrap_shell,
 };
 use crate::files::picture_part;
 use crate::transcript::string;
@@ -20,6 +20,9 @@ enum Waiting {
     Open,
     /// Opening a chat again failed; this is a new one in its place.
     OpenInstead,
+    /// The turns of the chat that this one goes on from.
+    Turns,
+    Fork,
     Turn,
     List,
     /// What still runs once a turn is over.
@@ -32,8 +35,7 @@ enum Waiting {
 enum Ask {
     /// For the rest of the chat, or once.
     Permission,
-    /// The id of the question.
-    Question(String),
+    Questions(Asked),
 }
 
 #[derive(Serialize, Deserialize)]
@@ -56,6 +58,12 @@ pub struct Codex {
     /// Commands that go on in the background: the item, and the process.
     #[serde(default)]
     behind: Vec<(String, String)>,
+    /// Turns of the chat that this one goes on from: the id, and what was said.
+    #[serde(default)]
+    turns: Vec<(String, String)>,
+    /// It took on the memory of that chat.
+    #[serde(default)]
+    knows: bool,
 }
 
 const ONCE: &str = "Allow once";
@@ -79,6 +87,8 @@ impl Codex {
             asks: HashMap::new(),
             streamed: None,
             behind: Vec::new(),
+            turns: Vec::new(),
+            knows: false,
         }
     }
 
@@ -94,10 +104,52 @@ impl Codex {
     }
 
     fn open(&mut self, out: &mut Out) {
-        self.call_open(Waiting::Open, out);
+        match self.launch.fork.clone().filter(|_| self.launch.native.is_none()) {
+            Some(fork) if fork.before.is_some() => self.list_turns(&fork, &Value::Null, out),
+            Some(fork) => self.call_fork(&fork, None, out),
+            None => self.call_open(Waiting::Open, out),
+        }
     }
 
-    fn call_open(&mut self, waiting: Waiting, out: &mut Out) {
+    /// To find the one after which the other chat is cut.
+    fn list_turns(&mut self, fork: &Fork, cursor: &Value, out: &mut Out) {
+        let params = json!({"threadId": fork.native, "cursor": cursor, "limit": 100, "sortDirection": "asc",
+            "itemsView": "summary"});
+        self.call("thread/turns/list", params, Waiting::Turns, out);
+    }
+
+    fn turns_listed(&mut self, result: &Value, out: &mut Out) {
+        let Some(fork) = self.launch.fork.clone() else { return self.call_open(Waiting::Open, out) };
+        for turn in result["data"].as_array().into_iter().flatten() {
+            let mut items = turn["items"].as_array().into_iter().flatten();
+            let said = items.find(|item| item["type"] == "userMessage").map(|item| {
+                let parts = item["content"].as_array().into_iter().flatten().filter_map(|part| string(part, "text"));
+                parts.collect::<Vec<_>>().join("\n")
+            });
+            self.turns.push((string(turn, "id").unwrap_or_default().to_owned(), said.unwrap_or_default()));
+        }
+        if result["nextCursor"].is_string() {
+            return self.list_turns(&fork, &result["nextCursor"], out);
+        }
+        let turns = std::mem::take(&mut self.turns);
+        let first_left_out = fork.find(turns.iter().map(|(_, said)| &**said));
+        match first_left_out.and_then(|at| at.checked_sub(1)) {
+            Some(last) => self.call_fork(&fork, Some(&turns[last].0), out),
+            None => self.call_open(Waiting::Open, out),
+        }
+    }
+
+    fn call_fork(&mut self, fork: &Fork, last: Option<&str>, out: &mut Out) {
+        let mut params = self.options();
+        params["threadId"] = fork.native.clone().into();
+        params["excludeTurns"] = true.into();
+        if let Some(last) = last {
+            params["lastTurnId"] = last.into();
+        }
+        self.call("thread/fork", params, Waiting::Fork, out);
+    }
+
+    fn options(&self) -> Value {
         let (approval, sandbox) = match self.launch.access {
             Access::Full => ("never", "danger-full-access"),
             _ => ("untrusted", "workspace-write"),
@@ -107,6 +159,11 @@ impl Codex {
         if let Some(model) = &self.model {
             params["model"] = model.clone().into();
         }
+        params
+    }
+
+    fn call_open(&mut self, waiting: Waiting, out: &mut Out) {
+        let mut params = self.options();
         let method = match &self.launch.native {
             Some(native) => {
                 params["threadId"] = native.clone().into();
@@ -159,8 +216,9 @@ impl Codex {
         json!({"id": id, "name": known.map(|m| &m["displayName"]), "provider": self.launch.kind.id})
     }
 
-    fn input(command: &Value) -> Vec<Value> {
-        let mut input = vec![json!({"type": "text", "text": command["message"], "text_elements": []})];
+    fn input(&self, command: &Value) -> Vec<Value> {
+        let text = told(command, self.knows);
+        let mut input = vec![json!({"type": "text", "text": text, "text_elements": []})];
         input.extend(images(command).map(|image| json!({"type": "image", "url": data_url(image)})));
         input
     }
@@ -300,25 +358,28 @@ impl Codex {
                 self.asks.insert(dialog, (id.clone(), Ask::Permission));
             }
             "item/tool/requestUserInput" => {
-                let question = &params["questions"][0];
-                let (title, text) = (string(question, "header").unwrap_or("Question"), string(question, "question"));
-                let options: Vec<_> =
-                    question["options"].as_array().into_iter().flatten().filter_map(|o| string(o, "label")).collect();
-                if options.is_empty() {
-                    out.ask_text(&dialog, title, text.unwrap_or_default());
-                } else {
-                    out.ask(&dialog, title, text.unwrap_or_default(), &options);
-                }
-                let question = string(question, "id").unwrap_or_default().to_owned();
-                self.asks.insert(dialog, (id.clone(), Ask::Question(question)));
+                let asked = Asked::new(&params["questions"]);
+                asked.show(&dialog, out);
+                self.asks.insert(dialog, (id.clone(), Ask::Questions(asked)));
             }
             _ => out.write.push(json!({"id": id, "error": {"code": -32601, "message": "not supported"}})),
         }
     }
 
     fn answer(&mut self, command: &Value, out: &mut Out) {
-        let Some((request, ask)) = string(command, "id").and_then(|id| self.asks.remove(id)) else { return };
+        let Some(dialog) = string(command, "id").map(Asked::id) else { return };
+        let Some((request, mut ask)) = self.asks.remove(dialog) else { return };
         let value = string(command, "value").unwrap_or_default();
+        if let Ask::Questions(asked) = &mut ask
+            && !value.is_empty()
+        {
+            asked.answers.push(value.to_owned());
+            if !asked.is_answered() {
+                asked.show(dialog, out);
+                self.asks.insert(dialog.to_owned(), (request, ask));
+                return;
+            }
+        }
         let result = match ask {
             Ask::Permission => json!({"decision": match value {
                 ONCE => "accept",
@@ -326,7 +387,10 @@ impl Codex {
                 DENY => "decline",
                 _ => "cancel",
             }}),
-            Ask::Question(id) => json!({"answers": {id: {"answers": [value]}}}),
+            Ask::Questions(asked) => {
+                let answers = asked.pairs("id").map(|(id, answer)| (id, json!({"answers": [answer]})));
+                json!({"answers": answers.collect::<serde_json::Map<_, _>>()})
+            }
         };
         out.write.push(json!({"id": request, "result": result}));
     }
@@ -352,7 +416,7 @@ impl Translate for Codex {
                 .respond(command, json!({"native": thread, "model": self.model_value(), "thinkingLevel": self.effort})),
             "prompt" => {
                 out.respond(command, Value::Null);
-                let input = Self::input(command);
+                let input = self.input(command);
                 if let Some(turn) = self.turn.clone().filter(|_| self.active) {
                     let params = json!({"threadId": thread, "input": input, "expectedTurnId": turn});
                     return self.call("turn/steer", params, Waiting::Command(command.clone()), out);
@@ -493,6 +557,13 @@ impl Translate for Codex {
                 self.call_open(Waiting::OpenInstead, out);
             }
             (Waiting::Open, None) => self.opened(result, out),
+            (Waiting::Turns, None) => self.turns_listed(result, out),
+            (Waiting::Fork, None) => {
+                self.knows = true;
+                self.opened(result, out);
+            }
+            // Then it starts afresh, and is told what was said.
+            (Waiting::Turns | Waiting::Fork, Some(_)) => self.call_open(Waiting::Open, out),
             (Waiting::OpenInstead, None) => {
                 self.opened(result, out);
                 out.forgot(&self.launch);
