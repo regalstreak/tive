@@ -207,6 +207,17 @@ impl FakePi {
         self.wait(Some(time), |_| false);
     }
 
+    fn levels(&self) -> &'static [&'static str] {
+        if self.model["id"] == "fake-smart" { &["low", "high"] } else { &["off", "low", "medium", "high"] }
+    }
+
+    /// Like pi, for the nearest level that the model has.
+    fn settle(&mut self) {
+        if !self.levels().contains(&self.thinking.as_str()) {
+            self.thinking = "high".into();
+        }
+    }
+
     fn handle(&mut self, command: Value) {
         let kind = text_of(&command, "type");
         let result = match kind {
@@ -218,11 +229,12 @@ impl FakePi {
             }
             "get_messages" => Ok(json!({"messages": self.session.messages})),
             "get_available_models" => Ok(json!({"models": models()})),
-            "get_available_thinking_levels" => Ok(json!({"levels": ["off", "low", "medium", "high"]})),
+            "get_available_thinking_levels" => Ok(json!({"levels": self.levels()})),
             "get_commands" => Ok(json!({"commands":
                 [{"name": "compact", "description": "Compact context", "source": "extension"}]})),
             "set_model" => {
                 if self.choose_model(text_of(&command, "modelId")) {
+                    self.settle();
                     self.write(
                         "model_change",
                         json!({"provider": self.model["provider"], "modelId": self.model["id"]}),
@@ -234,6 +246,7 @@ impl FakePi {
             }
             "set_thinking_level" => {
                 self.thinking = text_of(&command, "level").to_owned();
+                self.settle();
                 Ok(Value::Null)
             }
             "set_session_name" => {

@@ -251,6 +251,8 @@ struct Session {
     mtime: i64,
     model: Value,
     thinking: Option<String>,
+    /// Those its model has, once the agent has said so.
+    thinking_levels: Option<Vec<Value>>,
     /// A turn is pending or running.
     busy: bool,
     /// The agent has said the turn started, and not yet that it settled.
@@ -325,6 +327,7 @@ impl Session {
             mtime: now_ms(),
             model: Value::Null,
             thinking: None,
+            thinking_levels: None,
             busy: false,
             turn_active: false,
             turn_retried: false,
@@ -468,7 +471,8 @@ impl Session {
     fn meta(&self, sid: &str) -> Value {
         json!({
             "sid": sid, "path": self.path, "cwd": self.cwd, "name": self.name, "preview": self.preview,
-            "mtime": self.mtime, "model": self.model, "thinkingLevel": self.thinking, "busy": self.busy,
+            "mtime": self.mtime, "model": self.model, "thinkingLevel": self.thinking,
+            "thinkingLevels": self.thinking_levels, "busy": self.busy,
             "note": self.note, "problem": if self.busy { &Value::Null } else { &self.problem }, "dialog": self.dialog, "origin": self.origin,
             "live": self.process.is_some() || self.terminal.is_some(),
             "attached": self.terminal.is_some(),
@@ -1693,6 +1697,8 @@ impl State {
             model_changes: HashMap::new(),
         });
         log!("goes on with {} {} busy={}", session.kind.id, short(sid), session.busy);
+        self.ask_levels(sid);
+        let Some(session) = self.sessions.get(sid) else { return };
         // Had it been told something that it never began with.
         let waiting = session.outstanding.values().next().filter(|_| session.busy && !session.turn_active);
         if let Some(command) = waiting.cloned() {
@@ -1930,6 +1936,14 @@ impl State {
         }
     }
 
+    /// The others say by themselves which levels their model has.
+    fn ask_levels(&self, sid: &str) {
+        let session = self.sessions.get(sid).filter(|s| s.is_pi());
+        if let Some(process) = session.and_then(|s| s.process.as_ref()).filter(|p| p.live) {
+            process.agent.write(&json!({"type": "get_available_thinking_levels", "id": "levels"}));
+        }
+    }
+
     fn count_changes(&self, sid: &str) {
         let Some(session) = self.sessions.get(sid).filter(|_| self.trusts(sid)) else { return };
         let (hub, sid, cwd) = (self.hub.clone(), sid.to_owned(), session.cwd.clone());
@@ -2110,7 +2124,9 @@ impl State {
             "state_changed" => {
                 let data = &event["data"];
                 session.native = string(data, "native").map(str::to_owned).or(session.native.take());
-                session.thinking = string(data, "thinkingLevel").map(str::to_owned).or(session.thinking.take());
+                if let Some(level) = data.get("thinkingLevel") {
+                    session.thinking = level.as_str().map(str::to_owned);
+                }
                 session.model = model_choice(&data["model"], session.kind.id).unwrap_or(session.model.take());
                 return self.emit_meta(sid);
             }
@@ -2247,7 +2263,10 @@ impl State {
                 session.path = string(data, "sessionFile").map(PathBuf::from).or(session.path.take());
                 session.native = string(data, "native").map(str::to_owned).or(session.native.take());
                 session.name = string(data, "sessionName").and_then(owned).or(session.name.take());
-                session.thinking = string(data, "thinkingLevel").map(str::to_owned).or(session.thinking.take());
+                // Nothing is an answer too: this agent has no levels.
+                if let Some(level) = data.get("thinkingLevel") {
+                    session.thinking = level.as_str().map(str::to_owned);
+                }
                 if let Some(model) = model_choice(&data["model"], agent) {
                     let catalog = self.catalogs.entry(agent).or_default();
                     if catalog.default_model.is_null() {
@@ -2270,6 +2289,7 @@ impl State {
                 for command in queued {
                     self.write(sid, command);
                 }
+                self.ask_levels(sid);
                 return self.ask_usage(sid);
             }
             return self.emit_meta(sid);
@@ -2313,6 +2333,11 @@ impl State {
                     self.toast(sid, &format!("Model change failed: {error}"));
                 }
                 self.emit_meta(sid);
+                if ok {
+                    // Another model can have other levels, and then takes the nearest.
+                    self.ask_levels(sid);
+                    self.write(sid, json!({"type": "get_state", "id": "thinking"}));
+                }
             }
             "get_session_stats" if ok => {
                 let context = &data["contextUsage"];
@@ -2322,7 +2347,24 @@ impl State {
             }
             "get_session_stats" => {}
             "compact" if !ok => self.toast(sid, &format!("Could not compact: {error}")),
-            "set_thinking_level" if !ok => self.toast(sid, &format!("Thinking level change failed: {error}")),
+            "set_thinking_level" => {
+                if !ok {
+                    self.toast(sid, &format!("Thinking level change failed: {error}"));
+                }
+                // It settles for the nearest level its model has, without saying so.
+                self.write(sid, json!({"type": "get_state", "id": "thinking"}));
+            }
+            "get_available_thinking_levels" if ok => {
+                session.thinking_levels = data["levels"].as_array().cloned();
+                self.emit_meta(sid);
+                // Those of all its chats are the ones of its default model.
+                if self.catalogs.get(agent).is_none_or(|c| c.thinking_levels.is_empty())
+                    && self.absorb_catalog(agent, event)
+                {
+                    self.save_catalogs();
+                    self.broadcast(&self.catalog_frame());
+                }
+            }
             _ => {
                 if self.absorb_catalog(agent, event) {
                     self.save_catalogs();

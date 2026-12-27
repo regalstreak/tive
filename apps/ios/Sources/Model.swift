@@ -91,6 +91,8 @@ struct Meta: Equatable {
     var cwd: String?, name: String?, preview: String?, model: Model?, thinkingLevel: String?, busy = false, note: String?
     var dialog: Dialog?, agent = "pi", access: String?, usage: Usage?, carriedFrom: String?, changes: Totals?
     var queue: [Queued] = [], branch: String?, isCopy = false, project = ""
+    /// Those its model has, once the agent has said so.
+    var thinkingLevels: [String]?
     /// Why the last turn ended early: a title, what can be done, what the agent said.
     var problem: [String]?
 
@@ -101,6 +103,7 @@ struct Meta: Equatable {
 
     init(_ j: J) {
         cwd = j["cwd"].text; name = j["name"].text; preview = j["preview"].text; model = Model(j["model"])
+        if j["thinkingLevels"].isThere { thinkingLevels = j["thinkingLevels"].list.map(\.str) }
         thinkingLevel = j["thinkingLevel"].text; busy = j["busy"].flag; note = j["note"].text; dialog = Dialog(j["dialog"])
         agent = j["agent"].text ?? "pi"; access = j["access"].text; carriedFrom = j["carriedFrom"].text
         let u = j["usage"], c = j["changes"], w = j["worktree"]

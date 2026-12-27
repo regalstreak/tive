@@ -116,7 +116,7 @@ private struct Thinking: View {
 
     var body: some View {
         let meta = store.meta
-        let offered = (store.agent?.thinkingLevels ?? []) + (meta.agent == "pi" ? ["off", "low", "medium", "high"] : []) + [meta.thinkingLevel ?? ""]
+        let offered = meta.thinkingLevels ?? (store.agent?.thinkingLevels ?? []) + (meta.agent == "pi" ? ["off", "low", "medium", "high"] : []) + [meta.thinkingLevel ?? ""]
         VStack(spacing: 0) {
             SheetTitle("Thinking")
             ForEach(["off", "minimal", "low", "medium", "high", "xhigh", "max"].filter(offered.contains), id: \.self) { level in

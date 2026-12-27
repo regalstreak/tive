@@ -334,12 +334,15 @@ impl Workspace {
                     })
                     .collect()
             }
-            // The bridge names the levels of the default model. Others differ,
-            // and the agent settles for the nearest one it has.
+            // Until the agent has said which its model has, those of its default
+            // model have to do; it settles for the nearest one.
             Kind::Thinking => ["off", "minimal", "low", "medium", "high", "xhigh", "max"]
                 .map(str::to_owned)
                 .iter()
                 .filter(|level| {
+                    if let Some(levels) = &replica.meta.thinking_levels {
+                        return levels.contains(level);
+                    }
                     let agent = replica.current_agent();
                     let is_pi = agent.is_none_or(|agent| agent.id == "pi");
                     let usual = is_pi && ["off", "low", "medium", "high"].contains(&level.as_str());

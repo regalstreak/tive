@@ -234,6 +234,34 @@ fn a_model_can_be_chosen_before_the_first_message() {
 }
 
 #[test]
+fn the_thinking_level_shown_is_the_one_in_use() {
+    if !fake() {
+        return;
+    }
+    let bridge = Bridge::start();
+    let mut app = bridge.connect();
+    app.wait(0, "the model catalog", |f| f["models"].as_array().is_some_and(|models| !models.is_empty()));
+    let (sid, _) = app.new_chat(&bridge.project("a"));
+    let all = json!(["off", "low", "medium", "high"]);
+    app.wait_meta(0, &sid, "the levels of the default model", |meta| meta["thinkingLevels"] == all);
+    app.send(json!({"type": "set_thinking", "sid": sid, "level": "medium"}));
+
+    // This model has no medium.
+    let from = app.mark();
+    app.send(json!({"type": "set_model", "sid": sid, "provider": "fakeprov", "modelId": "fake-smart", "label": "Fake Smart"}));
+    app.wait_meta(from, &sid, "the levels of the other model", |meta| {
+        meta["thinkingLevels"] == json!(["low", "high"]) && meta["thinkingLevel"] == "high"
+    });
+    let from = app.mark();
+    app.send(json!({"type": "set_thinking", "sid": sid, "level": "low"}));
+    app.wait_meta(from, &sid, "a level it has", |meta| meta["thinkingLevel"] == "low");
+    app.send(json!({"type": "set_thinking", "sid": sid, "level": "medium"}));
+    app.listen(Duration::from_millis(500));
+    let latest = app.frames[from..].iter().rfind(|f| f["type"] == "meta" && f["sid"] == *sid).unwrap();
+    assert_eq!(latest["meta"]["thinkingLevel"], "high", "it shows a level that is not in use");
+}
+
+#[test]
 fn only_an_empty_chat_can_change_folder() {
     if !fake() {
         return;

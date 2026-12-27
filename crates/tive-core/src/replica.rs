@@ -265,6 +265,8 @@ pub struct Meta {
     pub preview: Option<String>,
     pub model: Option<Model>,
     pub thinking_level: Option<String>,
+    /// Those its model has, once the agent has said so.
+    pub thinking_levels: Option<Vec<String>>,
     pub busy: bool,
     pub note: Option<String>,
     /// Why the last turn ended early.

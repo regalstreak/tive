@@ -148,7 +148,7 @@ Transport: WS text frames, one JSON object each. Auth via `?token=`.
 | `discard {sid, path}` / `undo_turn {sid, path?}` | Take a file, or a turn, back. Files changed since the turn are left alone. |
 | `commit {sid, message, paths?, branch?, push?}` / `push {sid}` / `pull_request {sid, title, body}` | Answered with `changes` and a `note`, or the address of the pull request. |
 | `abort {sid, id}` | Stop the current turn; replies `aborted {id, sid, busy}`. |
-| `set_model {sid, provider, modelId, label}` / `set_thinking {sid, level}` | Applied live, or at next spawn if no pi is running. |
+| `set_model {sid, provider, modelId, label}` / `set_thinking {sid, level}` | Applied live, or at next spawn if no pi is running. An agent settles for the nearest level its model has, so it is asked afterwards: `meta.thinkingLevel` is the one in use (null if it has none), `meta.thinkingLevels` those of the chat's model (null until the agent has said). |
 | `set_cwd {sid, cwd}` | Move a chat with no messages to another folder. Refused once it has messages: pi binds cwd at session creation. |
 | `ui_response {sid, id, value\|confirmed\|cancelled}` | Answer an extension dialog. |
 | `list_sessions`, `models`, `list_dir {sid?, path?}` | Sidebar, catalog, folder picker. |

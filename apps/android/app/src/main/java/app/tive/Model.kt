@@ -95,6 +95,8 @@ data class Meta(
     val preview: String? = null,
     val model: Model? = null,
     val thinkingLevel: String? = null,
+    /** Those its model has, once the agent has said so. */
+    val thinkingLevels: List<String>? = null,
     val busy: Boolean = false,
     val note: String? = null,
     val dialog: Dialog? = null,

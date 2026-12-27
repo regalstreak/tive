@@ -116,7 +116,7 @@ private fun Thinking(store: Store, close: () -> Unit) = Column(Modifier.padding(
     val offered = store.agents.firstOrNull { it.id == meta.agent }?.thinkingLevels.orEmpty()
     val usual = if (meta.agent == "pi") listOf("off", "low", "medium", "high") else emptyList()
     listOf("off", "minimal", "low", "medium", "high", "xhigh", "max")
-        .filter { it in usual || it in offered || it == meta.thinkingLevel }
+        .filter { meta.thinkingLevels?.contains(it) ?: (it in usual || it in offered || it == meta.thinkingLevel) }
         .forEach { level ->
             Option(level.replaceFirstChar { it.uppercase() }, chosen = level == meta.thinkingLevel) {
                 store.feel(Feel.Step)
