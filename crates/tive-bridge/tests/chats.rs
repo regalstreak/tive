@@ -559,3 +559,35 @@ fn chats_are_found_by_what_was_said_and_can_be_put_aside() {
     let mut app = bridge.connect();
     app.wait(0, "the marks after a restart", marked);
 }
+
+#[test]
+fn a_chat_of_pi_goes_back_and_forth_in_its_file() {
+    if !fake() {
+        return;
+    }
+    let bridge = Bridge::start();
+    let mut app = bridge.connect();
+    let (sid, _) = app.new_chat(&bridge.project("a"));
+    app.turn(&sid, "one", "L1");
+    app.turn(&sid, "two", "L2");
+    let from = app.mark();
+    app.send(json!({"type": "go_back", "sid": sid, "message": "L2"}));
+    assert_eq!(app.wait_type(from, "went_back")["text"], "two");
+    app.turn(&sid, "other", "L3");
+    let said = |app: &support::Client| {
+        let prompts = app.messages(&sid).into_iter().filter(|m| m["role"] == "user");
+        prompts.map(|m| text(&m, "text").to_owned()).collect::<Vec<_>>()
+    };
+    assert_eq!(said(&app), ["one", "other"]);
+    let file = std::fs::read_dir(bridge.dir.join("sessions"))
+        .unwrap()
+        .flatten()
+        .find(|f| f.file_name().to_string_lossy().contains(&*sid));
+    let written = std::fs::read_to_string(file.expect("one file, under the same name").path()).unwrap();
+    assert!(written.contains("other") && !written.contains("\"two\""), "{written}");
+    app.send(json!({"type": "version", "sid": sid, "message": "L3", "to": 1}));
+    app.listen(Duration::from_millis(500));
+    assert_eq!(said(&app), ["one", "two"]);
+    app.turn(&sid, "after two", "L4");
+    assert_eq!(said(&app), ["one", "two", "after two"]);
+}

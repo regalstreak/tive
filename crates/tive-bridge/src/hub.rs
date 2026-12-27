@@ -1,5 +1,6 @@
 //! The one task that owns all chat state. See the crate docs.
 
+mod back;
 mod blocks;
 
 use std::collections::{BTreeSet, HashMap, HashSet};
@@ -145,6 +146,11 @@ pub enum Msg {
         tree: Option<String>,
     },
     /// What is uncommitted where a chat works.
+    WentBack {
+        conn: u64,
+        command: Value,
+        files: Result<crate::git::WentBack, String>,
+    },
     Limits {
         agent: &'static str,
         list: Vec<Value>,
@@ -246,6 +252,10 @@ struct Session {
     tasks: HashMap<String, String>,
     /// The working tree when the current turn started.
     began: Option<String>,
+    /// The number of the prompt that this turn began with.
+    began_at: usize,
+    /// The last step back, until something is said again.
+    undone: Option<back::Undone>,
     /// Files and lines that are not committed.
     changes: Value,
     /// Prompts for when the agent is done, oldest first.
@@ -333,6 +343,8 @@ impl Session {
             worktree: Value::Null,
             tasks: HashMap::new(),
             began: None,
+            began_at: 0,
+            undone: None,
             changes: Value::Null,
             queue: Vec::new(),
             queue_held: false,
@@ -411,7 +423,7 @@ impl Session {
         });
         json!({"head": self.head(), "path": self.path, "messages": self.messages.state(), "process": process,
             "busy": self.busy, "turnActive": self.turn_active, "note": self.note, "problem": self.problem,
-            "dialog": self.dialog, "mayUseTools": self.may_use_tools, "tasks": self.tasks, "began": self.began,
+            "dialog": self.dialog, "mayUseTools": self.may_use_tools, "tasks": self.tasks, "began": self.began, "beganAt": self.began_at,
             "outstanding": self.outstanding, "changes": self.changes, "carried": self.carried,
             "fork": self.fork,
             "carriedFrom": self.carried_from, "queueHeld": self.queue_held})
@@ -432,6 +444,7 @@ impl Session {
         session.may_use_tools = live["mayUseTools"] == true;
         session.tasks = serde_json::from_value(live["tasks"].clone()).unwrap_or_default();
         session.began = text("began");
+        session.began_at = live["beganAt"].as_u64().unwrap_or(0) as usize;
         session.outstanding = serde_json::from_value(live["outstanding"].clone()).unwrap_or_default();
         session.changes = live["changes"].clone();
         (session.carried, session.carried_from) = (text("carried"), text("carriedFrom"));
@@ -515,6 +528,7 @@ impl Session {
             "access": self.access(sid, marks).name(),
             "usage": self.usage,
             "limits": self.limits,
+            "undone": self.undone.as_ref().map(back::Undone::wire),
             "changes": self.changes,
             "queue": self.queue.iter().map(|prompt| {
                 let files = prompt["attachments"].as_array().map_or(0, Vec::len);
@@ -554,6 +568,8 @@ struct State {
     chats: Chats,
     /// By agent; pi's is always there.
     catalogs: HashMap<&'static str, Catalog>,
+    /// Of chats that went back somewhere.
+    versions: HashMap<String, back::Versions>,
     /// How much of the plans is used, of agents that are asked for it by a command.
     plans: HashMap<&'static str, (Instant, Vec<Value>)>,
     /// Installed agents, and where.
@@ -674,6 +690,7 @@ pub async fn run(config: Config) -> anyhow::Result<()> {
         chats: Chats::load(config.state_dir.join("chats")),
         catalogs: load_catalogs(&config),
         plans: HashMap::new(),
+        versions: back::load(&config.state_dir),
         programs: KINDS.iter().filter_map(|kind| Some((kind.id, program(&config, kind)?))).collect(),
         probe: None,
         to_probe: Vec::new(),
@@ -935,6 +952,7 @@ impl State {
                     session.began = tree;
                 }
             }
+            Msg::WentBack { conn, command, files } => self.files_went_back(conn, command, files),
             Msg::Limits { agent, list } => {
                 self.plans.insert(agent, (Instant::now(), list.clone()));
                 let chats = self.sessions.iter_mut().filter(|(_, session)| session.kind.id == agent);
@@ -1141,8 +1159,7 @@ impl State {
         let Some(session) = self.sessions.get(sid) else { return Value::Null };
         let all = session.messages.all();
         let start = limit.map_or(0, |limit| all.len().saturating_sub(limit));
-        let mut snapshot =
-            json!({"type": "session", "sid": sid, "seq": session.seq, "meta": session.meta(sid, &self.marks)});
+        let mut snapshot = json!({"type": "session", "sid": sid, "seq": session.seq, "meta": with_versions(session.meta(sid, &self.marks), self.versions.get(sid), session)});
         if limit.is_some() {
             snapshot["start"] = start.into();
             snapshot["total"] = all.len().into();
@@ -1227,7 +1244,7 @@ impl State {
     fn emit_meta(&mut self, sid: &str) {
         self.note_worktree(sid);
         if let Some(session) = self.sessions.get(sid) {
-            let meta = session.meta(sid, &self.marks);
+            let meta = with_versions(session.meta(sid, &self.marks), self.versions.get(sid), session);
             self.sequenced(sid, json!({"type": "meta", "meta": meta}));
         }
     }
@@ -1951,16 +1968,7 @@ impl State {
             }
             session.loaded = keep == 0;
         } else {
-            // For an agent that cannot take on the memory of the other chat.
-            session.carried = (end > 0).then(|| retell(old.kind, &kept, "earlier in this conversation"));
-            session.fork = old.native.clone().filter(|_| end > 0).map(|native| {
-                let before = messages.get(end).map(|left_out| {
-                    let text = left_out.text.trim();
-                    let alike = |m: &&ChatMessage| m.role == Role::User && m.text.trim() == text;
-                    (text.to_owned(), kept.iter().filter(alike).count())
-                });
-                translate::Fork { native, before }
-            });
+            (session.fork, session.carried) = back::goes_on_from(old, end);
             session.messages.replace(kept);
             session.loaded = true;
         }
@@ -1983,8 +1991,10 @@ impl State {
 
     /// Records how a turn finds the working tree. The agent takes longer to
     /// start than this does, so it is not made to wait.
-    fn turn_begins(&self, sid: &str) {
-        let Some(session) = self.sessions.get(sid) else { return };
+    fn turn_begins(&mut self, sid: &str) {
+        let Some(session) = self.sessions.get_mut(sid) else { return };
+        let prompts = session.messages.all().iter().filter(|m| m.role == Role::User && m.notice().is_none()).count();
+        session.began_at = prompts.saturating_sub(1);
         let (hub, sid, cwd) = (self.hub.clone(), sid.to_owned(), session.cwd.clone());
         tokio::task::spawn_blocking(move || {
             let tree = Repo::find(&cwd).and_then(|repo| repo.snapshot().ok());
@@ -1995,12 +2005,13 @@ impl State {
     fn turn_ended(&mut self, sid: &str) {
         let Some(session) = self.sessions.get_mut(sid) else { return };
         let (hub, sid, cwd, began) = (self.hub.clone(), sid.to_owned(), session.cwd.clone(), session.began.take());
+        let at = session.began_at;
         tokio::task::spawn_blocking(move || {
             let Some(repo) = Repo::find(&cwd) else { return };
             if let Some(before) = began
                 && let Ok(after) = repo.snapshot()
                 && before != after
-                && let Err(error) = repo.keep(&sid, &Turn { before, after })
+                && let Err(error) = repo.keep(&sid, &Turn { before, after }, at)
             {
                 log!("could not keep a snapshot: {error}");
             }
@@ -3102,6 +3113,10 @@ impl State {
                 | "diff"
                 | "discard"
                 | "undo_turn"
+                | "going_back"
+                | "go_back"
+                | "bring_back"
+                | "version"
                 | "commit"
                 | "push"
                 | "pull_request"
@@ -3110,10 +3125,21 @@ impl State {
         if (needs_session || is_block && about != sid) && !self.ensure_session(&about) {
             return self.send(conn, &error("no such session"));
         }
-        let needs_transcript =
-            matches!(kind, "prompt" | "history" | "hand_over" | "branch" | "send_queued" | "find" | "start_beside")
-                || (matches!(kind, "block_text" | "block_tell") && about != sid)
-                || (kind == "open" && !sid.is_empty());
+        let needs_transcript = matches!(
+            kind,
+            "prompt"
+                | "history"
+                | "hand_over"
+                | "branch"
+                | "send_queued"
+                | "find"
+                | "start_beside"
+                | "going_back"
+                | "go_back"
+                | "bring_back"
+                | "version"
+        ) || (matches!(kind, "block_text" | "block_tell") && about != sid)
+            || (kind == "open" && !sid.is_empty());
         if needs_transcript {
             if kind == "open" {
                 let limit = command["limit"].as_u64();
@@ -3138,6 +3164,9 @@ impl State {
             }
         }
         if self.block_command(conn, &sid, &command) {
+            return;
+        }
+        if self.back_command(conn, &sid, &command) {
             return;
         }
         match kind {
@@ -3948,6 +3977,7 @@ impl State {
                 session.since = now_ms();
             }
             session.busy = true;
+            session.undone = None;
             session.queue_held = false;
         }
         self.save_chat(sid);
@@ -4119,6 +4149,12 @@ const DEFAULT_PAGE: usize = 100;
 
 fn boot_id(run: u64) -> String {
     format!("boot_{run}")
+}
+
+/// Adds which prompts were said in several ways.
+fn with_versions(mut meta: Value, versions: Option<&back::Versions>, session: &Session) -> Value {
+    meta["versions"] = versions.map_or(Value::Null, |versions| versions.marks(session.messages.all()));
+    meta
 }
 
 fn agent_args(config: &Config, sid: &str, session: &Session, guide: &str) -> Vec<String> {

@@ -14,7 +14,7 @@ const DIFF_CAP: usize = 400 * 1024;
 /// An untracked file larger than this is listed, not counted or shown.
 const LARGE: u64 = 2 * 1024 * 1024;
 /// Snapshots kept per chat.
-const KEPT: usize = 30;
+const KEPT: usize = 200;
 
 type Outcome<T> = Result<T, String>;
 
@@ -263,8 +263,10 @@ impl Repo {
         tree
     }
 
-    /// Keeps git from cleaning up the trees of a turn.
-    pub fn keep(&self, sid: &str, turn: &Turn) -> Outcome<()> {
+    /// Keeps git from cleaning up the trees of a turn, with the number of the
+    /// prompt it began with.
+    pub fn keep(&self, sid: &str, turn: &Turn, at: usize) -> Outcome<()> {
+        let note = format!("{SNAPSHOT}{at}");
         let identity = [
             ("GIT_AUTHOR_NAME", "Tive"),
             ("GIT_AUTHOR_EMAIL", "tive@localhost"),
@@ -273,7 +275,7 @@ impl Repo {
         ];
         let commit = |tree: &str, parent: Option<&str>| {
             let parent: Vec<_> = parent.iter().flat_map(|parent| ["-p", parent]).collect();
-            let args = [&["commit-tree", tree, "-m", "Tive snapshot"][..], &parent].concat();
+            let args = [&["commit-tree", tree, "-m", &note][..], &parent].concat();
             run(&self.root, &args, &identity).map(|commit| String::from_utf8_lossy(&commit).trim().to_owned())
         };
         let before = commit(&turn.before, None)?;
@@ -294,6 +296,74 @@ impl Repo {
         let after = self.line(&[&latest[..], &[&format!("refs/tive/{sid}/")]].concat())?;
         let tree = |commit: &str| self.line(&["rev-parse", &format!("{commit}^{{tree}}")]);
         Some(Turn { before: tree(&format!("{after}^"))?, after: tree(&after)? })
+    }
+
+    /// The turns from a prompt on that changed anything, latest first: the name
+    /// they are kept by, their commit, and what they did.
+    fn turns_since(&self, sid: &str, at: usize) -> Outcome<Vec<(String, String, Turn)>> {
+        let format = "--format=%(refname) %(objectname) %(contents:subject)";
+        let all = self.git(&["for-each-ref", "--sort=-refname", format, &format!("refs/tive/{sid}/")])?;
+        let turns = all.lines().filter_map(|line| {
+            let mut words = line.splitn(3, ' ');
+            let (name, commit, note) = (words.next()?, words.next()?, words.next()?);
+            note.strip_prefix(SNAPSHOT)?.parse().ok().filter(|began: &usize| *began >= at)?;
+            let tree = |commit: &str| self.line(&["rev-parse", &format!("{commit}^{{tree}}")]);
+            let turn = Turn { before: tree(&format!("{commit}^"))?, after: tree(commit)? };
+            Some((name.to_owned(), commit.to_owned(), turn))
+        });
+        Ok(turns.collect())
+    }
+
+    /// The files that going back to a prompt would change, and those it would
+    /// leave alone, as they changed since.
+    pub fn changed_since(&self, sid: &str, at: usize) -> Outcome<(Vec<String>, Vec<String>)> {
+        let now = self.snapshot()?;
+        let (mut files, mut left) = (Vec::new(), Vec::new());
+        for (.., turn) in self.turns_since(sid, at)? {
+            for file in self.between(&turn.before, Some(&turn.after))? {
+                for path in [file["path"].as_str(), file["oldPath"].as_str()].into_iter().flatten().map(str::to_owned) {
+                    // The latest turn that changed it says how it should be.
+                    if files.contains(&path) || left.contains(&path) {
+                        continue;
+                    }
+                    let is_same = self.blob(&now, &path) == self.blob(&turn.after, &path);
+                    if is_same { files.push(path) } else { left.push(path) }
+                }
+            }
+        }
+        Ok((files, left))
+    }
+
+    /// Takes back what the turns from a prompt on did to files.
+    pub fn undo_since(&self, sid: &str, at: usize) -> Outcome<WentBack> {
+        let before = self.snapshot()?;
+        let turns = self.turns_since(sid, at)?;
+        let mut left: Vec<String> = Vec::new();
+        for (.., turn) in &turns {
+            left.extend(self.undo(turn, None)?);
+        }
+        left.sort();
+        left.dedup();
+        let after = self.snapshot()?;
+        let count = self.between(&before, Some(&after))?.len();
+        // They are not there to be taken back once more.
+        let turns: Vec<_> = turns.into_iter().map(|(name, commit, _)| (name, commit)).collect();
+        // Both states have to last until it is certain that nobody wants them.
+        self.keep(&format!("{sid}-back"), &Turn { before: before.clone(), after: after.clone() }, at)?;
+        for (name, _) in &turns {
+            self.git(&["update-ref", "-d", name])?;
+        }
+        Ok(WentBack { turn: Turn { before, after }, turns, left, count })
+    }
+
+    /// The other way round.
+    pub fn bring_back(&self, sid: &str, files: WentBack) -> Outcome<WentBack> {
+        let left = self.undo(&files.turn, None)?;
+        for (name, commit) in &files.turns {
+            self.git(&["update-ref", name, commit])?;
+        }
+        crate::log!("{sid}: brought back {} files, left {}", files.count, left.len());
+        Ok(WentBack { left, ..files })
     }
 
     /// Files, lines added and lines removed since the last commit.
@@ -417,6 +487,20 @@ fn contents(file: &Path) -> Option<String> {
 }
 
 /// The working tree before and after a turn.
+/// Before the number of the prompt that a turn began with.
+const SNAPSHOT: &str = "Tive snapshot ";
+
+/// Files that were put back, and how to have them again.
+#[derive(Clone, Debug)]
+pub struct WentBack {
+    turn: Turn,
+    /// Name and commit of the turns that were undone.
+    turns: Vec<(String, String)>,
+    /// Changed since, and so left alone.
+    pub left: Vec<String>,
+    pub count: usize,
+}
+
 #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Turn {
     pub before: String,
@@ -505,7 +589,7 @@ mod tests {
         scratch.write("new/deep.txt", "n\n");
         std::fs::remove_file(scratch.0.join("gone.txt")).unwrap();
         let turn = Turn { before, after: repo.snapshot().unwrap() };
-        repo.keep("chat", &turn).unwrap();
+        repo.keep("chat", &turn, 0).unwrap();
         run(&scratch.0, &["gc", "-q", "--prune=now"], &[]).unwrap();
         let seen = summary(&repo.changes(Some(&turn)).unwrap());
         assert_eq!(

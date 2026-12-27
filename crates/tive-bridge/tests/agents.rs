@@ -493,3 +493,111 @@ fn a_chat_is_told_when_the_agent_it_started_is_done_unless_it_waits() {
 fn text_of(value: &Value, key: &str) -> String {
     text(value, key).to_owned()
 }
+
+/// What a step back in the chat answers with.
+fn back(app: &mut Client, command: Value, answer: &str) -> Value {
+    let from = app.frames.len();
+    app.send(command);
+    let frame = app.wait(from, answer, |f| f["type"] == answer || f["type"] == "error");
+    assert_eq!(frame["type"], answer, "{frame}");
+    frame
+}
+
+fn texts(app: &Client, sid: &str) -> Vec<String> {
+    app.messages(sid).iter().map(|message| text_of(message, "text")).collect()
+}
+
+fn id_of(app: &Client, sid: &str, said: &str) -> String {
+    let messages = app.messages(sid);
+    text_of(messages.iter().find(|m| m["role"] == "user" && m["text"] == said).expect("it was said"), "id")
+}
+
+fn latest_meta(app: &mut Client, sid: &str) -> Value {
+    app.listen(std::time::Duration::from_millis(400));
+    let metas = app.frames.iter().filter(|f| f["sid"] == *sid && f["meta"].is_object());
+    metas.last().expect("the chat said how it is")["meta"].clone()
+}
+
+#[test]
+fn going_back_undoes_the_agents_files_but_not_the_users_and_can_be_taken_back() {
+    let bridge = Bridge::start_with_acp(&[]);
+    let project = bridge.project("a");
+    let git = |args: &[&str]| {
+        assert!(std::process::Command::new("git").arg("-C").arg(&project).args(args).output().unwrap().status.success())
+    };
+    git(&["init", "-q"]);
+    std::fs::write(project.join("mine.txt"), "mine\n").unwrap();
+    git(&["add", "-A"]);
+    git(&["-c", "user.name=a", "-c", "user.email=a@b", "commit", "-qm", "one"]);
+    let mut app = bridge.connect();
+    let sid = new_chat(&mut app, json!({}));
+    ask(&mut app, &sid, "first");
+    let from = app.prompt(&sid, "WRITE it", "w");
+    app.wait_done(from, &sid);
+    // Both of its turn and of the user since: that one is known by the turn after it.
+    app.wait(from, "the changes to be counted", |f| f["type"] == "meta" && f["meta"]["changes"]["files"] == 1);
+    let wrote = project.join("wrote.txt");
+    assert!(wrote.exists());
+    std::fs::write(project.join("mine.txt"), "changed by hand\n").unwrap();
+
+    let message = id_of(&app, &sid, "WRITE it");
+    let would = back(&mut app, json!({"type": "going_back", "sid": sid, "message": message}), "going_back");
+    assert_eq!((&would["files"], &would["left"], &would["messages"]), (&json!(["wrote.txt"]), &json!([]), &json!(2)));
+    assert!(wrote.exists(), "asking changes nothing");
+
+    let went = back(&mut app, json!({"type": "go_back", "sid": sid, "message": message, "files": true}), "went_back");
+    assert_eq!(went["text"], "WRITE it");
+    assert!(!wrote.exists());
+    assert_eq!(std::fs::read_to_string(project.join("mine.txt")).unwrap(), "changed by hand\n");
+    assert_eq!(texts(&app, &sid), ["first", "small: first"]);
+    assert_eq!(latest_meta(&mut app, &sid)["undone"], json!({"messages": 2, "files": 1}));
+
+    back(&mut app, json!({"type": "bring_back", "sid": sid}), "brought_back");
+    assert_eq!(std::fs::read_to_string(&wrote).unwrap(), "by the agent\n");
+    assert_eq!(texts(&app, &sid).len(), 4);
+    let meta = latest_meta(&mut app, &sid);
+    assert_eq!((&meta["undone"], &meta["versions"]), (&Value::Null, &json!({})));
+
+    // What the user changed since stays, and is named.
+    std::fs::write(&wrote, "by hand\n").unwrap();
+    let went = back(
+        &mut app,
+        json!({"type": "go_back", "sid": sid, "message": message, "files": true, "chat": false}),
+        "went_back",
+    );
+    assert_eq!(went["left"], json!(["wrote.txt"]));
+    assert_eq!(std::fs::read_to_string(&wrote).unwrap(), "by hand\n");
+    assert_eq!(texts(&app, &sid).len(), 4, "only the files were to go back");
+}
+
+#[test]
+fn a_prompt_said_in_another_way_leads_to_what_came_of_the_first() {
+    let mut bridge = Bridge::start_with_acp(&[]);
+    let mut app = bridge.connect();
+    let sid = new_chat(&mut app, json!({}));
+    for prompt in ["one", "two", "three"] {
+        ask(&mut app, &sid, prompt);
+    }
+    let two = id_of(&app, &sid, "two");
+    back(&mut app, json!({"type": "go_back", "sid": sid, "message": two}), "went_back");
+    // This agent cannot take on its memory, and so is told.
+    let answer = ask(&mut app, &sid, "other two");
+    assert!(answer.contains("small: one") && answer.ends_with("other two"), "{answer}");
+    let shown = |app: &Client| texts(app, &sid).into_iter().step_by(2).collect::<Vec<_>>();
+    assert_eq!(shown(&app), ["one", "other two"]);
+    let other = id_of(&app, &sid, "other two");
+    assert_eq!(latest_meta(&mut app, &sid)["versions"], json!({&other: [2, 2]}));
+
+    app.send(json!({"type": "version", "sid": sid, "message": other, "to": 1}));
+    assert_eq!(latest_meta(&mut app, &sid)["versions"], json!({&two: [1, 2]}));
+    assert_eq!(shown(&app), ["one", "two", "three"]);
+
+    // They are kept.
+    bridge.restart();
+    let mut app = bridge.connect();
+    app.open(&sid);
+    assert_eq!(latest_meta(&mut app, &sid)["versions"], json!({&two: [1, 2]}));
+    app.send(json!({"type": "version", "sid": sid, "message": two, "to": 2}));
+    app.listen(std::time::Duration::from_millis(400));
+    assert_eq!(texts(&app, &sid).into_iter().step_by(2).collect::<Vec<_>>(), ["one", "other two"]);
+}
