@@ -67,7 +67,7 @@ pub fn changes(replica: &Replica, live: Option<&Live>, changes: Vec<Change>, out
                 json!({"t": "transcribed", "id": frame["id"], "text": frame["text"], "problem": frame["problem"]})
             }
             // Only asked for on a computer.
-            Change::Listing(_) => continue,
+            Change::Listing(_) | Change::Registry(..) | Change::AgentAdded(_) => continue,
             Change::File(frame) => crate::tools::file(frame),
             Change::Servers(frame) => json!({"t": "servers", "servers": frame["servers"]}),
             Change::Git(frame) => json!({"t": "git", "frame": frame}),

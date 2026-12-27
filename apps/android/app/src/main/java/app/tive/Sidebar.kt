@@ -36,6 +36,7 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
@@ -83,6 +84,7 @@ private sealed interface Row {
 @Composable
 fun Sidebar(store: Store, nav: Navigator, onOpened: () -> Unit) {
     var query by remember { mutableStateOf("") }
+    val focus = LocalFocusManager.current
     var filter by remember { mutableStateOf<Mark?>(null) }
     var older by remember { mutableStateOf(false) }
     var archived by remember { mutableStateOf(false) }
@@ -136,7 +138,7 @@ fun Sidebar(store: Store, nav: Navigator, onOpened: () -> Unit) {
                             size = 13.sp, color = colors.muted, weight = FontWeight.Medium,
                         )
                         is Row.Project -> ProjectRow(store, nav, row, row == rows.first(), unfolded) { store.newChat(row.folder); onOpened() }
-                        is Row.Chat -> ChatRow(store, nav, row) { store.open(row.session.sid); query = ""; onOpened() }
+                        is Row.Chat -> ChatRow(store, nav, row) { focus.clearFocus(); store.open(row.session.sid); query = ""; onOpened() }
                         is Row.Rest -> Txt(
                             when {
                                 row.name == "older" -> if (older) "Hide older projects" else "${row.count} older projects"

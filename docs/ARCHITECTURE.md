@@ -92,6 +92,10 @@ Env: `PORT`, `PI_TOKEN` (comma-separated allowlist), `PI_CWD`, `PI_BIN`,
   to}`). Files go back by the trees kept for every turn (`refs/tive/<sid>/`, with the number of its
   prompt), latest first, but for those that changed since. `going_back` says beforehand what would
   happen, `bring_back` takes the last step back back until something is said again (`meta.undone`).
+- **Added agents** (`added.rs`, `agents.json`). By a command, or from the registry of the Agent Client Protocol
+  (`agent_registry`, `agent_add {entry | command, name}`, `agent_remove`). They speak ACP. Tive downloads
+  nothing: `npx` and `uvx` get their packages, pinned to the version that was listed; others have to be installed.
+  Their sign-in is their own, so what they say about it is shown. `cannot` lists what one says it does not do.
 - **Another agent in the same chat.** `set_model` with another `agent` makes the chat one that Tive keeps itself
   (`Head::moved`, also with pi, whose file is then not the truth: `is_pi` is about the file, `speaks_pi`
   about the protocol). The new one is told what was said (`Place::Taken`); each message keeps whose it is.

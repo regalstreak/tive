@@ -129,7 +129,7 @@ impl Workspace {
                     d.child(
                         div().mt(px(8.)).child(
                             ui::primary("pull-checks", format!("Let {agent} fix it"), &theme)
-                                    .justify_center()
+                                .justify_center()
                                 .on_click(cx.listener(|this, _, _, cx| this.pull_task("checks", cx))),
                         ),
                     )
@@ -147,7 +147,7 @@ impl Workspace {
                 d.child(
                     div().mt(px(8.)).child(
                         ui::button("pull-comments", format!("Let {agent} go through them"), &theme)
-                                .justify_center()
+                            .justify_center()
                             .on_click(cx.listener(|this, _, _, cx| this.pull_task("comments", cx))),
                     ),
                 )

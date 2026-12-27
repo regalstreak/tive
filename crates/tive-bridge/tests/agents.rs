@@ -720,3 +720,66 @@ fn what_a_chat_leaves_behind_is_no_chat_of_its_own() {
     let marks: Value = serde_json::from_slice(&std::fs::read(bridge.dir.join("state/marks.json")).unwrap()).unwrap();
     assert_eq!(marks["left"].as_array().map(Vec::len), Some(1), "{marks}");
 }
+
+#[test]
+fn an_agent_is_added_by_its_command_or_from_the_registry_and_removed() {
+    use std::io::{Read as _, Write as _};
+    let fake = env!("CARGO_BIN_EXE_fakeacp");
+    let folder = std::path::Path::new(fake).parent().unwrap().to_str().unwrap();
+    let system = if cfg!(target_os = "macos") { "darwin" } else { std::env::consts::OS };
+    let here = format!("{system}-{}", std::env::consts::ARCH);
+    let entry = |id: &str, cmd: &str| {
+        json!({"id": id, "name": id, "description": "An agent", "license": "MIT", "website": "https://a.dev",
+            "distribution": {"binary": {here.clone(): {"archive": "https://a.dev/a.zip", "cmd": cmd, "args": ["--acp"]}}}})
+    };
+    let list =
+        json!({"agents": [entry("absent", "./no-such-agent"), entry("fake", "./fakeacp"), entry("codex-acp", "./x")]});
+    let server = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = format!("http://{}/registry.json", server.local_addr().unwrap());
+    std::thread::spawn(move || {
+        for mut stream in server.incoming().flatten() {
+            stream.read(&mut [0; 4096]).ok();
+            let body = list.to_string();
+            write!(stream, "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).ok();
+        }
+    });
+    let path = format!("{folder}:{}", std::env::var("PATH").unwrap());
+    let mut bridge = Bridge::start_with(vec![("TIVE_ACP_REGISTRY".into(), address), ("PATH".into(), path)]);
+    let mut app = bridge.connect();
+
+    let listed = back(&mut app, json!({"type": "agent_registry"}), "agent_registry")["agents"].clone();
+    let ids: Vec<_> = listed.as_array().unwrap().iter().map(|one| text_of(one, "id")).collect();
+    assert_eq!(ids, ["fake", "absent"], "what can be added comes first, and what Tive does itself is not there");
+    assert_eq!(
+        (&listed[0]["runs"], &listed[1]["needs"]),
+        (&json!("fakeacp --acp"), &json!("Has to be installed first"))
+    );
+
+    let from = app.frames.len();
+    assert_eq!(
+        back(&mut app, json!({"type": "agent_add", "entry": listed[0]["entry"]}), "agent_added")["agent"],
+        "fake"
+    );
+    app.wait(from, "its models", |f| {
+        f["type"] == "models"
+            && f["agents"].as_array().unwrap().iter().any(|a| a["id"] == "fake" && a["models"][1]["modelId"] == "large")
+    });
+    let line = format!("'{fake}' --acp");
+    let added = back(&mut app, json!({"type": "agent_add", "command": line, "name": "My own"}), "agent_added");
+    assert_eq!(added["agent"], "my-own");
+    let refused = back(&mut app, json!({"type": "agent_add", "command": "no-such-agent acp"}), "error");
+    assert!(text_of(&refused, "message").contains("no `no-such-agent`"), "{refused}");
+
+    let sid = new_chat(&mut app, json!({"agent": "my-own"}));
+    assert_eq!(ask(&mut app, &sid, "hi"), "small: hi");
+    bridge.restart();
+    let mut app = bridge.connect();
+    app.send(json!({"type": "open", "sid": sid}));
+    assert!(ask(&mut app, &sid, "again").ends_with("again"), "it is still there after a restart");
+
+    let from = app.frames.len();
+    app.send(json!({"type": "agent_remove", "agent": "my-own"}));
+    let frame = app.wait(from, "it to be gone", |f| f["type"] == "models");
+    assert!(!frame["agents"].as_array().unwrap().iter().any(|a| a["id"] == "my-own"));
+    assert!(ask(&mut app, &sid, "still?").ends_with("still?"), "its chats go on");
+}

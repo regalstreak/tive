@@ -13,6 +13,7 @@ use serde_json::{Value, json};
 use tive_proto::{Attachment, ChatMessage, Role};
 use tokio::sync::{mpsc, watch};
 
+use crate::added::kinds;
 use crate::agent::{Agent, Output, Spawn, find_program};
 use crate::chats::{self, Chats, Head};
 use crate::config::{Config, write_private};
@@ -561,6 +562,8 @@ struct Catalog {
     problem: Option<String>,
     /// What the user pays for, if it says so.
     plan: Option<String>,
+    /// What it says it cannot do, in words.
+    cannot: Vec<String>,
     asked: i64,
 }
 
@@ -662,6 +665,7 @@ pub async fn run(config: Config) -> anyhow::Result<()> {
     if lock.held {
         crate::cli::install(&config.state_dir);
         translate::install(&config.state_dir);
+        crate::added::load(&config.state_dir);
         log!("single-instance lock acquired: {}", config.state_dir.join("bridge.lock").display());
     } else {
         log!("STANDBY: lock held by pid {}; serving /health only", lock.owner["pid"]);
@@ -708,7 +712,7 @@ pub async fn run(config: Config) -> anyhow::Result<()> {
         plans: HashMap::new(),
         looks: HashMap::new(),
         versions: back::load(&config.state_dir),
-        programs: KINDS.iter().filter_map(|kind| Some((kind.id, program(&config, kind)?))).collect(),
+        programs: kinds().into_iter().filter_map(|kind| Some((kind.id, program(&config, kind)?))).collect(),
         probe: None,
         to_probe: Vec::new(),
         runs: 0,
@@ -878,6 +882,9 @@ impl State {
                         let catalog = self.catalogs.entry(agent).or_default();
                         if event["type"] == "agent_failed" {
                             catalog.problem = string(&event, "error").map(str::to_owned);
+                        }
+                        if event["type"] == "can" {
+                            catalog.cannot = cannot(&event);
                         }
                         if event["type"] == "limits" {
                             catalog.plan = string(&event, "plan").map(str::to_owned).or(catalog.plan.take());
@@ -1079,13 +1086,14 @@ impl State {
     fn catalog_frame(&self) -> Value {
         let empty = Catalog::default();
         let of = |id: &str| self.catalogs.get(id).unwrap_or(&empty);
-        let agents = KINDS.iter().filter(|kind| self.programs.contains_key(kind.id)).map(|kind| {
+        let agents = kinds().into_iter().filter(|kind| self.programs.contains_key(kind.id)).map(|kind| {
             let c = of(kind.id);
             json!({"id": kind.id, "name": kind.name, "models": c.models, "thinkingLevels": c.thinking_levels,
-                "commands": c.commands, "defaultModel": c.default_model, "problem": c.problem, "login": kind.login})
+                "commands": c.commands, "defaultModel": c.default_model, "problem": c.problem, "login": kind.login,
+                "cannot": c.cannot, "added": crate::added::is_added(kind.id)})
         });
         let agents: Vec<_> = agents.collect();
-        let missing = KINDS.iter().filter(|kind| !self.programs.contains_key(kind.id));
+        let missing = kinds().into_iter().filter(|kind| !self.programs.contains_key(kind.id));
         let missing: Vec<_> = missing.map(|kind| json!({"id": kind.id, "name": kind.name})).collect();
         let pi = of("pi");
         json!({"type": "models", "models": pi.models, "thinkingLevels": pi.thinking_levels,
@@ -2254,6 +2262,10 @@ impl State {
                 self.kill(sid);
                 return self.fail_turn(sid, &error);
             }
+            "can" => {
+                self.catalogs.entry(session.kind.id).or_default().cannot = cannot(&event);
+                return;
+            }
             "limits" => {
                 if let Some(plan) = string(&event, "plan") {
                     let catalog = self.catalogs.entry(session.kind.id).or_default();
@@ -2550,11 +2562,11 @@ impl State {
         if self.marks.parent(sid).is_some() {
             return format!("{} {}", crate::cli::GUIDE, crate::cli::ALONE);
         }
-        let is_ready = |other: &&Kind| {
+        let is_ready = |other: &&'static Kind| {
             let problem = self.catalogs.get(other.id).is_some_and(|catalog| catalog.problem.is_some());
             other.id != kind.id && self.programs.contains_key(other.id) && !problem
         };
-        let others = KINDS.iter().filter(is_ready).map(|other| match self.can(other) {
+        let others = kinds().into_iter().filter(is_ready).map(|other| match self.can(other) {
             "" => other.id.to_owned(),
             can => format!("{} ({can})", other.id),
         });
@@ -2688,8 +2700,8 @@ impl State {
     /// process each. pi every time; the others keep a list of chats that this
     /// would add to, so only when what we know is old, or on request.
     fn probe_catalogs(&mut self, all: bool) {
-        self.to_probe = KINDS
-            .iter()
+        self.to_probe = kinds()
+            .into_iter()
             .rev()
             .filter(|kind| self.programs.contains_key(kind.id))
             .filter(|kind| {
@@ -3266,7 +3278,7 @@ impl State {
                 let sid = uuid::Uuid::new_v4().to_string();
                 let mut session = Session::new(cwd);
                 let agent = string(&command, "agent").filter(|id| self.programs.contains_key(id));
-                let first = || KINDS.iter().map(|kind| kind.id).find(|id| self.programs.contains_key(id));
+                let first = || kinds().into_iter().map(|kind| kind.id).find(|id| self.programs.contains_key(id));
                 let agent = agent.or_else(first).unwrap_or("pi");
                 session.kind = translate::kind(agent);
                 let model = command.get("model").filter(|m| m["modelId"].is_string()).cloned();
@@ -3648,6 +3660,41 @@ impl State {
             | "pull_merge" => {
                 self.git_command(conn, &sid, command);
             }
+            // Agents that could be added, and adding one by its entry there or by a command.
+            "agent_registry" => {
+                let hub = self.hub.clone();
+                tokio::spawn(async move {
+                    let frame = match crate::added::registry().await {
+                        Ok(agents) => json!({"type": "agent_registry", "id": id, "agents": agents}),
+                        Err(why) => json!({"type": "agent_registry", "id": id, "agents": [], "problem": why}),
+                    };
+                    hub.send(Msg::Reply { conn, frame });
+                });
+            }
+            "agent_add" => {
+                let state = &self.config.state_dir;
+                let made = match string(&command, "command") {
+                    Some(line) => crate::added::add_command(state, line, text_of(&command, "name")),
+                    None => crate::added::add_listed(state, &command["entry"]),
+                };
+                let kind = match made {
+                    Ok(kind) => kind,
+                    Err(why) => return self.send(conn, &error(&why)),
+                };
+                self.programs.extend(program(&self.config, kind).map(|path| (kind.id, path)));
+                self.catalogs.insert(kind.id, Catalog::default());
+                self.send(conn, &json!({"type": "agent_added", "id": id, "agent": kind.id, "name": kind.name}));
+                self.broadcast(&self.catalog_frame());
+                self.to_probe.push(kind.id);
+                self.probe_next();
+            }
+            "agent_remove" => {
+                let agent = text_of(&command, "agent");
+                if let Err(why) = crate::added::remove(&self.config.state_dir, agent) {
+                    return self.send(conn, &error(&why));
+                }
+                self.broadcast(&self.catalog_frame());
+            }
             // What is wrong with a pull request, for the agent to see to.
             "pull_task" => {
                 let text = crate::pulls::task(&command["pull"], text_of(&command, "about"));
@@ -3868,7 +3915,8 @@ impl State {
             "models" => {
                 self.send(conn, &self.catalog_frame());
                 if command["refresh"] == true {
-                    let installed = KINDS.iter().filter_map(|kind| Some((kind.id, program(&self.config, kind)?)));
+                    let installed =
+                        kinds().into_iter().filter_map(|kind| Some((kind.id, program(&self.config, kind)?)));
                     self.programs = installed.collect();
                     return self.probe_catalogs(true);
                 }
@@ -4166,10 +4214,16 @@ fn program(config: &Config, kind: &Kind) -> Option<PathBuf> {
     }
 }
 
+/// What an agent says it does not do, of what others here do.
+fn cannot(can: &Value) -> Vec<String> {
+    let all = [("pictures", "see pictures"), ("resume", "go on with a chat it no longer runs")];
+    all.into_iter().filter(|(key, _)| can[*key] == false).map(|(_, words)| words.to_owned()).collect()
+}
+
 fn load_catalogs(config: &Config) -> HashMap<&'static str, Catalog> {
     let stored = std::fs::read(config.state_dir.join("catalogs.json")).unwrap_or_default();
     let mut stored: HashMap<String, Catalog> = serde_json::from_slice(&stored).unwrap_or_default();
-    KINDS.iter().map(|kind| (kind.id, stored.remove(kind.id).unwrap_or_default())).collect()
+    kinds().into_iter().map(|kind| (kind.id, stored.remove(kind.id).unwrap_or_default())).collect()
 }
 
 /// Where something was said that an agent is told.

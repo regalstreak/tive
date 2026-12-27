@@ -1,13 +1,16 @@
 //! The settings page.
 
 use gpui::{Context, FontWeight, MouseButton, div, prelude::*, px};
+use serde_json::json;
+use tive_core::replica::Listed;
 
 use crate::glass::{Glass, Material as _};
+use crate::input::TextInput;
 use crate::keys;
 use crate::mac;
 use crate::prefs::{Appearance, Prefs};
 use crate::sidebar::drag_window;
-use crate::theme::{ACCENTS, Theme};
+use crate::theme::{ACCENTS, MONO, Theme};
 use crate::ui::{self, Reachable as _};
 use crate::welcome::Progress;
 use crate::workspace::{HEADER, Workspace};
@@ -130,7 +133,7 @@ pub fn row(
                 .flex_1()
                 .min_w_0()
                 .child(div().font_weight(FontWeight::MEDIUM).child(name))
-                .child(div().truncate().text_size(px(12.)).text_color(theme.muted).child(detail)),
+                .child(div().line_clamp(2).text_ellipsis().text_size(px(12.)).text_color(theme.muted).child(detail)),
         )
         .child(control)
         .into_any_element()
@@ -201,6 +204,13 @@ const GROUPS: [(&str, &[&str]); 4] = [
     ),
 ];
 
+/// Adding an agent, in the place of the list of them.
+pub struct NewAgent {
+    command: gpui::Entity<TextInput>,
+    listed: Option<Vec<Listed>>,
+    problem: Option<String>,
+}
+
 impl Workspace {
     /// In the place of the chats.
     pub fn render_settings_list(&self, width: f32, theme: Theme, cx: &mut Context<Self>) -> impl IntoElement + use<> {
@@ -222,6 +232,7 @@ impl Workspace {
                 .when(!chosen, |d| d.hover(move |s| s.bg(theme.hover)))
                 .on_click(cx.listener(move |this, _, _, cx| {
                     this.settings_tab = tab;
+                    this.new_agent = None;
                     this.recording = None;
                     if tab == SettingsTab::Dictation {
                         this.request(serde_json::json!({"type": "speech"}), cx);
@@ -366,7 +377,102 @@ impl Workspace {
             .child(ui::card(files, &theme))
     }
 
+    fn add_agents(&mut self, window: &mut gpui::Window, cx: &mut Context<Self>) {
+        let command = cx.new(|cx| TextInput::new("Such as: my-agent acp", "", cx));
+        window.focus(&gpui::Focusable::focus_handle(command.read(cx), cx), cx);
+        self.new_agent = Some(NewAgent { command, listed: None, problem: None });
+        self.request(json!({"type": "agent_registry"}), cx);
+        cx.notify();
+    }
+
+    fn add_by_command(&mut self, cx: &mut Context<Self>) {
+        let Some(adding) = &self.new_agent else { return };
+        let command = adding.command.read(cx).text().trim().to_owned();
+        if !command.is_empty() {
+            self.request(json!({"type": "agent_add", "command": command}), cx);
+        }
+    }
+
+    pub fn show_registry(&mut self, listed: Vec<Listed>, problem: Option<String>, cx: &mut Context<Self>) {
+        if let Some(adding) = &mut self.new_agent {
+            (adding.listed, adding.problem) = (Some(listed), problem);
+            cx.notify();
+        }
+    }
+
+    pub fn agent_was_added(&mut self, name: &str, cx: &mut Context<Self>) {
+        self.new_agent = None;
+        self.show_toast(format!("Added {name}. Asking what it offers…"), cx);
+    }
+
+    fn render_new_agent(&self, adding: &NewAgent, theme: Theme, cx: &mut Context<Self>) -> gpui::Div {
+        let faint = |text: String| div().py(px(10.)).text_size(px(12.)).text_color(theme.faint).child(text);
+        let rows = adding.listed.iter().flatten().map(|one| {
+            let detail = one.needs.clone().unwrap_or_else(|| one.about.clone());
+            let under = [one.runs.clone(), one.license.clone()].into_iter().flatten().collect::<Vec<_>>().join("  ·  ");
+            let name = |what: &str| gpui::ElementId::Name(format!("{what} {}", one.id).into());
+            let control = match (&one.runs, &one.site) {
+                _ if one.added && !one.newer => div().text_color(theme.muted).child("Added").into_any_element(),
+                (Some(_), _) => {
+                    let entry = one.entry.clone();
+                    let add = cx
+                        .listener(move |this, _, _, cx| this.request(json!({"type": "agent_add", "entry": entry}), cx));
+                    ui::button(name("add"), if one.newer { "Update" } else { "Add" }, &theme)
+                        .on_click(add)
+                        .into_any_element()
+                }
+                (None, Some(site)) => {
+                    let site = site.clone();
+                    let visit =
+                        move |_: &gpui::ClickEvent, _: &mut gpui::Window, cx: &mut gpui::App| cx.open_url(&site);
+                    ui::button(name("site"), "Website", &theme).on_click(visit).into_any_element()
+                }
+                _ => div().into_any_element(),
+            };
+            let words = div()
+                .flex_1()
+                .min_w_0()
+                .child(div().font_weight(FontWeight::MEDIUM).child(one.name.clone()))
+                .child(div().truncate().text_size(px(12.)).text_color(theme.muted).child(detail))
+                .when(!under.is_empty(), |d| {
+                    d.child(div().truncate().text_size(px(11.)).font_family(MONO).text_color(theme.faint).child(under))
+                });
+            let row = div().px(px(14.)).py(px(10.)).flex().items_center().gap(px(12.));
+            row.child(words).child(control).into_any_element()
+        });
+        let rows: Vec<_> = rows.collect();
+        let state = match (&adding.listed, &adding.problem) {
+            (_, Some(problem)) => Some(faint(problem.clone()).into_any_element()),
+            (None, None) => Some(div().py(px(14.)).child(ui::working("registry", &theme)).into_any_element()),
+            _ => None,
+        };
+        let close = cx.listener(|this, _, _, cx| {
+            this.new_agent = None;
+            cx.notify();
+        });
+        let computer = if self.is_here() { "this computer".to_owned() } else { self.computer_name(cx).to_string() };
+        ui::page("Add an agent", &theme)
+            .child(div().mt(px(-8.)).mb(px(14.)).text_color(theme.muted).child(
+                format!("Any agent that speaks the Agent Client Protocol works here. They are made by others, and can do on {computer} what you can."),
+            ))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(8.))
+                    .child(ui::field(&adding.command, &theme).flex_1())
+                    .child(ui::button("add-command", "Add by command", &theme).on_click(cx.listener(|this, _, _, cx| this.add_by_command(cx))))
+                    .child(ui::button("add-close", "Back", &theme).on_click(close)),
+            )
+            .child(div().h(px(14.)))
+            .children(state)
+            .when(!rows.is_empty(), |d| d.child(ui::card(rows, &theme)))
+    }
+
     fn render_agent_settings(&self, theme: Theme, cx: &mut Context<Self>) -> gpui::Div {
+        if let Some(adding) = &self.new_agent {
+            return self.render_new_agent(adding, theme, cx);
+        }
         let replica = &self.transcript.read(cx).replica;
         let (agents, missing) = (replica.agents.clone(), replica.missing.clone());
         let chosen = cx.global::<Prefs>().agent.clone();
@@ -384,6 +490,10 @@ impl Workspace {
                     (None, 1) => "1 model".into(),
                     (None, count) => format!("{count} models"),
                 };
+                let detail = match agent.cannot.is_empty() || !ready {
+                    true => detail,
+                    false => format!("{detail}. Cannot {}", agent.cannot.join(" or ")),
+                };
                 let login = agent.login.clone();
                 let control = match ready {
                     true => div()
@@ -398,12 +508,30 @@ impl Workspace {
                         .child(if is_chosen { "For new chats" } else { "Use for new chats" })
                         .when(is_chosen, |d| d.child(ui::icon("check", &theme).size(px(13.)).text_color(theme.accent)))
                         .into_any_element(),
+                    false if login.is_empty() => div().into_any_element(),
                     false => ui::button(gpui::ElementId::Name(format!("login {id}").into()), "Copy command", &theme)
                         .on_click(cx.listener(move |this, _, _, cx| {
                             cx.write_to_clipboard(gpui::ClipboardItem::new_string(login.clone()));
                             this.show_toast("Copied".into(), cx);
                         }))
                         .into_any_element(),
+                };
+                let control = match agent.added {
+                    false => control,
+                    true => {
+                        let id = agent.id.clone();
+                        let remove = cx.listener(move |this, _, _, cx| {
+                            this.request(json!({"type": "agent_remove", "agent": id}), cx);
+                        });
+                        let remove = ui::icon_button(
+                            gpui::ElementId::Name(format!("remove {}", agent.id).into()),
+                            "close",
+                            &theme,
+                        )
+                        .tooltip(ui::tip_of("Remove it. Its chats stay"))
+                        .on_click(remove);
+                        div().flex().items_center().gap(px(8.)).child(control).child(remove).into_any_element()
+                    }
                 };
                 row(ui::agent_icon(&agent.id, &theme), agent.name, detail, control, ready, theme)
             })
@@ -443,6 +571,10 @@ impl Workspace {
                         true => String::new(),
                         false => format!("Also works with {}, once installed", others.join(" and ")),
                     }))
+                    .child(
+                        ui::button("add-agent", "Add an agent", &theme)
+                            .on_click(cx.listener(|this, _, window, cx| this.add_agents(window, cx))),
+                    )
                     .child(ui::button("check-agents", "Check again", &theme).on_click(cx.listener(
                         |this, _, _, cx| {
                             this.request(serde_json::json!({"type": "models", "refresh": true}), cx);

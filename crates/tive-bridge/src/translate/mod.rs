@@ -69,12 +69,25 @@ pub struct Kind {
     pub limits: &'static [&'static str],
     /// What it can do that others may not, for these to know.
     pub can: &'static str,
+    /// Set for its process.
+    env: &'static [(&'static str, &'static str)],
 }
 
 /// `TIVE_CHAT` in a process of several chats, where the agent says which it is.
 pub const SHARED: &str = "shared";
 
 impl Kind {
+    /// One that the user added, which speaks ACP.
+    pub fn added(
+        id: &'static str,
+        name: &'static str,
+        program: &'static str,
+        args: &'static [&'static str],
+        env: &'static [(&'static str, &'static str)],
+    ) -> Self {
+        Self { id, name, program, protocol: Protocol::Acp, args, login: "", limits: &[], can: "", env }
+    }
+
     /// Whether one process serves all its chats. That pays off for OpenCode, which
     /// takes 250 MB for the first and 20 for each other. It also tells the commands
     /// it runs which chat they are of (`OPENCODE_SESSION_ID`), as `tive` has to know.
@@ -93,6 +106,7 @@ pub const KINDS: &[Kind] = &[
         login: "pi, then /login",
         limits: &[],
         can: "",
+        env: &[],
     },
     Kind {
         id: "claude",
@@ -113,6 +127,7 @@ pub const KINDS: &[Kind] = &[
         login: "claude auth login",
         limits: &[],
         can: "",
+        env: &[],
     },
     Kind {
         id: "codex",
@@ -123,6 +138,7 @@ pub const KINDS: &[Kind] = &[
         login: "codex login",
         limits: &[],
         can: "makes pictures",
+        env: &[],
     },
     Kind {
         id: "opencode",
@@ -133,6 +149,7 @@ pub const KINDS: &[Kind] = &[
         login: "opencode auth login",
         limits: &[],
         can: "",
+        env: &[],
     },
     Kind {
         id: "cursor",
@@ -143,6 +160,7 @@ pub const KINDS: &[Kind] = &[
         login: "cursor-agent login",
         limits: &[],
         can: "",
+        env: &[],
     },
     Kind {
         id: "gemini",
@@ -153,6 +171,7 @@ pub const KINDS: &[Kind] = &[
         login: "gemini",
         limits: &[],
         can: "",
+        env: &[],
     },
     Kind {
         id: "antigravity",
@@ -163,6 +182,7 @@ pub const KINDS: &[Kind] = &[
         login: "agy acp --login",
         limits: &["usage", "--json"],
         can: "makes pictures",
+        env: &[],
     },
     Kind {
         id: "copilot",
@@ -173,11 +193,13 @@ pub const KINDS: &[Kind] = &[
         login: "copilot login",
         limits: &[],
         can: "",
+        env: &[],
     },
 ];
 
 pub fn kind(id: &str) -> &'static Kind {
-    KINDS.iter().find(|kind| kind.id == id).unwrap_or(&KINDS[0])
+    let ours = KINDS.iter().find(|kind| kind.id == id);
+    ours.or_else(|| crate::added::kind(id)).unwrap_or(&KINDS[0])
 }
 
 /// Stands before what the user says, after what was said elsewhere.
@@ -436,6 +458,7 @@ impl Launch {
         // OpenCode runs anything by default. Told to ask, it asks us.
         let chat = if self.kind.is_shared() { SHARED.to_owned() } else { self.sid.clone() };
         let mut env = vec![("TIVE_CHAT", chat)];
+        env.extend(self.kind.env.iter().map(|(name, value)| (*name, (*value).to_owned())));
         if self.kind.id == "opencode" {
             env.push(("OPENCODE_PERMISSION", r#"{"bash":"ask","edit":"ask"}"#.into()));
         }

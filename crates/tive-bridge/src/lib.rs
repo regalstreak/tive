@@ -4,6 +4,7 @@
 //! processes, timers, file reads) runs beside it and talks to it in messages,
 //! so there are no locks and no interleavings to reason about.
 
+mod added;
 mod agent;
 mod archive;
 #[cfg(unix)]

@@ -42,6 +42,9 @@ pub struct Acp {
     /// The latest permission request: its tool, JSON-RPC id and parameters.
     asked: Option<(String, Value, Value)>,
     config: Vec<Value>,
+    /// How it says one signs in.
+    #[serde(default)]
+    ways_in: String,
     can_load: bool,
     can_resume: bool,
     can_list: bool,
@@ -74,6 +77,7 @@ impl Acp {
             asks: HashMap::new(),
             asked: None,
             config: Vec::new(),
+            ways_in: String::new(),
             can_load: false,
             can_resume: false,
             can_list: false,
@@ -211,18 +215,33 @@ impl Acp {
         self.call("session/prompt", json!({"sessionId": self.session, "prompt": content}), Waiting::Prompt, out);
     }
 
+    fn explain(&self, error: &str) -> String {
+        let kind = self.launch.kind;
+        // Of one that the user added, only it knows how.
+        if !kind.login.is_empty() || !super::is_login_error(error) {
+            return explain(kind, error);
+        }
+        match self.ways_in.as_str() {
+            "" => format!("{} is not signed in. Its website says how, then try again.", kind.name),
+            ways => format!("{} is not signed in. It says: {ways}", kind.name),
+        }
+    }
+
     fn turn_ended(&mut self, result: Result<&Value, String>, out: &mut Out) {
         self.active = false;
         match result {
             Err(error) => {
                 out.end_message();
-                out.say(&explain(self.launch.kind, &error));
+                out.say(&self.explain(&error));
             }
             // Some agents hide what went wrong, such as an expired key.
             Ok(result) if !out.spoke && !self.cancelled => {
                 let why = match string(result, "stopReason") {
                     Some("refusal") => "refused to answer.".to_owned(),
                     Some("max_tokens") => "ran out of room before answering.".to_owned(),
+                    _ if self.launch.kind.login.is_empty() => {
+                        "stopped without an answer. It may not be signed in.".to_owned()
+                    }
                     _ => format!(
                         "stopped without an answer. Its sign-in may have expired: try `{}` in a terminal.",
                         self.launch.kind.login
@@ -537,12 +556,17 @@ impl Translate for Acp {
         let result = &line["result"];
         match (waiting, error) {
             (Waiting::Initialize, None) => {
+                let ways = result["authMethods"].as_array().into_iter().flatten();
+                let ways = ways.filter_map(|way| string(way, "description").or_else(|| string(way, "name")));
+                self.ways_in = ways.take(3).collect::<Vec<_>>().join(", or ");
                 let can = &result["agentCapabilities"];
                 self.can_load = can["loadSession"] == true;
                 self.can_resume = can["sessionCapabilities"]["resume"].is_object();
                 self.can_list = can["sessionCapabilities"]["list"].is_object();
                 self.can_fork = can["sessionCapabilities"]["fork"].is_object();
                 self.can_be_told = can["_meta"]["antigravity"]["systemPrompt"]["append"] == true;
+                let sees = can["promptCapabilities"]["image"] == true;
+                out.event(json!({"type": "can", "pictures": sees, "resume": self.can_load || self.can_resume}));
                 self.open(out);
             }
             (Waiting::Open, Some(error)) if self.launch.native.is_some() && !super::is_login_error(&error) => {
@@ -553,7 +577,7 @@ impl Translate for Acp {
                 self.call("session/new", params, Waiting::OpenInstead, out);
             }
             (Waiting::Initialize | Waiting::Open | Waiting::OpenInstead, Some(error)) => {
-                out.fail(explain(self.launch.kind, &error));
+                out.fail(self.explain(&error));
             }
             (Waiting::Open, None) => self.opened(result, out),
             (Waiting::Fork, None) => {

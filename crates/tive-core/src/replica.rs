@@ -60,6 +60,10 @@ pub enum Change {
     Page(Value),
     /// An agent wants something of the browser.
     BrowserAsk(Value),
+    /// Agents that could be added, or why that is not known.
+    Registry(Vec<Listed>, Option<String>),
+    /// One was added, of this name.
+    AgentAdded(String),
     /// The chat is back at before a prompt, which this said.
     WentBack(String),
     /// `terminal_started`, `terminal_output` or `terminal_size`.
@@ -223,6 +227,29 @@ pub struct Agent {
     pub problem: Option<String>,
     /// What signs in, in a terminal.
     pub login: String,
+    /// What it says it cannot do, in words.
+    pub cannot: Vec<String>,
+    /// By the user, who can remove it again.
+    pub added: bool,
+}
+
+/// An agent that could be added.
+#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct Listed {
+    pub id: String,
+    pub name: String,
+    pub about: String,
+    pub license: Option<String>,
+    pub site: Option<String>,
+    /// The command that runs it, unless it needs something first.
+    pub runs: Option<String>,
+    pub needs: Option<String>,
+    pub added: bool,
+    /// There is a newer one than was added.
+    pub newer: bool,
+    /// As the bridge wants it back.
+    pub entry: Value,
 }
 
 /// A message for when the agent is done with what it is doing.
@@ -902,13 +929,6 @@ impl Replica {
         self.create(command, start)
     }
 
-    /// Goes on with the open chat in a new one, with another agent.
-    pub fn hand_over(&mut self, agent: &str, model: Option<Model>) -> Vec<Change> {
-        let command = json!({"type": "hand_over", "sid": self.open, "agent": agent, "model": wire(&model)});
-        let start = Start { cwd: self.meta.cwd.clone(), agent: agent.to_owned(), model, ..Start::default() };
-        self.create(command, start)
-    }
-
     /// Asks what going back to before a message would do; see `going`.
     pub fn ask_back(&mut self, message: &str) {
         self.going = None;
@@ -1254,6 +1274,8 @@ impl Replica {
             "matches" if ours => vec![Change::Matches { query: parse(&frame["query"]), at: parse(&frame["at"]) }],
             "files" if ours => vec![Change::Files { query: parse(&frame["query"]), files: parse(&frame["files"]) }],
             "changes" | "diff" | "pull_request" | "pull" | "merged" if ours => vec![Change::Git(frame)],
+            "agent_registry" => vec![Change::Registry(parse(&frame["agents"]), parse(&frame["problem"]))],
+            "agent_added" => vec![Change::AgentAdded(parse(&frame["name"]))],
             "toast" if ours => vec![Change::Toast(parse(&frame["text"]))],
             "error" => {
                 self.unsent.retain(|p| p["localId"] != frame["localId"]);

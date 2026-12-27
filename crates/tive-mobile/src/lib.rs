@@ -507,7 +507,6 @@ impl App {
                 thinking: optional("thinking"),
                 access: optional("access"),
             }),
-            "hand_over" => replica.hand_over(text("agent"), model),
             "branch" => replica.branch(text("message"), call["edit"] == true),
             "ask_back" => {
                 replica.ask_back(text("message"));

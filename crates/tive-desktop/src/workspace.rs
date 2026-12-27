@@ -94,6 +94,7 @@ pub struct Workspace {
     pub slash: Option<SlashMenu>,
     pub row_menu: Option<RowMenu>,
     pub settings_tab: SettingsTab,
+    pub new_agent: Option<crate::settings::NewAgent>,
     pub progress: Progress,
     /// Since when the bridge does not answer.
     pub lost_since: Option<std::time::Instant>,
@@ -270,6 +271,7 @@ impl Workspace {
             slash: None,
             row_menu: None,
             settings_tab: SettingsTab::default(),
+            new_agent: None,
             progress: Progress::default(),
             lost_since: None,
             bridge_stopped: false,
@@ -402,6 +404,8 @@ impl Workspace {
             match change {
                 Change::Toast(text) => self.show_toast(text, cx),
                 // What was asked there can be asked in another way.
+                Change::Registry(listed, problem) => self.show_registry(listed, problem, cx),
+                Change::AgentAdded(name) => self.agent_was_added(&name, cx),
                 Change::WentBack(text) => {
                     if let Some(composer) = self.composer.as_ref().filter(|composer| composer.text().trim().is_empty())
                     {
@@ -654,14 +658,6 @@ impl Workspace {
         // pi has no limits unless it is given some.
         let access = choices.access.unwrap_or_else(|| if agent == "pi" { "full" } else { "edits" }.into());
         Start { cwd, agent: agent.to_owned(), model, thinking: choices.thinking, access: Some(access) }
-    }
-
-    pub fn hand_over(&mut self, model: Model, window: &mut Window, cx: &mut Context<Self>) {
-        self.stash_draft(cx);
-        self.drop_attachments(cx);
-        self.replica(cx, |r| r.hand_over(&model.agent.clone(), Some(model)));
-        self.flush(cx);
-        self.focus_main(window, cx);
     }
 
     /// Puts the keyboard where typing makes sense on this page.
