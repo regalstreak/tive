@@ -553,7 +553,7 @@ impl Workspace {
         }
         let before = if composer.text().trim().is_empty() { "" } else { "\n\n" };
         composer.insert(&format!("{before}{intro}\n{fence}{language}\n{}\n{fence}\n", text.trim_end()));
-        self.panel_full = false;
+        self.blocks.layout.zoomed = None;
         self.focus_main(window, cx);
         cx.notify();
     }

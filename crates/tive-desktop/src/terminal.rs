@@ -23,6 +23,7 @@ use crate::keys::{Copy, FocusDown, FocusLeft, FocusRight, FocusUp, Paste};
 use crate::motion::{Glide, between};
 use crate::palette::Kind;
 use crate::panel::{EDGE, Tool};
+use crate::prefs::Prefs;
 use crate::theme::{MONO, Theme};
 use crate::ui;
 use crate::workspace::{Page, Workspace};
@@ -446,14 +447,12 @@ pub struct Terminals {
     /// All that were looked at, the last one at the end.
     recent: Vec<String>,
     strip: ui::Strip,
-    /// Along the bottom of the page.
-    pub open: bool,
     /// The bridge has said which there are.
     pub listed: bool,
     /// A first one was asked for, for this folder.
     starting: Option<String>,
     /// It gets the keyboard once it is there.
-    wants_keyboard: bool,
+    pub wants_keyboard: bool,
     /// The terminals in sight.
     moving: HashMap<String, Moving>,
     placed: Vec<Placed>,
@@ -492,23 +491,26 @@ impl Workspace {
     }
 
     fn shows_terminal(&self) -> bool {
-        self.terminals.open || self.panel == Some(Tool::Terminal)
+        self.shows_tool(Tool::Terminal)
     }
 
     pub fn toggle_terminal(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.page = Page::Chat;
         let focused = self.terminal(cx).is_some_and(|t| t.read(cx).focus.is_focused(window));
         // From elsewhere, the shortcut first brings the keyboard there.
-        if focused && self.terminals.open {
-            self.terminals.open = false;
-            self.focus_main(window, cx);
-        } else if focused {
-            self.close_panel(window, cx);
-        } else {
-            self.terminals.open |= self.panel != Some(Tool::Terminal);
-            self.show_terminal();
+        if focused {
+            return self.hide_tool(Tool::Terminal, window, cx);
         }
+        self.show_below(cx);
+        self.show_terminal();
         cx.notify();
+    }
+
+    /// Below the chat, unless terminals are somewhere already.
+    fn show_below(&mut self, cx: &mut Context<Self>) {
+        let share = cx.global::<Prefs>().terminal_height / self.blocks.room().h.max(1.);
+        self.blocks.show_below(Tool::Terminal, self.active, share.clamp(0.15, 0.6));
+        self.keep_layout(cx);
     }
 
     pub fn show_terminal(&mut self) {
@@ -540,10 +542,8 @@ impl Workspace {
         // The last one is gone when someone types `exit`.
         let ended = self.terminals.all.len() < before && replica.shells().next().is_none();
         if ended && self.shows_terminal() {
-            self.terminals.open = false;
-            if self.panel == Some(Tool::Terminal) {
-                self.panel = None;
-            }
+            self.blocks.layout.remove(&crate::blocks::Block::Tool(Tool::Terminal).id());
+            self.keep_layout(cx);
             self.focus_main(window, cx);
         }
         cx.notify();
@@ -740,7 +740,7 @@ impl Workspace {
     /// Shows one of the open chat, wherever terminals are shown.
     pub fn open_terminal(&mut self, id: &str, cx: &mut Context<Self>) {
         let Some(folder) = self.transcript.read(cx).replica.meta.cwd.clone() else { return };
-        self.terminals.open |= self.panel != Some(Tool::Terminal);
+        self.show_below(cx);
         self.show_terminal();
         self.choose_terminal(folder, id.to_owned(), cx);
     }
@@ -894,16 +894,7 @@ impl Workspace {
                     .flex_none()
                     .tooltip(ui::tip_of(crate::sidebar::tip("split-down", cx)))
                     .on_click(cx.listener(|this, _, _, cx| this.split_terminal(true, cx))),
-            )
-            .when(self.terminals.open, |d| {
-                d.child(ui::icon_button("close-terminal", "close", &theme).size(px(24.)).on_click(cx.listener(
-                    |this, _, window, cx| {
-                        this.terminals.open = false;
-                        this.focus_main(window, cx);
-                        cx.notify();
-                    },
-                )))
-            });
+            );
         let body = div().flex_1().min_h_0().relative().overflow_hidden().children(self.render_panes(theme, cx));
         div()
             .size_full()

@@ -107,6 +107,8 @@ pub struct Blocks {
     pub moving: Option<Moving>,
     /// Where the block that is held would go, and the room it would get there.
     pub target: Option<(Spot, Rect)>,
+    /// The mark behind the chosen tab of each stack, by what is in front.
+    slides: std::cell::RefCell<HashMap<String, std::rc::Rc<crate::ui::Slide>>>,
 }
 
 /// Where something new comes from: the side of the window it is at, as if it had
@@ -132,6 +134,57 @@ fn covered(placed: &[Placed]) -> Vec<bool> {
 }
 
 impl Blocks {
+    pub fn room(&self) -> Rect {
+        self.room
+    }
+
+    pub fn in_page(&self, bounds: Rect) -> Rect {
+        tive_core::layout::in_room(bounds, self.room)
+    }
+
+    /// All blocks of the stack that one is in.
+    pub fn stack_of(&self, id: &str) -> Vec<String> {
+        let has = |stack: &Placed| stack.blocks.iter().any(|block| block == id);
+        self.layout.places(self.room).0.into_iter().find(has).map(|stack| stack.blocks).unwrap_or_default()
+    }
+
+    /// Whether the stack of a block is where other tools can be opened: the first
+    /// that has any, besides one with only terminals.
+    pub fn offers(&self, id: &str) -> bool {
+        let is_tool = |id: &String| matches!(Block::parse(id), Some(Block::Tool(tool)) if tool != Tool::Terminal);
+        let first = self.layout.blocks().into_iter().find(is_tool);
+        first.is_some_and(|first| self.stack_of(id).contains(&first))
+    }
+
+    /// The same one for all blocks of a stack, so that it glides between them.
+    pub fn slide(&self, id: &str) -> std::rc::Rc<crate::ui::Slide> {
+        let mut slides = self.slides.borrow_mut();
+        let stack = self.stack_of(id);
+        // What was one stack may be two now, of which only one keeps it.
+        let is_ours = |slide: &std::rc::Rc<crate::ui::Slide>| {
+            let same = |(block, other): (&String, _)| !std::rc::Rc::ptr_eq(slide, other) || stack.contains(block);
+            slides.iter().all(same)
+        };
+        let known = stack.iter().filter_map(|block| slides.get(block)).find(|slide| is_ours(slide));
+        let known = known.cloned().unwrap_or_default();
+        slides.retain(|block, _| !stack.contains(block));
+        slides.extend(stack.into_iter().map(|block| (block, known.clone())));
+        known
+    }
+
+    /// How the pointer looks while something is moved by hand.
+    pub fn hand(&self) -> Option<gpui::CursorStyle> {
+        use gpui::CursorStyle::{ClosedHand, ResizeLeftRight, ResizeUpDown, ResizeUpLeftDownRight};
+        let edge = self.dragging.as_ref().map(|edge| if edge.across { ResizeLeftRight } else { ResizeUpDown });
+        edge.or(self.moving.map(|moving| if moving.sizes { ResizeUpLeftDownRight } else { ClosedHand }))
+    }
+
+    /// What was put away, while everything else goes on moving.
+    pub fn bring_back(&mut self, kept: Layout, chat: u64) {
+        let slid = std::mem::take(&mut self.slid);
+        self.restore(Some(kept), chat);
+        self.slid = slid;
+    }
     /// Whether it is on the page and in front of its stack.
     pub fn shows(&self, block: &Block) -> bool {
         let id = block.id();
@@ -233,6 +286,18 @@ impl Blocks {
         };
         let is_beside = matches!(spot, Spot::Beside(..));
         if self.layout.place(&id, &spot) && is_beside {
+            self.layout.give(&id, share);
+        }
+    }
+
+    /// Shows a tool where it is, else below the chat.
+    pub fn show_below(&mut self, tool: Tool, chat: u64, share: f32) {
+        let id = Block::Tool(tool).id();
+        self.layout.zoomed = self.layout.zoomed.take().filter(|zoomed| *zoomed == id);
+        if self.layout.has(&id) {
+            return self.layout.choose(&id);
+        }
+        if self.layout.place(&id, &Spot::Beside(Block::Chat(chat).id(), Side::Bottom)) {
             self.layout.give(&id, share);
         }
     }

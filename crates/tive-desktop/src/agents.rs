@@ -153,7 +153,7 @@ impl Workspace {
     ) -> Result<usize, String> {
         let id = self.agent_tab(folder, tab, address, window, cx).ok_or("there is no such tab")?;
         let is_here = self.transcript.read(cx).replica.meta.cwd.as_deref() == Some(folder);
-        if is_here && self.panel != Some(Tool::Browser) && !self.is_typing_somewhere(window, cx) {
+        if is_here && !self.shows_tool(Tool::Browser) && !self.is_typing_somewhere(window, cx) {
             self.show_tool(Tool::Browser, window, cx);
         }
         cx.notify();

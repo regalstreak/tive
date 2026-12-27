@@ -54,7 +54,7 @@ impl Workspace {
         cx.spawn(async move |this, cx| {
             cx.background_executor().timer(AGAIN).await;
             this.update(cx, |this, cx| {
-                let shown = this.panel == Some(crate::panel::Tool::Changes);
+                let shown = this.shows_tool(crate::panel::Tool::Changes);
                 let is_same = this.changes_here().is_some_and(|c| c.pulls && c.sid == sid && !c.pull_loading);
                 if shown && is_same {
                     this.ask_pull(cx);

@@ -1,26 +1,31 @@
-//! The panel at the right of the page, with a tab for each tool.
+//! The frame around blocks: heads with tabs to take them by, edges between
+//! them, layers that float above, and where a held one would go.
 
 use gpui::{
-    AnyElement, Context, CursorStyle, FontWeight, MouseButton, MouseDownEvent, MouseMoveEvent, Pixels, Window, div,
-    prelude::*, px,
+    AnyElement, Context, CursorStyle, DragMoveEvent, FontWeight, MouseButton, MouseDownEvent, MouseMoveEvent, Render,
+    Window, div, prelude::*, px,
 };
+use tive_core::layout::{Edge, Rect, Side, Spot};
 
+use crate::beside::Dragged;
+use crate::blocks::{Block, Drawn, HEAD};
 use crate::glass::{Glass, Material as _};
-use crate::motion::Glide;
 use crate::prefs::Prefs;
 use crate::theme::Theme;
 use crate::ui::{self, Reachable as _};
-use crate::workspace::{Page, TITLE, Workspace};
+use crate::workspace::{Page, Workspace};
 
 pub const WIDTH: f32 = 440.;
-const NARROWEST: f32 = 320.;
 /// From its edges to whatever is marked in it, in every row alike.
 pub const EDGE: f32 = 8.;
-/// The page keeps at least this much.
-const PAGE: f32 = 420.;
+/// A stack this wide names all of its tools.
+const NAMED: f32 = 500.;
+/// A narrower one has only its own tabs, and fewer buttons.
+const ROOMY: f32 = 380.;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum Tool {
+    #[default]
     Changes,
     Files,
     Browser,
@@ -37,113 +42,232 @@ const TOOLS: [(Tool, &str, &str, &str); 5] = [
     (Tool::Plugins, "plugins", "puzzle", "Plugins"),
 ];
 
-/// How far a tool comes in from the side its tab is on.
-const TURN: f32 = 28.;
-
-/// From one tool to the next: the mark behind the tabs glides over, and the
-/// tools pass each other in the same direction.
-#[derive(Default)]
-pub struct Turn {
-    now: Option<Tool>,
-    before: Option<Tool>,
-    side: f32,
-    done: Glide,
-    slide: ui::Slide,
+/// A block that is held by its tab.
+#[derive(Clone)]
+pub struct Held {
+    pub id: String,
+    pub title: String,
+    pub icon: &'static str,
 }
 
-/// The panel leaves room for the page.
-pub fn fitting(width: f32, room: f32) -> f32 {
-    width.min(room - PAGE).max(NARROWEST)
+impl Render for Held {
+    fn render(&mut self, window: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        let theme = Theme::new(window.appearance());
+        div()
+            .max_w(px(240.))
+            .px_3()
+            .py(px(6.))
+            .flex()
+            .items_center()
+            .gap(px(7.))
+            .glass(Glass::Menu, 9., &theme)
+            .text_size(px(13.))
+            .text_color(theme.text)
+            .child(ui::icon(self.icon, &theme).size(px(14.)).text_color(theme.text))
+            .child(div().min_w_0().truncate().child(self.title.clone()))
+    }
+}
+
+pub fn placed(at: Rect) -> gpui::Div {
+    div().absolute().left(px(at.x)).top(px(at.y)).w(px(at.w)).h(px(at.h))
 }
 
 impl Workspace {
-    /// Shows a tool, or closes the panel if it is the one on show.
+    pub fn shows_tool(&self, tool: Tool) -> bool {
+        self.page == Page::Chat && self.blocks.shows(&Block::Tool(tool))
+    }
+
+    pub fn shows_a_tool(&self) -> bool {
+        TOOLS.iter().any(|(tool, ..)| self.shows_tool(*tool))
+    }
+
+    /// Shows a tool, or puts it away if it is in sight.
     pub fn toggle_tool(&mut self, tool: Tool, window: &mut Window, cx: &mut Context<Self>) {
-        if self.panel == Some(tool) && self.page == Page::Chat {
-            return self.close_panel(window, cx);
+        if self.shows_tool(tool) {
+            return self.hide_tool(tool, window, cx);
         }
         self.show_tool(tool, window, cx);
     }
 
     pub fn show_tool(&mut self, tool: Tool, window: &mut Window, cx: &mut Context<Self>) {
         self.page = Page::Chat;
+        let had_terminal = self.shows_tool(Tool::Terminal) && self.has_terminal_focus(window, cx);
+        let share = cx.global::<Prefs>().changes_width / self.blocks.room().w.max(1.);
+        self.blocks.show_tool(tool, self.active, share.clamp(0.2, 0.6));
         // The keyboard must not stay in what is gone.
-        if tool != Tool::Terminal && self.panel == Some(Tool::Terminal) && self.has_terminal_focus(window, cx) {
+        if had_terminal && !self.shows_tool(Tool::Terminal) {
             self.focus_main(window, cx);
         }
-        self.panel = Some(tool);
+        self.tool_shown(tool, window, cx);
+        self.keep_layout(cx);
+    }
+
+    /// It is in sight now, and fetches what it shows.
+    fn tool_shown(&mut self, tool: Tool, window: &mut Window, cx: &mut Context<Self>) {
         self.last_tool = tool;
         match tool {
             Tool::Changes => self.show_changes(window, cx),
             Tool::Files => self.show_files_tool(window, cx),
             Tool::Browser => self.show_browser(window, cx),
-            Tool::Terminal => {
-                self.terminals.open = false;
-                self.show_terminal();
-            }
+            Tool::Terminal => self.show_terminal(),
             Tool::Plugins => self.show_plugins(cx),
         }
         cx.notify();
     }
 
-    pub fn close_panel(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.panel = None;
-        self.panel_full = false;
+    /// Puts away a tool and those behind its other tabs.
+    pub fn hide_tool(&mut self, tool: Tool, window: &mut Window, cx: &mut Context<Self>) {
+        let id = Block::Tool(tool).id();
+        let stack = self.blocks.stack_of(&id);
+        for block in stack.iter().filter(|block| !matches!(Block::parse(block), Some(Block::Chat(_)))) {
+            self.blocks.layout.remove(block);
+        }
+        self.tools_shown(window, cx);
         self.focus_main(window, cx);
+        self.keep_layout(cx);
         cx.notify();
     }
 
     pub fn render_panel_button(&self, theme: Theme, cx: &Context<Self>) -> impl IntoElement + use<> {
         ui::icon_button("panel", "panel", &theme)
-            .glass(if self.panel.is_some() { Glass::Row } else { Glass::Quiet }, 9., &theme)
+            .glass(if self.has_tools() { Glass::Row } else { Glass::Quiet }, 9., &theme)
             .tooltip(ui::tip_of(crate::sidebar::tip("panel", cx)))
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .on_click(cx.listener(|this, _, window, cx| this.toggle_panel(window, cx)))
     }
 
+    fn has_tools(&self) -> bool {
+        self.blocks.layout.blocks().iter().any(|id| !matches!(Block::parse(id), Some(Block::Chat(_))))
+    }
+
+    /// Leaves only the chats, or brings back what was beside them.
     pub fn toggle_panel(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        match self.panel {
-            Some(_) => self.close_panel(window, cx),
+        self.page = Page::Chat;
+        if self.has_tools() {
+            self.put_away = Some(self.blocks.kept(self.active));
+            for id in self.blocks.layout.blocks() {
+                if !matches!(Block::parse(&id), Some(Block::Chat(_))) {
+                    self.blocks.layout.remove(&id);
+                }
+            }
+            self.focus_main(window, cx);
+            self.keep_layout(cx);
+            return cx.notify();
+        }
+        // With several chats, there is no telling where the rest was.
+        match self.put_away.take().filter(|_| !self.is_split()) {
+            Some(kept) => {
+                self.blocks.bring_back(kept, self.active);
+                self.tools_shown(window, cx);
+                self.keep_layout(cx);
+            }
             None => self.show_tool(self.last_tool, window, cx),
         }
     }
 
-    /// `width` is its own, which it keeps while it slides in.
-    pub fn render_panel(
-        &mut self,
-        width: f32,
+    /// Whatever came into sight fetches what it shows: after a start, or when
+    /// what was in front of it is somewhere else now.
+    pub fn tools_shown(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let has_keyboard = self.terminals.wants_keyboard || self.has_terminal_focus(window, cx);
+        for (tool, ..) in TOOLS {
+            let is_new = match tool {
+                Tool::Changes => self.changes.is_none(),
+                Tool::Files => self.files.is_none(),
+                Tool::Browser => self.browser.is_none(),
+                Tool::Terminal | Tool::Plugins => true,
+            };
+            if is_new && self.shows_tool(tool) {
+                let last = self.last_tool;
+                self.tool_shown(tool, window, cx);
+                self.last_tool = last;
+            }
+        }
+        // It only came into sight. Nobody meant to type there.
+        self.terminals.wants_keyboard = has_keyboard;
+        self.refresh_panel(cx);
+    }
+
+    pub fn keep_layout(&mut self, cx: &mut Context<Self>) {
+        let kept = self.blocks.kept(self.active);
+        if cx.global::<Prefs>().blocks.as_ref() != Some(&kept) {
+            Prefs::change(cx, |prefs| prefs.blocks = Some(kept));
+        }
+    }
+
+    fn choose_block(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
+        self.blocks.layout.choose(id);
+        match Block::parse(id) {
+            Some(Block::Tool(tool)) => self.tool_shown(tool, window, cx),
+            Some(Block::Chat(column)) => self.look_at(column, window, cx),
+            _ => {}
+        }
+        self.keep_layout(cx);
+        cx.notify();
+    }
+
+    fn close_block(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(Block::Chat(column)) = Block::parse(id) {
+            self.close_column(column, window, cx);
+            return;
+        }
+        self.blocks.layout.remove(id);
+        self.tools_shown(window, cx);
+        self.focus_main(window, cx);
+        self.keep_layout(cx);
+        cx.notify();
+    }
+
+    /// What a tab says: the name of a block, and its icon.
+    pub fn name_of(&self, id: &str, cx: &gpui::App) -> (String, &'static str) {
+        match Block::parse(id) {
+            Some(Block::Tool(tool)) => {
+                let (.., icon, name) = TOOLS[tool as usize];
+                (name.to_owned(), icon)
+            }
+            Some(Block::Chat(column)) => (self.title_of(column, cx), "chat"),
+            _ => (String::new(), "puzzle"),
+        }
+    }
+
+    /// The tabs of a stack, by which its blocks are taken elsewhere, and what
+    /// can be done to it. Tools that are nowhere can be added to it.
+    pub fn render_head(
+        &self,
+        drawn: &Drawn,
         beside_buttons: f32,
         theme: Theme,
         window: &Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        // While it closes, it shows what it showed.
-        let tool = self.panel.unwrap_or(self.last_tool);
-        let is_open = self.panel.is_some() && self.turn.now.is_some();
-        let turn = &mut self.turn;
-        if turn.now != Some(tool) {
-            // Opening the panel is motion enough.
-            turn.before = turn.now.filter(|_| is_open);
-            turn.side = if turn.before.is_some_and(|before| before as usize > tool as usize) { -1. } else { 1. };
-            turn.done = Glide::from(if turn.before.is_some() { 0. } else { 1. });
-            turn.now = Some(tool);
-        }
-        let done = turn.done.to(1., window, cx).clamp(0., 1.);
-        let side = turn.side;
-        if done == 1. {
-            turn.before = None;
-        }
-        let before = turn.before;
-        let mark = turn.slide.mark(&theme, window, cx);
-        // Names only where there is room for all of them. The last one does without first.
-        let named = |tool| width >= if tool == Tool::Plugins { 500. } else { 420. };
-        let named = |each| named(each) && (tool != Tool::Plugins || named(Tool::Plugins));
-        let tabs = TOOLS.map(|(each, shortcut, icon, name)| {
-            let chosen = each == tool;
+        let stack = &drawn.stack;
+        let shown = stack.shown().to_owned();
+        let everywhere = self.blocks.layout.blocks();
+        let is_tool = |id: &String| matches!(Block::parse(id), Some(Block::Tool(_)));
+        let has_tools = stack.blocks.iter().any(is_tool);
+        // Tools are always in the same order, wherever they were dropped.
+        let mut ids: Vec<_> = stack.blocks.iter().filter(|id| !is_tool(id)).cloned().collect();
+        let tools = TOOLS.iter().map(|(tool, ..)| Block::Tool(*tool).id());
+        // Those that are nowhere are offered in one place.
+        let offers = has_tools && stack.bounds.w >= ROOMY && self.blocks.offers(&shown);
+        ids.extend(tools.filter(|id| stack.blocks.contains(id) || (offers && !everywhere.contains(id))));
+        let named = stack.bounds.w >= NAMED;
+        let slide = self.blocks.slide(&shown);
+        let tabs = ids.into_iter().map(|id| {
+            let (title, icon) = self.name_of(&id, cx);
+            let chosen = id == shown;
+            let held = Held { id: id.clone(), title: title.clone(), icon };
+            let tip = match Block::parse(&id) {
+                Some(Block::Tool(tool)) => crate::sidebar::tip(TOOLS[tool as usize].1, cx),
+                _ => title.clone(),
+            };
+            let anchor = shown.clone();
             div()
-                .id(name)
+                .id(gpui::ElementId::Name(format!("block {id}").into()))
                 .reachable(&theme)
+                .relative()
+                .flex_none()
                 .h(px(28.))
+                .max_w(px(190.))
                 .px(px(8.))
                 .flex()
                 .items_center()
@@ -151,123 +275,229 @@ impl Workspace {
                 .rounded(px(8.))
                 .cursor_pointer()
                 .text_color(if chosen { theme.text } else { theme.muted })
-                .relative()
-                .when(chosen, |d| d.font_weight(FontWeight::MEDIUM))
-                .when(chosen, |d| d.child(self.turn.slide.chosen(cx.entity_id())))
                 .hover(move |s| s.text_color(theme.text))
-                .tooltip(ui::tip_of(crate::sidebar::tip(shortcut, cx)))
+                .when(chosen, |d| d.font_weight(FontWeight::MEDIUM).child(slide.chosen(cx.entity_id())))
+                .tooltip(ui::tip_of(tip))
+                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                 .child(ui::icon(icon, &theme).size(px(14.)).when(chosen, |d| d.text_color(theme.text)))
-                .when(named(each) || chosen, |d| d.child(name))
-                .on_click(cx.listener(move |this, _, window, cx| this.show_tool(each, window, cx)))
+                .when(named || chosen, |d| d.child(div().min_w_0().truncate().child(title)))
+                .on_drag(held, |held, _, _, cx| cx.new(|_| held.clone()))
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    if !this.blocks.layout.has(&id) {
+                        this.blocks.layout.place(&id, &Spot::With(anchor.clone()));
+                    }
+                    this.choose_block(&id, window, cx);
+                }))
         });
-        let full = self.panel_full;
+        let tabs: Vec<_> = tabs.collect();
+        let is_full = self.blocks.layout.zoomed.is_some();
+        let is_roomy = stack.bounds.w >= 300.;
+        let (zooms, floats, closes) = (shown.clone(), shown.clone(), shown);
+        let layer = stack.layer;
+        let float = ui::icon_button("float", if layer.is_some() { "dock" } else { "float" }, &theme)
+            .tooltip(ui::tip_of(if layer.is_some() { "Put it beside the chat" } else { "Let it float" }))
+            .on_click(cx.listener(move |this, _, window, cx| {
+                this.toggle_float(&floats, cx);
+                this.tools_shown(window, cx);
+            }));
+        let grow = ui::icon_button("full-panel", if is_full { "shrink" } else { "grow" }, &theme)
+            .tooltip(ui::tip_of(if is_full { "Back beside the others" } else { "Fill the window" }))
+            .on_click(cx.listener(move |this, _, _, cx| {
+                this.blocks.layout.toggle_zoom(&zooms);
+                cx.notify();
+            }));
+        let close =
+            ui::icon_button("close-panel", "close", &theme).on_click(cx.listener(move |this, _, window, cx| {
+                match Block::parse(&closes) {
+                    Some(Block::Tool(tool)) => this.hide_tool(tool, window, cx),
+                    _ => this.close_block(&closes, window, cx),
+                }
+            }));
+        let buttons = [(!is_full && (is_roomy || layer.is_some())).then_some(float), Some(grow), Some(close)]
+            .into_iter()
+            .flatten();
+        let buttons = buttons.map(|button| button.on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation()));
         let head = div()
             .flex_none()
-            .h(px(TITLE))
+            .h(px(HEAD))
+            .w_full()
             .pl(px(EDGE + beside_buttons))
             .pr(px(4.))
             .flex()
             .items_center()
             .gap(px(2.))
-            .text_size(px(12.5))
-            .child(div().relative().flex().items_center().gap(px(2.)).child(mark).children(tabs))
-            .child(div().flex_1())
-            .child(
-                ui::icon_button("full-panel", if full { "shrink" } else { "grow" }, &theme)
-                    .tooltip(ui::tip_of(if full { "Back beside the chat" } else { "Fill the window" }))
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.panel_full = !this.panel_full;
-                        cx.notify();
-                    })),
-            )
-            .child(
-                ui::icon_button("close-panel", "close", &theme)
-                    .on_click(cx.listener(|this, _, window, cx| this.close_panel(window, cx))),
-            );
-        if let Some(web) = self.browser.as_ref().and_then(|browser| browser.web()) {
-            web.set_opacity(done);
+            .text_size(px(12.5));
+        // Beside its tabs, it moves the layer, or the window at the top of it.
+        let head = match layer {
+            Some(layer) => head.cursor(CursorStyle::OpenHand).on_mouse_down(
+                MouseButton::Left,
+                cx.listener(move |this, event: &MouseDownEvent, _, cx| {
+                    let (x, y) = this.on_page(event.position);
+                    this.blocks.take_layer(layer, false, x, y);
+                    cx.notify();
+                }),
+            ),
+            None => head.on_mouse_down(MouseButton::Left, crate::sidebar::drag_window),
+        };
+        let mark = slide.mark(&theme, window, cx);
+        head.child(
+            div().relative().min_w_0().overflow_hidden().flex().items_center().gap(px(2.)).child(mark).children(tabs),
+        )
+        .child(div().flex_1())
+        .children(buttons)
+        .into_any_element()
+    }
+
+    fn toggle_float(&mut self, id: &str, cx: &mut Context<Self>) {
+        let layout = &mut self.blocks.layout;
+        if layout.layer_of(id).is_none() {
+            let step = 0.03 * layout.layers().len() as f32;
+            layout.place(id, &Spot::Float(Rect::new(0.28 + step, 0.14 + step, 0.46, 0.62)));
+        } else {
+            layout.place(id, &Spot::Beside(Block::Chat(self.active).id(), Side::Right));
         }
-        if let Some(viewer) = self.files.as_ref().and_then(|files| files.viewer()) {
-            viewer.set_opacity(done);
-        }
-        let mut body = |tool| match tool {
+        self.keep_layout(cx);
+        cx.notify();
+    }
+
+    /// What is in a block that is a tool, for as much room.
+    pub fn render_tool(
+        &mut self,
+        tool: Tool,
+        width: f32,
+        theme: Theme,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        match tool {
             Tool::Changes => self.render_changes(theme, window, cx),
             Tool::Files => self.render_files(width, theme, cx),
             Tool::Browser => self.render_browser(theme, window, cx),
             Tool::Terminal => self.render_terminal(theme, window, cx),
             Tool::Plugins => self.render_views(width, theme, window, cx),
-        };
-        let layer = |body, left: f32, opacity: f32| {
-            div().absolute().top_0().left(px(left)).w_full().h_full().flex().flex_col().opacity(opacity).child(body)
-        };
-        // What leaves is gone halfway, so that the two are never read at once.
-        let leaving = before.map(|tool| layer(body(tool), -side * TURN * done, (1. - 2. * done).max(0.)));
-        let coming = layer(body(tool), side * TURN * (1. - done), done);
-        div()
-            .w(px(width))
-            .h_full()
-            .bg(theme.canvas)
-            .flex()
-            .flex_col()
-            .when(!full || !self.panel_wide.is_there(), |d| d.border_l_1().border_color(theme.hairline))
-            .text_size(px(13.))
-            .text_color(theme.text)
-            .child(head)
-            .child(div().flex_1().min_h_0().relative().overflow_hidden().children(leaving).child(coming))
-            .into_any_element()
-    }
-
-    pub fn render_panel_edge(&self, left: f32, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        let handle = div()
-            .id("panel-edge")
-            .absolute()
-            .top_0()
-            .bottom_0()
-            .left(px(left - 4.))
-            .w(px(8.))
-            .occlude()
-            .cursor(CursorStyle::ResizeLeftRight)
-            .on_mouse_down(
-                MouseButton::Left,
-                cx.listener(|this, event: &MouseDownEvent, _, cx| {
-                    if event.click_count == 2 {
-                        this.resizing_panel = None;
-                        Prefs::change(cx, |prefs| prefs.changes_width = WIDTH);
-                    } else {
-                        this.resizing_panel = Some(cx.global::<Prefs>().changes_width);
-                    }
-                }),
-            );
-        if self.resizing_panel.is_none() {
-            return handle;
         }
-        handle
-            .left_0()
-            .w_full()
-            .on_mouse_move(cx.listener(|this, event: &MouseMoveEvent, window, cx| {
-                let right: Pixels = window.viewport_size().width - event.position.x;
-                this.resizing_panel = Some(f32::from(right).clamp(NARROWEST, 1600.));
-                cx.notify();
-            }))
-            .on_mouse_up(
-                MouseButton::Left,
-                cx.listener(|this, _, _, cx| {
-                    if let Some(width) = this.resizing_panel.take() {
-                        Prefs::change(cx, |prefs| prefs.changes_width = width);
-                    }
-                }),
-            )
     }
-}
 
-#[cfg(test)]
-mod tests {
-    use super::fitting;
+    fn render_edge_between(&self, ix: usize, edge: &Edge, theme: &Theme, cx: &mut Context<Self>) -> AnyElement {
+        let Rect { x, y, w, h } = edge.whole;
+        let (line, handle, cursor) = match edge.across {
+            true => {
+                let at = x + edge.at;
+                (Rect::new(at, y, 1., h), Rect::new(at - 4., y, 9., h), CursorStyle::ResizeLeftRight)
+            }
+            false => {
+                let at = y + edge.at;
+                (Rect::new(x, at, w, 1.), Rect::new(x, at - 4., w, 9.), CursorStyle::ResizeUpDown)
+            }
+        };
+        let taken = edge.clone();
+        let handle = placed(handle).id(("edge", ix)).occlude().cursor(cursor).on_mouse_down(
+            MouseButton::Left,
+            cx.listener(move |this, _, _, cx| {
+                this.blocks.dragging = Some(taken.clone());
+                cx.notify();
+            }),
+        );
+        div().child(placed(line).bg(theme.hairline)).child(handle).into_any_element()
+    }
 
-    #[test]
-    fn the_page_keeps_its_room() {
-        assert_eq!(fitting(440., 1000.), 440.);
-        assert_eq!(fitting(900., 1000.), 580.);
-        assert_eq!(fitting(440., 500.), 320.);
+    /// Between blocks side by side, or in layers, which lie above those.
+    pub fn render_edges(
+        &self,
+        drawn: &[Drawn],
+        in_layers: bool,
+        theme: Theme,
+        cx: &mut Context<Self>,
+    ) -> Vec<AnyElement> {
+        if !drawn.iter().all(|one| one.rests) {
+            return Vec::new();
+        }
+        let edges = self.blocks.edges.iter().enumerate().filter(|(_, edge)| edge.layer.is_some() == in_layers);
+        edges.map(|(ix, edge)| self.render_edge_between(ix, edge, &theme, cx)).collect()
+    }
+
+    /// Edges to drag, corners of layers, where a held block would go, and what
+    /// listens to the hand meanwhile. All of it lies above the blocks.
+    pub fn render_frame(&mut self, drawn: &[Drawn], theme: Theme, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let mut all = self.render_edges(drawn, true, theme, cx);
+        for layer in self.blocks.layout.layers().iter().filter(|layer| !layer.small) {
+            let (id, at) = (layer.id, self.blocks.in_page(layer.bounds));
+            let corner = placed(Rect::new(at.x + at.w - 14., at.y + at.h - 14., 16., 16.))
+                .id(("corner", id as usize))
+                .occlude()
+                .cursor(CursorStyle::ResizeUpLeftDownRight)
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(move |this, event: &MouseDownEvent, _, cx| {
+                        let (x, y) = this.on_page(event.position);
+                        this.blocks.take_layer(id, true, x, y);
+                        cx.notify();
+                    }),
+                );
+            all.push(corner.into_any_element());
+        }
+        if !cx.has_active_drag() {
+            self.blocks.target = None;
+        }
+        if let Some((_, at)) = &self.blocks.target {
+            let at = Rect::new(at.x + 4., at.y + 4., at.w - 8., at.h - 8.);
+            let shade = placed(at).rounded(px(10.)).bg(theme.accent.opacity(0.14)).border_2();
+            all.push(shade.border_color(theme.accent.opacity(0.6)).into_any_element());
+        }
+        let takes = div()
+            .absolute()
+            .inset_0()
+            .on_drag_move(cx.listener(|this, moved: &DragMoveEvent<Held>, _, cx| {
+                let id = moved.drag(cx).id.clone();
+                this.hold_block(&id, moved.event.position, cx);
+            }))
+            .on_drag_move(cx.listener(|this, moved: &DragMoveEvent<Dragged>, _, cx| {
+                this.hold_block("a chat of the list", moved.event.position, cx);
+            }))
+            .on_drop(cx.listener(|this, held: &Held, window, cx| {
+                if this.blocks.release(&held.id) {
+                    this.choose_block(&held.id, window, cx);
+                    this.tools_shown(window, cx);
+                }
+            }))
+            .on_drop(cx.listener(|this, dragged: &Dragged, window, cx| {
+                let spot = this.blocks.target.take().map(|(spot, _)| spot);
+                this.open_at(Some(&dragged.sid), spot, window, cx);
+            }));
+        all.push(takes.into_any_element());
+        if let Some(cursor) = self.blocks.hand() {
+            let listens = div().id("hand").absolute().inset_0().occlude().cursor(cursor);
+            let listens = listens
+                .on_mouse_move(cx.listener(|this, event: &MouseMoveEvent, _, cx| {
+                    let (x, y) = this.on_page(event.position);
+                    this.blocks.follow(x, y);
+                    cx.notify();
+                }))
+                .on_mouse_up(MouseButton::Left, cx.listener(|this, _, _, cx| this.let_go(cx)))
+                .on_mouse_up_out(MouseButton::Left, cx.listener(|this, _, _, cx| this.let_go(cx)));
+            all.push(listens.into_any_element());
+        }
+        all
+    }
+
+    fn hold_block(&mut self, id: &str, at: gpui::Point<gpui::Pixels>, cx: &mut Context<Self>) {
+        let (x, y) = self.on_page(at);
+        if self.blocks.hold(id, x, y) {
+            if self.blocks.target.is_some() {
+                crate::mac::tick();
+            }
+            cx.notify();
+        }
+    }
+
+    fn let_go(&mut self, cx: &mut Context<Self>) {
+        (self.blocks.dragging, self.blocks.moving) = (None, None);
+        self.keep_layout(cx);
+        cx.notify();
+    }
+
+    /// A point of the window, from the corner of the page.
+    fn on_page(&self, at: gpui::Point<gpui::Pixels>) -> (f32, f32) {
+        (f32::from(at.x) - self.page_at.0, f32::from(at.y) - self.page_at.1)
     }
 }

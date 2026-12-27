@@ -224,7 +224,7 @@ impl Workspace {
         (self.browser, self.changes, self.files, self.find) = (None, None, None, None);
         (self.palette, self.slash, self.row_menu, self.icon_panel, self.form) = (None, None, None, None, None);
         (self.editing, self.filter, self.refused, self.removing_phone) = (None, None, None, None);
-        (self.panel, self.panel_full) = (None, false);
+        self.blocks.restore(None, self.active);
         (self.bridge_stopped, self.stopping_bridge) = (false, false);
         self.heard = Default::default();
         self.unseen.clear();

@@ -532,7 +532,7 @@ impl Workspace {
     /// How much is not committed; opens the panel.
     pub fn render_changes_button(&self, theme: Theme, cx: &Context<Self>) -> Option<AnyElement> {
         let totals = self.transcript.read(cx).replica.meta.changes.unwrap_or_default();
-        let is_open = self.panel == Some(Tool::Changes);
+        let is_open = self.shows_tool(Tool::Changes);
         if totals.files == 0 {
             return None;
         }

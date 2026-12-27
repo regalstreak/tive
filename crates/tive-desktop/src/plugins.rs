@@ -230,7 +230,7 @@ impl Workspace {
         let typed = composer.text();
         let before = if typed.is_empty() || typed.ends_with(char::is_whitespace) { "" } else { "\n" };
         composer.insert(&format!("{before}{text}"));
-        self.panel_full = false;
+        self.blocks.layout.zoomed = None;
         self.focus_main(window, cx);
         cx.notify();
     }
@@ -261,7 +261,7 @@ impl Workspace {
 
     /// Whether the keyboard is in a view.
     pub fn is_in_view(&self, window: &Window, cx: &gpui::App) -> bool {
-        let shown = self.views.shown.as_ref().filter(|_| self.panel == Some(Tool::Plugins));
+        let shown = self.views.shown.as_ref().filter(|_| self.shows_tool(Tool::Plugins));
         shown.is_some_and(|shown| shown.parts.focus_handle(cx).contains_focused(window, cx))
     }
 

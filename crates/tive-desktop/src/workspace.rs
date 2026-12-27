@@ -18,6 +18,8 @@ use tive_core::client::Event;
 use tive_core::replica::{Change, Found, Model, Replica, Start, Totals};
 
 use crate::beside::{Column, fades};
+use crate::beside::{chat_handle, stand_in};
+use crate::blocks::{Block, Blocks, Drawn};
 use crate::browser::Browser;
 use crate::changes::Changes;
 use crate::computers::Connected;
@@ -31,7 +33,8 @@ use crate::motion::{self, Glide, between};
 use crate::palette::{
     Kind, Palette, SlashMenu, access_label, capitalized, folder_name, own_command, short_model, tidy_title,
 };
-use crate::panel::{self, Tool};
+use crate::panel::Tool;
+use crate::panel::placed;
 use crate::panes::Web;
 use crate::prefs::{self, Prefs};
 use crate::projects::{IconPanel, Logos};
@@ -43,6 +46,7 @@ use crate::theme::{COLUMN, Theme};
 use crate::transcript::Transcript;
 use crate::ui::{self, Reachable as _};
 use crate::welcome::Progress;
+use tive_core::layout::Rect;
 
 pub const HEADER: f32 = 52.;
 /// What the buttons of the window take at the left, on a Mac.
@@ -87,8 +91,6 @@ pub struct Workspace {
     /// The one whose connection has the terminals and the browser.
     pub home: u64,
     pub columns_made: u64,
-    /// A chat is held over the place that opens it beside.
-    pub drags_over: bool,
     pub page: Page,
     pub palette: Option<Palette>,
     pub slash: Option<SlashMenu>,
@@ -106,9 +108,6 @@ pub struct Workspace {
     /// A newer version of the app, and where to get it.
     pub newer: Option<(String, String)>,
     pub terminals: Terminals,
-    /// How tall the terminal is while its edge is being dragged.
-    resizing_terminal: Option<f32>,
-    terminal_shown: Glide,
     /// The earlier message being written again.
     /// Stopping the bridge was asked for once.
     pub stopping_bridge: bool,
@@ -119,18 +118,14 @@ pub struct Workspace {
     pub undoes_files: bool,
     pub message_menu: Option<(String, gpui::Point<gpui::Pixels>)>,
     pub usage_open: bool,
-    /// What the panel at the right shows, if it is open.
-    pub panel: Option<Tool>,
+    /// Where everything is on the page.
+    pub blocks: Blocks,
+    /// The tool that was shown last.
     pub last_tool: Tool,
-    /// It covers the chat.
-    pub panel_full: bool,
-    /// How wide it is while its edge is being dragged.
-    pub resizing_panel: Option<f32>,
-    /// 1 while it shows.
-    panel_shown: Glide,
-    /// From beside the chat to all of the window.
-    pub panel_wide: Glide,
-    pub turn: crate::panel::Turn,
+    /// What was beside the chats until the panel was closed.
+    pub put_away: Option<tive_core::layout::Layout>,
+    /// The corner of the page in the window.
+    pub page_at: (f32, f32),
     pub changes: Option<Changes>,
     pub files: Option<Files>,
     pub browser: Option<Browser>,
@@ -266,7 +261,6 @@ impl Workspace {
             active: 0,
             home: 0,
             columns_made: 0,
-            drags_over: false,
             page: Page::Chat,
             palette: None,
             slash: None,
@@ -279,21 +273,16 @@ impl Workspace {
             checked_bridge: false,
             newer: None,
             terminals: Terminals::default(),
-            resizing_terminal: None,
-            terminal_shown: Glide::default(),
             stopping_bridge: false,
             all_blocks: false,
             editing: None,
             undoes_files: false,
             message_menu: None,
             usage_open: false,
-            panel: None,
+            blocks: Blocks::default(),
             last_tool: Tool::Changes,
-            panel_full: false,
-            resizing_panel: None,
-            panel_shown: Glide::default(),
-            panel_wide: Glide::default(),
-            turn: Default::default(),
+            put_away: None,
+            page_at: (0., 0.),
             changes: None,
             files: None,
             browser: None,
@@ -344,6 +333,7 @@ impl Workspace {
             _recorder: recorder,
             _search: searches,
         };
+        this.blocks.restore(cx.global::<Prefs>().blocks.clone(), this.active);
         if this.is_first_start() {
             this.install_bridge(window, cx);
         }
@@ -455,7 +445,7 @@ impl Workspace {
                 _ => {}
             }
         }
-        if stale && self.panel.is_some() {
+        if stale && self.shows_a_tool() {
             let replica = &self.transcript.read(cx).replica;
             let now = (replica.open.clone(), replica.meta.changes, replica.meta.busy);
             if now.0.is_some() && self.changes_seen != now {
@@ -482,11 +472,14 @@ impl Workspace {
     }
 
     pub fn refresh_panel(&mut self, cx: &mut Context<Self>) {
-        match self.panel {
-            Some(Tool::Changes) => self.refresh_changes(cx),
-            Some(Tool::Files) => self.refresh_files(cx),
-            Some(Tool::Browser) => self.refresh_browser(cx),
-            _ => {}
+        if self.shows_tool(Tool::Changes) {
+            self.refresh_changes(cx);
+        }
+        if self.shows_tool(Tool::Files) {
+            self.refresh_files(cx);
+        }
+        if self.shows_tool(Tool::Browser) {
+            self.refresh_browser(cx);
         }
     }
 
@@ -506,6 +499,7 @@ impl Workspace {
         if let Some(sid) = found.or(replica.sessions.first()).map(|s| s.sid.clone()) {
             let page = self.page;
             self.open(&sid, window, cx);
+            self.tools_shown(window, cx);
             self.page = page;
         }
     }
@@ -919,46 +913,6 @@ impl Workspace {
         }
     }
 
-    fn render_bottom(&self, height: f32, theme: Theme, window: &Window, cx: &mut Context<Self>) -> gpui::AnyElement {
-        let edge = div()
-            .id("terminal-edge")
-            .absolute()
-            .left_0()
-            .right_0()
-            .top(px(-4.))
-            .h(px(8.))
-            .occlude()
-            .cursor(gpui::CursorStyle::ResizeUpDown)
-            .on_mouse_down(MouseButton::Left, cx.listener(move |this, _, _, _| this.resizing_terminal = Some(height)));
-        let panel = div().relative().h(px(height)).w_full().border_t_1().border_color(theme.hairline);
-        panel.child(self.render_terminal(theme, window, cx)).child(edge).into_any_element()
-    }
-
-    /// While the edge of the terminal is dragged, all of the window listens.
-    fn render_terminal_drag(&self, cx: &mut Context<Self>) -> Option<impl IntoElement + use<>> {
-        self.resizing_terminal?;
-        Some(
-            div()
-                .absolute()
-                .inset_0()
-                .occlude()
-                .cursor(gpui::CursorStyle::ResizeUpDown)
-                .on_mouse_move(cx.listener(|this, event: &gpui::MouseMoveEvent, window, cx| {
-                    let height = f32::from(window.viewport_size().height - event.position.y) - GAP;
-                    this.resizing_terminal = Some(height);
-                    cx.notify();
-                }))
-                .on_mouse_up(
-                    MouseButton::Left,
-                    cx.listener(|this, _, _, cx| {
-                        if let Some(height) = this.resizing_terminal.take() {
-                            Prefs::change(cx, |prefs| prefs.terminal_height = height.clamp(100., 900.));
-                        }
-                    }),
-                ),
-        )
-    }
-
     /// The chat that has waited longest for an answer, or else the next one that
     /// finished unseen.
     fn next_waiting(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -1040,12 +994,13 @@ impl Workspace {
         welcome: bool,
         beside_buttons: f32,
         is_last: bool,
+        is_narrow: bool,
         // To what is at its right.
         room: f32,
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
-        let is_split = self.is_split();
-        let close = is_split.then(|| self.render_close_column(self.active, theme, cx));
+        let is_split = self.is_split() || is_narrow;
+        let close = self.is_split().then(|| self.render_close_column(self.active, theme, cx));
         let meta = &self.transcript.read(cx).replica.meta;
         let title = meta.name.as_deref().or(meta.preview.as_deref()).map(tidy_title).unwrap_or_default();
         let place = meta.worktree.as_ref().map(|tree| tree.project.clone()).or(meta.cwd.clone());
@@ -1081,47 +1036,45 @@ impl Workspace {
             return bar.justify_end().children(close);
         }
         let name = div().min_w_0().max_w(px(LONGEST_TITLE)).truncate().font_weight(FontWeight::MEDIUM).child(title);
-        bar.child(
-            div()
-                .flex_none()
-                .flex()
-                .items_center()
-                .gap(px(6.))
-                .text_color(theme.faint)
-                .children(icon)
-                .child(div().max_w(px(200.)).truncate().child(folder)),
-        )
-        .child(name)
-        .children(branch.filter(|_| !is_split).map(|branch| {
-            div()
-                .flex_none()
-                .pl_1()
-                .flex()
-                .items_center()
-                .gap(px(5.))
-                .text_color(theme.faint)
-                .child(ui::icon("branch", &theme).size(px(13.)).text_color(theme.faint))
-                .child(branch.strip_prefix("tive/").unwrap_or(&branch).to_owned())
-        }))
-        .children(agent.filter(|_| !is_split).map(|(id, name)| {
-            div()
-                .flex_none()
-                .pl_1()
-                .flex()
-                .items_center()
-                .gap(px(5.))
-                .text_color(theme.faint)
-                .child(ui::agent_icon(&id, &theme).size(px(13.)).text_color(theme.faint))
-                .child(name)
-        }))
-        .child(div().flex_1())
-        .when(attached, |d| {
-            d.child(div().flex_none().pr(px(10.)).text_size(px(12.)).text_color(theme.faint).child("In terminal"))
-        })
-        .children(self.render_usage_button(theme, cx))
-        .children(self.render_changes_button(theme, cx))
-        .children(close)
-        .children(is_last.then(|| self.render_panel_button(theme, cx)))
+        let place = div()
+            .flex_none()
+            .flex()
+            .items_center()
+            .gap(px(6.))
+            .text_color(theme.faint)
+            .children(icon)
+            .child(div().max_w(px(200.)).truncate().child(folder));
+        bar.child(chat_handle(self.active, &self.title_of(self.active, cx)).child(place).child(name))
+            .children(branch.filter(|_| !is_split).map(|branch| {
+                div()
+                    .flex_none()
+                    .pl_1()
+                    .flex()
+                    .items_center()
+                    .gap(px(5.))
+                    .text_color(theme.faint)
+                    .child(ui::icon("branch", &theme).size(px(13.)).text_color(theme.faint))
+                    .child(branch.strip_prefix("tive/").unwrap_or(&branch).to_owned())
+            }))
+            .children(agent.filter(|_| !is_split).map(|(id, name)| {
+                div()
+                    .flex_none()
+                    .pl_1()
+                    .flex()
+                    .items_center()
+                    .gap(px(5.))
+                    .text_color(theme.faint)
+                    .child(ui::agent_icon(&id, &theme).size(px(13.)).text_color(theme.faint))
+                    .child(name)
+            }))
+            .child(div().flex_1())
+            .when(attached, |d| {
+                d.child(div().flex_none().pr(px(10.)).text_size(px(12.)).text_color(theme.faint).child("In terminal"))
+            })
+            .children(self.render_usage_button(theme, cx))
+            .children(self.render_changes_button(theme, cx))
+            .children(close)
+            .children(is_last.then(|| self.render_panel_button(theme, cx)))
     }
 
     /// Above the composer of a new chat: what this is, and in which folder.
@@ -1318,12 +1271,12 @@ impl Workspace {
     }
 
     fn is_in_browser(&self, window: &Window, cx: &Context<Self>) -> bool {
-        self.panel == Some(Tool::Browser) && self.browser.as_ref().is_some_and(|browser| browser.is_typing(window, cx))
+        self.shows_tool(Tool::Browser) && self.browser.as_ref().is_some_and(|browser| browser.is_typing(window, cx))
     }
 
     /// Of the tool that has the keyboard, or else of the one in sight.
     fn new_tab(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let has_terminal = self.panel == Some(Tool::Terminal) || self.panel.is_none() && self.terminals.open;
+        let has_terminal = self.shows_tool(Tool::Terminal);
         if self.page == Page::Chat && (self.has_terminal_focus(window, cx) || has_terminal) {
             self.new_terminal(cx);
         } else {
@@ -1466,8 +1419,6 @@ impl Render for Workspace {
         let prefs = cx.global::<Prefs>();
         let (sidebar_hidden, return_sends) = (prefs.sidebar_hidden, !prefs.send_with_command);
         let viewport = window.viewport_size();
-        let panel_width = prefs.changes_width;
-        let terminal_height = prefs.terminal_height;
         let sidebar_width = sidebar::fitting(self.resizing.unwrap_or(prefs.sidebar_width), viewport.width);
         // How much of the sidebar shows; 0 or 1 except while it moves.
         // The settings have a list of their own there.
@@ -1481,21 +1432,19 @@ impl Render for Workspace {
         let beside_buttons = between(BUTTONS, 0., shown);
         let page_left = card_left + 1.;
         let room = f32::from(viewport.width) - page_left - GAP - 1.;
-        // The panel pushes the page aside rather than cover it, unless asked to.
-        let shows_panel = self.panel.is_some() && self.page == Page::Chat;
-        let panel_shown = self.panel_shown.to(if shows_panel { 1. } else { 0. }, window, cx);
-        let full = self.panel_full && shows_panel;
-        let beside = panel::fitting(self.resizing_panel.unwrap_or(panel_width), room);
-        let wide = self.panel_wide.to(if full { 1. } else { 0. }, window, cx);
-        // It grows over the chat, which stays as it is below.
-        let panel_width = between(beside, room, wide);
-        let panel_left = room - panel_width * panel_shown;
-        let available = if wide == 1. { panel_left } else { room - beside * panel_shown };
         self.mind_voice(window, cx);
-        let places = self.place_columns(available, window, cx);
-        let at = places.iter().position(|place| place.id == self.active).unwrap_or(0);
-        let (place, is_last) = (places[at], at + 1 == places.len());
-        let column_width = place.width.max(place.resting);
+        let is_chat = self.page == Page::Chat;
+        let whole = Rect::new(0., 0., room, f32::from(viewport.height) - card_top - GAP - 2.);
+        self.page_at = (page_left, card_top + 1.);
+        let drawn = self.blocks.arrange(whole, window, cx);
+        // The chat looked at, unless something else has its place.
+        let looked_at = Block::Chat(self.active).id();
+        let at = drawn.iter().find(|one| is_chat && one.stack.shown() == looked_at);
+        let (place, now) = at.map_or((whole, whole), |one| (one.stack.bounds, one.now));
+        let has_head = at.is_some_and(|one| one.stack.blocks.len() > 1 || one.stack.layer.is_some());
+        let is_held = cx.has_active_drag();
+        let has_composer = at.is_some_and(|one| !one.covered) && !is_held;
+        let column_width = place.w;
         // Its text lines up with the messages above.
         let width = (column_width - 48.).min(COLUMN + 34.);
         let left = (column_width - width) / 2.;
@@ -1511,30 +1460,23 @@ impl Render for Workspace {
         let welcoming = self.welcoming.to(if welcome { 1. } else { 0. }, window, cx);
         self.prepare_terminal(window, cx);
         // Views of the system are above all of ours, so they make way.
-        let covered = self.palette.is_some()
-            || self.row_menu.is_some()
-            || self.icon_panel.is_some()
-            || self.usage_open
-            || panel_shown < 1.;
-        let shows = |tool| shows_panel && !covered && self.panel == Some(tool);
+        let covered = self.palette.is_some() || self.row_menu.is_some() || self.icon_panel.is_some() || self.usage_open;
+        let covered = covered || is_held || !is_chat;
+        let sight = |tool| drawn.iter().find(|one| one.stack.shown() == Block::Tool(tool).id());
+        let shows = |tool| !covered && sight(tool).is_some_and(|one| one.rests && !one.covered);
         if let Some(browser) = &self.browser {
             browser.show(shows(Tool::Browser));
         }
         if let Some(files) = &self.files {
             files.show_editor(shows(Tool::Files));
-            if !shows_panel || self.panel != Some(Tool::Files) {
+            if !is_chat || sight(Tool::Files).is_none() {
                 files.viewer().into_iter().for_each(|viewer| viewer.rest());
             }
         }
-        // By where it goes, and not on every step of the way there.
-        let panel_rests = if full { room } else { beside };
-        self.prepare_views(shows_panel && self.panel == Some(Tool::Plugins), panel_rests, window, cx);
-        let wanted = self.resizing_terminal.unwrap_or(terminal_height);
-        let terminal_height = wanted.clamp(100., (f32::from(viewport.height) - 320.).max(100.));
-        let shows_terminal = self.terminals.open && self.page == Page::Chat;
-        let terminal_shown = self.terminal_shown.to(if shows_terminal { 1. } else { 0. }, window, cx);
-        // Where the page ends.
-        let bottom = f32::from(viewport.height) - terminal_height * terminal_shown;
+        let views = sight(Tool::Plugins).filter(|_| is_chat).map(|one| one.stack.bounds.w);
+        self.prepare_views(views.is_some(), views.unwrap_or_default(), window, cx);
+        // Where the page of the chat ends.
+        let bottom = self.page_at.1 + now.y + place.h + GAP + 1.;
         let mut composer_height = 0.;
         let mut regains = false;
         let mut below = MARGIN;
@@ -1544,19 +1486,16 @@ impl Render for Workspace {
             // It is always on top, so it makes room for a list in the middle.
             let covered =
                 welcome && self.palette.as_ref().is_some_and(|p| matches!(p.kind, Kind::Commands | Kind::Rename(_)));
-            // Above all of ours, it would lie on the panel that grows below it.
-            let seen = 1. - (4. * wide * panel_shown).min(1.);
-            composer.set_opacity(seen);
-            composer.set_visible(self.page == Page::Chat && !covered && seen > 0. && self.voice.is_none());
+            composer.set_visible(has_composer && !covered && self.voice.is_none());
             regains = composer.lost_keyboard();
             composer.set_return_sends(return_sends);
             composer.set_labels(&model, &thinking, access);
             composer_height = if self.voice.is_some() { crate::voice::HEIGHT } else { composer.height(width) };
-            let middle = (bottom * 0.54 - composer_height / 2. - GAP).max(MARGIN);
+            let middle = (place.h * 0.54 - composer_height / 2.).max(MARGIN);
             below = between(MARGIN, middle, welcoming);
             let top = bottom - (composer_height + below + GAP + 1.);
-            self.composer_at = ComposerAt { left: page_left + place.left + left, top, width };
-            let origin = point(px(page_left + place.left + left), px(top));
+            self.composer_at = ComposerAt { left: page_left + now.x + left, top, width };
+            let origin = point(px(page_left + now.x + left), px(top));
             composer.place(Bounds::new(origin, size(px(width), px(composer_height))), window);
             composer.set_busy(busy && self.attachments.is_empty());
         }
@@ -1572,6 +1511,8 @@ impl Render for Workspace {
         let resting = composer_height + MARGIN + 10. + chip_room + 14.;
         self.transcript.update(cx, |t, _| t.set_bottom_inset(px(resting)));
 
+        let typed = self.composer.as_ref().map(|composer| composer.text()).unwrap_or_default();
+        let typed = typed.lines().next().unwrap_or_default().to_owned();
         let page = match self.page {
             Page::Chat => {
                 let transcript = self.transcript.read(cx);
@@ -1581,7 +1522,7 @@ impl Render for Workspace {
                 let asks = self.transcript.read(cx).replica.meta.dialog.is_some();
                 let recent = if greets && !asks { self.render_recent(theme, cx) } else { None };
                 let recent = recent.map(|recent| {
-                    let top = bottom - below - GAP - card_top - TITLE + 22.;
+                    let top = place.h - below - TITLE + 22.;
                     div().absolute().left(px(left)).w(px(width)).top(px(top)).opacity(welcoming).child(recent)
                 });
                 let floating = div()
@@ -1616,6 +1557,7 @@ impl Render for Workspace {
                     .size_full()
                     .child(self.transcript.clone())
                     .children(fades(&theme))
+                    .children((at.is_some() && !has_composer).then(|| stand_in(typed, &theme)))
                     .children(recent)
                     .child(floating)
                     .into_any_element()
@@ -1689,51 +1631,79 @@ impl Render for Workspace {
                 .child(self.render_toggle(theme, cx))
                 .child(self.render_new_chat(theme, cx))
         });
-        // The button of the panel is as far from the edge between them as its tabs are.
-        let header_room = between(4., panel::EDGE, if is_last { panel_shown } else { 0. });
-        let first = if at == 0 { beside_buttons } else { 0. };
-        let header = self.render_header(theme, welcome, first, is_last, header_room, cx);
-        let terminal = (terminal_shown > 0. && self.panel != Some(Tool::Terminal))
-            .then(|| self.render_bottom(terminal_height, theme, window, cx));
-        let looked_at = div()
-            .w(px(column_width))
-            .h_full()
+        // Of the chats at the top, the one at the right has the button of the panel.
+        let chats = drawn.iter().filter(|one| one.stack.shown().starts_with("chat:") && one.stack.layer.is_none());
+        let last = chats.filter(|one| one.stack.bounds.y == 0.).max_by(|a, b| a.now.x.total_cmp(&b.now.x));
+        let last = last.map(|one| one.stack.shown().to_owned());
+        let is_corner = |one: &Drawn| one.stack.layer.is_none() && one.stack.bounds.x == 0. && one.stack.bounds.y == 0.;
+        let is_first = !is_chat || at.is_some_and(is_corner);
+        let is_last = last.as_ref() == Some(&looked_at);
+        let header = (!has_head).then(|| {
+            self.render_header(
+                theme,
+                welcome,
+                if is_first { beside_buttons } else { 0. },
+                is_last,
+                column_width < 520.,
+                4.,
+                cx,
+            )
+        });
+        let looked = div()
+            .flex_1()
+            .min_h_0()
             .flex()
             .flex_col()
             .relative()
-            .child(header)
+            .children(header)
             .child(div().flex_1().min_h_0().child(page))
             .children(self.render_usage(theme, cx))
             .children(self.render_find(theme, cx))
             .into_any_element();
-        let mut looked_at = Some(looked_at);
-        let mut columns = Vec::new();
-        for (ix, other) in places.iter().enumerate() {
-            let content = match other.id == self.active {
-                true => looked_at.take(),
-                false => {
-                    let beside_buttons = if ix == 0 { beside_buttons } else { 0. };
-                    self.render_column(*other, beside_buttons, ix + 1 == places.len(), theme, cx)
-                }
-            };
-            let edge = (ix > 0).then(|| div().absolute().left_0().top_0().bottom_0().w(px(1.)).bg(theme.hairline));
-            columns.push(
-                div()
-                    .id(("column", other.id))
-                    .absolute()
-                    .top_0()
-                    .bottom_0()
-                    .left(px(other.left))
-                    .w(px(other.width))
-                    .overflow_hidden()
-                    .children(content)
-                    .children(edge),
-            );
+        let mut looked = Some(looked);
+        let mut stacks = Vec::new();
+        if !is_chat {
+            stacks.push(placed(whole).id("page").flex().flex_col().children(looked.take()));
         }
-        let drop = (self.page == Page::Chat).then(|| self.render_drop(theme, cx));
-        let panel =
-            (panel_shown > 0.).then(|| self.render_panel(panel_width, beside_buttons * wide, theme, window, cx));
-        let panel = panel.map(|panel| div().absolute().top_0().bottom_0().left(px(panel_left)).child(panel));
+        let mut edges = Some(if is_chat { self.render_edges(&drawn, false, theme, cx) } else { Vec::new() });
+        for (ix, one) in drawn.iter().enumerate().filter(|_| is_chat) {
+            if one.stack.layer.is_some() {
+                let below = edges.take().into_iter().flatten();
+                stacks.extend(below.enumerate().map(|(ix, edge)| div().id(("below", ix)).child(edge)));
+            }
+            let beside = if is_corner(one) { beside_buttons } else { 0. };
+            let block = Block::parse(one.stack.shown());
+            let is_tool = matches!(block, Some(Block::Tool(_)));
+            let has_head = is_tool || one.stack.blocks.len() > 1 || one.stack.layer.is_some();
+            let head = has_head.then(|| self.render_head(one, beside, theme, window, cx));
+            let content = match block {
+                Some(Block::Chat(id)) if id == self.active => looked.take(),
+                Some(Block::Chat(id)) => {
+                    let is_last = last.as_deref() == Some(one.stack.shown());
+                    self.render_column(id, has_head, beside, is_last, theme, cx)
+                }
+                Some(Block::Tool(tool)) => {
+                    let body = self.render_tool(tool, one.stack.bounds.w, theme, window, cx);
+                    Some(div().flex_1().min_h_0().relative().overflow_hidden().child(body).into_any_element())
+                }
+                _ => None,
+            };
+            let to = one.stack.bounds;
+            // It is laid out as large as it will be, and shows as much as there is room for.
+            let inner = div().w(px(to.w)).h(px(to.h)).flex().flex_col().children(head).children(content);
+            let stack = placed(one.now).id(("stack", ix)).overflow_hidden().text_size(px(13.)).text_color(theme.text);
+            stacks.push(stack.child(inner).when(one.stack.layer.is_some(), |d| {
+                d.occlude()
+                    .rounded(px(RADIUS))
+                    .bg(theme.canvas)
+                    .border_1()
+                    .border_color(theme.text.opacity(0.16))
+                    .shadow_xl()
+            }));
+        }
+        let below = edges.take().into_iter().flatten();
+        stacks.extend(below.enumerate().map(|(ix, edge)| div().id(("below", ix)).child(edge)));
+        let frame = if is_chat { self.render_frame(&drawn, theme, cx) } else { Vec::new() };
         let main = div()
             .absolute()
             .left(px(card_left))
@@ -1747,21 +1717,9 @@ impl Render for Workspace {
             .border_1()
             .border_color(theme.hairline)
             .overflow_hidden()
-            .child(
-                div()
-                    .w(px(available))
-                    .h_full()
-                    .flex()
-                    .flex_col()
-                    .relative()
-                    .child(div().flex_1().min_h_0().relative().children(columns).children(drop))
-                    .children(
-                        terminal
-                            .map(|terminal| div().flex_none().h(px(terminal_height * terminal_shown)).child(terminal)),
-                    )
-                    .children(self.render_lost(theme, cx)),
-            )
-            .children(panel);
+            .children(stacks)
+            .children(frame)
+            .children(self.render_lost(theme, cx));
         let glass = self.sidebar_glass.clone().map(|glass| div().absolute().inset_0().child(glass));
         let root = div()
             .size_full()
@@ -1791,8 +1749,6 @@ impl Render for Workspace {
             .children(composer)
             .children(voice)
             .children((shown == 1.).then(|| self.render_edge(sidebar_width, cx)))
-            .children((panel_shown == 1. && wide == 0.).then(|| self.render_panel_edge(page_left + available, cx)))
-            .children(self.render_terminal_drag(cx))
             .children(self.render_split_drag(cx))
             .children(self.render_palette(theme, window, cx))
             .children(self.render_row_menu(theme, window, cx))

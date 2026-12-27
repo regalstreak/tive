@@ -272,7 +272,7 @@ impl Workspace {
     }
 
     fn look_at_pages(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.panel != Some(Tool::Browser) {
+        if !self.shows_tool(Tool::Browser) {
             return;
         }
         let Some(browser) = &mut self.browser else { return };
@@ -580,7 +580,7 @@ impl Workspace {
     }
 
     pub fn is_typing_somewhere(&self, window: &Window, cx: &Context<Self>) -> bool {
-        self.has_terminal_focus(window, cx) || self.panel.is_some_and(|tool| tool != Tool::Browser)
+        self.has_terminal_focus(window, cx) || (self.shows_a_tool() && !self.shows_tool(Tool::Browser))
     }
 
     pub fn close_page(&mut self, id: usize, cx: &mut Context<Self>) {
@@ -607,7 +607,7 @@ impl Workspace {
                     window.focus(&gpui::Focusable::focus_handle(browser.address.read(cx), cx), cx);
                 }
             }
-            _ => self.close_panel(window, cx),
+            _ => self.hide_tool(Tool::Browser, window, cx),
         }
     }
 
@@ -626,7 +626,7 @@ impl Workspace {
                 if let Some(composer) = &this.composer {
                     composer.insert(&format!("{address} "));
                 }
-                this.panel_full = false;
+                this.blocks.layout.zoomed = None;
                 this.focus_main(window, cx);
             })
             .ok();

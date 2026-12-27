@@ -3,29 +3,29 @@
 //! panel and the shortcuts are about that one, and `Workspace::transcript` is its.
 
 use gpui::{
-    AnyElement, App, Context, DragMoveEvent, Entity, FontWeight, MouseButton, Render, Window, div, linear_color_stop,
-    linear_gradient, prelude::*, px,
+    AnyElement, App, Context, Entity, FontWeight, MouseButton, Render, Window, div, linear_color_stop, linear_gradient,
+    prelude::*, px,
 };
 use serde_json::{Value, json};
 use tive_core::client::{Client, Event};
 use tive_core::replica::Change;
 use tokio::sync::mpsc::UnboundedSender;
 
+use crate::blocks::Block;
 use crate::computers::Connected;
 use crate::glass::{Glass, Material as _};
-use crate::motion::Glide;
 use crate::palette::{folder_name, tidy_title};
+use crate::panel::Held;
 use crate::sidebar::drag_window;
 use crate::theme::{COLUMN, Theme};
 use crate::transcript::Transcript;
 use crate::ui;
 use crate::waiting::Asked;
 use crate::workspace::{Attachment, MARGIN, Page, RADIUS, TITLE, Workspace};
+use tive_core::layout::{Side, Spot};
 
 /// More would leave no room to read any.
 const MOST: usize = 4;
-/// Narrower ones cannot be read, so some make way until there is room.
-const NARROWEST: f32 = 300.;
 /// Of what stands in for the message box in the chats not looked at.
 const STAND_IN: f32 = 44.;
 
@@ -38,41 +38,6 @@ pub struct Column {
     /// What waits in the message box while another chat has it.
     typed: String,
     attachments: Vec<Attachment>,
-    /// 1 once it has its full share of the room.
-    share: Glide,
-    /// It closes, and is gone once it has no room left.
-    leaving: bool,
-}
-
-/// Where a column is, from the left of the page.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Place {
-    pub id: u64,
-    pub left: f32,
-    pub width: f32,
-    /// Its width once nothing moves any more; its content already has it.
-    pub resting: f32,
-}
-
-/// Which of `count` columns there is room for, with the one looked at among them.
-fn fitting(count: usize, looked_at: usize, room: f32) -> std::ops::Range<usize> {
-    let fits = ((room / NARROWEST) as usize).clamp(1, count.max(1));
-    let from = looked_at.saturating_sub(fits - 1).min(count.saturating_sub(fits));
-    from..from + fits
-}
-
-/// Divides the room by share. The last flag says which ones make way.
-fn divide(columns: &[(u64, f32, bool)], room: f32) -> Vec<Place> {
-    let total: f32 = columns.iter().map(|(_, share, _)| share).sum();
-    let staying = columns.iter().filter(|(.., leaving)| !leaving).count().max(1) as f32;
-    let mut left = 0.;
-    let places = columns.iter().map(|(id, share, _)| {
-        let width = room * share / total.max(0.001);
-        let place = Place { id: *id, left, width, resting: room / staying };
-        left += width;
-        place
-    });
-    places.collect()
 }
 
 /// A chat taken from the sidebar.
@@ -110,6 +75,37 @@ pub fn fades(theme: &Theme) -> [gpui::Div; 2] {
     [fade(0., 1.).top_0().h(px(28.)), fade(180., 36. / height).bottom_0().h(px(height)).rounded_b(px(RADIUS - 1.))]
 }
 
+/// What a chat is taken by, in its header.
+pub fn chat_handle(id: u64, title: &str) -> gpui::Stateful<gpui::Div> {
+    let held = Held { id: Block::Chat(id).id(), title: title.to_owned(), icon: "chat" };
+    div()
+        .id(("chat-handle", id))
+        .min_w_0()
+        .flex()
+        .items_center()
+        .gap_2()
+        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+        .on_drag(held, |held, _, _, cx| cx.new(|_| held.clone()))
+}
+
+/// In the place of the message box, which is somewhere else or has to make way.
+pub fn stand_in(typed: String, theme: &Theme) -> gpui::Div {
+    div().absolute().left(px(24.)).right(px(24.)).bottom(px(MARGIN)).flex().justify_center().child(
+        div()
+            .w_full()
+            .max_w(px(COLUMN + 34.))
+            .h(px(STAND_IN))
+            .px(px(17.))
+            .flex()
+            .items_center()
+            .glass(Glass::Card, STAND_IN / 2., theme)
+            .text_size(px(13.5))
+            .text_color(if typed.is_empty() { theme.faint } else { theme.muted })
+            .cursor_text()
+            .child(div().min_w_0().truncate().child(if typed.is_empty() { "Message".into() } else { typed })),
+    )
+}
+
 impl Workspace {
     /// Starts listening to a connection, for a column that is then to be placed.
     pub fn new_column(
@@ -139,17 +135,7 @@ impl Workspace {
             true => this.bridge_event(event, window, cx),
             false => this.column_event(id, event, window, cx),
         });
-        Column {
-            id,
-            transcript,
-            commands,
-            wake,
-            tunnels,
-            typed: String::new(),
-            attachments: Vec::new(),
-            share: Glide::default(),
-            leaving: false,
-        }
+        Column { id, transcript, commands, wake, tunnels, typed: String::new(), attachments: Vec::new() }
     }
 
     /// Something for a chat that is not the one looked at.
@@ -190,13 +176,12 @@ impl Workspace {
     }
 
     pub fn is_split(&self) -> bool {
-        self.columns.iter().filter(|column| !column.leaving).count() > 1
+        self.columns.len() > 1
     }
 
     /// The column a chat is in, if it is on screen.
     fn column_of(&self, sid: &str, cx: &App) -> Option<u64> {
-        let mut columns = self.columns.iter().filter(|column| !column.leaving);
-        columns.find(|c| c.transcript.read(cx).replica.open.as_deref() == Some(sid)).map(|column| column.id)
+        self.columns.iter().find(|c| c.transcript.read(cx).replica.open.as_deref() == Some(sid)).map(|column| column.id)
     }
 
     pub fn is_shown(&self, sid: &str, cx: &App) -> bool {
@@ -211,7 +196,7 @@ impl Workspace {
 
     /// Moves the message box, and everything else about one chat, to another.
     pub fn look_at(&mut self, id: u64, window: &mut Window, cx: &mut Context<Self>) {
-        if id == self.active || !self.columns.iter().any(|column| column.id == id && !column.leaving) {
+        if id == self.active || !self.columns.iter().any(|column| column.id == id) {
             return;
         }
         // An earlier message being edited is not a draft.
@@ -250,13 +235,31 @@ impl Workspace {
         cx.notify();
     }
 
+    /// What a chat is called, wherever that is said.
+    pub fn title_of(&self, id: u64, cx: &App) -> String {
+        let Some(column) = self.columns.iter().find(|column| column.id == id) else { return String::new() };
+        let meta = &column.transcript.read(cx).replica.meta;
+        let title = meta.name.as_deref().or(meta.preview.as_deref()).map(tidy_title);
+        title.unwrap_or_else(|| "New chat".into())
+    }
+
     /// Opens a chat next to the one looked at, or a new one there.
     pub fn open_beside(&mut self, sid: Option<&str>, window: &mut Window, cx: &mut Context<Self>) {
+        self.open_at(sid, None, window, cx);
+    }
+
+    pub fn open_at(&mut self, sid: Option<&str>, spot: Option<Spot>, window: &mut Window, cx: &mut Context<Self>) {
         self.page = Page::Chat;
         if let Some(id) = sid.and_then(|sid| self.column_of(sid, cx)) {
+            let block = Block::Chat(id).id();
+            match spot {
+                Some(spot) => drop(self.blocks.layout.place(&block, &spot)),
+                None => self.blocks.layout.choose(&block),
+            }
+            cx.notify();
             return self.look_at(id, window, cx);
         }
-        if self.columns.iter().filter(|column| !column.leaving).count() >= MOST {
+        if self.columns.len() >= MOST {
             return self.show_toast(
                 format!("There is room for {MOST} chats. Close one with {}.", if cfg!(mac) { "⌘W" } else { "Ctrl+W" }),
                 cx,
@@ -289,7 +292,9 @@ impl Workspace {
         let connected = crate::computers::connect(self.computer.as_deref(), cx);
         let mut column = Self::new_column(id, transcript, connected, window, cx);
         column.typed = sid.as_ref().and_then(|sid| self.drafts.get(sid)).cloned().unwrap_or_default();
-        column.share = Glide::from(0.);
+        let spot = spot.unwrap_or_else(|| Spot::Beside(Block::Chat(self.active).id(), Side::Right));
+        self.blocks.layout.zoomed = None;
+        self.blocks.layout.place(&Block::Chat(id).id(), &spot);
         let at = self.columns.iter().position(|column| column.id == self.active).map_or(0, |at| at + 1);
         self.columns.insert(at, column);
         self.look_at(id, window, cx);
@@ -301,15 +306,14 @@ impl Workspace {
         if !self.is_split() {
             return false;
         }
-        let staying: Vec<_> = self.columns.iter().filter(|column| !column.leaving).map(|column| column.id).collect();
+        let staying: Vec<_> = self.columns.iter().map(|column| column.id).collect();
         let Some(at) = staying.iter().position(|other| *other == id) else { return false };
         if id == self.active {
             let next = if at == 0 { staying[1] } else { staying[at - 1] };
             self.look_at(next, window, cx);
         }
-        if let Some(column) = self.columns.iter_mut().find(|column| column.id == id) {
-            column.leaving = true;
-        }
+        self.columns.retain(|column| column.id != id);
+        self.blocks.layout.remove(&Block::Chat(id).id());
         if id == self.home {
             // The terminals come back over the other connection.
             self.home = self.active;
@@ -328,30 +332,11 @@ impl Workspace {
     }
 
     pub fn step_column(&mut self, by: isize, window: &mut Window, cx: &mut Context<Self>) {
-        let staying: Vec<_> = self.columns.iter().filter(|column| !column.leaving).map(|column| column.id).collect();
+        let staying: Vec<_> = self.columns.iter().map(|column| column.id).collect();
         let at = staying.iter().position(|id| *id == self.active).unwrap_or(0);
         if let Some(id) = at.checked_add_signed(by).and_then(|at| staying.get(at)) {
             self.look_at(*id, window, cx);
         }
-    }
-
-    /// Where everything is in this frame. Other pages have all the room.
-    pub fn place_columns(&mut self, room: f32, window: &Window, cx: &App) -> Vec<Place> {
-        if self.page != Page::Chat {
-            return vec![Place { id: self.active, left: 0., width: room, resting: room }];
-        }
-        let staying: Vec<_> = self.columns.iter().filter(|column| !column.leaving).map(|column| column.id).collect();
-        let at = staying.iter().position(|id| *id == self.active).unwrap_or(0);
-        let shown = &staying[fitting(staying.len(), at, room)];
-        let mut shares = Vec::new();
-        for column in &mut self.columns {
-            let makes_way = !shown.contains(&column.id);
-            let share = column.share.to(if makes_way { 0. } else { 1. }, window, cx);
-            shares.push((column.id, share, makes_way));
-        }
-        shares.retain(|(_, share, makes_way)| !makes_way || *share > 0.01);
-        self.columns.retain(|column| !column.leaving || shares.iter().any(|(id, ..)| *id == column.id));
-        divide(&shares, room)
     }
 
     pub fn render_close_column(&self, id: u64, theme: Theme, cx: &mut Context<Self>) -> impl IntoElement + use<> {
@@ -367,20 +352,20 @@ impl Workspace {
     /// A chat that is on screen but not looked at. A click anywhere in it does.
     pub fn render_column(
         &self,
-        place: Place,
+        id: u64,
+        // With tabs above it that say what it is.
+        has_head: bool,
         beside_buttons: f32,
         is_last: bool,
         theme: Theme,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
-        let column = self.columns.iter().find(|column| column.id == place.id)?;
-        let id = column.id;
+        let column = self.columns.iter().find(|column| column.id == id)?;
         let transcript = column.transcript.clone();
         let inset = px(STAND_IN + MARGIN + 24.);
         transcript.update(cx, |t, _| t.set_bottom_inset(inset));
         let meta = &transcript.read(cx).replica.meta;
-        let title = meta.name.as_deref().or(meta.preview.as_deref()).map(tidy_title);
-        let title = title.unwrap_or_else(|| "New chat".into());
+        let title = self.title_of(id, cx);
         let folder = meta.worktree.as_ref().map(|tree| tree.project.clone()).or(meta.cwd.clone()).unwrap_or_default();
         let header = div()
             .flex_none()
@@ -393,27 +378,19 @@ impl Workspace {
             .text_size(px(13.))
             .text_color(theme.faint)
             .on_mouse_down(MouseButton::Left, drag_window)
-            .child(self.project_icon(&folder, 16., &theme, cx))
-            .child(div().flex_none().max_w(px(120.)).truncate().child(folder_name(&folder).to_owned()))
-            .child(div().min_w_0().truncate().font_weight(FontWeight::MEDIUM).text_color(theme.muted).child(title))
+            .child(
+                chat_handle(id, &title)
+                    .child(self.project_icon(&folder, 16., &theme, cx))
+                    .child(div().flex_none().max_w(px(120.)).truncate().child(folder_name(&folder).to_owned()))
+                    .child(
+                        div().min_w_0().truncate().font_weight(FontWeight::MEDIUM).text_color(theme.muted).child(title),
+                    ),
+            )
             .child(div().flex_1())
             .child(self.render_close_column(id, theme, cx))
             .children(is_last.then(|| self.render_panel_button(theme, cx)));
         let typed = column.typed.lines().next().unwrap_or_default().to_owned();
-        let stand_in = div().absolute().left(px(24.)).right(px(24.)).bottom(px(MARGIN)).flex().justify_center().child(
-            div()
-                .w_full()
-                .max_w(px(COLUMN + 34.))
-                .h(px(STAND_IN))
-                .px(px(17.))
-                .flex()
-                .items_center()
-                .glass(Glass::Card, STAND_IN / 2., &theme)
-                .text_size(px(13.5))
-                .text_color(if typed.is_empty() { theme.faint } else { theme.muted })
-                .cursor_text()
-                .child(div().min_w_0().truncate().child(if typed.is_empty() { "Message".into() } else { typed })),
-        );
+        let stand_in = stand_in(typed, &theme);
         let body = div()
             .flex_1()
             .min_h_0()
@@ -422,33 +399,8 @@ impl Workspace {
             .child(transcript)
             .children(fades(&theme))
             .child(stand_in);
-        let inner = div().w(px(place.width.max(place.resting))).h_full().flex().flex_col().child(header).child(body);
-        Some(inner.into_any_element())
-    }
-
-    /// Chats dragged from the sidebar go to the right.
-    pub fn render_drop(&self, theme: Theme, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        div()
-            .absolute()
-            .top_0()
-            .bottom_0()
-            .right_0()
-            .w(gpui::relative(0.5))
-            .rounded(px(RADIUS - 1.))
-            .drag_over::<Dragged>(move |style, _, _, _| {
-                style.bg(theme.accent.opacity(0.14)).border_2().border_color(theme.accent.opacity(0.6))
-            })
-            .on_drag_move(cx.listener(|this, moved: &DragMoveEvent<Dragged>, _, _| {
-                let is_over = moved.bounds.contains(&moved.event.position);
-                if is_over && !std::mem::replace(&mut this.drags_over, is_over) {
-                    crate::mac::tick();
-                }
-                this.drags_over = is_over;
-            }))
-            .on_drop(cx.listener(|this, dragged: &Dragged, window, cx| {
-                this.drags_over = false;
-                this.open_beside(Some(&dragged.sid), window, cx);
-            }))
+        let header = (!has_head).then_some(header);
+        Some(div().flex_1().min_h_0().flex().flex_col().children(header).child(body).into_any_element())
     }
 
     /// Tells the bridge whether agents may use the browser of this window.
@@ -457,31 +409,5 @@ impl Workspace {
         let allowed = cx.global::<crate::prefs::Prefs>().agents_browse;
         let on = crate::panes::ARE_OURS && allowed;
         self.request_home(json!({"type": "browser_host", "on": on, "allowed": allowed}));
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::{divide, fitting};
-
-    #[test]
-    fn columns_make_way_when_it_is_narrow() {
-        assert_eq!(fitting(3, 0, 1000.), 0..3);
-        assert_eq!(fitting(3, 0, 700.), 0..2);
-        assert_eq!(fitting(3, 2, 700.), 1..3);
-        assert_eq!(fitting(3, 1, 200.), 1..2);
-        assert_eq!(fitting(1, 0, 100.), 0..1);
-    }
-
-    #[test]
-    fn columns_share_the_room() {
-        let widths = |columns: &[(u64, f32, bool)]| divide(columns, 900.).iter().map(|p| p.width).collect::<Vec<_>>();
-        assert_eq!(widths(&[(1, 1., false)]), [900.]);
-        assert_eq!(widths(&[(1, 1., false), (2, 1., false), (3, 1., false)]), [300., 300., 300.]);
-        // A new one takes its room little by little, and has its content laid out for all of it.
-        let growing = divide(&[(1, 1., false), (2, 0.5, false)], 900.);
-        assert_eq!((growing[1].left, growing[1].width, growing[1].resting), (600., 300., 450.));
-        // The one that stays is laid out for the room it gets.
-        assert_eq!(divide(&[(1, 1., false), (2, 0.5, true)], 900.)[0].resting, 900.);
     }
 }

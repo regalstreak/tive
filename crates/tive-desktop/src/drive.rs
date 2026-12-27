@@ -180,11 +180,13 @@ pub fn press_keys(workspace: Entity<Workspace>, window: &Window, cx: &mut App) {
                             web.picture(move |png| std::fs::write(&path, png).expect("it is writable"));
                         });
                     }
-                    _ if step.starts_with("drag@") => {
+                    _ if step.starts_with("drag@") || step.starts_with("hold@") => {
                         let mut at = step["drag@".len()..].split(',').filter_map(|n| n.parse::<f32>().ok());
                         let mut next = || px(at.next().unwrap_or(0.));
                         let from = point(next(), next());
-                        let position = point(next(), from.y);
+                        let (x, y) = (next(), next());
+                        // Sideways, unless it says how far down.
+                        let position = point(x, if y == px(0.) { from.y } else { y });
                         let button = MouseButton::Left;
                         let down = MouseDownEvent { button, position: from, click_count: 1, ..Default::default() };
                         let to = MouseMoveEvent { position, pressed_button: Some(button), ..Default::default() };
@@ -196,7 +198,9 @@ pub fn press_keys(workspace: Entity<Workspace>, window: &Window, cx: &mut App) {
                             PlatformInput::MouseMove(to),
                             PlatformInput::MouseUp(up),
                         ];
-                        for event in events {
+                        // One that is held is not let go.
+                        let count = if step.starts_with("hold@") { 3 } else { 4 };
+                        for event in events.into_iter().take(count) {
                             // What a drag starts only listens once drawn.
                             cx.update(|window, cx| {
                                 window.dispatch_event(event, cx);
