@@ -5,6 +5,7 @@ pub mod diff;
 pub mod gate;
 pub mod highlight;
 pub mod kind;
+pub mod layout;
 pub mod markdown;
 pub mod parts;
 #[cfg(feature = "remote")]
