@@ -513,7 +513,7 @@ class Store(private val context: Context) {
             "agent" to text(agent),
             "model" to choices.model?.let { json.encodeToJsonElement(Model.serializer(), it) },
             "thinking" to text(choices.thinking),
-            "access" to text(if (agent == "pi") null else choices.access ?: "edits"),
+            "access" to text(choices.access ?: if (agent == "pi") "full" else "edits"),
         )
     }
 

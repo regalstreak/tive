@@ -198,6 +198,8 @@ struct Process {
     turn_watch: u64,
     /// Command id -> (model before, model requested).
     model_changes: HashMap<String, (Value, Value)>,
+    /// A pi that asks us before it does something (`pi-asks.ts`).
+    asks: bool,
 }
 
 struct Terminal {
@@ -358,6 +360,14 @@ impl Session {
         }
     }
 
+    /// What it may do without asking.
+    fn access(&self, sid: &str, marks: &Marks) -> Access {
+        match self.is_pi() {
+            true => marks.limits.get(sid).and_then(|name| Access::parse(name)).unwrap_or(Access::Full),
+            false => self.access,
+        }
+    }
+
     fn is_pi(&self) -> bool {
         self.kind.protocol == Protocol::Pi
     }
@@ -381,7 +391,7 @@ impl Session {
     fn live(&self) -> Value {
         let process = self.process.as_ref().map(|process| {
             json!({"run": process.run, "ready": process.ready, "live": process.live, "engaged": process.engaged,
-                "queued": process.queued})
+                "queued": process.queued, "asks": process.asks})
         });
         json!({"head": self.head(), "path": self.path, "messages": self.messages.state(), "process": process,
             "busy": self.busy, "turnActive": self.turn_active, "note": self.note, "problem": self.problem,
@@ -469,11 +479,15 @@ impl Session {
         string(&self.problem, "title").map_or_else(|| self.messages.snippet(), str::to_owned)
     }
 
+    fn asks_first(&self) -> bool {
+        self.process.as_ref().is_some_and(|process| process.asks)
+    }
+
     fn title(&self) -> Option<&str> {
         self.name.as_deref().or(self.preview.as_deref())
     }
 
-    fn meta(&self, sid: &str) -> Value {
+    fn meta(&self, sid: &str, marks: &Marks) -> Value {
         json!({
             "sid": sid, "path": self.path, "cwd": self.cwd, "name": self.name, "preview": self.preview,
             "mtime": self.mtime, "model": self.model, "thinkingLevel": self.thinking,
@@ -482,8 +496,7 @@ impl Session {
             "live": self.process.is_some() || self.terminal.is_some(),
             "attached": self.terminal.is_some(),
             "agent": self.kind.id,
-            // pi never asks, so there is nothing to choose.
-            "access": (!self.is_pi()).then(|| self.access.name()),
+            "access": self.access(sid, marks).name(),
             "usage": self.usage,
             "changes": self.changes,
             "queue": self.queue.iter().map(|prompt| {
@@ -554,6 +567,8 @@ struct Marks {
     children: HashMap<String, blocks::Child>,
     /// The user does not let agents use a browser.
     no_browsing: bool,
+    /// What chats of pi may do, which has no limits of its own. Not in here: all.
+    limits: HashMap<String, String>,
 }
 
 /// Where the output of a task goes that has no file of its own.
@@ -593,6 +608,7 @@ pub async fn run(config: Config) -> anyhow::Result<()> {
     let lock = Lock::acquire(&config, &instance);
     if lock.held {
         crate::cli::install(&config.state_dir);
+        translate::install(&config.state_dir);
         log!("single-instance lock acquired: {}", config.state_dir.join("bridge.lock").display());
     } else {
         log!("STANDBY: lock held by pid {}; serving /health only", lock.owner["pid"]);
@@ -1093,7 +1109,8 @@ impl State {
         let Some(session) = self.sessions.get(sid) else { return Value::Null };
         let all = session.messages.all();
         let start = limit.map_or(0, |limit| all.len().saturating_sub(limit));
-        let mut snapshot = json!({"type": "session", "sid": sid, "seq": session.seq, "meta": session.meta(sid)});
+        let mut snapshot =
+            json!({"type": "session", "sid": sid, "seq": session.seq, "meta": session.meta(sid, &self.marks)});
         if limit.is_some() {
             snapshot["start"] = start.into();
             snapshot["total"] = all.len().into();
@@ -1178,7 +1195,7 @@ impl State {
     fn emit_meta(&mut self, sid: &str) {
         self.note_worktree(sid);
         if let Some(session) = self.sessions.get(sid) {
-            let meta = session.meta(sid);
+            let meta = session.meta(sid, &self.marks);
             self.sequenced(sid, json!({"type": "meta", "meta": meta}));
         }
     }
@@ -1451,8 +1468,7 @@ impl State {
             _ => false,
         };
         let Some(session) = self.sessions.get_mut(sid).filter(|_| acts) else { return false };
-        // Neither of these ever asks.
-        if session.may_use_tools || session.is_pi() || session.access == Access::Full {
+        if session.may_use_tools || session.access(sid, &self.marks) == Access::Full {
             return false;
         }
         session.tool_asks.push((conn, command.clone()));
@@ -1585,6 +1601,7 @@ impl State {
             queued: Vec::new(),
             turn_watch: 0,
             model_changes: HashMap::new(),
+            asks: false,
         });
         self.hub.after(BOOT_SILENT, Msg::BootSilent { sid: sid.to_owned(), run });
         self.hub.after(BOOT_DEAD, Msg::BootDead { sid: sid.to_owned(), run });
@@ -1703,6 +1720,7 @@ impl State {
             queued: past["queued"].as_array().cloned().unwrap_or_default(),
             turn_watch: 0,
             model_changes: HashMap::new(),
+            asks: past["asks"] == true,
         });
         log!("goes on with {} {} busy={}", session.kind.id, short(sid), session.busy);
         self.ask_levels(sid);
@@ -1907,6 +1925,10 @@ impl State {
         }
         session.viewers.insert(conn);
         self.sessions.insert(new.clone(), session);
+        if let Some(limit) = self.marks.limits.get(sid).cloned() {
+            self.marks.limits.insert(new.clone(), limit);
+            self.save_marks();
+        }
         self.set_viewing(conn, Some(&new));
         let created = json!({"type": "created", "id": command["id"], "localId": command["localId"], "sid": new});
         self.send(conn, &created);
@@ -2301,6 +2323,12 @@ impl State {
                         process.agent.write(&json!({"type": command, "id": command}));
                     }
                 }
+                // Rather not at all than without the limits it was given.
+                if session.is_pi() && session.access(sid, &self.marks) != Access::Full && !session.asks_first() {
+                    self.kill(sid);
+                    return self.fail_turn(sid, "pi did not start in a way that lets it ask before it does something");
+                }
+                let Some(process) = self.sessions.get_mut(sid).and_then(|s| s.process.as_mut()) else { return };
                 let queued = std::mem::take(&mut process.queued);
                 if self.chats.get(sid).is_some_and(|head| head.is_listed_only) {
                     self.fetched(sid);
@@ -2394,6 +2422,45 @@ impl State {
         }
     }
 
+    /// Every chat of pi says what it is about to do. What the user allowed is
+    /// answered right here.
+    fn pi_asks(&mut self, sid: &str, id: &str, wanted: &Value) {
+        const ONCE: &str = "Allow once";
+        let Some(session) = self.sessions.get_mut(sid) else { return };
+        let (tool, path, command) = (text_of(wanted, "tool"), string(wanted, "path"), string(wanted, "command"));
+        let is_edit = wanted["isOfPi"] == true && matches!(tool, "edit" | "write");
+        let launch = Launch {
+            cwd: session.cwd.to_string_lossy().into_owned(),
+            access: session.access(sid, &self.marks),
+            ..Launch::default()
+        };
+        let files: Vec<_> = path.into_iter().filter(|_| is_edit).collect();
+        if launch.allows(false, &files) {
+            if let Some(process) = &session.process {
+                process.agent.write(&json!({"type": "extension_ui_response", "id": id, "value": ONCE}));
+            }
+            return;
+        }
+        let title = match tool {
+            _ if is_edit => "Change this file?".to_owned(),
+            "bash" => "Run this command?".to_owned(),
+            _ => format!("Use {tool}?"),
+        };
+        session.dialog = json!({"id": id, "method": "select", "title": title, "prefill": "",
+            "message": command.or(path).unwrap_or(tool), "options": [ONCE, "Don't allow"]});
+        self.emit_meta(sid);
+        self.announce(sid);
+    }
+
+    /// Only chats of pi are kept here; others have it with them.
+    fn limit(&mut self, sid: &str, access: Access) {
+        match access {
+            Access::Full => drop(self.marks.limits.remove(sid)),
+            _ => drop(self.marks.limits.insert(sid.to_owned(), access.name().to_owned())),
+        }
+        self.save_marks();
+    }
+
     fn dialog(&mut self, sid: &str, event: &Value) {
         let method = string(event, "method").unwrap_or_default();
         let message = text_of(event, "message");
@@ -2402,10 +2469,19 @@ impl State {
             "confirm" => ("confirm", "Confirm"),
             "input" | "editor" => ("input", "Input"),
             "notify" if !message.is_empty() => return self.toast(sid, message),
+            "setStatus" if event["statusKey"] == "tive-asks" => {
+                if let Some(process) = self.sessions.get_mut(sid).and_then(|s| s.process.as_mut()) {
+                    process.asks = true;
+                }
+                return;
+            }
             _ => return,
         };
         let title = string(event, "title").unwrap_or(title);
         let id = event["id"].as_str().map_or_else(|| event["id"].to_string(), str::to_owned);
+        if let Some(wanted) = title.strip_prefix("tive-asks ") {
+            return self.pi_asks(sid, &id, &serde_json::from_str(wanted).unwrap_or_default());
+        }
         let options: Vec<_> =
             event["options"].as_array().into_iter().flatten().filter(|o| o.is_string()).cloned().collect();
         let Some(session) = self.sessions.get_mut(sid) else { return };
@@ -3020,7 +3096,11 @@ impl State {
                 session.wants_copy = command["worktree"] == true;
                 session.loaded = true;
                 session.viewers.insert(conn);
+                let limit = string(&command, "access").and_then(Access::parse).filter(|_| session.is_pi());
                 self.sessions.insert(sid.clone(), session);
+                if let Some(limit) = limit.filter(|limit| *limit != Access::Full) {
+                    self.limit(&sid, limit);
+                }
                 self.set_viewing(conn, Some(&sid));
                 self.send(conn, &json!({"type": "created", "id": id, "localId": command["localId"], "sid": sid}));
                 let snapshot = self.snapshot(&sid, None);
@@ -3385,7 +3465,17 @@ impl State {
             }
             "set_access" => {
                 let Some(access) = Access::parse(text_of(&command, "access")) else { return };
-                let Some(session) = self.sessions.get_mut(&sid).filter(|s| !s.is_pi()) else { return };
+                let Some(session) = self.sessions.get_mut(&sid) else { return };
+                if session.is_pi() {
+                    // One that a bridge before this one started does not ask yet.
+                    session.outdated |= session.process.is_some() && !session.asks_first();
+                    let starts_over = session.outdated && !session.busy;
+                    self.limit(&sid, access);
+                    if starts_over {
+                        self.kill(&sid);
+                    }
+                    return self.emit_meta(&sid);
+                }
                 session.access = access;
                 if let Some(process) = &session.process {
                     process.agent.write(&json!({"type": "set_access", "access": access.name()}));
@@ -3408,10 +3498,18 @@ impl State {
                     Some(retell(old.kind, old.messages.all(), "in a conversation with another coding agent"));
                 session.carried_from = Some(old.title().map_or_else(|| "another chat".into(), brief));
                 session.name = old.title().map(brief);
+                // The limits of the old one go on; a pi without any has none to pass on.
+                let access = old.access(&sid, &self.marks);
+                let has_limits = !old.is_pi() || access != Access::Full;
+                session.access = if has_limits { access } else { Access::default() };
+                let limit = (has_limits && session.is_pi() && access != Access::Full).then_some(access);
                 session.loaded = true;
                 session.viewers.insert(conn);
                 let sid = uuid::Uuid::new_v4().to_string();
                 self.sessions.insert(sid.clone(), session);
+                if let Some(limit) = limit {
+                    self.limit(&sid, limit);
+                }
                 self.set_viewing(conn, Some(&sid));
                 self.send(conn, &json!({"type": "created", "id": id, "localId": command["localId"], "sid": sid}));
                 let snapshot = self.snapshot(&sid, None);
@@ -3874,6 +3972,7 @@ fn agent_args(config: &Config, sid: &str, session: &Session) -> Vec<String> {
         None => args.extend(["--session-id".to_owned(), sid.to_owned()]),
     }
     args.extend(["--append-system-prompt".to_owned(), crate::cli::GUIDE.to_owned()]);
+    args.extend(["--extension".to_owned(), translate::pi_asks(&config.state_dir).to_string_lossy().into_owned()]);
     if config.sessions_dir_is_custom {
         args.extend(["--session-dir".to_owned(), config.sessions_dir.to_string_lossy().into_owned()]);
     }

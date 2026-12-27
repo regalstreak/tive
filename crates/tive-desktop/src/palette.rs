@@ -497,7 +497,10 @@ impl Workspace {
                 self.command("set_model", fields, cx);
             }
             Choice::Thinking(level) => {
-                self.remember(cx, |choices| choices.thinking = Some(level.clone()));
+                // pi keeps its own default.
+                if !matches!(&*self.transcript.read(cx).replica.meta.agent, "" | "pi") {
+                    self.remember(cx, |choices| choices.thinking = Some(level.clone()));
+                }
                 self.command("set_thinking", json!({"level": level}), cx);
             }
             Choice::Access(access) => {
@@ -529,7 +532,7 @@ impl Workspace {
     /// Keeps a choice for the next chat with this agent.
     fn remember(&self, cx: &mut Context<Self>, change: impl FnOnce(&mut Choices)) {
         let agent = self.transcript.read(cx).replica.meta.agent.clone();
-        if !agent.is_empty() && agent != "pi" {
+        if !agent.is_empty() {
             Prefs::change(cx, |prefs| change(prefs.choices.entry(agent).or_default()));
         }
     }

@@ -16,7 +16,7 @@ use serde_json::{Value, json};
 use crate::transcript::string;
 
 /// How much an agent may do without asking.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Access {
     /// Asks before changing files and running commands.
     Ask,
@@ -154,6 +154,18 @@ pub fn kind(id: &str) -> &'static Kind {
 
 /// Stands before what the user says, after what was said elsewhere.
 pub const NEXT: &str = "The user's next message:";
+
+/// What makes pi ask before it does something, for `--extension`.
+pub fn pi_asks(state: &Path) -> PathBuf {
+    state.join("pi-asks.ts")
+}
+
+/// Puts that in place.
+pub fn install(state: &Path) {
+    if let Err(error) = crate::config::write_private(&pi_asks(state), include_bytes!("pi-asks.ts")) {
+        crate::log!("chats of pi cannot have limits: {error}");
+    }
+}
 
 /// Another chat of the same agent that this one goes on from, with its memory.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -316,7 +328,7 @@ fn leads_to(path: &Path) -> Option<PathBuf> {
 impl Launch {
     /// Whether an agent may do this without being asked about it. `files` are all
     /// that it reads or changes, or nothing if that is not known.
-    fn allows(&self, is_read: bool, files: &[&str]) -> bool {
+    pub fn allows(&self, is_read: bool, files: &[&str]) -> bool {
         match self.access {
             Access::Full => true,
             Access::Ask => false,

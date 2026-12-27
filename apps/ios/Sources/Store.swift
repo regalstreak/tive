@@ -347,7 +347,7 @@ enum Mark: Int { case blocked, working, unseen }
         let choices = prefs.choices(agent)
         Core.call("new", [
             "cwd": folder ?? (meta.folder.isEmpty ? defaultCwd : meta.folder), "agent": agent, "model": choices["model"],
-            "thinking": choices["thinking"], "access": agent == "pi" ? nil : choices["access"] ?? "edits",
+            "thinking": choices["thinking"], "access": choices["access"] ?? (agent == "pi" ? "full" : "edits"),
         ])
     }
 

@@ -639,8 +639,9 @@ impl Workspace {
             model_id,
             label,
         });
-        let access = (agent != "pi").then(|| choices.access.unwrap_or_else(|| "edits".into()));
-        Start { cwd, agent: agent.to_owned(), model, thinking: choices.thinking, access }
+        // pi has no limits unless it is given some.
+        let access = choices.access.unwrap_or_else(|| if agent == "pi" { "full" } else { "edits" }.into());
+        Start { cwd, agent: agent.to_owned(), model, thinking: choices.thinking, access: Some(access) }
     }
 
     pub fn hand_over(&mut self, model: Model, window: &mut Window, cx: &mut Context<Self>) {

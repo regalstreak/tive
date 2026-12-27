@@ -43,6 +43,11 @@ struct Session {
     last_entry: Option<String>,
 }
 
+/// What the extension that Tive gives to pi does.
+fn asks_first() -> bool {
+    std::env::args().any(|arg| arg == "--extension") && std::env::var_os("FAKE_ASKS_NOT").is_none()
+}
+
 fn main() {
     let (sender, commands) = mpsc::channel();
     std::thread::spawn(move || {
@@ -58,6 +63,10 @@ fn main() {
         std::thread::sleep(BOOT);
         out(json!({"type": "extension_ui_request", "id": Uuid::new_v4().to_string(), "method": "setStatus",
             "statusKey": "fake", "statusText": "ready"}));
+        if asks_first() {
+            out(json!({"type": "extension_ui_request", "id": Uuid::new_v4().to_string(), "method": "setStatus",
+                "statusKey": "tive-asks", "statusText": "on"}));
+        }
     });
 
     let mut pi = FakePi {
@@ -359,6 +368,26 @@ impl FakePi {
         self.finish(self.reply(vec![text_block(&said), tool], "toolUse"));
         let event = |kind: &str| json!({"type": kind, "toolCallId": call, "toolName": "bash", "args": args});
         out(event("tool_execution_start"));
+        if asks_first() {
+            let id = Uuid::new_v4().to_string();
+            let wanted = json!({"tool": "bash", "isOfPi": true, "command": "echo hi"});
+            out(json!({"type": "extension_ui_request", "id": id, "method": "select",
+                "title": format!("tive-asks {wanted}"), "options": ["Allow once", "Don't allow"]}));
+            self.dialog = Some(id);
+            self.wait(None, |pi| pi.dialog.is_none());
+            if self.aborted {
+                return;
+            }
+            if self.answer.take().as_deref() != Some("Allow once") {
+                let mut end = event("tool_execution_end");
+                end["result"] = json!({"content": [text_block("The user said no to this.")]});
+                end["isError"] = true.into();
+                out(end);
+                out(json!({"type": "message_start", "message": self.reply(vec![], "stop")}));
+                let said = self.stream("It was refused.", word);
+                return self.finish(self.reply(vec![text_block(&said)], "stop"));
+            }
+        }
         self.pause(word * 3);
         let mut partial = event("tool_execution_update");
         partial["partialResult"] = json!({"content": [text_block("h")]});

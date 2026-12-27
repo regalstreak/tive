@@ -125,9 +125,12 @@ impl State {
             (None, Some(same)) => same,
             (None, None) => (self.default_model(agent), None),
         };
-        // Never more than the one that starts it: pi has no such limit to pass on.
-        let access = string(command, "access").and_then(Access::parse);
-        session.access = access.unwrap_or(if old.is_pi() { Access::default() } else { old.access });
+        // Never more than the one that starts it. A pi without limits has none to
+        // pass on, which is no reason for others to have none.
+        let most = old.access(sid, &self.marks);
+        let usual = if old.is_pi() && !session.is_pi() && most == Access::Full { Access::default() } else { most };
+        session.access = string(command, "access").and_then(Access::parse).unwrap_or(usual).min(most);
+        let limit = Some(session.access).filter(|access| session.is_pi() && *access != Access::Full);
         session.wants_copy = command["copy"] == true;
         if command["fresh"] != true && !old.messages.all().is_empty() {
             let place = "in another chat, whose agent goes on with its own work beside you";
@@ -138,6 +141,9 @@ impl State {
         session.loaded = true;
         let id = uuid::Uuid::new_v4().to_string();
         self.sessions.insert(id.clone(), session);
+        if let Some(limit) = limit {
+            self.limit(&id, limit);
+        }
         self.marks.children.insert(id.clone(), Child { by: sid.to_owned(), closed: false });
         let local = string(command, "localId").map_or_else(|| uuid::Uuid::new_v4().to_string(), str::to_owned);
         let prompt = json!({"type": "prompt", "sid": id, "text": text, "localId": local,

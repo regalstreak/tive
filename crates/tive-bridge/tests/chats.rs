@@ -262,6 +262,50 @@ fn the_thinking_level_shown_is_the_one_in_use() {
 }
 
 #[test]
+fn pi_asks_once_it_has_limits_and_keeps_them() {
+    if !fake() {
+        return;
+    }
+    let mut bridge = Bridge::start();
+    let mut app = bridge.connect();
+    let (sid, _) = app.new_chat(&bridge.project("a"));
+    app.wait_meta(0, &sid, "no limits", |meta| meta["access"] == "full");
+    app.turn(&sid, "TOOL one", "L1");
+    let last = |app: &mut support::Client| text(app.messages(&sid).last().unwrap(), "text").to_owned();
+    assert_eq!(last(&mut app), "The tool said hi.");
+
+    app.send(json!({"type": "set_access", "sid": sid, "access": "edits"}));
+    let from = app.prompt(&sid, "TOOL two", "L2");
+    let asked = app.wait_meta(from, &sid, "a question", |meta| meta["dialog"].is_object());
+    let dialog = &asked["dialog"];
+    assert_eq!((text(dialog, "title"), text(dialog, "message")), ("Run this command?", "echo hi"));
+    app.send(json!({"type": "ui_response", "sid": sid, "id": dialog["id"], "value": "Don't allow"}));
+    app.wait_done(from, &sid);
+    assert_eq!(last(&mut app), "It was refused.");
+
+    bridge.restart();
+    let mut app = bridge.connect();
+    app.open(&sid);
+    let is_limited = |f: &Value| f["type"] == "session" && f["sid"] == *sid && f["meta"]["access"] == "edits";
+    app.wait(0, "the limits of before", is_limited);
+}
+
+#[test]
+fn a_pi_with_limits_that_would_not_ask_is_not_used() {
+    if !fake() {
+        return;
+    }
+    let bridge = Bridge::start_with(vec![("FAKE_ASKS_NOT".into(), "1".into())]);
+    let mut app = bridge.connect();
+    let from = app.mark();
+    app.send(json!({"type": "new", "cwd": bridge.project("a"), "access": "ask", "localId": "n"}));
+    let sid = text(&app.wait_type(from, "created"), "sid").to_owned();
+    app.prompt(&sid, "TOOL", "L1");
+    app.wait(from, "that it was not delivered", |f| f["type"] == "toast" && f.to_string().contains("not delivered"));
+    assert!(app.messages(&sid).iter().all(|message| message["role"] == "user"));
+}
+
+#[test]
 fn only_an_empty_chat_can_change_folder() {
     if !fake() {
         return;

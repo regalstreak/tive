@@ -73,6 +73,10 @@ Env: `PORT`, `PI_TOKEN` (comma-separated allowlist), `PI_CWD`, `PI_BIN`,
   (`session/fork`). The first prompt also has what was said as text (`carried`), and the
   translator adds that only if its agent could not take on the memory.
 - **Questions.** An agent may ask several at once; they are shown one by one (`Asked`).
+- **Limits of pi.** pi asks nobody, so each gets an extension (`translate/pi-asks.ts`) that says
+  what it is about to do. The bridge answers what the user allowed and shows the rest. Without a
+  choice pi has no limits; one is kept in `marks.json`. A pi with limits that did not load the
+  extension is stopped before its first prompt. What an agent starts never gets more than it has.
 - **Pictures** go by reference; an app asks with `blob` once it shows one. A tool's
   result keeps its pictures (`attachments` of the tool message), shown when the step is
   opened, or in the chat itself if the tool made them (`ChatMessage::is_picture`). A
