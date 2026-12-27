@@ -46,6 +46,9 @@ fun ChangesPage(store: Store) {
     var sure by remember { mutableStateOf<String?>(null) }
     val standing = store.standing
     val files = standing?.files.orEmpty()
+    // Rather than files, the page about the pull request.
+    var pulls by remember(store.open) { mutableStateOf(false) }
+    LaunchedEffect(store.open) { store.pull = null; store.pullAsked = false; store.pullProblem = null }
     fun undo(path: String) {
         if (sure != path) {
             sure = path
@@ -57,16 +60,21 @@ fun ChangesPage(store: Store) {
     }
     Column(Modifier.fillMaxSize()) {
         Row(Modifier.fillMaxWidth().padding(end = 20.dp), verticalAlignment = Alignment.CenterVertically) {
-            val choose = { turn: Boolean ->
-                store.showScope(turn)
+            val choose = { tab: Int ->
+                pulls = tab == 2
+                if (tab < 2) store.showScope(tab == 1)
                 open.clear()
                 sure = null
             }
-            TabStrip(listOf(false, true), store.turnOnly, { it }, { if (it) "Last turn" else "Not committed" }, null, choose, {}, null)
+            // Without a remote there is nobody to ask.
+            val tabs = if (standing?.remote != null || pulls) listOf(0, 1, 2) else listOf(0, 1)
+            val at = if (pulls) 2 else if (store.turnOnly) 1 else 0
+            TabStrip(tabs, at, { it }, { listOf("Not committed", "Last turn", "Pull request")[it] }, null, choose, {}, null)
             Gap()
             // The sum of it belongs to what is chosen beside it.
-            if (files.isNotEmpty()) Counts(files.sumOf { it.additions }, files.sumOf { it.deletions })
+            if (files.isNotEmpty() && !pulls) Counts(files.sumOf { it.additions }, files.sumOf { it.deletions })
         }
+        if (pulls) return@Column PullPage(store)
         if (files.isEmpty()) {
             Empty(store, standing, Modifier.weight(1f))
         } else {

@@ -318,9 +318,9 @@ impl State {
                     .into()
             }
         };
-        if let Some(child) = self.marks.children.get_mut(child) {
-            child.closed = true;
-        }
+        // Nobody has to look at that chat.
+        self.hide(child);
+        self.marks.children.remove(child);
         self.save_marks();
         let sid = text_of(&prompt, "sid").to_owned();
         if let Some(session) = self.sessions.get_mut(&sid) {

@@ -231,6 +231,43 @@ struct ChangedFile: Equatable, Identifiable {
     }
 }
 
+/// The pull request of a branch.
+struct PullRequest: Equatable {
+    /// `state`: open, draft, merged or closed. `review`: approved, changes, waiting or none.
+    let number: Int, title: String, url: String, state: String, base: String, head: String, additions: Int, deletions: Int
+    let checks: [Check], failed: Int, running: Int, review: String, comments: [Comment], earlier: Int
+    /// Why it cannot be merged.
+    let blocks: String?, conflicts: Bool
+
+    struct Check: Equatable { let name: String, of: String?, state: String, url: String? }
+    struct Comment: Equatable { let by: String, text: String, at: Double?, path: String?, line: Int?, url: String? }
+
+    init?(_ j: J) {
+        if !j.isThere { return nil }
+        number = j["number"].int; title = j["title"].str; url = j["url"].str; state = j["state"].str; base = j["base"].str
+        head = j["head"].str; additions = j["additions"].int; deletions = j["deletions"].int
+        checks = j["checks"].list.map { Check(name: $0["name"].str, of: $0["of"].text, state: $0["state"].str, url: $0["url"].text) }
+        failed = j["failed"].int; running = j["running"].int; review = j["review"].str; earlier = j["earlier"].int
+        comments = j["comments"].list.map {
+            Comment(by: $0["by"].str, text: $0["text"].str, at: $0["at"].number, path: $0["path"].text, line: $0["line"].number.map(Int.init), url: $0["url"].text)
+        }
+        blocks = j["blocks"].text; conflicts = j["conflicts"].flag
+    }
+
+    var isOpen: Bool { state == "open" || state == "draft" }
+
+    var checksSay: String {
+        ["failed", "running", "passed", "skipped"].compactMap { state in
+            let count = checks.count { $0.state == state }
+            return count == 0 ? nil : "\(count) \(state)"
+        }.joined(separator: ", ")
+    }
+
+    var reviewSays: String {
+        ["approved": "Approved", "changes": "Changes were asked for", "waiting": "Waiting for a review"][review] ?? "No review yet"
+    }
+}
+
 struct Standing {
     let isRepo: Bool, branch: String?, upstream: String?, defaultBranch: String?, remote: String?, ahead: Int, ownCommits: Int
     let files: [ChangedFile]

@@ -16,6 +16,7 @@ use serde_json::{Value, json};
 use tive_core::diff::{self, Kind, Line};
 use tive_core::highlight::{Token, highlight};
 use tive_core::kind;
+use tive_core::replica::Pull;
 
 use crate::glass::{Glass, Material as _};
 use crate::input::{InputEvent, TextInput};
@@ -41,12 +42,12 @@ struct File {
 /// How the repository stands.
 #[derive(Clone, Debug, Default, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
-struct Standing {
+pub struct Standing {
     is_repo: bool,
     root: PathBuf,
-    branch: Option<String>,
+    pub branch: Option<String>,
     upstream: Option<String>,
-    default_branch: Option<String>,
+    pub default_branch: Option<String>,
     remote: Option<String>,
     ahead: u32,
     /// Commits that are on no other branch.
@@ -94,14 +95,14 @@ struct Unfolding {
 }
 
 pub struct Changes {
-    sid: Option<String>,
+    pub sid: Option<String>,
     /// Only what the last turn changed.
     turn: bool,
     /// To choose that from.
-    strip: ui::Strip,
+    pub strip: ui::Strip,
     /// Nothing has arrived yet.
     loading: bool,
-    standing: Standing,
+    pub standing: Standing,
     open: HashSet<String>,
     diffs: HashMap<String, Rc<Vec<Shown>>>,
     /// Files whose diff takes so long that it has to be said.
@@ -116,11 +117,18 @@ pub struct Changes {
     /// The name of a new branch to commit to.
     branch: Option<Entity<TextInput>>,
     /// Asked to be sure: this file, or everything if empty.
-    confirming: Option<String>,
+    pub confirming: Option<String>,
     /// The chat works in a copy of the project.
     copy: bool,
     /// A commit, push or pull request is on its way.
-    working: bool,
+    pub working: bool,
+    /// The page about the pull request is shown, rather than files.
+    pub pulls: bool,
+    pub pull: Option<Pull>,
+    /// It was asked for, and has not been told yet.
+    pub pull_loading: bool,
+    /// Why it cannot be told.
+    pub pull_problem: Option<String>,
     _typed: Subscription,
 }
 
@@ -221,6 +229,11 @@ impl Changes {
         fields.into_iter().flatten().any(|field| gpui::Focusable::focus_handle(field.read(cx), cx).is_focused(window))
     }
 
+    /// Whether the next step is a pull request.
+    pub fn can_propose(&self) -> bool {
+        self.next() == Some(Next::PullRequest)
+    }
+
     fn next(&self) -> Option<Next> {
         let s = &self.standing;
         let shares = s.remote.is_some() && s.branch.is_some();
@@ -267,6 +280,10 @@ impl Workspace {
             confirming: None,
             copy: false,
             working: false,
+            pulls: false,
+            pull: None,
+            pull_loading: false,
+            pull_problem: None,
             _typed: typed,
         });
         self.refresh_changes(cx);
@@ -283,6 +300,7 @@ impl Workspace {
             changes.turn = false;
             changes.working = false;
             changes.confirming = None;
+            (changes.pulls, changes.pull, changes.pull_problem) = (false, None, None);
             changes.standing = Standing::default();
             changes.open.clear();
             changes.diffs.clear();
@@ -348,6 +366,18 @@ impl Workspace {
                 changes.diffs.insert(path, Rc::new(lines.into_iter().map(Shown::new).collect()));
                 changes.rebuild();
             }
+            Some("pull") => {
+                (changes.working, changes.pull_loading, changes.pull_problem) = (false, false, None);
+                changes.pull = serde_json::from_value(frame["pull"].clone()).ok();
+                if let Some(note) = frame["note"].as_str() {
+                    self.show_toast(note.to_owned(), cx);
+                }
+                self.watch_pull(cx);
+            }
+            Some("error") if frame["cmd"] == "pull" => {
+                changes.pull_loading = false;
+                changes.pull_problem = frame["message"].as_str().map(str::to_owned);
+            }
             Some("pull_request") => {
                 changes.working = false;
                 if let Some(url) = frame["url"].as_str().filter(|url| url.starts_with("https://")) {
@@ -409,7 +439,10 @@ impl Workspace {
     }
 
     fn show_scope(&mut self, turn: bool, cx: &mut Context<Self>) {
-        let Some(changes) = self.changes.as_mut().filter(|c| c.turn != turn) else { return };
+        let Some(changes) = self.changes.as_mut().filter(|c| c.turn != turn || c.pulls) else { return };
+        if std::mem::take(&mut changes.pulls) && changes.turn == turn {
+            return cx.notify();
+        }
         changes.turn = turn;
         changes.loading = true;
         changes.confirming = None;
@@ -475,7 +508,7 @@ impl Workspace {
         cx.notify();
     }
 
-    fn pull_request(&mut self, cx: &mut Context<Self>) {
+    pub fn pull_request(&mut self, cx: &mut Context<Self>) {
         let title = self.chat_title(cx);
         if let Some(changes) = &mut self.changes {
             changes.working = true;
@@ -572,8 +605,10 @@ impl Workspace {
                 }
             }
         };
+        let pulls = changes.pulls;
         let summary = standing.is_repo.then(|| self.render_change_summary(theme, window, cx));
-        let foot = standing.is_repo.then(|| self.render_change_foot(theme, cx)).flatten();
+        let foot = (standing.is_repo && !pulls).then(|| self.render_change_foot(theme, cx)).flatten();
+        let body = if pulls { self.render_pull(theme, cx) } else { body };
         div().size_full().flex().flex_col().children(summary).child(body).children(foot).into_any_element()
     }
 
@@ -584,10 +619,17 @@ impl Workspace {
         let (added, removed) = files.iter().fold((0, 0), |sum, file| (sum.0 + file.additions, sum.1 + file.deletions));
         let confirming = changes.confirming.as_deref() == Some("");
         let scope = |id: &'static str, label: &'static str, turn: bool| {
-            ui::tab(id, label, changes.turn == turn, &theme)
+            ui::tab(id, label, changes.turn == turn && !changes.pulls, &theme)
                 .on_click(cx.listener(move |this, _, _, cx| this.show_scope(turn, cx)))
         };
-        let scopes = vec![scope("scope-all", "Uncommitted", false), scope("scope-turn", "Last turn", true)];
+        let mut scopes = vec![scope("scope-all", "Uncommitted", false), scope("scope-turn", "Last turn", true)];
+        // Without a remote there is nobody to ask.
+        if changes.standing.remote.is_some() {
+            let tab = ui::tab("scope-pull", "Pull request", changes.pulls, &theme);
+            scopes.push(tab.on_click(cx.listener(|this, _, _, cx| this.show_pull(cx))));
+        }
+        let at = if changes.pulls { 2 } else { usize::from(changes.turn) };
+        let files = if changes.pulls { &[][..] } else { &files[..] };
         div()
             .flex_none()
             .h(px(32.))
@@ -598,7 +640,7 @@ impl Workspace {
             .gap(px(8.))
             .text_size(px(12.))
             .text_color(theme.faint)
-            .child(ui::tabs("scopes", &changes.strip, usize::from(changes.turn), scopes, &theme, window, cx))
+            .child(ui::tabs("scopes", &changes.strip, at, scopes, &theme, window, cx))
             .child(div().flex_1())
             .when(!files.is_empty(), |d| d.child(count).children(counts(added, removed, &theme)))
             .when(changes.turn && !files.is_empty(), |d| {
@@ -830,7 +872,7 @@ fn subject(title: &str) -> String {
 }
 
 /// "+12 −3", without the parts that are zero.
-fn counts(added: u32, removed: u32, theme: &Theme) -> Vec<gpui::Div> {
+pub fn counts(added: u32, removed: u32, theme: &Theme) -> Vec<gpui::Div> {
     let count = |number: u32, sign: &str, color| {
         (number > 0).then(|| div().flex_none().text_size(px(11.5)).text_color(color).child(format!("{sign}{number}")))
     };

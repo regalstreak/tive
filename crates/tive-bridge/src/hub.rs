@@ -617,6 +617,9 @@ struct Marks {
     children: HashMap<String, blocks::Child>,
     /// The user does not let agents use a browser.
     no_browsing: bool,
+    /// Chats, by the names their agents have for them, that a chat of ours left
+    /// behind when it went back or to another agent. Agents still list them.
+    left: HashSet<String>,
     /// What chats of pi may do, which has no limits of its own. Not in here: all.
     limits: HashMap<String, String>,
 }
@@ -2758,7 +2761,9 @@ impl State {
     /// Lists chats that were had with an agent elsewhere.
     fn found_chats(&mut self, agent: &str, found: Vec<Value>) {
         for chat in found {
-            let Some(native) = string(&chat, "native").filter(|native| !self.chats.knows(agent, native)) else {
+            let Some(native) = string(&chat, "native")
+                .filter(|native| !self.chats.knows(agent, native) && !self.marks.left.contains(*native))
+            else {
                 continue;
             };
             let (cwd, mtime) = (text_of(&chat, "cwd"), chat["mtime"].as_i64().unwrap_or(0));
@@ -3138,6 +3143,9 @@ impl State {
                 | "commit"
                 | "push"
                 | "pull_request"
+                | "pull"
+                | "pull_merge"
+                | "pull_task"
         );
         let is_block = !text_of(&command, "block").is_empty();
         if (needs_session || is_block && about != sid) && !self.ensure_session(&about) {
@@ -3156,6 +3164,7 @@ impl State {
                 | "go_back"
                 | "bring_back"
                 | "version"
+                | "pull_task"
         ) || (matches!(kind, "block_text" | "block_tell") && about != sid)
             || (kind == "open" && !sid.is_empty());
         if needs_transcript {
@@ -3635,8 +3644,17 @@ impl State {
                 }
                 self.send_all(frames);
             }
-            "changes" | "diff" | "discard" | "undo_turn" | "commit" | "push" | "pull_request" => {
+            "changes" | "diff" | "discard" | "undo_turn" | "commit" | "push" | "pull_request" | "pull"
+            | "pull_merge" => {
                 self.git_command(conn, &sid, command);
+            }
+            // What is wrong with a pull request, for the agent to see to.
+            "pull_task" => {
+                let text = crate::pulls::task(&command["pull"], text_of(&command, "about"));
+                let local = uuid::Uuid::new_v4().to_string();
+                let prompt = json!({"type": "prompt", "sid": sid, "text": text, "localId": local, "whenDone": true,
+                    "from": command["from"]});
+                self.client_prompt(conn, &sid, &prompt);
             }
             "set_access" => {
                 let Some(access) = Access::parse(text_of(&command, "access")) else { return };
@@ -4104,6 +4122,12 @@ fn run_git(cwd: &Path, sid: &str, kind: &str, command: &Value) -> Result<Value, 
         "push" => {
             repo.push()?;
             note = "Pushed".into();
+        }
+        "pull" => return Ok(json!({"type": "pull", "pull": crate::pulls::read(repo.root())?})),
+        "pull_merge" => {
+            crate::pulls::merge(repo.root(), command["number"].as_u64().ok_or("which one?")?)?;
+            let pull = crate::pulls::read(repo.root()).unwrap_or_default();
+            return Ok(json!({"type": "pull", "pull": pull, "note": "Merged"}));
         }
         "pull_request" => {
             repo.push()?;

@@ -453,19 +453,7 @@ impl Repo {
     /// Opens a pull request with the GitHub CLI and returns its address, or
     /// that of the one there already is.
     pub fn pull_request(&self, title: &str, body: &str) -> Outcome<String> {
-        let gh = crate::agent::find_program("gh").ok_or("install the GitHub CLI (`brew install gh`) for this")?;
-        let gh = |args: &[&str]| {
-            let output = Command::new(&gh)
-                .args(args)
-                .env_remove("PI_TOKEN")
-                .env_remove("TIVECODE_LIVE_TOKEN")
-                .current_dir(&self.root)
-                .stdin(Stdio::null())
-                .output();
-            let output = output.map_err(|error| error.to_string())?;
-            let text = |bytes: &[u8]| String::from_utf8_lossy(bytes).trim().to_owned();
-            if output.status.success() { Ok(text(&output.stdout)) } else { Err(text(&output.stderr)) }
-        };
+        let gh = |args: &[&str]| crate::pulls::gh(&self.root, args);
         if let Ok(url) = gh(&["pr", "view", "--json", "url,state", "-q", "select(.state==\"OPEN\").url"])
             && !url.is_empty()
         {

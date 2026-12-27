@@ -391,6 +391,25 @@ class Store(private val context: Context) {
             val lines = json.decodeFromString<List<DiffLine>>(answer);
             { diffs[path] = lines }
         }
+        "pull" -> {
+            val next = frame["pull"]?.takeIf { it is JsonObject }?.let { json.decodeFromJsonElement<PullRequest>(it) }
+            val given = (frame["pull"] as? JsonObject);
+            {
+                pull = next
+                pullGiven = given
+                pullAsked = true
+                pullProblem = null
+                gitBusy = false
+                frame.text("note")?.let { toast = it }
+            }
+        }
+        "error" -> ({
+            gitBusy = false
+            if (frame.text("cmd") == "pull") {
+                pullAsked = true
+                pullProblem = frame.text("message")
+            }
+        })
         "pull_request" -> ({ gitBusy = false; frame.text("url")?.let(::webLink)?.let { openLink(context, it) } })
         "merged" -> ({ gitBusy = false; toast = "Merged into ${frame.text("into")}"; refreshChanges() })
         else -> ({ gitBusy = false })
@@ -684,6 +703,20 @@ class Store(private val context: Context) {
         context.getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("Tive", text))
 
     // --- changes ---
+
+    /** The pull request of the branch, as it was told, and why it could not be. */
+    var pull by mutableStateOf<PullRequest?>(null)
+    private var pullGiven: JsonObject? = null
+    var pullAsked by mutableStateOf(false)
+    var pullProblem by mutableStateOf<String?>(null)
+
+    fun askPull() = command("pull")
+
+    /** For the agent to see to: checks, comments or conflicts. */
+    fun pullTask(about: String) {
+        command("pull_task", "about" to text(about), "pull" to pullGiven)
+        toast = "Handed to the agent"
+    }
 
     fun refreshChanges() = command("changes", "scope" to if (turnOnly) text("turn") else null)
 

@@ -51,6 +51,11 @@ enum Mark: Int { case blocked, working, unseen }
 
     private(set) var standing: Standing?
     private(set) var turnOnly = false
+    /// The pull request of the branch, as it was told, and why it could not be.
+    private(set) var pull: PullRequest?
+    @ObservationIgnored private var pullGiven: Any?
+    private(set) var pullAsked = false
+    private(set) var pullProblem: String?
     private(set) var diffs: [String: [DiffLine]] = [:]
     private(set) var gitBusy = false
 
@@ -264,6 +269,17 @@ enum Mark: Int { case blocked, working, unseen }
             let path = frame["path"].str
             let lines = Core.call("diff", ["diff": frame["diff"].str, "path": path]).list.map(DiffLine.init)
             return { [self] in diffs[path] = lines }
+        case "pull":
+            let next = PullRequest(frame["pull"]), given = frame["pull"].any
+            return { [self] in
+                (pull, pullGiven, pullAsked, pullProblem, gitBusy) = (next, given, true, nil, false)
+                if let note = frame["note"].text { toast = note }
+            }
+        case "error":
+            return { [self] in
+                gitBusy = false
+                if frame["cmd"].str == "pull" { (pullAsked, pullProblem) = (true, frame["message"].text) }
+            }
         case "pull_request":
             return { [self] in
                 gitBusy = false
@@ -518,6 +534,15 @@ enum Mark: Int { case blocked, working, unseen }
     // MARK: Changes
 
     private var scope: String? { turnOnly ? "turn" : nil }
+    func askPull() { command("pull") }
+    func forgetPull() { (pull, pullGiven, pullAsked, pullProblem) = (nil, nil, false, nil) }
+
+    /// For the agent to see to: checks, comments or conflicts.
+    func pullTask(_ about: String) {
+        command("pull_task", ["about": about, "pull": pullGiven])
+        toast = "Handed to the agent"
+    }
+
     func refreshChanges() { command("changes", ["scope": scope]) }
     func loadDiff(_ path: String) { command("diff", ["path": path, "scope": scope]) }
 

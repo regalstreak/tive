@@ -1,7 +1,7 @@
 import SwiftUI
 
 private enum Scope: String, CaseIterable, Identifiable {
-    case all = "Not committed", turn = "Last turn"
+    case all = "Not committed", turn = "Last turn", pull = "Pull request"
     var id: Self { self }
 }
 
@@ -19,17 +19,21 @@ struct ChangesPage: View {
     @State private var sure: String?
     /// Says so when the computer stays out of reach.
     @State private var late = false
+    /// Rather than files, the page about the pull request.
+    @State private var pulls = false
 
     var body: some View {
-        let files = store.standing?.files ?? []
+        let files = pulls ? [] : store.standing?.files ?? []
+        // Without a remote there is nobody to ask.
+        let scopes = store.standing?.remote != nil || pulls ? Scope.allCases : [.all, .turn]
         VStack(spacing: 0) {
-            TabStrip(all: Scope.allCases, chosen: store.turnOnly ? .turn : .all, name: \.rawValue, onChoose: { store.showScope($0 == .turn); opened = []; moving = nil; wanted = nil; sure = nil })
+            TabStrip(all: scopes, chosen: pulls ? .pull : store.turnOnly ? .turn : .all, name: \.rawValue, onChoose: { pulls = $0 == .pull; if !pulls { store.showScope($0 == .turn) }; opened = []; moving = nil; wanted = nil; sure = nil })
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .overlay(alignment: .trailing) {
                     // The sum of it belongs to what is chosen beside it.
                     if !files.isEmpty { Counts(added: files.reduce(0) { $0 + $1.additions }, removed: files.reduce(0) { $0 + $1.deletions }).padding(.trailing, 20) }
                 }
-            if files.isEmpty { empty } else {
+            if pulls { PullPage() } else if files.isEmpty { empty } else {
                 HStack(spacing: 9) {
                     Text(files.count == 1 ? "1 file" : "\(files.count) files").type(13, .muted, .medium)
                     Spacer()
@@ -50,8 +54,9 @@ struct ChangesPage: View {
                 .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { room = $0 }
                 .onChange(of: wanted.map { store.diffs[$0] != nil }) { _, here in if here == true, let path = wanted { move(path, opens: true); wanted = nil } }.scrollDismissesKeyboard(.immediately)
             }
-            if let standing = store.standing, standing.isRepo { Foot(standing: standing) }
+            if let standing = store.standing, standing.isRepo, !pulls { Foot(standing: standing) }
         }.onAppear(perform: store.refreshChanges)
+        .onChange(of: store.open) { pulls = false; store.forgetPull() }
         .task(id: store.connected) {
             late = false
             try? await Task.sleep(for: .seconds(3.5))

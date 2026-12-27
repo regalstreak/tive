@@ -156,6 +156,15 @@ impl State {
         Ok(at)
     }
 
+    /// The agent's own chat behind this one is not the one it goes on with, and
+    /// is no chat of its own either.
+    fn leave(&mut self, sid: &str) {
+        let native = self.sessions.get(sid).and_then(|session| session.native.clone());
+        if native.is_some_and(|native| self.marks.left.insert(native)) {
+            self.save_marks();
+        }
+    }
+
     /// Makes the chat what it is in a version.
     fn put_on(&mut self, sid: &str, at: usize) -> Result<(), String> {
         let folder = self.versions_of(sid);
@@ -163,6 +172,7 @@ impl State {
         let messages = std::fs::read(folder.join(format!("{at}.json"))).map_err(|error| error.to_string())?;
         let messages: Vec<ChatMessage> = serde_json::from_slice(&messages).map_err(|error| error.to_string())?;
         self.kill(sid);
+        self.leave(sid);
         let session = self.sessions.get_mut(sid).ok_or("no such session")?;
         // As it is now, which the version may not be.
         if session.is_pi() && !version.moved {
@@ -236,6 +246,7 @@ impl State {
             }
         }
         self.kill(sid);
+        self.leave(sid);
         let carried = retell(old, &messages, Place::Taken);
         let session = self.sessions.get_mut(sid).ok_or("no such session")?;
         session.messages.replace(messages);

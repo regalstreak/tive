@@ -253,6 +253,74 @@ pub struct Usage {
     pub cost: Option<f64>,
 }
 
+/// The pull request of a branch, as the bridge tells it.
+#[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq)]
+#[serde(default)]
+pub struct Pull {
+    pub number: u64,
+    pub title: String,
+    pub url: String,
+    /// `open`, `draft`, `merged` or `closed`.
+    pub state: String,
+    pub base: String,
+    pub head: String,
+    pub additions: u32,
+    pub deletions: u32,
+    pub files: u32,
+    pub checks: Vec<Check>,
+    pub failed: usize,
+    pub running: usize,
+    /// `approved`, `changes`, `waiting` or `none`.
+    pub review: String,
+    pub comments: Vec<Comment>,
+    /// Older comments that are only on GitHub.
+    pub earlier: usize,
+    /// Why it cannot be merged.
+    pub blocks: Option<String>,
+    pub conflicts: bool,
+}
+
+#[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq)]
+#[serde(default)]
+pub struct Check {
+    pub name: String,
+    /// The workflow it is of.
+    pub of: Option<String>,
+    /// `failed`, `running`, `passed` or `skipped`.
+    pub state: String,
+    pub url: Option<String>,
+}
+
+#[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq)]
+#[serde(default)]
+pub struct Comment {
+    pub by: String,
+    pub text: String,
+    pub at: Option<i64>,
+    pub path: Option<String>,
+    pub line: Option<u64>,
+    pub url: Option<String>,
+}
+
+impl Pull {
+    /// "3 passed, 1 failed"
+    pub fn checks_say(&self) -> String {
+        let count = |state: &str| self.checks.iter().filter(|check| check.state == state).count();
+        let parts = [("failed", "failed"), ("running", "running"), ("passed", "passed"), ("skipped", "skipped")];
+        let parts = parts.into_iter().map(|(state, word)| (count(state), word)).filter(|(many, _)| *many > 0);
+        parts.map(|(many, word)| format!("{many} {word}")).collect::<Vec<_>>().join(", ")
+    }
+
+    pub fn review_says(&self) -> &'static str {
+        match &*self.review {
+            "approved" => "Approved",
+            "changes" => "Changes were asked for",
+            "waiting" => "Waiting for a review",
+            _ => "No review yet",
+        }
+    }
+}
+
 /// How much went back: messages, and files.
 #[derive(Clone, Copy, Debug, Default, Deserialize, Serialize, PartialEq)]
 #[serde(default)]
@@ -1185,13 +1253,15 @@ impl Replica {
             }],
             "matches" if ours => vec![Change::Matches { query: parse(&frame["query"]), at: parse(&frame["at"]) }],
             "files" if ours => vec![Change::Files { query: parse(&frame["query"]), files: parse(&frame["files"]) }],
-            "changes" | "diff" | "pull_request" | "merged" if ours => vec![Change::Git(frame)],
+            "changes" | "diff" | "pull_request" | "pull" | "merged" if ours => vec![Change::Git(frame)],
             "toast" if ours => vec![Change::Toast(parse(&frame["text"]))],
             "error" => {
                 self.unsent.retain(|p| p["localId"] != frame["localId"]);
                 let toast = Change::Toast(parse(&frame["message"]));
-                let is_git =
-                    matches!(frame["cmd"].as_str(), Some("commit" | "push" | "pull_request" | "undo_turn" | "merge"));
+                let is_git = matches!(
+                    frame["cmd"].as_str(),
+                    Some("commit" | "push" | "pull_request" | "pull" | "pull_merge" | "undo_turn" | "merge")
+                );
                 if is_git { vec![toast, Change::Git(frame)] } else { vec![toast] }
             }
             _ => Vec::new(),

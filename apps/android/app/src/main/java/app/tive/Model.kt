@@ -65,6 +65,44 @@ data class Agent(
     val problem: String? = null,
 )
 
+/** The pull request of a branch. */
+@Immutable
+@Serializable
+data class PullRequest(
+    val number: Long = 0, val title: String = "", val url: String = "",
+    /** `open`, `draft`, `merged` or `closed`. */
+    val state: String = "",
+    val base: String = "", val head: String = "", val additions: Int = 0, val deletions: Int = 0,
+    val checks: List<Check> = emptyList(), val failed: Int = 0, val running: Int = 0,
+    /** `approved`, `changes`, `waiting` or `none`. */
+    val review: String = "",
+    val comments: List<Comment> = emptyList(), val earlier: Int = 0,
+    /** Why it cannot be merged. */
+    val blocks: String? = null,
+    val conflicts: Boolean = false,
+) {
+    val isOpen get() = state == "open" || state == "draft"
+    val checksSay get() = listOf("failed", "running", "passed", "skipped").mapNotNull { state ->
+        checks.count { it.state == state }.takeIf { it > 0 }?.let { "$it $state" }
+    }.joinToString(", ")
+    val reviewSays get() = when (review) {
+        "approved" -> "Approved"
+        "changes" -> "Changes were asked for"
+        "waiting" -> "Waiting for a review"
+        else -> "No review yet"
+    }
+}
+
+@Immutable
+@Serializable
+data class Check(val name: String = "", val of: String? = null, val state: String = "", val url: String? = null)
+
+@Immutable
+@Serializable
+data class Comment(
+    val by: String? = null, val text: String = "", val at: Double? = null, val path: String? = null, val line: Int? = null, val url: String? = null,
+)
+
 /** What going back to before a message would do, in words. */
 @Immutable
 @Serializable

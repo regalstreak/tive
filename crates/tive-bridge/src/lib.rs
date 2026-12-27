@@ -26,6 +26,7 @@ mod mcp;
 mod media;
 mod pages;
 mod problems;
+mod pulls;
 mod remote;
 mod schedules;
 mod search;

@@ -92,6 +92,15 @@ Env: `PORT`, `PI_TOKEN` (comma-separated allowlist), `PI_CWD`, `PI_BIN`,
   to}`). Files go back by the trees kept for every turn (`refs/tive/<sid>/`, with the number of its
   prompt), latest first, but for those that changed since. `going_back` says beforehand what would
   happen, `bring_back` takes the last step back back until something is said again (`meta.undone`).
+- **Another agent in the same chat.** `set_model` with another `agent` makes the chat one that Tive keeps itself
+  (`Head::moved`, also with pi, whose file is then not the truth: `is_pi` is about the file, `speaks_pi`
+  about the protocol). The new one is told what was said (`Place::Taken`); each message keeps whose it is.
+- **Pictures for the blind.** A model that says it takes no pictures is marked `blind`. Then another agent looks
+  first (`look_first`), and what it says goes along with the prompt.
+- **Pull requests** (`pulls.rs`). `pull` tells of the one of the branch, by way of `gh`; `pull_merge` merges it, and
+  `pull_task {about, pull}` hands failing checks, comments or conflicts to the agent of the chat.
+- **What is left behind.** Agents list all their chats. Those a chat of ours left, by going back or to another
+  agent, are in `marks.left` and not shown.
 - **Plans.** `meta.limits [{name, used, resetsAt}]` says how much of the plan of a chat's agent is
   used (0 to 1). Claude (`get_usage`) and Codex (`account/rateLimits/read`) are asked in the chat
   after each turn, Antigravity by a command (`Kind::limits`) that all its chats share for a minute.

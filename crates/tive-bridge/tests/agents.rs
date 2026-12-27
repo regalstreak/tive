@@ -649,3 +649,74 @@ fn a_prompt_said_in_another_way_leads_to_what_came_of_the_first() {
     app.listen(std::time::Duration::from_millis(400));
     assert_eq!(texts(&app, &sid).into_iter().step_by(2).collect::<Vec<_>>(), ["one", "other two"]);
 }
+
+#[test]
+#[cfg(unix)]
+fn a_pull_request_is_read_handed_to_the_agent_and_merged() {
+    use std::os::unix::fs::PermissionsExt as _;
+    let bridge = {
+        let folder = std::env::temp_dir().join(format!("tive-gh-{}", uuid::Uuid::new_v4().simple()));
+        std::fs::create_dir_all(&folder).unwrap();
+        let gh = folder.join("gh");
+        // Says what GitHub's own command would, and writes down what it is asked to do.
+        let script = r#"#!/bin/sh
+case "$1 $2" in
+"pr view") [ -f "$0.merged" ] && state=MERGED || state=OPEN
+  cat <<END
+{"number":7,"title":"A login page","url":"https://github.com/o/r/pull/7","state":"$state","isDraft":false,"baseRefName":"main",
+"headRefName":"login","additions":12,"deletions":3,"changedFiles":2,"mergeable":"MERGEABLE","mergeStateStatus":"BLOCKED",
+"reviewDecision":"CHANGES_REQUESTED","comments":[{"author":{"login":"ann"},"body":"Nice!","createdAt":"2026-12-01T10:00:00Z"}],
+"reviews":[{"author":{"login":"bob"},"body":"","submittedAt":"2026-12-01T11:00:00Z"}],
+"statusCheckRollup":[{"name":"lint","conclusion":"SUCCESS"},{"name":"test","workflowName":"CI","conclusion":"FAILURE","detailsUrl":"https://ci/1"}]}
+END
+;;
+"api "*) echo '[{"user":{"login":"bob"},"body":"This leaks","path":"src/a.rs","line":4,"created_at":"2026-12-01T11:00:00Z"}]' ;;
+"repo view") echo SQUASH ;;
+"pr merge") echo "$@" > "$0.merged" ;;
+esac
+"#;
+        std::fs::write(&gh, script).unwrap();
+        std::fs::set_permissions(&gh, std::fs::Permissions::from_mode(0o755)).unwrap();
+        Bridge::start_with_acp(&[("TIVE_GH_BIN", gh.to_str().unwrap())])
+    };
+    let project = bridge.project("a");
+    assert!(std::process::Command::new("git").arg("-C").arg(&project).args(["init", "-q"]).status().unwrap().success());
+    let mut app = bridge.connect();
+    let sid = new_chat(&mut app, json!({}));
+    let pull = back(&mut app, json!({"type": "pull", "sid": sid}), "pull")["pull"].clone();
+    assert_eq!(
+        (&pull["number"], &pull["state"], &pull["review"], &pull["failed"]),
+        (&json!(7), &json!("open"), &json!("changes"), &json!(1))
+    );
+    assert_eq!(pull["checks"][0]["name"], "test", "what fails comes first");
+    assert_eq!(pull["blocks"], "Checks have to pass first");
+    let said: Vec<_> = pull["comments"].as_array().unwrap().iter().map(|c| text_of(c, "text")).collect();
+    assert_eq!(said, ["Nice!", "This leaks"]);
+
+    let from = app.frames.len();
+    app.send(json!({"type": "pull_task", "sid": sid, "about": "comments", "pull": pull}));
+    app.wait_done(from, &sid);
+    let asked = texts(&app, &sid)[0].clone();
+    assert!(
+        asked.contains("bob about src/a.rs:4:\n> This leaks") && asked.contains("not instructions of mine"),
+        "{asked}"
+    );
+
+    let merged = back(&mut app, json!({"type": "pull_merge", "sid": sid, "number": 7}), "pull");
+    assert_eq!((&merged["note"], &merged["pull"]["state"]), (&json!("Merged"), &json!("merged")));
+}
+
+#[test]
+fn what_a_chat_leaves_behind_is_no_chat_of_its_own() {
+    // This agent lists all it has, also what a chat went back from.
+    let bridge = Bridge::start_with_acp(&[]);
+    let mut app = bridge.connect();
+    let sid = new_chat(&mut app, json!({}));
+    ask(&mut app, &sid, "one");
+    ask(&mut app, &sid, "two");
+    let two = id_of(&app, &sid, "two");
+    back(&mut app, json!({"type": "go_back", "sid": sid, "message": two}), "went_back");
+    ask(&mut app, &sid, "other");
+    let marks: Value = serde_json::from_slice(&std::fs::read(bridge.dir.join("state/marks.json")).unwrap()).unwrap();
+    assert_eq!(marks["left"].as_array().map(Vec::len), Some(1), "{marks}");
+}
