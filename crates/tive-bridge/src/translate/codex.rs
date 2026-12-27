@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use super::{
-    Access, Asked, Fork, Launch, Out, Tool, Translate, data_url, diff_lines, explain, images, keeps_its_state,
+    Access, Asked, Fork, Launch, Out, Tool, Translate, data_url, diff_lines, explain, images, keeps_its_state, limit,
     pictures, told, unwrap_shell,
 };
 use crate::files::picture_part;
@@ -27,6 +27,7 @@ enum Waiting {
     List,
     /// What still runs once a turn is over.
     Behind,
+    Limits,
     /// Answered only if it fails.
     Command(Value),
 }
@@ -201,6 +202,27 @@ impl Codex {
         for command in std::mem::take(&mut self.held) {
             self.command(&command, out);
         }
+        self.ask_limits(out);
+    }
+
+    fn ask_limits(&mut self, out: &mut Out) {
+        self.call("account/rateLimits/read", json!({}), Waiting::Limits, out);
+    }
+
+    fn limits(said: &Value) -> Vec<Value> {
+        let both = [&said["rateLimits"]["primary"], &said["rateLimits"]["secondary"]];
+        let both = both.into_iter().filter_map(|one| {
+            let name = match one["windowDurationMins"].as_u64() {
+                Some(10_080) => "Week".to_owned(),
+                Some(40_000..) => "Month".to_owned(),
+                Some(minutes @ 1_440..) => format!("{} days", minutes / 1_440),
+                Some(minutes) => format!("{} hours", (minutes / 60).max(1)),
+                None => "Plan".to_owned(),
+            };
+            let resets = one["resetsAt"].as_i64().map(|seconds| seconds * 1000);
+            Some(limit(name, one["usedPercent"].as_f64()? / 100., resets))
+        });
+        both.collect()
     }
 
     fn tell_levels(&self, out: &mut Out) {
@@ -492,6 +514,7 @@ impl Translate for Codex {
                     // Whatever it started and did not wait for.
                     let params = json!({"threadId": self.thread});
                     self.call("thread/backgroundTerminals/list", params, Waiting::Behind, out);
+                    self.ask_limits(out);
                 }
                 "item/completed" if self.behind_of(&params["item"]["id"]).is_some() => {
                     let id = params["item"]["id"].as_str().unwrap_or_default().to_owned();
@@ -592,6 +615,8 @@ impl Translate for Codex {
                     self.behind.push((item, process));
                 }
             }
+            (Waiting::Limits, None) => out.limits(Self::limits(result)),
+            (Waiting::Limits, Some(_)) => {}
             (Waiting::Turn, None) => {
                 self.turn = string(&result["turn"], "id").map(str::to_owned).or(self.turn.take());
             }

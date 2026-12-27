@@ -73,6 +73,9 @@ Env: `PORT`, `PI_TOKEN` (comma-separated allowlist), `PI_CWD`, `PI_BIN`,
   (`session/fork`). The first prompt also has what was said as text (`carried`), and the
   translator adds that only if its agent could not take on the memory.
 - **Questions.** An agent may ask several at once; they are shown one by one (`Asked`).
+- **Plans.** `meta.limits [{name, used, resetsAt}]` says how much of the plan of a chat's agent is
+  used (0 to 1). Claude (`get_usage`) and Codex (`account/rateLimits/read`) are asked in the chat
+  after each turn, Antigravity by a command (`Kind::limits`) that all its chats share for a minute.
 - **Limits of pi.** pi asks nobody, so each gets an extension (`translate/pi-asks.ts`) that says
   what it is about to do. The bridge answers what the user allowed and shows the rest. Without a
   choice pi has no limits; one is kept in `marks.json`. A pi with limits that did not load the

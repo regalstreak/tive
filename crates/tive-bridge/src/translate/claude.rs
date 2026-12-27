@@ -8,7 +8,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use super::{
-    Access, Asked, Fork, Launch, Out, Tool, Translate, explain, images, keeps_its_state, pictures, told, tool_args,
+    Access, Asked, Fork, Launch, Out, Tool, Translate, explain, images, keeps_its_state, limit, milliseconds, pictures,
+    told, tool_args,
 };
 use crate::transcript::string;
 
@@ -108,6 +109,28 @@ impl Claude {
         for command in std::mem::take(&mut self.held) {
             self.command(&command, out);
         }
+        self.ask_limits(out);
+    }
+
+    fn ask_limits(&mut self, out: &mut Out) {
+        self.control(json!({"subtype": "get_usage"}), json!({"type": "limits"}), out);
+    }
+
+    /// Those of a plan. With a key there are none.
+    fn limits(said: &Value) -> Vec<Value> {
+        let all = said["rate_limits"]["limits"].as_array().into_iter().flatten();
+        let all = all.filter_map(|one| {
+            let used = one["percent_precise"].as_f64().or(one["percent"].as_f64())? / 100.;
+            let of = string(&one["scope"]["model"], "display_name");
+            // Of a model that is not used, it is only noise.
+            if of.is_some() && used == 0. {
+                return None;
+            }
+            let name = if one["group"] == "weekly" { "Week" } else { "5 hours" };
+            let name = of.map_or_else(|| name.to_owned(), |of| format!("{name}, {of}"));
+            Some(limit(name, used, string(one, "resets_at").and_then(milliseconds)))
+        });
+        all.collect()
     }
 
     /// Resuming does not say what was said, but the file has it, in the same
@@ -302,6 +325,7 @@ impl Claude {
         }
         self.active = false;
         out.settle();
+        self.ask_limits(out);
     }
 }
 
@@ -459,6 +483,8 @@ impl Translate for Claude {
                     "initialize" if failed => out.fail(explain(self.launch.kind, error)),
                     "initialize" => self.initialized(&response["response"], out),
                     "abort" => {}
+                    "limits" if failed => {}
+                    "limits" => out.limits(Self::limits(&response["response"])),
                     _ if failed => out.refuse(&command, error),
                     "set_model" => out.respond(&command, self.model_value()),
                     _ => out.respond(&command, Value::Null),

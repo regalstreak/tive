@@ -6,7 +6,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use super::{
-    Access, Launch, Out, Tool, Translate, diff_lines, explain, images, keeps_its_state, pictures, told, tool_args,
+    Access, Launch, Out, Tool, Translate, diff_lines, explain, images, keeps_its_state, milliseconds, pictures, told,
+    tool_args,
 };
 use crate::transcript::string;
 
@@ -54,10 +55,6 @@ pub struct Acp {
     past_prompt: String,
     commands: Vec<String>,
     cancelled: bool,
-}
-
-fn milliseconds(date: &str) -> Option<i64> {
-    chrono::DateTime::parse_from_rfc3339(date).ok().map(|at| at.timestamp_millis())
 }
 
 impl Acp {

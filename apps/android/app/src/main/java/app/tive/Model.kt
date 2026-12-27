@@ -63,6 +63,20 @@ data class Agent(
     val problem: String? = null,
 )
 
+/** How much of a plan is used, from 0 to 1, and when that starts over. */
+@Serializable
+data class Limit(val name: String = "", val used: Float = 0f, val resetsAt: Long? = null) {
+    val startsOver: String? get() {
+        val minutes = ((resetsAt ?: return null) - System.currentTimeMillis()).coerceAtLeast(0) / 60_000
+        val (count, unit) = when {
+            minutes < 60 -> minutes.coerceAtLeast(1) to "minute"
+            minutes < 2880 -> (minutes + 30) / 60 to "hour"
+            else -> (minutes + 720) / 1440 to "day"
+        }
+        return "Starts over in $count $unit${if (count == 1L) "" else "s"}"
+    }
+}
+
 @Serializable
 data class Dialog(
     val id: String = "",
@@ -104,6 +118,8 @@ data class Meta(
     val agent: String = "pi",
     val access: String? = null,
     val usage: Usage? = null,
+    /** Of the plan of its agent; empty if that does not say. */
+    val limits: List<Limit> = emptyList(),
     val carriedFrom: String? = null,
     val changes: Totals? = null,
     val queue: List<Queued> = emptyList(),

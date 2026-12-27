@@ -64,6 +64,9 @@ pub struct Kind {
     args: &'static [&'static str],
     /// What to run in a terminal to sign in.
     pub login: &'static str,
+    /// Its command that tells how much of the plan is used, if it does not say
+    /// so in a chat.
+    pub limits: &'static [&'static str],
 }
 
 /// `TIVE_CHAT` in a process of several chats, where the agent says which it is.
@@ -79,7 +82,15 @@ impl Kind {
 }
 
 pub const KINDS: &[Kind] = &[
-    Kind { id: "pi", name: "Pi", program: "pi", protocol: Protocol::Pi, args: &[], login: "pi, then /login" },
+    Kind {
+        id: "pi",
+        name: "Pi",
+        program: "pi",
+        protocol: Protocol::Pi,
+        args: &[],
+        login: "pi, then /login",
+        limits: &[],
+    },
     Kind {
         id: "claude",
         name: "Claude Code",
@@ -97,6 +108,7 @@ pub const KINDS: &[Kind] = &[
             "stdio",
         ],
         login: "claude auth login",
+        limits: &[],
     },
     Kind {
         id: "codex",
@@ -105,6 +117,7 @@ pub const KINDS: &[Kind] = &[
         protocol: Protocol::Codex,
         args: &["app-server"],
         login: "codex login",
+        limits: &[],
     },
     Kind {
         id: "opencode",
@@ -113,6 +126,7 @@ pub const KINDS: &[Kind] = &[
         protocol: Protocol::Acp,
         args: &["acp"],
         login: "opencode auth login",
+        limits: &[],
     },
     Kind {
         id: "cursor",
@@ -121,6 +135,7 @@ pub const KINDS: &[Kind] = &[
         protocol: Protocol::Acp,
         args: &["acp"],
         login: "cursor-agent login",
+        limits: &[],
     },
     Kind {
         id: "gemini",
@@ -129,6 +144,7 @@ pub const KINDS: &[Kind] = &[
         protocol: Protocol::Acp,
         args: &["--acp"],
         login: "gemini",
+        limits: &[],
     },
     Kind {
         id: "antigravity",
@@ -137,6 +153,7 @@ pub const KINDS: &[Kind] = &[
         protocol: Protocol::Acp,
         args: &["acp"],
         login: "agy acp --login",
+        limits: &["usage", "--json"],
     },
     Kind {
         id: "copilot",
@@ -145,6 +162,7 @@ pub const KINDS: &[Kind] = &[
         protocol: Protocol::Acp,
         args: &["--acp"],
         login: "copilot login",
+        limits: &[],
     },
 ];
 
@@ -195,6 +213,30 @@ fn told(command: &Value, knows: bool) -> String {
         Some(carried) => format!("{carried}\n\n{message}"),
         None => message.to_owned(),
     }
+}
+
+/// How much of a plan is used, from 0 to 1, and when that starts over.
+fn limit(name: String, used: f64, resets_at: Option<i64>) -> Value {
+    json!({"name": name, "used": used.clamp(0., 1.), "resetsAt": resets_at})
+}
+
+fn milliseconds(date: &str) -> Option<i64> {
+    chrono::DateTime::parse_from_rfc3339(date).ok().map(|at| at.timestamp_millis())
+}
+
+/// What `agy usage --json` says.
+pub fn limits_of_antigravity(said: &Value) -> Vec<Value> {
+    let groups = said["command"]["data"]["groups"].as_array().cloned().unwrap_or_default();
+    let buckets = groups.iter().flat_map(|group| {
+        let of = string(group, "name").filter(|_| groups.len() > 1).map(|name| format!(", {name}")).unwrap_or_default();
+        let buckets = group["buckets"].as_array().into_iter().flatten();
+        buckets.filter_map(move |bucket| {
+            let name = if bucket["window"] == "weekly" { "Week" } else { "5 hours" };
+            let used = 1. - bucket["remaining_fraction"].as_f64()?;
+            Some(limit(format!("{name}{of}"), used, string(bucket, "reset_time").and_then(milliseconds)))
+        })
+    });
+    buckets.collect()
 }
 
 /// Questions of an agent to the user, put one after the other.
@@ -510,6 +552,11 @@ impl Out {
 
     fn usage(&mut self, used: Option<u64>, size: Option<u64>, cost: Option<f64>) {
         self.event(json!({"type": "usage", "used": used, "size": size, "cost": cost}));
+    }
+
+    /// How much of the plan is used. Each is made by `limit`.
+    fn limits(&mut self, list: Vec<Value>) {
+        self.event(json!({"type": "limits", "list": list}));
     }
 
     fn start_tool(&mut self, tool: &Tool) {

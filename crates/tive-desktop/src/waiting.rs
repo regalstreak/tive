@@ -314,14 +314,23 @@ impl Workspace {
         let share = share(usage)?;
         let busy = replica.meta.busy;
         let color = if share >= TIGHT { theme.working } else { theme.accent };
-        let line = |label: &'static str, value: String| {
+        let line = |label: &str, value: String| line_of(label, value, &theme);
+        let left = 1. - share;
+        let now = chrono::Utc::now().timestamp_millis();
+        let limits = replica.meta.limits.iter().map(|limit| {
+            let color = if limit.used >= TIGHT { theme.working } else { theme.accent };
             div()
                 .flex()
-                .justify_between()
-                .child(div().text_color(theme.muted).child(label))
-                .child(div().text_color(theme.text).child(value))
-        };
-        let left = 1. - share;
+                .flex_col()
+                .gap(px(5.))
+                .child(line_of(&limit.name, format!("{}% used", (limit.used * 100.).round()), &theme))
+                .child(bar(limit.used, color, &theme))
+                .children(limit.starts_over(now).map(|when| {
+                    div().text_size(px(11.5)).text_color(theme.faint).child(crate::palette::capitalized(&when))
+                }))
+        });
+        let limits: Vec<_> = limits.collect();
+        let agent = replica.current_agent().map_or("the agent", |agent| &agent.name).to_owned();
         Some(
             div()
                 .id("usage-card")
@@ -342,17 +351,16 @@ impl Workspace {
                     cx.notify();
                 }))
                 .child(div().text_size(px(13.)).font_weight(FontWeight::MEDIUM).text_color(theme.text).child("Context"))
-                .child(
-                    div()
-                        .h(px(5.))
-                        .w_full()
-                        .rounded_full()
-                        .bg(theme.active)
-                        .child(div().h_full().w(gpui::relative(share.max(0.015))).rounded_full().bg(color)),
-                )
+                .child(bar(share, color, &theme))
                 .child(line("Used", format!("{} of {}", thousands(usage.used), thousands(usage.size))))
                 .child(line("Left", format!("{}%", (left * 100.).round())))
                 .children(usage.cost.filter(|cost| *cost > 0.).map(|cost| line("Cost", dollars(cost))))
+                .child(div().h(px(1.)).bg(theme.hairline))
+                .child(div().text_size(px(13.)).font_weight(FontWeight::MEDIUM).child("Your plan"))
+                .when(limits.is_empty(), |d| {
+                    d.child(div().text_color(theme.muted).child(format!("{agent} does not say how much is left")))
+                })
+                .children(limits)
                 .child(
                     ui::button("compact", "Compact", &theme)
                         .mt(px(2.))
@@ -367,6 +375,19 @@ impl Workspace {
                 .into_any_element(),
         )
     }
+}
+
+fn line_of(label: &str, value: String, theme: &Theme) -> gpui::Div {
+    div()
+        .flex()
+        .justify_between()
+        .child(div().text_color(theme.muted).child(label.to_owned()))
+        .child(div().text_color(theme.text).child(value))
+}
+
+fn bar(share: f32, color: gpui::Hsla, theme: &Theme) -> gpui::Div {
+    let full = div().h_full().w(gpui::relative(share.clamp(0.015, 1.))).rounded_full().bg(color);
+    div().h(px(5.)).w_full().rounded_full().bg(theme.active).child(full)
 }
 
 fn share(usage: Usage) -> Option<f32> {

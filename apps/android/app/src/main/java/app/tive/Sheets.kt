@@ -284,6 +284,21 @@ private fun UsageSheet(store: Store, close: () -> Unit) {
             "Cost" to cost,
         )
         lines.forEach { (name, value) -> if (value != null) Row { Txt(name, color = colors.muted); Gap(); Txt(value) } }
+        Txt("Your plan", Modifier.padding(top = 6.dp), size = 18.sp, weight = FontWeight.SemiBold)
+        store.meta.limits.forEach { limit ->
+            Column(verticalArrangement = Arrangement.spacedBy(7.dp)) {
+                Row { Txt(limit.name, color = colors.muted); Gap(); Txt("${(limit.used * 100).toInt()}% used") }
+                Box(Modifier.fillMaxWidth().height(7.dp).clip(CircleShape).background(colors.active)) {
+                    val full = if (limit.used > 0.8f) colors.working else colors.accent
+                    Box(Modifier.fillMaxWidth(limit.used.coerceIn(0.015f, 1f)).fillMaxHeight().clip(CircleShape).background(full))
+                }
+                limit.startsOver?.let { Txt(it, size = 13.sp, color = colors.faint) }
+            }
+        }
+        if (store.meta.limits.isEmpty()) {
+            val agent = store.agents.firstOrNull { it.id == store.meta.agent }?.name ?: "The agent"
+            Txt("$agent does not say how much is left", color = colors.muted)
+        }
         Pill("Compact", Modifier.fillMaxWidth(), enabled = !store.meta.busy) { store.command("compact"); close() }
         Txt("Sums the conversation up to make room", size = 13.sp, color = colors.faint)
     }

@@ -45,6 +45,9 @@ const TRANSCRIPT_TTL: Duration = Duration::from_secs(30 * 60);
 /// Chats nobody has open that stay in memory, so switching back is instant.
 const MAX_RESTING: usize = 4;
 const MAX_LISTED: usize = 300;
+/// How long what an agent said about its plan is good for.
+const PLAN_AGE: Duration = Duration::from_secs(60);
+
 const CATALOG_COMMANDS: [&str; 3] = ["get_available_models", "get_available_thinking_levels", "get_commands"];
 const BLOCKED_MODELS: [&str; 1] = ["fable"];
 
@@ -142,6 +145,10 @@ pub enum Msg {
         tree: Option<String>,
     },
     /// What is uncommitted where a chat works.
+    Limits {
+        agent: &'static str,
+        list: Vec<Value>,
+    },
     Changed {
         sid: String,
         totals: Value,
@@ -257,6 +264,8 @@ struct Session {
     thinking: Option<String>,
     /// Those its model has, once the agent has said so.
     thinking_levels: Option<Vec<Value>>,
+    /// How much of the plan of its agent is used.
+    limits: Vec<Value>,
     /// A turn is pending or running.
     busy: bool,
     /// The agent has said the turn started, and not yet that it settled.
@@ -333,6 +342,7 @@ impl Session {
             model: Value::Null,
             thinking: None,
             thinking_levels: None,
+            limits: Vec::new(),
             busy: false,
             turn_active: false,
             turn_retried: false,
@@ -498,6 +508,7 @@ impl Session {
             "agent": self.kind.id,
             "access": self.access(sid, marks).name(),
             "usage": self.usage,
+            "limits": self.limits,
             "changes": self.changes,
             "queue": self.queue.iter().map(|prompt| {
                 let files = prompt["attachments"].as_array().map_or(0, Vec::len);
@@ -535,6 +546,8 @@ struct State {
     chats: Chats,
     /// By agent; pi's is always there.
     catalogs: HashMap<&'static str, Catalog>,
+    /// How much of the plans is used, of agents that are asked for it by a command.
+    plans: HashMap<&'static str, (Instant, Vec<Value>)>,
     /// Installed agents, and where.
     programs: HashMap<&'static str, PathBuf>,
     /// Processes that serve all chats of their agent.
@@ -652,6 +665,7 @@ pub async fn run(config: Config) -> anyhow::Result<()> {
         hidden,
         chats: Chats::load(config.state_dir.join("chats")),
         catalogs: load_catalogs(&config),
+        plans: HashMap::new(),
         programs: KINDS.iter().filter_map(|kind| Some((kind.id, program(&config, kind)?))).collect(),
         probe: None,
         to_probe: Vec::new(),
@@ -909,6 +923,12 @@ impl State {
                 if let Some(session) = self.sessions.get_mut(&sid) {
                     session.began = tree;
                 }
+            }
+            Msg::Limits { agent, list } => {
+                self.plans.insert(agent, (Instant::now(), list.clone()));
+                let chats = self.sessions.iter_mut().filter(|(_, session)| session.kind.id == agent);
+                let chats: Vec<_> = chats.map(|(sid, session)| (sid.clone(), session.limits = list.clone())).collect();
+                chats.iter().for_each(|(sid, ())| self.emit_meta(sid));
             }
             Msg::Changed { sid, totals } => {
                 if let Some(session) = self.sessions.get_mut(&sid).filter(|s| s.changes != totals) {
@@ -1968,11 +1988,41 @@ impl State {
     }
 
     /// pi only says how full its context is when asked.
-    fn ask_usage(&self, sid: &str) {
+    fn ask_usage(&mut self, sid: &str) {
+        self.ask_limits(sid);
         let session = self.sessions.get(sid).filter(|s| s.is_pi());
         if let Some(process) = session.and_then(|s| s.process.as_ref()).filter(|p| p.live) {
             process.agent.write(&json!({"type": "get_session_stats", "id": "usage"}));
         }
+    }
+
+    /// For an agent that has a command for it. It takes seconds, so all its chats
+    /// share the answer for a while.
+    fn ask_limits(&mut self, sid: &str) {
+        let kind = self.sessions.get(sid).map(|s| s.kind).filter(|kind| !kind.limits.is_empty());
+        let Some((kind, program)) = kind.and_then(|kind| Some((kind, self.programs.get(kind.id)?.clone()))) else {
+            return;
+        };
+        let known = self.plans.get(kind.id).cloned();
+        if let Some((_, list)) = &known
+            && let Some(session) = self.sessions.get_mut(sid)
+            && session.limits != *list
+        {
+            session.limits = list.clone();
+            self.emit_meta(sid);
+        }
+        if known.as_ref().is_some_and(|(asked, _)| asked.elapsed() < PLAN_AGE) {
+            return;
+        }
+        self.plans.insert(kind.id, (Instant::now(), known.map(|(_, list)| list).unwrap_or_default()));
+        let hub = self.hub.clone();
+        tokio::spawn(async move {
+            let mut command = tokio::process::Command::new(program);
+            let asked = command.args(kind.limits).stdin(std::process::Stdio::null()).kill_on_drop(true).output();
+            let Ok(Ok(said)) = tokio::time::timeout(Duration::from_secs(20), asked).await else { return };
+            let said = serde_json::from_slice(&said.stdout).unwrap_or_default();
+            hub.send(Msg::Limits { agent: kind.id, list: translate::limits_of_antigravity(&said) });
+        });
     }
 
     /// The others say by themselves which levels their model has.
@@ -2152,6 +2202,10 @@ impl State {
                 log!("{} {}: {}", session.kind.id, short(sid), brief(&error));
                 self.kill(sid);
                 return self.fail_turn(sid, &error);
+            }
+            "limits" => {
+                session.limits = event["list"].as_array().cloned().unwrap_or_default();
+                return self.emit_meta(sid);
             }
             "usage" => {
                 // Agents tell the parts at different times.

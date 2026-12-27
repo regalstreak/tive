@@ -220,6 +220,29 @@ pub struct Usage {
     pub cost: Option<f64>,
 }
 
+/// How much of a plan is used, from 0 to 1.
+#[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Limit {
+    pub name: String,
+    pub used: f32,
+    /// When it starts over, in milliseconds.
+    pub resets_at: Option<i64>,
+}
+
+impl Limit {
+    /// "starts over in 3 days"
+    pub fn starts_over(&self, now: i64) -> Option<String> {
+        let minutes = (self.resets_at? - now).max(0) / 60_000;
+        let (count, unit) = match minutes {
+            0..60 => (minutes.max(1), "minute"),
+            60..2_880 => ((minutes + 30) / 60, "hour"),
+            _ => ((minutes + 720) / 1_440, "day"),
+        };
+        Some(format!("starts over in {count} {unit}{}", if count == 1 { "" } else { "s" }))
+    }
+}
+
 /// Something `/name` can run: an extension command, prompt template or skill.
 #[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq)]
 #[serde(default)]
@@ -278,6 +301,8 @@ pub struct Meta {
     /// `ask`, `edits` or `full`; nothing for an agent that never asks.
     pub access: Option<String>,
     pub usage: Option<Usage>,
+    /// Of the plan of its agent; empty if that does not say.
+    pub limits: Vec<Limit>,
     /// Nothing outside of a git repository.
     pub changes: Option<Totals>,
     pub queue: Vec<Queued>,

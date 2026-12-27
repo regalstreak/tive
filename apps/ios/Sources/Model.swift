@@ -85,6 +85,18 @@ struct Usage: Equatable {
 
 struct Totals: Equatable { let files: Int, additions: Int, deletions: Int }
 
+/// How much of a plan is used, from 0 to 1, and when that starts over.
+struct Limit: Equatable {
+    let name: String, used: Double, resetsAt: Double?
+
+    var startsOver: String? {
+        guard let resetsAt else { return nil }
+        let minutes = Int(max(0, resetsAt / 1000 - Date().timeIntervalSince1970) / 60)
+        let (count, unit) = minutes < 60 ? (max(1, minutes), "minute") : minutes < 2880 ? ((minutes + 30) / 60, "hour") : ((minutes + 720) / 1440, "day")
+        return "Starts over in \(count) \(unit)\(count == 1 ? "" : "s")"
+    }
+}
+
 struct Queued: Equatable, Identifiable { let id: String, text: String }
 
 struct Meta: Equatable {
@@ -93,6 +105,8 @@ struct Meta: Equatable {
     var queue: [Queued] = [], branch: String?, isCopy = false, project = ""
     /// Those its model has, once the agent has said so.
     var thinkingLevels: [String]?
+    /// Of the plan of its agent; empty if that does not say.
+    var limits: [Limit] = []
     /// Why the last turn ended early: a title, what can be done, what the agent said.
     var problem: [String]?
 
@@ -107,6 +121,7 @@ struct Meta: Equatable {
         thinkingLevel = j["thinkingLevel"].text; busy = j["busy"].flag; note = j["note"].text; dialog = Dialog(j["dialog"])
         agent = j["agent"].text ?? "pi"; access = j["access"].text; carriedFrom = j["carriedFrom"].text
         let u = j["usage"], c = j["changes"], w = j["worktree"]
+        limits = j["limits"].list.map { Limit(name: $0["name"].str, used: $0["used"].number ?? 0, resetsAt: $0["resetsAt"].number) }
         if u.isThere { usage = Usage(used: u["used"].number, size: u["size"].number, cost: u["cost"].number) }
         if c.isThere { changes = Totals(files: c["files"].int, additions: c["additions"].int, deletions: c["deletions"].int) }
         queue = j["queue"].list.map { Queued(id: $0["id"].str, text: $0["text"].str) }
