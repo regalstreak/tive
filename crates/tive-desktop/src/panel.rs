@@ -183,6 +183,9 @@ impl Workspace {
         if let Some(web) = self.browser.as_ref().and_then(|browser| browser.web()) {
             web.set_opacity(done);
         }
+        if let Some(viewer) = self.files.as_ref().and_then(|files| files.viewer()) {
+            viewer.set_opacity(done);
+        }
         let mut body = |tool| match tool {
             Tool::Changes => self.render_changes(theme, window, cx),
             Tool::Files => self.render_files(width, theme, cx),

@@ -244,7 +244,9 @@ goes to everyone, and content ops go to that session's viewers.
   the core opens a port on the device that leads there, with a secret in its addresses
   (`Gate::address`), so that players, picture views and downloads of the system simply have an
   address. `Viewer.kt` and `Viewer.swift` show pictures, films, sounds and PDFs on all of the
-  screen; `Saves` goes on where a lost connection left it. Paths are of the project, or anywhere
+  screen; `Saves` goes on where a lost connection left it. On a computer they are in the Files
+  tool: AVKit and PDFKit on a Mac (`Viewer` in `panes.rs`), while Windows and Linux show what it
+  looks like and open it with the system's program. Paths are of the project, or anywhere
   if they say so themselves (`/..`, `~/..`), as whoever asks is the user.
 - **Waking.** A phone that sleeps loses connections without hearing of it. When the app
   is back on screen the core sends a `ping`; without an answer within a second and a

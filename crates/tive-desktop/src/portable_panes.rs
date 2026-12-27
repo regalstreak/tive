@@ -171,6 +171,31 @@ fn visit_of(page: &tive_core::replica::Page) -> Visit {
     }
 }
 
+/// Nothing here plays films or shows PDFs; the system's own programs do.
+pub struct Viewer;
+
+impl Viewer {
+    pub fn play(_: &str, _: &Window) -> Option<Self> {
+        None
+    }
+
+    pub fn read(_: &[u8], _: &Window) -> Option<Self> {
+        None
+    }
+
+    pub fn place(&self, _: Bounds<Pixels>, _: &Window) {}
+
+    pub fn set_visible(&self, _: bool) {}
+
+    pub fn set_opacity(&self, _: f32) {}
+
+    pub fn rest(&self) {}
+
+    pub fn describe(&self) -> String {
+        String::new()
+    }
+}
+
 impl Web {
     pub fn new(wishes: UnboundedSender<Wish>, _: &Window) -> Option<Self> {
         let web = Self::empty(wishes);

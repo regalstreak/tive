@@ -4,22 +4,38 @@ Wanted, not started.
 
 ## Plugins
 
-After blocks, parallel agents and the browser as a block, all of which are built with this in
-mind. The point is to ask for a small app and have it appear: "make me a board for these
-bugs", written by any agent, beside the chat and on the phone.
+On the branch `plugins`, working on every device but not polished enough yet. Pull requests are
+not one of them: they are part of the app.
 
-- A plugin is a program on the computer, in any language, that talks JSON with the bridge. It
-  describes what to show and each app draws that with its own parts; no web pages, and
-  nothing of it is installed on a phone. A kit for TypeScript comes first.
-- Parts: lists, text, code, changes of files, forms, buttons, progress, tables, pictures,
-  simple charts. Later an area to draw in, and perhaps a web page for what needs one (3D).
-- It shows up as a block, a card in a chat or a command in the search, and cannot restyle or
-  move what is Tive's. Its actions are commands of `tive` too, so agents can use it.
-- It keeps data of its own, and changes in place when an agent rewrites it.
-- It can do whatever its user can, so ask before it first runs and say who made it. No store
-  until plugins can be held to limits.
-- First two of our own: pull requests, and local servers. The format is published once those
-  are good. Later, what is built in (files, changes, ...) may become plugins as well.
+## Pull requests, as part of the app
+
+A list and a page for each, with its checks, reviews and changes, on every device. A chat can be
+tied to one and watch it: when a check fails, someone reviews or it no longer merges, its agent
+is told and goes on.
+
+## Usage and pace
+
+What is left of the plans of Claude Code and Codex, and whether that is more or less than the time
+that has passed. Both tell it for free (`get_usage`, `account/rateLimits/read`). Agents can ask as
+well, so that "stop at 30%" and "go on until you are on pace" work.
+
+## Accounts, secrets, and Tive for other agents
+
+To be designed first. Several accounts for one agent, secrets that a command can use and no model
+reads, and an MCP server by which Grok Bot, ChatGPT or Claude can work with the chats here.
+
+## Agents that make pictures, sounds and music
+
+One agent asks another that can, as with any other task, and what it made shows in the chat.
+
+## Everyday things
+
+- Chats without a project, and moving one into a project later.
+- Putting a chat away until a time, or until something happens in it.
+- One button that updates all agents, on all computers.
+- Words of one's own for dictation, and a model for each device.
+- Choosing the model of an agent that another one starts.
+- Moving a chat to another computer.
 
 ## Cloud agents
 

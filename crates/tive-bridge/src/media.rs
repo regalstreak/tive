@@ -264,12 +264,13 @@ async fn give<S: AsyncRead + AsyncWrite + Unpin>(
         ("content-length", (to - from).to_string()),
         ("accept-ranges", "bytes".to_owned()),
         ("etag", tag),
-        // Pages and drawings are to be looked at, not run.
-        (
-            "content-security-policy",
-            "sandbox; default-src 'none'; style-src 'unsafe-inline'; img-src data:; media-src 'self'".to_owned(),
-        ),
     ];
+    // Pages and drawings are to be looked at, not run. A film has nothing to run, and the page
+    // that a browser makes for it would not get at the film.
+    if !["video/", "audio/", "application/pdf"].iter().any(|kind| found.mime.starts_with(kind)) {
+        let policy = "sandbox; default-src 'none'; style-src 'unsafe-inline'; img-src data:";
+        lines.push(("content-security-policy", policy.to_owned()));
+    }
     if part.is_some() {
         lines.push(("content-range", format!("bytes {from}-{}/{size}", to - 1)));
     }

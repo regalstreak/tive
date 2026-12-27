@@ -130,6 +130,8 @@ pub struct Workspace {
     pub changes: Option<Changes>,
     pub files: Option<Files>,
     pub browser: Option<Browser>,
+    /// Leads to files of the computer looked at, once one was wanted.
+    pub gate: Option<Arc<tive_core::gate::Gate>>,
     /// Chat, totals and whether it was busy when they were last asked for.
     changes_seen: (Option<String>, Option<Totals>, bool),
     pub icon_panel: Option<IconPanel>,
@@ -287,6 +289,7 @@ impl Workspace {
             changes: None,
             files: None,
             browser: None,
+            gate: None,
             changes_seen: Default::default(),
             icon_panel: None,
             logos: Logos::default(),
@@ -409,7 +412,7 @@ impl Workspace {
                     self.files_found(&query, &files, cx);
                     self.show_files(&query, files, cx);
                 }
-                Change::File(frame) => self.file_answered(&frame, cx),
+                Change::File(frame) => self.file_answered(&frame, window, cx),
                 Change::Servers(frame) => self.servers_found(&frame, window, cx),
                 Change::Speech if self.wants_voice => self.start_voice(window, cx),
                 Change::Speech => cx.notify(),
@@ -1493,6 +1496,9 @@ impl Render for Workspace {
         }
         if let Some(files) = &self.files {
             files.show_editor(shows(Tool::Files));
+            if !shows_panel || self.panel != Some(Tool::Files) {
+                files.viewer().into_iter().for_each(|viewer| viewer.rest());
+            }
         }
         let wanted = self.resizing_terminal.unwrap_or(terminal_height);
         let terminal_height = wanted.clamp(100., (f32::from(viewport.height) - 320.).max(100.));

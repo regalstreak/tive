@@ -72,6 +72,25 @@ impl Gate {
     }
 }
 
+/// All of what is at an address of a gate. Waits for it, so not for where one draws.
+pub fn fetch(address: &str) -> std::io::Result<Vec<u8>> {
+    use std::io::{Error, Read as _, Write as _};
+    let split = address.strip_prefix("http://").and_then(|rest| rest.split_once('/'));
+    let (host, target) = split.ok_or_else(|| Error::other("not an address of a gate"))?;
+    let mut stream = std::net::TcpStream::connect(host)?;
+    stream.set_read_timeout(Some(std::time::Duration::from_secs(60)))?;
+    stream.write_all(format!("GET /{target} HTTP/1.1\r\nhost: {host}\r\n\r\n").as_bytes())?;
+    let mut answer = Vec::new();
+    stream.read_to_end(&mut answer)?;
+    let end = answer.windows(4).position(|part| part == b"\r\n\r\n").ok_or_else(|| Error::other("no answer"))?;
+    let first = String::from_utf8_lossy(&answer[..end]).lines().next().unwrap_or_default().to_owned();
+    // A picture made for it can come in part, but never comes empty.
+    match first.split(' ').nth(1) {
+        Some("200" | "201") => Ok(answer.split_off(end + 4)),
+        _ => Err(Error::other(first)),
+    }
+}
+
 async fn serve(mut stream: TcpStream, way: Way, secret: &str) -> std::io::Result<()> {
     stream.set_nodelay(true).ok();
     let mut bytes = Vec::new();

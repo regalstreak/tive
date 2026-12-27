@@ -1,5 +1,5 @@
-//! AppKit views that fill a part of the panel: an editor for text, and a web
-//! page. Like the composer, they lie above what GPUI draws, so they hide while
+//! AppKit views that fill a part of the panel: an editor for text, a web page,
+//! and what plays films and shows PDFs. Like the composer, they lie above what GPUI draws, so they hide while
 //! something of ours has to be on top.
 
 use std::cell::{Cell, RefCell};
@@ -18,10 +18,13 @@ use objc2_app_kit::{
     NSImage, NSModalResponse, NSModalResponseOK, NSOpenPanel, NSScrollView, NSTextField, NSTextView, NSView,
     NSWindowOrderingMode, NSWorkspace,
 };
+use objc2_av_foundation::AVPlayer;
+use objc2_av_kit::{AVPlayerView, AVPlayerViewControlsStyle};
 use objc2_foundation::{
-    NSArray, NSBundle, NSDictionary, NSError, NSHTTPURLResponse, NSRect, NSSize, NSString, NSURL, NSURLRequest,
-    NSURLResponse,
+    NSArray, NSBundle, NSData, NSDictionary, NSError, NSHTTPURLResponse, NSPoint, NSRect, NSSize, NSString, NSURL,
+    NSURLRequest, NSURLResponse,
 };
+use objc2_pdf_kit::{PDFDocument, PDFView};
 use objc2_web_kit::{
     WKContentWorld, WKDownload, WKDownloadDelegate, WKFrameInfo, WKNavigation, WKNavigationAction,
     WKNavigationActionPolicy, WKNavigationDelegate, WKNavigationResponse, WKNavigationResponsePolicy, WKNavigationType,
@@ -165,6 +168,99 @@ impl Editor {
 
     pub fn focus(&self) {
         self.pane.focus(&self.text);
+    }
+}
+
+/// Plays a film or a sound, or shows a PDF, as the system does.
+pub struct Viewer {
+    pane: Pane,
+    player: Option<Retained<AVPlayer>>,
+    pdf: Option<Retained<PDFView>>,
+}
+
+impl Drop for Viewer {
+    fn drop(&mut self) {
+        self.rest();
+    }
+}
+
+impl Viewer {
+    pub fn play(address: &str, window: &Window) -> Option<Self> {
+        let address = NSURL::URLWithString(&NSString::from_str(address))?;
+        // SAFETY: On the main thread, as are all calls below.
+        let (view, player) = unsafe {
+            let player = AVPlayer::playerWithURL(&address, main_thread());
+            let view = AVPlayerView::new(main_thread());
+            view.setPlayer(Some(&player));
+            view.setControlsStyle(AVPlayerViewControlsStyle::Floating);
+            view.setShowsFullScreenToggleButton(true);
+            view.setAllowsPictureInPicturePlayback(true);
+            player.play();
+            (view, player)
+        };
+        Some(Self { pane: Pane::new(Retained::into_super(view), window)?, player: Some(player), pdf: None })
+    }
+
+    pub fn read(pdf: &[u8], window: &Window) -> Option<Self> {
+        // SAFETY: As above.
+        let view = unsafe {
+            let document = PDFDocument::initWithData(PDFDocument::alloc(), &NSData::with_bytes(pdf))?;
+            let view = PDFView::new(main_thread());
+            // As wide as there is room, also when that changes.
+            view.setAutoScales(true);
+            view.setBackgroundColor(&NSColor::clearColor());
+            view.setDocument(Some(&document));
+            view
+        };
+        Some(Self { pane: Pane::new(Retained::into_super(view.clone()), window)?, player: None, pdf: Some(view) })
+    }
+
+    pub fn place(&self, bounds: Bounds<Pixels>, window: &Window) {
+        let is_first = self.pane.frame.get().is_none();
+        self.pane.place(bounds, window);
+        let Some(pdf) = self.pdf.as_ref().filter(|_| is_first) else { return };
+        // Until it had a size, it could not know where its start is.
+        // SAFETY: As above.
+        unsafe {
+            pdf.layoutDocumentView();
+            if let Some(pages) = pdf.documentView() {
+                let top = if pages.isFlipped() { 0. } else { pages.bounds().size.height };
+                pages.scrollPoint(NSPoint::new(0., top));
+            }
+        }
+    }
+
+    pub fn set_visible(&self, visible: bool) {
+        self.pane.set_visible(visible);
+    }
+
+    pub fn set_opacity(&self, opacity: f32) {
+        self.pane.set_opacity(opacity);
+    }
+
+    /// Nobody looks at it any more.
+    pub fn rest(&self) {
+        // SAFETY: As above.
+        self.player.iter().for_each(|player| unsafe { player.pause() });
+    }
+
+    /// Where it is and how it goes, for tests.
+    pub fn describe(&self) -> String {
+        // SAFETY: As above.
+        let goes =
+            self.player.as_ref().map(|player| unsafe { (player.timeControlStatus(), player.rate(), player.error()) });
+        format!("hidden: {}, {:?}, plays: {goes:?}", self.pane.view.isHidden(), self.pane.frame.get())
+    }
+
+    /// What it looks like, for tests.
+    #[cfg(feature = "pictures")]
+    pub fn picture(&self) -> Option<Vec<u8>> {
+        let view = &self.pane.view;
+        let drawn = view.bitmapImageRepForCachingDisplayInRect(view.bounds())?;
+        view.cacheDisplayInRect_toBitmapImageRep(view.bounds(), &drawn);
+        // SAFETY: As above.
+        let png = unsafe { drawn.representationUsingType_properties(NSBitmapImageFileType::PNG, &NSDictionary::new()) };
+        png.map(|png| png.to_vec())
     }
 }
 

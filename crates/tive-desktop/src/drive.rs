@@ -164,6 +164,15 @@ pub fn press_keys(workspace: Entity<Workspace>, window: &Window, cx: &mut App) {
                     _ if step.starts_with("page@") => {
                         let path = step["page@".len()..].to_owned();
                         workspace.update(cx, |w, _| {
+                            if let Some(viewer) = w.files.as_ref().and_then(|files| files.viewer()) {
+                                eprintln!("viewer {}", viewer.describe());
+                                #[cfg(all(mac, feature = "pictures"))]
+                                viewer
+                                    .picture()
+                                    .into_iter()
+                                    .for_each(|png| std::fs::write(&path, png).expect("it is writable"));
+                                return;
+                            }
                             let Some(web) = w.browser.as_ref().and_then(|browser| browser.web()) else {
                                 return eprintln!("no page");
                             };
