@@ -429,6 +429,7 @@ private struct Said: View, Equatable {
                         .tap(shrink: 0.985, felt: false, onHold: { nav.sheet = .said(message) }) { putKeyboardAway() }
                         .accessibilityAction(named: "Copy or edit") { nav.sheet = .said(message) }
                 }
+                Versions(message: message.id)
             }.frame(maxWidth: 320, alignment: .trailing).padding(.leading, 44).frame(maxWidth: .infinity, alignment: .trailing).padding(.top, 22).padding(.bottom, 14)
         } else if message.made {
             VStack(alignment: .leading, spacing: 8) {
@@ -452,6 +453,25 @@ private struct Said: View, Equatable {
             }.frame(maxWidth: .infinity, alignment: .leading).padding(.vertical, 6)
         }
     }
+}
+
+/// A prompt that was said in several ways leads to the others.
+private struct Versions: View {
+    @Environment(Store.self) private var store
+    let message: String
+
+    var body: some View {
+        if let place = store.meta.versions[message], place.count == 2 {
+            let (at, count) = (place[0], place[1])
+            HStack(spacing: 0) {
+                RoundButton("back", "What came of it before", size: 34, glyph: 14, color: at > 1 ? .soft : .faint) { if at > 1 { go(at - 1) } }
+                Text("\(at) of \(count)").type(13, .muted)
+                RoundButton("right", "What came of it after", size: 34, glyph: 14, color: at < count ? .soft : .faint) { if at < count { go(at + 1) } }
+            }.offset(x: 8)
+        }
+    }
+
+    private func go(_ to: Int) { store.command("version", ["message": message, "to": to]) }
 }
 
 /// A file for the user, wherever they are. Nothing opens by itself.

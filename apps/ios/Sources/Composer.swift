@@ -42,6 +42,8 @@ struct Composer: View {
     @Environment(Navigator.self) private var nav
     @State private var sid: String?
     @State private var focused = false
+    /// What the agent did to files since goes back as well.
+    @State private var undoesFiles = false
 
     var body: some View {
         let draft = store.draft
@@ -51,10 +53,18 @@ struct Composer: View {
             Running(nav: nav)
             Waiting()
             if nav.editing != nil {
-                Strip(icon: "edit", text: "Sends as a branch from this point") {
-                    RoundButton("close", "Stop editing", size: 36, glyph: 15) { nav.editing = nil; draft.put("") }
+                let changed = store.going?.files ?? 0
+                Strip(icon: "edit", text: changed == 0 ? "The replies after it are put aside" : "Also undo \(changed) \(changed == 1 ? "file" : "files")") {
+                    HStack(spacing: 4) {
+                        if changed > 0 { Toggle("Also undo files", isOn: $undoesFiles).labelsHidden().tint(.accent).scaleEffect(0.8) }
+                        RoundButton("close", "Stop editing", size: 36, glyph: 15) { nav.editing = nil; undoesFiles = false; store.stay(); draft.put("") }
+                    }
                 }
             }
+            if let undone = store.undone {
+                Strip(icon: "undo", text: undone) { Pill("Bring back", height: 34) { store.command("bring_back") } }
+            }
+            if let going = store.going, nav.editing == nil { GoingBack(going: going) }
             VStack(spacing: 0) {
                 if !draft.files.isEmpty {
                     ScrollView(.horizontal, showsIndicators: false) {
@@ -134,9 +144,9 @@ struct Composer: View {
     private func send() {
         let draft = store.draft, text = draft.text.trimmingCharacters(in: .whitespacesAndNewlines)
         if text.isEmpty && draft.files.isEmpty { return }
-        if let message = nav.editing { store.branch(message.id, edit: true) }
+        if let message = nav.editing { store.sayAgain(message.id, text, draft.files, files: undoesFiles) } else { store.send(text, draft.files) }
         nav.editing = nil
-        store.send(text, draft.files)
+        undoesFiles = false
         if let sid { store.prefs.keepDraft(sid, "") }
         draft.put("")
         draft.files = []
@@ -199,6 +209,33 @@ private struct Strip<End: View>: View {
             if !detail.isEmpty { Text(detail).type(13, .faint).lineLimit(1).frame(maxWidth: .infinity, alignment: .leading) }
             end
         }.padding(.leading, 14).padding(.trailing, 4).frame(height: 44).glass(Capsule()).appears()
+    }
+}
+
+/// Asked before anything goes back.
+private struct GoingBack: View {
+    @Environment(Store.self) private var store
+    let going: Going
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text("Go back to here?").type(16, .ink, .semibold)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(going.says).type(14, .muted)
+                if let stays = going.stays { Text(stays).type(14, .faint) }
+            }
+            if going.files == 0 {
+                Pill("Go back", primary: true, wide: true) { store.goBack(going.message, chat: true, files: false) }
+            } else {
+                Pill("Chat and files", primary: true, wide: true) { store.goBack(going.message, chat: true, files: true) }
+                HStack(spacing: 10) {
+                    Pill("Only the chat", wide: true) { store.goBack(going.message, chat: true, files: false) }
+                    Pill("Only the files", wide: true) { store.goBack(going.message, chat: false, files: true) }
+                }
+            }
+            Pill("Cancel", wide: true) { store.stay() }
+        }
+        .padding(16).frame(maxWidth: .infinity, alignment: .leading).glass(RoundedRectangle(cornerRadius: 24, style: .continuous)).appears()
     }
 }
 

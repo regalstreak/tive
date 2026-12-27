@@ -60,7 +60,7 @@ fun Sheets(store: Store, nav: Navigator, pickers: Pickers, sheet: Sheet) {
         Sheet.Usage -> UsageSheet(store, close)
         Sheet.Dictation -> DictationSheet(store)
         is Sheet.Chat -> ChatMenu(store, sheet.session, { nav.finding = true }, close)
-        is Sheet.Said -> SaidMenu(sheet.message, nav, close)
+        is Sheet.Said -> SaidMenu(store, sheet.message, nav, close)
         is Sheet.Project -> ProjectMenu(store, sheet.folder, close)
         is Sheet.Queued -> QueuedMenu(store, sheet.message, close)
         is Sheet.Live -> LiveSheet(store, sheet.page, close)
@@ -353,10 +353,20 @@ private fun ChatMenu(
 }
 
 @Composable
-private fun SaidMenu(message: Message, nav: Navigator, close: () -> Unit) = Column(Modifier.padding(horizontal = 8.dp)) {
+private fun SaidMenu(store: Store, message: Message, nav: Navigator, close: () -> Unit) = Column(Modifier.padding(horizontal = 8.dp)) {
     val copy = rememberCopy()
+    Option("Edit and send again", "The replies after it are put aside", "edit") {
+        // Whether there are files to go back with it.
+        store.askBack(message.id)
+        nav.editing = message
+        close()
+    }
+    Option("Go back to here…", "The chat, the files or both", "undo") { store.askBack(message.id); close() }
+    Option("Branch into a new chat", "This one stays as it is", "fork") {
+        store.branch(message.id, false)
+        close()
+    }
     Option("Copy", icon = "copy") { copy(message.text); close() }
-    Option("Edit and send again", "In a new chat, from this point", "edit") { nav.editing = message; close() }
 }
 
 @Composable

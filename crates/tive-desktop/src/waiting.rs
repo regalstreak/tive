@@ -17,6 +17,8 @@ use crate::workspace::Workspace;
 
 /// Height of one waiting message, with the gap below it.
 pub const ROW: f32 = 38.;
+/// Of the question whether to go back, without what stays.
+const GOING: f32 = 112.;
 /// Messages shown before the rest are only counted.
 const MOST: usize = 4;
 /// From here on the meter says that it gets tight.
@@ -30,6 +32,10 @@ pub enum Asked {
     Branch(String),
     /// Write this message again.
     Edit(String),
+    /// Go back to before this message.
+    Back(String),
+    /// What can be done with this message, where it was clicked.
+    Menu(String, gpui::Point<gpui::Pixels>),
     /// Show a file of the project.
     File(String),
     /// Put a copy of a file of the computer into Downloads.
@@ -55,6 +61,17 @@ impl Workspace {
                 }
                 self.show_toast("A branch: the original chat stays as it is".into(), cx);
             }
+            Asked::Back(message) => {
+                self.replica(cx, |r| {
+                    r.ask_back(message);
+                    Vec::new()
+                });
+                return self.flush(cx);
+            }
+            Asked::Menu(message, at) => {
+                self.message_menu = Some((message.clone(), *at));
+                return cx.notify();
+            }
             Asked::File(path) => self.show_file(path, window, cx),
             Asked::Save(path) => return self.save_copy(path, cx),
             Asked::Agent(sid) => return self.open_beside(Some(sid), window, cx),
@@ -62,6 +79,13 @@ impl Workspace {
                 let messages = &self.transcript.read(cx).replica.messages;
                 let Some(text) = messages.iter().find(|m| m.id == *message).map(|m| m.text.clone()) else { return };
                 self.editing = Some(message.clone());
+                self.undoes_files = false;
+                // Whether there are files to go back with it.
+                self.replica(cx, |r| {
+                    r.ask_back(message);
+                    Vec::new()
+                });
+                self.flush(cx);
                 if let Some(composer) = &self.composer {
                     composer.set_text(&text);
                 }
@@ -71,7 +95,60 @@ impl Workspace {
         cx.notify();
     }
 
+    /// What can be done with a message.
+    pub fn render_message_menu(&self, theme: Theme, window: &Window, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let (message, at) = self.message_menu.clone()?;
+        let item = |icon: &'static str, label: &'static str, asked: Asked| {
+            div()
+                .id(label)
+                .reachable(&theme)
+                .px_3()
+                .h(px(30.))
+                .flex()
+                .items_center()
+                .gap(px(9.))
+                .rounded(px(8.))
+                .cursor_pointer()
+                .hover(move |s| s.bg(theme.active))
+                .child(ui::icon(icon, &theme).size(px(13.)))
+                .child(label)
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    this.message_menu = None;
+                    this.transcript_asked(&asked, window, cx);
+                    cx.notify();
+                }))
+        };
+        let messages = &self.transcript.read(cx).replica.messages;
+        let text = messages.iter().find(|one| one.id == message)?.text.clone();
+        let size = window.viewport_size();
+        let (width, height) = (230., 4. * 30. + 8.);
+        let left = f32::from(at.x).min(f32::from(size.width) - width - 8.).max(8.);
+        let top = f32::from(at.y).min(f32::from(size.height) - height - 8.).max(8.);
+        let menu = div()
+            .absolute()
+            .left(px(left))
+            .top(px(top))
+            .w(px(width))
+            .p_1()
+            .occlude()
+            .glass(Glass::Menu, 12., &theme)
+            .text_size(px(13.))
+            .text_color(theme.text)
+            .on_mouse_down_out(cx.listener(|this, _, _, cx| {
+                this.message_menu = None;
+                cx.notify();
+            }))
+            .child(item("edit", "Edit and send again", Asked::Edit(message.clone())))
+            .child(item("undo", "Go back to here…", Asked::Back(message.clone())))
+            .child(item("fork", "Branch into a new chat", Asked::Branch(message)))
+            .child(item("copy", "Copy", Asked::Copied).on_click(move |_, _, cx| {
+                cx.write_to_clipboard(gpui::ClipboardItem::new_string(text.clone()));
+            }));
+        Some(menu.into_any_element())
+    }
+
     pub fn stop_editing(&mut self, cx: &mut Context<Self>) {
+        self.transcript.update(cx, |t, _| t.replica.going = None);
         if self.editing.take().is_some()
             && let Some(composer) = &self.composer
         {
@@ -100,8 +177,10 @@ impl Workspace {
             + usize::from(blocks > MOST)
             + queue.min(MOST)
             + usize::from(queue > MOST)
-            + usize::from(self.editing.is_some());
-        rows as f32 * ROW
+            + usize::from(self.editing.is_some())
+            + usize::from(replica.meta.undone.is_some());
+        let asks = replica.going.as_ref().filter(|_| self.editing.is_none());
+        rows as f32 * ROW + asks.map_or(0., |going| GOING + if going.left.is_empty() { 0. } else { 19. })
     }
 
     pub fn render_waiting(&self, theme: Theme, cx: &mut Context<Self>) -> Option<AnyElement> {
@@ -116,7 +195,10 @@ impl Workspace {
             BlockState::Open => 3,
             BlockState::Done => 4,
         });
-        if queue.is_empty() && blocks.is_empty() && self.editing.is_none() {
+        let replica = &self.transcript.read(cx).replica;
+        let asks = replica.going.is_some() && self.editing.is_none();
+        let undone = replica.meta.undone;
+        if queue.is_empty() && blocks.is_empty() && self.editing.is_none() && !asks && undone.is_none() {
             return None;
         }
         let strip = |id: SharedString| {
@@ -133,15 +215,81 @@ impl Workspace {
                 .text_size(px(12.5))
                 .text_color(theme.soft)
         };
+        let going = self.transcript.read(cx).replica.going.clone();
+        let changed = going.as_ref().map_or(0, |going| going.files.len());
         let editing = self.editing.is_some().then(|| {
             strip("editing".into())
                 .child(ui::icon("edit", &theme).size(px(13.)))
-                .child(div().flex_1().min_w_0().truncate().child("Sends as a branch from this point"))
+                .child(div().flex_1().min_w_0().truncate().child("The replies after it are put aside"))
+                .children((changed > 0).then(|| {
+                    let on = self.undoes_files;
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(7.))
+                        .child(format!("Also undo {changed} file{}", if changed == 1 { "" } else { "s" }))
+                        .child(ui::toggle("undoes-files", on, &theme).on_click(cx.listener(|this, _, _, cx| {
+                            this.undoes_files = !this.undoes_files;
+                            cx.notify();
+                        })))
+                }))
                 .child(
                     ui::icon_button("stop-editing", "close", &theme)
                         .size(px(22.))
                         .on_click(cx.listener(|this, _, _, cx| this.stop_editing(cx))),
                 )
+        });
+        let undone = undone.map(|undone| {
+            strip("undone".into())
+                .child(ui::icon("undo", &theme).size(px(13.)).text_color(theme.faint))
+                .child(div().flex_1().min_w_0().truncate().child(undone.says()))
+                .child(
+                    ui::button("bring-back", "Bring back", &theme)
+                        .h(px(24.))
+                        .on_click(cx.listener(|this, _, _, cx| this.command("bring_back", json!({}), cx))),
+                )
+        });
+        let asks = going.filter(|_| self.editing.is_none()).map(|going| {
+            let goes = |id: &'static str, label: &'static str, chat: bool, files: bool| {
+                let message = going.message.clone();
+                let button = if chat && (files || going.files.is_empty()) { ui::primary } else { ui::button };
+                button(id, label, &theme).on_click(cx.listener(move |this, _, _, cx| {
+                    this.replica(cx, |r| {
+                        r.go_back(&message, chat, files);
+                        Vec::new()
+                    });
+                    this.flush(cx);
+                }))
+            };
+            let buttons = match going.files.is_empty() {
+                true => vec![goes("back-chat", "Go back", true, false)],
+                false => vec![
+                    goes("back-both", "Chat and files", true, true),
+                    goes("back-chat", "Only the chat", true, false),
+                    goes("back-files", "Only the files", false, true),
+                ],
+            };
+            let height = GOING - 6. + if going.left.is_empty() { 0. } else { 19. };
+            let line = |text: String, color| div().h(px(19.)).truncate().text_color(color).child(text);
+            div()
+                .id("going")
+                .h(px(height))
+                .px(px(14.))
+                .py(px(12.))
+                .flex()
+                .flex_col()
+                .glass(Glass::Card, 14., &theme)
+                .text_size(px(12.5))
+                .text_color(theme.text)
+                .child(line("Go back to here?".into(), theme.text).font_weight(FontWeight::SEMIBOLD))
+                .child(line(going.says(), theme.muted))
+                .children(going.stays().map(|stays| line(stays, theme.faint)))
+                .child(div().mt(px(9.)).flex().gap_2().children(buttons).child(
+                    ui::button("back-not", "Cancel", &theme).on_click(cx.listener(|this, _, _, cx| {
+                        this.transcript.update(cx, |t, _| t.replica.going = None);
+                        cx.notify();
+                    })),
+                ))
         });
         let more_blocks = blocks.len().saturating_sub(MOST);
         let shown = if self.all_blocks { blocks.len() } else { MOST };
@@ -274,6 +422,8 @@ impl Workspace {
                         }))
                 }))
                 .children(rows)
+                .children(undone)
+                .children(asks)
                 .children((hidden > 0).then(|| strip("more".into()).child(format!("{hidden} more waiting"))))
                 .children(editing)
                 .with_animation("waiting", motion::fade(), |d, t| d.opacity(t))

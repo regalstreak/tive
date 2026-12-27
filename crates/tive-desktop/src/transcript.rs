@@ -1196,11 +1196,20 @@ impl Transcript {
                                 .px_4()
                                 .py(px(9.))
                                 .glass(Glass::Row, 16., theme)
+                                .on_mouse_down(
+                                    MouseButton::Right,
+                                    cx.listener(move |this, event: &gpui::MouseDownEvent, _, cx| {
+                                        let Some(message) = this.replica.messages.get(ix) else { return };
+                                        cx.emit(Asked::Menu(message.id.clone(), event.position));
+                                    }),
+                                )
                                 .child(self.text((ix, 0), &text, theme)),
                         )
                     })
+                    .children(self.render_versions(ix, theme, cx))
                     .child({
                         let (copied, id) = (text.text.clone(), self.replica.messages[ix].id.clone());
+                        let back = id.clone();
                         // Takes no room of its own: it lies in the gap below.
                         div().h(px(4.)).child(
                             div()
@@ -1219,9 +1228,16 @@ impl Transcript {
                                 .child(
                                     ui::icon_button(("edit-prompt", ix), "edit", theme)
                                         .size(px(26.))
-                                        .tooltip(ui::tip_of("Edit and send again, in a new chat"))
+                                        .tooltip(ui::tip_of("Edit and send again"))
                                         .on_click(cx.listener(move |_, _, _, cx| cx.emit(Asked::Edit(id.clone())))),
-                                ),
+                                )
+                                .child(
+                                    ui::icon_button(("back-prompt", ix), "undo", theme)
+                                        .size(px(26.))
+                                        .tooltip(ui::tip_of("Go back to here…"))
+                                        .on_click(cx.listener(move |_, _, _, cx| cx.emit(Asked::Back(back.clone())))),
+                                )
+                                .child(self.branch_button(ix, theme, cx)),
                         )
                     })
                     .into_any_element()
@@ -1322,6 +1338,36 @@ impl Transcript {
             }
         };
         div().w_full().children(head).child(row(px(8.), content)).into_any_element()
+    }
+
+    /// A prompt that was said in several ways leads to the others.
+    fn render_versions(&self, ix: usize, theme: &Theme, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let id = self.replica.messages[ix].id.clone();
+        let [at, count] = *self.replica.meta.versions.as_ref()?.get(&id)?;
+        let busy = self.replica.meta.busy;
+        let step = |name: &'static str, icon: &'static str, tip: &'static str, to: usize| {
+            let (id, there) = (id.clone(), (1..=count).contains(&to) && !busy);
+            ui::icon_button((name, ix), icon, theme)
+                .size(px(22.))
+                .tooltip(ui::tip_of(tip))
+                .when(!there, |d| d.opacity(0.35))
+                .when(there, |d| {
+                    d.on_click(cx.listener(move |this, _, _, cx| {
+                        this.replica.command("version", json!({"message": id, "to": to}));
+                        cx.notify();
+                    }))
+                })
+        };
+        let line = div()
+            .flex()
+            .items_center()
+            .gap(px(2.))
+            .text_size(px(12.))
+            .text_color(theme.muted)
+            .child(step("version-before", "back", "What came of it before", at - 1))
+            .child(format!("{at} of {count}"))
+            .child(step("version-after", "right", "What came of it after", at + 1));
+        Some(line.into_any_element())
     }
 
     /// Whether this is the first that the agent does after a prompt.
@@ -1537,7 +1583,7 @@ impl Transcript {
         let id = self.replica.messages[ix].id.clone();
         ui::icon_button(("branch", ix), "fork", theme)
             .size(px(26.))
-            .tooltip(ui::tip_of("Branch: go on from here in a new chat"))
+            .tooltip(ui::tip_of("Branch into a new chat"))
             .on_click(cx.listener(move |_, _, _, cx| cx.emit(Asked::Branch(id.clone()))))
     }
 

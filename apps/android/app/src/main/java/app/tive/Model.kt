@@ -65,6 +65,11 @@ data class Agent(
     val problem: String? = null,
 )
 
+/** What going back to before a message would do, in words. */
+@Immutable
+@Serializable
+data class Going(val message: String = "", val files: Int = 0, val says: String = "", val stays: String? = null)
+
 @Immutable
 @Serializable
 data class ShownFile(val path: String = "", val size: Long = 0)
@@ -126,6 +131,8 @@ data class Meta(
     val usage: Usage? = null,
     /** Of the plan of its agent; empty if that does not say. */
     val limits: List<Limit> = emptyList(),
+    /** By the id of a prompt that was said in several ways: which of how many. */
+    val versions: Map<String, List<Int>>? = null,
     val carriedFrom: String? = null,
     val changes: Totals? = null,
     val queue: List<Queued> = emptyList(),

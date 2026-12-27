@@ -4010,11 +4010,12 @@ impl State {
             "" => "The user is back at this computer.".into(),
             _ if phone => format!(
                 "The user writes this on their {place}, away from this computer: they see neither its screen nor its \
-                 files. Give them files with `tive show FILE`, not as a path, and keep it short."
+                 files. If they ask for a file, or one is what they need to see, give it with `tive show FILE`; not \
+                 every file you change. Keep it short."
             ),
             _ => format!(
-                "The user writes this on another computer ({place}): they do not see the screen of this one. Give them \
-                 files with `tive show FILE`."
+                "The user writes this on another computer ({place}): they do not see the screen of this one. If they \
+                 ask for a file, give it with `tive show FILE`."
             ),
         })
     }

@@ -3,7 +3,7 @@
 //!
 //! `TIVE_KEYS` is a list of steps: a keystroke for GPUI (`cmd-k`), a keystroke
 //! through AppKit (`!cmd-k`), `=text_to_put` in the composer, `+/file/to/attach`,
-//! `scroll@x,y,by`, `click@x,y` (or `,twice`), `drag@x,y,to_x`, `visit@address`, `link@of_another_computer`, `echo@40` and `draw@40` to measure the terminal and the window, `js@script_for_the_page()`, `tap@x,y` and `type@some_text` by way of the system, `edit@text_of_the_open_file`, `page@/file.png` for a picture of the web page, `wait`, or with the `pictures` feature `shot@/file.png`.
+//! `scroll@x,y,by`, `click@x,y` (or `,twice` or `,right`), `drag@x,y,to_x`, `visit@address`, `link@of_another_computer`, `echo@40` and `draw@40` to measure the terminal and the window, `js@script_for_the_page()`, `tap@x,y` and `type@some_text` by way of the system, `edit@text_of_the_open_file`, `page@/file.png` for a picture of the web page, `wait`, or with the `pictures` feature `shot@/file.png`.
 
 use std::path::PathBuf;
 use std::time::Duration;
@@ -209,8 +209,9 @@ pub fn press_keys(workspace: Entity<Workspace>, window: &Window, cx: &mut App) {
                         let mut at = step["click@".len()..].split(',').filter_map(|n| n.parse::<f32>().ok());
                         let position = point(px(at.next().unwrap_or(0.)), px(at.next().unwrap_or(0.)));
                         let click_count = if step.ends_with(",twice") { 2 } else { 1 };
-                        let down = MouseDownEvent { position, click_count, ..Default::default() };
-                        let up = MouseUpEvent { position, click_count, ..Default::default() };
+                        let button = if step.ends_with(",right") { MouseButton::Right } else { MouseButton::Left };
+                        let down = MouseDownEvent { position, click_count, button, ..Default::default() };
+                        let up = MouseUpEvent { position, click_count, button, ..Default::default() };
                         cx.update(|window, cx| {
                             window.dispatch_event(PlatformInput::MouseDown(down), cx);
                             window.dispatch_event(PlatformInput::MouseUp(up), cx);

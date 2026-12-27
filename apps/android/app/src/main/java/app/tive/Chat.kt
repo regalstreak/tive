@@ -397,6 +397,15 @@ private fun Said(store: Store, nav: Navigator, message: Message) {
                         .padding(horizontal = 15.dp, vertical = 10.dp),
                 ) { Txt(message.text, size = 16.sp) }
             }
+            // One that was said in several ways leads to the others.
+            store.meta.versions?.get(message.id)?.let { (at, count) ->
+                Row(Modifier.offset(x = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    fun go(to: Int) = store.command("version", "message" to JsonPrimitive(message.id), "to" to JsonPrimitive(to))
+                    RoundButton("back", "What came of it before", size = 34.dp, glyph = 14.dp, color = if (at > 1) colors.soft else colors.faint) { if (at > 1) go(at - 1) }
+                    Txt("$at of $count", size = 13.sp, color = colors.muted)
+                    RoundButton("right", "What came of it after", size = 34.dp, glyph = 14.dp, color = if (at < count) colors.soft else colors.faint) { if (at < count) go(at + 1) }
+                }
+            }
         }
         return
     }

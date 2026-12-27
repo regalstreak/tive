@@ -109,6 +109,8 @@ struct Meta: Equatable {
     var thinkingLevels: [String]?
     /// Of the plan of its agent; empty if that does not say.
     var limits: [Limit] = []
+    /// By the id of a prompt that was said in several ways: which of how many.
+    var versions: [String: [Int]] = [:]
     /// Why the last turn ended early: a title, what can be done, what the agent said.
     var problem: [String]?
 
@@ -123,6 +125,7 @@ struct Meta: Equatable {
         thinkingLevel = j["thinkingLevel"].text; busy = j["busy"].flag; note = j["note"].text; dialog = Dialog(j["dialog"])
         agent = j["agent"].text ?? "pi"; access = j["access"].text; carriedFrom = j["carriedFrom"].text
         let u = j["usage"], c = j["changes"], w = j["worktree"]
+        versions = (j["versions"].any as? [String: [Int]]) ?? [:]
         limits = j["limits"].list.map { Limit(name: $0["name"].str, used: $0["used"].number ?? 0, resetsAt: $0["resetsAt"].number) }
         if u.isThere { usage = Usage(used: u["used"].number, size: u["size"].number, cost: u["cost"].number) }
         if c.isThere { changes = Totals(files: c["files"].int, additions: c["additions"].int, deletions: c["deletions"].int) }
@@ -164,6 +167,16 @@ struct Attached: Equatable {
 
     init(_ j: J) {
         name = j["name"].str; mime = j["mime"].str; blob = j["blob"].str; isText = j["isText"].flag; data = j["data"].str
+    }
+}
+
+/// What going back to before a message would do, in words.
+struct Going: Equatable {
+    let message: String, files: Int, says: String, stays: String?
+
+    init?(_ j: J) {
+        if !j.isThere { return nil }
+        message = j["message"].str; files = j["files"].int; says = j["says"].str; stays = j["stays"].text
     }
 }
 

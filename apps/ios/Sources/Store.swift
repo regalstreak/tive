@@ -57,6 +57,9 @@ enum Mark: Int { case blocked, working, unseen }
     private(set) var shells: [Shell] = []
     /// What the agent of the open chat started.
     private(set) var blocks: [Started] = []
+    /// The last step back, in words, as long as it can be taken back.
+    private(set) var undone: String?
+    private(set) var going: Going?
     /// The agents that a message of the open chat started, by its id.
     private(set) var started: [String: [Started]] = [:]
     private(set) var parent: Parent?
@@ -146,7 +149,7 @@ enum Mark: Int { case blocked, working, unseen }
             return { [self] in schedules = list }
         case "meta":
             let running = u["blocks"].list.map(Started.init), agents = Self.agents(u)
-            let above = Parent(u["parent"])
+            let above = Parent(u["parent"]), back = u["undone"].text, asks = Going(u["going"])
             let next = Meta(u["meta"]), sid = u["open"].text, loads = u["loading"].flag
             return { [self] in
                 let before = meta, isSame = open == sid && !loading
@@ -155,6 +158,8 @@ enum Mark: Int { case blocked, working, unseen }
                 if running != blocks { blocks = running }
                 if agents != started { started = agents }
                 if above != parent { parent = above }
+                if back != undone { undone = back }
+                if asks != going { going = asks }
                 if isSame, let dialog = next.dialog, dialog.id != before.dialog?.id { feel(.asked) }
                 if standing != nil && before.changes != next.changes { refreshChanges() }
             }
@@ -225,6 +230,8 @@ enum Mark: Int { case blocked, working, unseen }
             let list = u["servers"].list.map { Server(port: $0["port"].int, name: $0["name"].str, ours: $0["ours"].flag) }
             return { [self] in servers = list }
         case "matches": return { [self] in matches = (u["query"].str, u["at"].list.map(\.int)) }
+        // What was asked there can be asked in another way.
+        case "went_back": return { [self] in if draft.text.allSatisfy(\.isWhitespace) { draft.put(u["text"].str) } }
         case "toast": return { [self] in toast = u["text"].text; gitBusy = false }
         case "files": return { [self] in files = (u["query"].str, u["files"].list.map(\.str)) }
         case "found":
@@ -357,8 +364,22 @@ enum Mark: Int { case blocked, working, unseen }
 
     func send(_ message: String, _ outgoing: [Outgoing]) {
         feel(.sent)
-        let files = outgoing.map { ["name": $0.name, "mimeType": $0.mime, "data": $0.data, "isText": $0.isText] as [String: Any] }
-        Core.call("send", ["text": message, "attachments": files])
+        Core.call("send", ["text": message, "attachments": wire(outgoing)])
+    }
+
+    private func wire(_ outgoing: [Outgoing]) -> [[String: Any]] {
+        outgoing.map { ["name": $0.name, "mimeType": $0.mime, "data": $0.data, "isText": $0.isText] }
+    }
+
+    /// Asks what going back to before a message would do.
+    func askBack(_ message: String) { Core.call("ask_back", ["message": message]) }
+    func goBack(_ message: String, chat: Bool, files: Bool) { Core.call("go_back", ["message": message, "chat": chat, "files": files]) }
+    func stay() { Core.call("stay") }
+
+    /// Says a message in another way. What came of the first is put aside.
+    func sayAgain(_ message: String, _ text: String, _ outgoing: [Outgoing], files: Bool) {
+        feel(.sent)
+        Core.call("say_again", ["message": message, "text": text, "attachments": wire(outgoing), "files": files])
     }
 
     func branch(_ message: String, edit: Bool) { Core.call("branch", ["message": message, "edit": edit]) }

@@ -97,6 +97,9 @@ class Store(private val context: Context) {
     var shells by mutableStateOf(emptyList<Shell>())
     /** What the agent of the open chat started. */
     var blocks by mutableStateOf(emptyList<Started>())
+    /** The last step back, in words, as long as it can be taken back. */
+    var undone by mutableStateOf<String?>(null)
+    var going by mutableStateOf<Going?>(null)
     /** The agents that a message of the open chat started, by its id. */
     var started by mutableStateOf(emptyMap<String, List<Started>>())
     var parent by mutableStateOf<Parent?>(null)
@@ -210,6 +213,7 @@ class Store(private val context: Context) {
             val running = update.read<List<Started>>("blocks").orEmpty();
             val agents = update.read<Map<String, List<Started>>>("started").orEmpty()
             val above = update.read<Parent>("parent")
+            val asks = update.read<Going>("going")
             val next = update.read<Meta>("meta") ?: Meta();
             {
                 val before = meta
@@ -220,6 +224,8 @@ class Store(private val context: Context) {
                 blocks = running
                 started = agents
                 parent = above
+                undone = update.text("undone")
+                going = asks
                 if (isSame && next.dialog != null && next.dialog.id != before.dialog?.id) feel(Feel.Asked)
                 if (standing != null && before.changes != next.changes) refreshChanges()
             }
@@ -343,6 +349,8 @@ class Store(private val context: Context) {
             { speech = next }
         }
         "transcribed" -> ({ voice.written(update.text("id"), update.text("text"), update.text("problem"), sendDraft) })
+        // What was asked there can be asked in another way.
+        "went_back" -> ({ if (draft.text.isBlank()) draft.put(update.text("text").orEmpty()) })
         "toast" -> ({ toast = update.text("text"); gitBusy = false })
         "files" -> {
             val list = update.read<List<String>>("files").orEmpty();
@@ -525,18 +533,33 @@ class Store(private val context: Context) {
 
     fun send(message: String, outgoing: List<Outgoing>) {
         feel(Feel.Sent)
-        val files = outgoing.map {
-            buildJsonObject {
-                put("name", JsonPrimitive(it.name))
-                put("mimeType", JsonPrimitive(it.mime))
-                put("data", JsonPrimitive(it.data))
-                put("isText", JsonPrimitive(it.isText))
-            }
-        }
-        tell("send", "text" to text(message), "attachments" to JsonArray(files))
+        tell("send", "text" to text(message), "attachments" to wire(outgoing))
     }
 
+    private fun wire(outgoing: List<Outgoing>) = JsonArray(outgoing.map {
+        buildJsonObject {
+            put("name", JsonPrimitive(it.name))
+            put("mimeType", JsonPrimitive(it.mime))
+            put("data", JsonPrimitive(it.data))
+            put("isText", JsonPrimitive(it.isText))
+        }
+    })
+
     fun branch(message: String, edit: Boolean) = tell("branch", "message" to text(message), "edit" to JsonPrimitive(edit))
+
+    /** Asks what going back to before a message would do. */
+    fun askBack(message: String) = tell("ask_back", "message" to text(message))
+
+    fun goBack(message: String, chat: Boolean, files: Boolean) =
+        tell("go_back", "message" to text(message), "chat" to JsonPrimitive(chat), "files" to JsonPrimitive(files))
+
+    fun stay() = tell("stay")
+
+    /** Says a message in another way. What came of the first is put aside. */
+    fun sayAgain(message: String, text: String, outgoing: List<Outgoing>, files: Boolean) = tell(
+        "say_again", "message" to text(message), "text" to text(text),
+        "attachments" to wire(outgoing), "files" to JsonPrimitive(files),
+    )
 
     fun loadEarlier() = tell("earlier")
 

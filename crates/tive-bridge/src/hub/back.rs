@@ -47,6 +47,12 @@ fn is_prompt(message: &ChatMessage) -> bool {
     message.role == Role::User && message.notice().is_none()
 }
 
+/// How many messages people would count from there on.
+fn said_from(messages: &[ChatMessage], at: usize) -> usize {
+    let said = messages[at..].iter().filter(|one| one.role != Role::Tool && one.notice().is_none());
+    said.filter(|one| !one.text.trim().is_empty()).count()
+}
+
 /// For a chat that goes on from another, up to one of its messages: the chat its
 /// agent can take the memory from, and what was said for one that cannot.
 pub fn goes_on_from(old: &Session, end: usize) -> (Option<Fork>, Option<String>) {
@@ -216,9 +222,7 @@ impl State {
     fn going_back(&mut self, conn: u64, sid: &str, command: &Value) -> Result<(), String> {
         let (at, prompt) = self.way_back(sid, text_of(command, "message"))?;
         let Some(session) = self.sessions.get(sid) else { return Ok(()) };
-        let said =
-            session.messages.all()[at..].iter().filter(|one| one.role != Role::Tool && !one.text.trim().is_empty());
-        let count = said.filter(|one| one.notice().is_none()).count();
+        let count = said_from(session.messages.all(), at);
         let mut frame = json!({"type": "going_back", "id": command["id"], "sid": sid, "message": command["message"],
             "messages": count, "files": [], "left": []});
         let (hub, cwd, sid) = (self.hub.clone(), session.cwd.clone(), sid.to_owned());
@@ -274,7 +278,7 @@ impl State {
         let (at, prompt) = self.way_back(&sid, text_of(&command, "message"))?;
         let session = self.sessions.get(&sid).ok_or("no such session")?;
         let messages = session.messages.all();
-        let (text, count) = (messages[at].text.clone(), messages.len() - at);
+        let (text, count) = (messages[at].text.clone(), said_from(messages, at));
         let left = files.as_ref().map(|files| files.left.clone()).unwrap_or_default();
         let mut undone = Undone { messages: 0, from: None, files };
         if command["chat"] != false {
@@ -287,8 +291,11 @@ impl State {
         self.emit_meta(&sid);
         // What was asked there can be asked in another way.
         let frame = json!({"type": "went_back", "id": command["id"], "sid": sid, "text": text, "left": left,
-            "chat": command["chat"] != false});
+            "chat": command["chat"] != false, "then": command["then"].is_object()});
         self.send(conn, &frame);
+        if command["then"].is_object() {
+            self.command(conn, command["then"].clone(), false);
+        }
         Ok(())
     }
 

@@ -60,6 +60,8 @@ pub enum Change {
     Page(Value),
     /// An agent wants something of the browser.
     BrowserAsk(Value),
+    /// The chat is back at before a prompt, which this said.
+    WentBack(String),
     /// `terminal_started`, `terminal_output` or `terminal_size`.
     Terminal(Value),
     /// What serves something on the machine of the bridge.
@@ -251,6 +253,64 @@ pub struct Usage {
     pub cost: Option<f64>,
 }
 
+/// How much went back: messages, and files.
+#[derive(Clone, Copy, Debug, Default, Deserialize, Serialize, PartialEq)]
+#[serde(default)]
+pub struct Undone {
+    pub messages: usize,
+    pub files: usize,
+}
+
+/// What going back to before a message would do.
+#[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq)]
+#[serde(default)]
+pub struct Going {
+    pub message: String,
+    pub messages: usize,
+    /// Files the agent changed since, and those it would leave alone.
+    pub files: Vec<String>,
+    pub left: Vec<String>,
+}
+
+fn count(count: usize, one: &str) -> String {
+    format!("{count} {one}{}", if count == 1 { "" } else { "s" })
+}
+
+impl Undone {
+    /// "Put aside: 4 messages, 5 files"
+    pub fn says(&self) -> String {
+        let parts = [(self.messages, "message"), (self.files, "file")];
+        let parts = parts.into_iter().filter(|(many, _)| *many > 0).map(|(many, one)| count(many, one));
+        format!("Put aside: {}", parts.collect::<Vec<_>>().join(", "))
+    }
+}
+
+impl Going {
+    /// "4 messages are put aside. 5 files were changed since."
+    pub fn says(&self) -> String {
+        let are = |many: usize| if many == 1 { "is" } else { "are" };
+        let were = |many: usize| if many == 1 { "was" } else { "were" };
+        let mut said = format!("{} {} put aside.", count(self.messages, "message"), are(self.messages));
+        if !self.files.is_empty() {
+            said += &format!(" {} {} changed since.", count(self.files.len(), "file"), were(self.files.len()));
+        }
+        said
+    }
+
+    /// "notes.txt stays as it is, because it was changed again."
+    pub fn stays(&self) -> Option<String> {
+        let name = |path: &String| path.rsplit('/').next().unwrap_or(path).to_owned();
+        let names: Vec<_> = self.left.iter().map(name).collect();
+        match &names[..] {
+            [] => None,
+            [one] => Some(format!("{one} stays as it is, because it was changed again.")),
+            [one, more @ ..] => {
+                Some(format!("{one} and {} more stay as they are, because they were changed again.", more.len()))
+            }
+        }
+    }
+}
+
 /// How much of a plan is used, from 0 to 1.
 #[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq)]
 #[serde(rename_all = "camelCase", default)]
@@ -334,6 +394,10 @@ pub struct Meta {
     pub usage: Option<Usage>,
     /// Of the plan of its agent; empty if that does not say.
     pub limits: Vec<Limit>,
+    /// The last step back, as long as it can be taken back.
+    pub undone: Option<Undone>,
+    /// By the id of a prompt that was said in several ways: which of how many.
+    pub versions: Option<HashMap<String, [usize; 2]>>,
     /// Nothing outside of a git repository.
     pub changes: Option<Totals>,
     pub queue: Vec<Queued>,
@@ -672,6 +736,8 @@ impl Pane {
 pub struct Replica {
     pub connected: bool,
     pub sessions: Vec<SessionRow>,
+    /// What going back would do, once it was asked.
+    pub going: Option<Going>,
     pub agents: Vec<Agent>,
     /// Agents that Tive knows but this machine does not have.
     pub missing: Vec<Agent>,
@@ -773,6 +839,26 @@ impl Replica {
         let command = json!({"type": "hand_over", "sid": self.open, "agent": agent, "model": wire(&model)});
         let start = Start { cwd: self.meta.cwd.clone(), agent: agent.to_owned(), model, ..Start::default() };
         self.create(command, start)
+    }
+
+    /// Asks what going back to before a message would do; see `going`.
+    pub fn ask_back(&mut self, message: &str) {
+        self.going = None;
+        self.command("going_back", json!({"message": message}));
+    }
+
+    pub fn go_back(&mut self, message: &str, chat: bool, files: bool) {
+        self.going = None;
+        self.command("go_back", json!({"message": message, "chat": chat, "files": files}));
+    }
+
+    /// Says a message in another way. What came of the first is put aside.
+    pub fn say_again(&mut self, message: &str, text: &str, attachments: Vec<Value>, files: bool) {
+        self.going = None;
+        let id = uuid::Uuid::new_v4().to_string();
+        let then = json!({"type": "prompt", "sid": self.open, "localId": id, "text": text,
+            "attachments": attachments, "from": DEVICE});
+        self.command("go_back", json!({"message": message, "chat": true, "files": files, "then": then}));
     }
 
     /// Goes on from a message in a new chat: after its turn, or, to `edit` it,
@@ -1041,6 +1127,17 @@ impl Replica {
                 vec![Change::Pages]
             }
             "page_picture" | "page_opened" => vec![Change::Page(frame)],
+            "going_back" if ours => {
+                self.going = Some(parse(&frame));
+                vec![Change::Meta]
+            }
+            "went_back" if ours => {
+                self.going = None;
+                match frame["chat"] == true && frame["then"] != true {
+                    true => vec![Change::WentBack(parse(&frame["text"])), Change::Meta],
+                    false => vec![Change::Meta],
+                }
+            }
             "servers" if ours => vec![Change::Servers(frame)],
             "dir_listing" => vec![Change::Listing(frame)],
             "speech" => {
@@ -1126,6 +1223,7 @@ impl Replica {
 
     fn snapshot(&mut self, mut frame: Value) -> Vec<Change> {
         self.loading = false;
+        self.going = None;
         self.seq = frame["seq"].as_u64().unwrap_or(0);
         self.meta = parse(&frame["meta"]);
         self.earlier = frame["start"].as_u64().unwrap_or(0) as usize;

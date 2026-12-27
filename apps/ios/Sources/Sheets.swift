@@ -404,8 +404,15 @@ private struct SaidMenu: View {
 
     var body: some View {
         VStack(spacing: 0) {
+            Option("Edit and send again", "The replies after it are put aside", icon: "edit") {
+                // Whether there are files to go back with it.
+                store.askBack(message.id)
+                nav.editing = message
+                dismiss()
+            }
+            Option("Go back to here…", "The chat, the files or both", icon: "undo") { store.askBack(message.id); dismiss() }
+            Option("Branch into a new chat", "This one stays as it is", icon: "fork") { store.branch(message.id, edit: false); dismiss() }
             Option("Copy", icon: "copy") { store.copy(message.text); dismiss() }
-            Option("Edit and send again", "In a new chat, from this point", icon: "edit") { nav.editing = message; dismiss() }
         }.padding(.horizontal, 8)
     }
 }

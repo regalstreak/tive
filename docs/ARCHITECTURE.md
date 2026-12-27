@@ -86,6 +86,12 @@ Env: `PORT`, `PI_TOKEN` (comma-separated allowlist), `PI_CWD`, `PI_BIN`,
   `tive show FILE` (`file_show`) puts a file into the chat: its output lists it, and apps draw a card
   from that (`ChatMessage::shows`). Phones are notified if nobody looks at the chat.
 - **Free commands.** `tive help`, `show`, `list` and those about agents are never asked about (`is_ours`).
+- **Going back** (`hub/back.rs`). `go_back {message, chat?, files?, then?}` takes a chat back to before a prompt,
+  in place; `then` is a prompt to send at once, for one that is said in another way. What it was stays as
+  a version (`versions/<sid>/`), and `meta.versions` says which prompts have others (`version {message,
+  to}`). Files go back by the trees kept for every turn (`refs/tive/<sid>/`, with the number of its
+  prompt), latest first, but for those that changed since. `going_back` says beforehand what would
+  happen, `bring_back` takes the last step back back until something is said again (`meta.undone`).
 - **Plans.** `meta.limits [{name, used, resetsAt}]` says how much of the plan of a chat's agent is
   used (0 to 1). Claude (`get_usage`) and Codex (`account/rateLimits/read`) are asked in the chat
   after each turn, Antigravity by a command (`Kind::limits`) that all its chats share for a minute.

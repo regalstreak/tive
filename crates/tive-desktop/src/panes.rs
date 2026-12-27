@@ -3,7 +3,6 @@
 //! something of ours has to be on top.
 
 use std::cell::{Cell, RefCell};
-use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::OnceLock;
 

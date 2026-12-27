@@ -47,6 +47,7 @@ pub fn changes(replica: &Replica, live: Option<&Live>, changes: Vec<Change>, out
             },
             Change::Removed(at) => json!({"t": "remove", "at": at}),
             Change::Toast(text) => json!({"t": "toast", "text": text}),
+            Change::WentBack(text) => json!({"t": "went_back", "text": text}),
             Change::Done { sid, title, snippet } => {
                 json!({"t": "done", "sid": sid, "title": title, "snippet": snippet})
             }
@@ -102,7 +103,9 @@ fn terminals(replica: &Replica) -> Value {
 fn meta(replica: &Replica) -> Value {
     let parent = replica.parent().map(|row| json!({"sid": row.sid, "title": row.title()}));
     json!({"t": "meta", "open": replica.open, "creating": replica.is_creating(), "loading": replica.is_loading(),
-        "meta": replica.meta, "blocks": replica.blocks(), "started": replica.started(), "parent": parent})
+        "meta": replica.meta, "blocks": replica.blocks(), "started": replica.started(), "parent": parent,
+        "undone": replica.meta.undone.map(|undone| undone.says()), "going": replica.going.as_ref().map(|going| json!({
+            "message": going.message, "files": going.files.len(), "says": going.says(), "stays": going.stays()}))})
 }
 
 fn reset(replica: &Replica, live: Option<&Live>) -> Value {
