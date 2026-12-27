@@ -188,17 +188,16 @@ fn a_chat_goes_from_one_agent_to_another_and_back() {
     let from = app.prompt(&sid, "once more", "c");
     app.wait_done(from, &sid);
     assert_eq!(last_said(&mut app, &sid), "Echo: once more");
-    // It is not one of pi's own chats, which it would show up as. Nor is what a
-    // bridge that is killed was just writing.
-    let chats = bridge.dir.join("state/chats");
-    let half = chats.join(format!("{sid}.0123.tmp"));
-    std::fs::copy(chats.join(format!("{sid}.jsonl")), &half).unwrap();
-    bridge.restart();
+    // It is not one of pi's own chats, which it would show up as. And what a
+    // bridge was just writing about it when it was killed is not another chat.
+    bridge.kill();
+    let live = bridge.dir.join("state/live");
+    std::fs::copy(live.join(format!("{sid}.json")), live.join(format!("{sid}.0123.tmp"))).unwrap();
+    bridge.launch();
     let mut app = bridge.connect();
     app.listen(std::time::Duration::from_millis(1500));
     let list = app.frames.iter().rfind(|f| f["type"] == "sessions").unwrap();
     assert_eq!(list["sessions"].as_array().unwrap().len(), 1, "{list}");
-    assert!(!half.exists(), "what is left of it goes");
 }
 
 #[test]

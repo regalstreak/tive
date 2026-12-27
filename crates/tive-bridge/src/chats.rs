@@ -43,15 +43,6 @@ pub struct Chats {
 impl Chats {
     pub fn load(folder: PathBuf) -> Self {
         let files = std::fs::read_dir(&folder).into_iter().flatten().flatten().map(|entry| entry.path());
-        // One that was being written when the bridge was killed is no chat.
-        let is_whole = |path: &std::path::PathBuf| {
-            let is_partial = path.extension().is_some_and(|extension| extension == "tmp");
-            if is_partial {
-                std::fs::remove_file(path).ok();
-            }
-            !is_partial
-        };
-        let files = files.filter(is_whole);
         let heads = files.filter(|path| path.extension().is_some_and(|e| e == "jsonl")).filter_map(|path| {
             let mut first = String::new();
             BufReader::new(std::fs::File::open(&path).ok()?).read_line(&mut first).ok()?;

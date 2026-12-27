@@ -1742,6 +1742,11 @@ impl State {
             .map(|held| (text_of(&held, "id").to_owned(), held))
             .collect();
         for path in files {
+            // Half written when the bridge was killed; the one before it is whole.
+            if path.extension().is_some_and(|extension| extension == "tmp") {
+                std::fs::remove_file(&path).ok();
+                continue;
+            }
             let sid = path.file_stem().unwrap_or_default().to_string_lossy().into_owned();
             let live: Option<Value> = std::fs::read(&path).ok().and_then(|raw| serde_json::from_slice(&raw).ok());
             let Some(live) = live else { continue };
