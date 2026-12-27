@@ -233,6 +233,12 @@ impl Transcript {
                     self.remeasure_tail();
                 }
                 Change::Blob { blob, data, .. } => self.load_image(blob.clone(), data.clone(), cx),
+                // What agents do that were started here shows in between.
+                Change::Sessions => {
+                    let all = self.replica.messages.iter().enumerate().filter(|(_, message)| message.starts_agents());
+                    let all: Vec<_> = all.map(|(at, _)| at).filter(|at| *at < self.list.item_count()).collect();
+                    all.into_iter().for_each(|at| self.remeasure_run(at));
+                }
                 _ => {}
             }
         }
@@ -323,7 +329,7 @@ impl Transcript {
         self.replica.messages.get(ix).is_some_and(|m| match m.role {
             Role::User => false,
             Role::Assistant => m.text.trim().is_empty(),
-            Role::Tool => !m.is_picture(),
+            Role::Tool => !m.is_picture() && (!m.starts_agents() || self.replica.started_by(m).is_empty()),
         })
     }
 
@@ -1156,9 +1162,17 @@ impl Transcript {
         if ix >= self.tail() {
             return self.render_tail(theme, cx);
         }
+        let head = self.starts_answer(ix).then(|| self.render_head(theme));
         let run = self.run_of(ix);
         if !run.is_empty() {
-            return self.render_activity(ix, run, theme, cx);
+            let activity = self.render_activity(ix, run, theme, cx);
+            return div().w_full().children(head).child(activity).into_any_element();
+        }
+        if let Some(notice) = self.replica.messages[ix].notice() {
+            let line = div().flex().items_center().gap_2().text_size(px(12.5)).text_color(theme.faint);
+            let line =
+                line.child(ui::icon("check", theme).size(px(12.)).text_color(theme.faint)).child(notice.to_owned());
+            return row(px(8.), line.into_any_element());
         }
         let content = match self.replica.messages[ix].role {
             Role::User => {
@@ -1297,13 +1311,176 @@ impl Transcript {
                 }
                 answer
             }
+            Role::Tool if self.replica.messages[ix].starts_agents() => self.render_started(ix, theme, cx),
             // A picture it made; any other tool is activity.
             Role::Tool => {
                 let pictures = self.render_attachments(ix, PICTURE, theme, cx);
                 div().flex().flex_col().gap_2().children(pictures).into_any_element()
             }
         };
-        row(px(8.), content)
+        div().w_full().children(head).child(row(px(8.), content)).into_any_element()
+    }
+
+    /// Whether this is the first that the agent does after a prompt.
+    fn starts_answer(&self, ix: usize) -> bool {
+        let messages = &self.replica.messages;
+        let is_prompt = |at: usize| messages.get(at).is_some_and(|m| m.role == Role::User && m.notice().is_none());
+        !self.is_page && !is_prompt(ix) && ix.checked_sub(1).is_some_and(is_prompt)
+    }
+
+    /// Who answers.
+    fn render_head(&self, theme: &Theme) -> AnyElement {
+        let agent = self.replica.current_agent();
+        let name = agent.map_or_else(|| self.replica.meta.agent.clone(), |agent| agent.name.clone());
+        let id = agent.map_or("pi", |agent| &agent.id);
+        let line = div()
+            .flex()
+            .items_center()
+            .gap(px(7.))
+            .text_size(px(12.5))
+            .font_weight(FontWeight::MEDIUM)
+            .text_color(theme.muted)
+            .child(ui::agent_icon(id, theme).size(px(14.)).text_color(theme.soft))
+            .child(name);
+        row(px(4.), line.into_any_element())
+    }
+
+    /// The agents that a tool started, each with what it does and asks and the
+    /// pictures it made.
+    fn render_started(&mut self, ix: usize, theme: &Theme, cx: &mut Context<Self>) -> AnyElement {
+        let message = self.replica.messages[ix].id.clone();
+        let all = self.replica.started_by(&self.replica.messages[ix]);
+        let lines = all.into_iter().map(|one| self.render_agent(&message, one, theme, cx));
+        let lines: Vec<_> = lines.collect();
+        div().flex().flex_col().gap_2().children(lines).into_any_element()
+    }
+
+    fn render_agent(
+        &mut self,
+        message: &str,
+        one: tive_core::replica::Block,
+        theme: &Theme,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        use tive_core::replica::BlockState::{Failed, Waiting, Working};
+        let id = |what: &str| SharedString::from(format!("{what} {}", one.id));
+        let pictures = one.made.iter().map(|path| {
+            let name = path.rsplit('/').next().unwrap_or(path).to_owned();
+            self.render_picture(picture_id(message, path), name, PICTURE, theme, cx)
+        });
+        let pictures: Vec<_> = pictures.collect();
+        let runs = matches!(one.state, Working | Waiting);
+        let seconds = (now_ms() - one.since).max(0) / 1000;
+        let time = match seconds {
+            _ if one.state != Working || one.since == 0 => String::new(),
+            0..60 => format!("{seconds}s"),
+            _ => format!("{}m {}s", seconds / 60, seconds % 60),
+        };
+        let color = match one.state {
+            Waiting => theme.working,
+            Failed => theme.removed,
+            _ => theme.soft,
+        };
+        let is_code = one.verb.starts_with("wants");
+        let sign = div()
+            .flex_none()
+            .size(px(28.))
+            .rounded(px(9.))
+            .flex()
+            .items_center()
+            .justify_center()
+            .bg(theme.active)
+            .child(ui::agent_icon(&one.agent, theme).size(px(15.)).text_color(color));
+        let sentence = div()
+            .flex()
+            .items_center()
+            .gap(px(5.))
+            .min_w_0()
+            .child(div().flex_none().font_weight(FontWeight::SEMIBOLD).text_color(theme.text).child(one.name.clone()))
+            .child(div().flex_none().text_color(theme.muted).child(one.verb.clone()))
+            .child(
+                div()
+                    .min_w_0()
+                    .truncate()
+                    .text_color(theme.text)
+                    .when(is_code, |d| d.font_family(MONO).text_size(px(12.)))
+                    .child(one.about.lines().next().unwrap_or_default().to_owned()),
+            );
+        // What it came to is only worth a line if there is no picture to see.
+        let detail = one.detail.split_whitespace().collect::<Vec<_>>().join(" ");
+        let detail = Some(detail).filter(|text| !text.is_empty() && !is_code && pictures.is_empty());
+        let (opens, stops, again) = (one.id.clone(), one.id.clone(), one.id.clone());
+        let answers = one.dialog.as_ref().filter(|_| one.state == Waiting).map(|dialog| {
+            let confirms = dialog.method == "confirm";
+            let options = if confirms { ["Allow", "Deny"].map(str::to_owned).to_vec() } else { dialog.options.clone() };
+            let buttons = options.into_iter().enumerate().map(|(at, option)| {
+                let (sid, asked, value) = (one.id.clone(), dialog.id.clone(), option.clone());
+                let button = if at == 0 { ui::primary } else { ui::button };
+                button(id(&format!("answer {at}")), option, theme).on_click(cx.listener(move |this, _, _, cx| {
+                    cx.stop_propagation();
+                    let mut answer = json!({"type": "ui_response", "sid": sid, "id": asked});
+                    match confirms {
+                        true => answer["confirmed"] = (at == 0).into(),
+                        false => answer["value"] = value.clone().into(),
+                    }
+                    this.replica.request(answer);
+                    cx.notify();
+                }))
+            });
+            div().mt(px(10.)).ml(px(39.)).flex().flex_wrap().gap_2().children(buttons.collect::<Vec<_>>())
+        });
+        let hover = theme.raised;
+        let card = div()
+            .id(id("agent"))
+            .group("agent")
+            .reachable(theme)
+            .px(px(12.))
+            .py(px(10.))
+            .glass(Glass::Card, 14., theme)
+            .cursor_pointer()
+            .hover(move |s| s.bg(hover))
+            .text_size(px(13.5))
+            .on_click(cx.listener(move |_, _, _, cx| cx.emit(Asked::Agent(opens.clone()))))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(11.))
+                    .child(sign)
+                    .child(div().flex_1().min_w_0().child(sentence).children(
+                        detail.map(|text| div().truncate().text_size(px(12.5)).text_color(theme.faint).child(text)),
+                    ))
+                    .when(one.state == Working, |d| {
+                        d.child(div().flex_none().text_size(px(12.5)).text_color(theme.faint).child(time))
+                            .child(ui::working("agent-working", theme))
+                    })
+                    .when(one.state == Failed, |d| {
+                        d.child(ui::button(id("again"), "Try again", theme).on_click(cx.listener(
+                            move |this, _, _, cx| {
+                                cx.stop_propagation();
+                                this.replica.command(
+                                    "block_tell",
+                                    json!({"block": again, "text": "Try again.", "tells": true}),
+                                );
+                                cx.notify();
+                            },
+                        )))
+                    })
+                    .when(runs, |d| {
+                        d.child(
+                            ui::icon_button(id("stop"), "stop", theme)
+                                .size(px(24.))
+                                .tooltip(ui::tip_of("Stop it"))
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    cx.stop_propagation();
+                                    this.replica.command("block_close", json!({"block": stops}));
+                                    cx.notify();
+                                })),
+                        )
+                    }),
+            )
+            .children(answers);
+        div().child(card).children(pictures.into_iter().map(|one| div().mt_2().child(one))).into_any_element()
     }
 
     fn branch_button(&self, ix: usize, theme: &Theme, cx: &mut Context<Self>) -> gpui::Stateful<gpui::Div> {
@@ -1616,6 +1793,10 @@ fn activity_row(
         .hover(move |s| s.text_color(theme.text))
         .child(ui::icon(icon, &theme).size(px(13.)).text_color(theme.faint))
         .child(div().flex_none().child(label.into()))
+}
+
+fn now_ms() -> i64 {
+    chrono::Utc::now().timestamp_millis()
 }
 
 /// Icon and name for a tool.

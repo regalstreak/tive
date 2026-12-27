@@ -118,6 +118,8 @@ pub struct SessionRow {
     pub dialog: Option<Dialog>,
     pub since: i64,
     pub made: Vec<String>,
+    /// How many that it started work right now. Set by `nested`.
+    pub helpers: usize,
 }
 
 /// A chat in which something was said.
@@ -161,6 +163,21 @@ pub fn nested(rows: Vec<SessionRow>) -> Vec<SessionRow> {
     top.into_iter().for_each(|row| place(row, &mut children, &mut all));
     // Only what goes around in circles is left.
     all.extend(children);
+    // Lists show only the ones on top, which speak for those below.
+    let mut top = 0;
+    for at in 0..all.len() {
+        if all[at].by.is_none() {
+            top = at;
+            continue;
+        }
+        let (busy, asks) = (all[at].busy, all[at].blocked.then(|| all[at].activity.clone()));
+        if let Some(row) = all.get_mut(top).filter(|row| row.by.is_none()) {
+            row.helpers += usize::from(busy);
+            if let Some(asks) = asks.filter(|_| !row.blocked) {
+                (row.blocked, row.activity) = (true, asks);
+            }
+        }
+    }
     all
 }
 
@@ -446,9 +463,35 @@ pub struct Block {
     pub dialog: Option<Dialog>,
     pub since: i64,
     pub made: Vec<String>,
+    /// All of it as a sentence about an agent, the same in every app: "Codex",
+    /// "is working on", "“Sunset picture”".
+    pub name: String,
+    pub verb: String,
+    pub about: String,
 }
 
 impl Block {
+    /// What a chat does, for the one that started it.
+    fn say(mut self, name: &str) -> Self {
+        let title = format!("“{}”", self.title.trim());
+        let asked = self.dialog.as_ref().map(|dialog| (dialog.title.clone(), dialog.message.clone()));
+        let (verb, about) = match (self.state, asked) {
+            (BlockState::Waiting, Some((title, message))) if title.starts_with("Run this") => ("wants to run", message),
+            (BlockState::Waiting, Some((title, message))) if title.starts_with("Change this") => {
+                ("wants to change", message)
+            }
+            (BlockState::Waiting, Some((title, message))) => {
+                self.detail = message;
+                ("asks:", title)
+            }
+            (BlockState::Waiting | BlockState::Working, _) => ("is working on", title),
+            (BlockState::Failed, _) => ("could not finish", title),
+            _ => ("finished", title),
+        };
+        (self.name, self.verb, self.about) = (name.to_owned(), verb.to_owned(), about);
+        self
+    }
+
     fn of_chat(row: &SessionRow) -> Self {
         let state = match () {
             () if row.blocked => BlockState::Waiting,
@@ -457,17 +500,22 @@ impl Block {
             () => BlockState::Done,
         };
         let detail = if row.busy || row.blocked { &row.activity } else { &row.outcome };
+        // One line of what was written for a page.
+        let detail = detail.replace(['`', '*', '#'], "");
         Self {
             id: row.sid.clone(),
             kind: BlockKind::Chat,
             title: row.title().to_owned(),
-            detail: detail.clone(),
+            detail,
             state,
             agent: row.agent.clone(),
             branch: row.worktree.clone(),
             dialog: row.dialog.clone(),
             since: row.since,
             made: row.made.clone(),
+            name: String::new(),
+            verb: String::new(),
+            about: String::new(),
         }
     }
 
@@ -490,6 +538,9 @@ impl Block {
             dialog: None,
             since: 0,
             made: Vec::new(),
+            name: String::new(),
+            verb: String::new(),
+            about: String::new(),
         }
     }
 
@@ -510,6 +561,9 @@ impl Block {
             dialog: None,
             since: 0,
             made: Vec::new(),
+            name: String::new(),
+            verb: String::new(),
+            about: String::new(),
         }
     }
 
@@ -839,7 +893,17 @@ impl Replica {
             found = self.children().filter(is_free).filter(|row| row.busy).collect();
         }
         found.sort_by_key(|row| row.since);
-        found.into_iter().map(Block::of_chat).collect()
+        let name =
+            |row: &SessionRow| self.agent(&row.agent).map_or_else(|| row.agent.clone(), |agent| agent.name.clone());
+        found.into_iter().map(|row| Block::of_chat(row).say(&name(row))).collect()
+    }
+
+    /// The same for all messages that started any, by their id.
+    pub fn started(&self) -> std::collections::BTreeMap<String, Vec<Block>> {
+        let all = self.messages.iter().filter(|message| message.starts_agents());
+        all.map(|message| (message.id.clone(), self.started_by(message)))
+            .filter(|(_, blocks)| !blocks.is_empty())
+            .collect()
     }
 
     /// What was started from the open chat, as far as it still matters and does

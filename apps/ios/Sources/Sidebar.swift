@@ -32,8 +32,9 @@ struct Sidebar: View {
 
     var body: some View {
         let rows = rows()
-        let waiting = store.sessions.count { store.markOf($0) == .blocked }
-        let working = store.sessions.count { store.markOf($0) == .working }
+        // Those that a chat started show in that one.
+        let waiting = store.sessions.count { $0.by == nil && store.markOf($0) == .blocked }
+        let working = store.sessions.count { $0.by == nil && store.markOf($0) == .working }
         VStack(spacing: 0) {
             HStack {
                 Text("Tive").type(24, .ink, .semibold)
@@ -133,7 +134,7 @@ struct Sidebar: View {
     }
 
     private func rows() -> [Row] {
-        let all = store.sessions.filter { !$0.isDraft || $0.sid == store.open }
+        let all = store.sessions.filter { $0.by == nil && (!$0.isDraft || $0.sid == store.open) }
         let query = query.trimmingCharacters(in: .whitespaces)
         if !query.isEmpty { return search(query, all) }
         if let filter { return all.filter { store.markOf($0) == filter }.map { .chat($0, away: true, snippet: nil) } }
@@ -213,12 +214,12 @@ private struct ChatRow: View {
                     Text(detail).type(12.5, mark == .blocked ? .soft : .faint).lineLimit(1)
                 }
             }.frame(maxWidth: .infinity, alignment: .leading)
+            if session.helpers > 0 { HStack(spacing: 3) { Icon("parallel", 14, .muted); Text("\(session.helpers)").type(12.5, .muted) } }
             if session.worktree != nil { Icon("branch", 14, .faint) }
             if session.agent != "pi" { Icon("agent-" + session.agent, 14, .faint) }
             if let mark { MarkView(mark: mark) } else { Text(ago(session.mtime)).type(12.5, .faint) }
         }
-        // Below the chat that started it.
-        .padding(.leading, session.by != nil && !away ? 34 : 14).padding(.trailing, 14).padding(.vertical, 8).frame(minHeight: 44)
+        .padding(.horizontal, 14).padding(.vertical, 8).frame(minHeight: 44)
         .background { if isOpen { Pane(lit: .row, corner: 12) } }
         .press(12, onHold: { nav.sheet = .chat(session) }, onTap: onTap)
         .accessibilityHint("Hold for pin, rename, archive or remove")

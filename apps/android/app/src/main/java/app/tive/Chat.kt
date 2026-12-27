@@ -46,29 +46,38 @@ private const val FOLD = 3
 /** One thing in the list: something said, or a stretch of work. */
 private sealed interface Item {
     val key: String
+    /** It is the first that comes after a prompt. */
+    val head: Boolean
 
-    data class Said(val message: Message) : Item {
+    data class Said(val message: Message, override val head: Boolean) : Item {
         override val key get() = message.id
     }
 
-    data class Work(val steps: List<Message>, val live: Boolean) : Item {
+    data class Work(val steps: List<Message>, val live: Boolean, override val head: Boolean) : Item {
         override val key get() = "work ${steps.first().id}"
     }
 }
 
-private fun items(messages: List<Message>, busy: Boolean): List<Item> {
+private fun items(messages: List<Message>, busy: Boolean, started: Map<String, List<Started>>): List<Item> {
     val out = mutableListOf<Item>()
     var steps = mutableListOf<Message>()
+    // Whoever answers says so once, at the start.
+    var asked = false
+    var head = false
     fun close(live: Boolean) {
-        if (steps.isNotEmpty()) out += Item.Work(steps, live)
+        if (steps.isNotEmpty()) out += Item.Work(steps, live, head).also { head = false }
         steps = mutableListOf()
     }
     for (message in messages) {
-        if (message.isActivity) {
+        val isPrompt = message.role == "user" && message.notice == null
+        if (asked && !isPrompt) head = true
+        asked = isPrompt
+        if (message.isActivity && message.id !in started) {
             steps += message
         } else {
             close(false)
-            out += Item.Said(message)
+            out += Item.Said(message, head)
+            head = false
         }
     }
     close(busy)
@@ -81,7 +90,7 @@ fun ChatPage(store: Store, nav: Navigator, shared: Intent?, onShared: () -> Unit
     val scope = rememberCoroutineScope()
     val density = LocalDensity.current
     var below by remember { mutableIntStateOf(0) }
-    val items by remember { derivedStateOf { items(store.messages, store.meta.busy).asReversed() } }
+    val items by remember { derivedStateOf { items(store.messages, store.meta.busy, store.started).asReversed() } }
     val open = remember(store.open) { mutableStateMapOf<String, Boolean>() }
 
     // Newest first and upside down, so that the end stays put while it grows.
@@ -121,6 +130,8 @@ fun ChatPage(store: Store, nav: Navigator, shared: Intent?, onShared: () -> Unit
             ) {
                 item("tail") { Tail(store) }
                 items(items, { it.key }) { item ->
+                    Column {
+                    if (item.head) Head(store)
                     when (item) {
                         is Item.Said -> {
                             // Also for its last lines, and the buttons below it.
@@ -135,6 +146,7 @@ fun ChatPage(store: Store, nav: Navigator, shared: Intent?, onShared: () -> Unit
                             store.readFile(path.removePrefix(store.meta.cwd.orEmpty()).removePrefix("/"))
                             nav.show(Tool.Files)
                         }
+                    }
                     }
                 }
                 if (store.earlier > 0) {
@@ -356,6 +368,19 @@ private fun Welcome(store: Store, nav: Navigator, below: Dp) = Column(
 
 @Composable
 private fun Said(store: Store, nav: Navigator, message: Message) {
+    if (message.notice != null) {
+        Row(Modifier.fillMaxWidth().padding(vertical = 10.dp), Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
+            Icon("check", size = 14.dp, color = colors.faint)
+            Txt(message.notice, size = 13.sp, color = colors.faint, lines = 1)
+        }
+        return
+    }
+    store.started[message.id]?.let { agents ->
+        Column(Modifier.fillMaxWidth().padding(vertical = 8.dp), Arrangement.spacedBy(8.dp)) {
+            agents.forEach { key(it.id) { Agent(store, message, it) } }
+        }
+        return
+    }
     if (message.role == "user") {
         Column(Modifier.fillMaxWidth().padding(top = 22.dp, bottom = 14.dp), Arrangement.spacedBy(8.dp), Alignment.End) {
             message.files.forEach { Picture(store, it) }
@@ -398,6 +423,76 @@ private fun Said(store: Store, nav: Navigator, message: Message) {
                 }
             }
         }
+    }
+}
+
+/** Who answers. */
+@Composable
+private fun Head(store: Store) = Row(
+    Modifier.padding(top = 2.dp, bottom = 6.dp), Arrangement.spacedBy(8.dp), Alignment.CenterVertically,
+) {
+    val id = store.meta.agent
+    Icon("agent-$id", size = 16.dp, color = colors.soft)
+    Txt(store.agents.firstOrNull { it.id == id }?.name ?: id, size = 13.5.sp, color = colors.muted, weight = FontWeight.Medium)
+}
+
+/** An agent that this chat started: what it does and asks, and the pictures it made. */
+@Composable
+private fun Agent(store: Store, message: Message, agent: Started) = Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    val shape = RoundedCornerShape(16.dp)
+    val asks = agent.dialog?.takeIf { agent.state == "waiting" }
+    val isCode = agent.verb.startsWith("wants")
+    Column(
+        Modifier.fillMaxWidth().tap(shrink = 0.985f, label = "Open what ${agent.name} does") { store.open(agent.id) }
+            .lit(Lit.Card, shape).padding(12.dp),
+        Arrangement.spacedBy(12.dp),
+    ) {
+        Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+            Box(Modifier.size(36.dp).clip(RoundedCornerShape(11.dp)).background(colors.active), Alignment.Center) {
+                val color = when (agent.state) { "waiting" -> colors.working; "failed" -> colors.removed; else -> colors.soft }
+                Icon("agent-${agent.agent}", size = 18.dp, color = color)
+            }
+            Column(Modifier.weight(1f), Arrangement.spacedBy(1.dp)) {
+                Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                    Txt(agent.name, size = 15.sp, weight = FontWeight.SemiBold, lines = 1)
+                    Txt(agent.verb, size = 15.sp, color = colors.muted, lines = 1)
+                }
+                Txt(agent.about, size = if (isCode) 13.sp else 14.5.sp, lines = if (isCode) 3 else 1, family = if (isCode) Mono else FontFamily.Default)
+                if (!isCode && agent.made.isEmpty() && agent.detail.isNotBlank()) {
+                    Txt(agent.detail.replace('\n', ' '), size = 13.sp, color = colors.faint, lines = 1)
+                }
+            }
+            if (agent.state == "working") {
+                var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
+                LaunchedEffect(Unit) { while (true) { delay(1000); now = System.currentTimeMillis() } }
+                val seconds = ((now - agent.since) / 1000).coerceAtLeast(0)
+                val time = if (seconds < 60) "${seconds}s" else "${seconds / 60}m ${seconds % 60}s"
+                Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                    if (agent.since > 0) Txt(time, size = 12.5.sp, color = colors.faint)
+                    Working(dot = 4.dp)
+                }
+            }
+            if (agent.runs) {
+                RoundButton("stop", "Stop it", size = 36.dp, glyph = 15.dp) {
+                    store.command("block_close", "block" to JsonPrimitive(agent.id))
+                }
+            }
+        }
+        if (asks != null) {
+            val options = if (asks.method == "confirm") listOf("Allow", "Deny") else asks.options
+            options.forEachIndexed { ix, option ->
+                Pill(option, Modifier.fillMaxWidth(), primary = ix == 0) { store.answer(agent, option) }
+            }
+        }
+        if (agent.state == "failed") {
+            Pill("Try again", Modifier.fillMaxWidth()) {
+                val again = arrayOf("block" to JsonPrimitive(agent.id), "text" to JsonPrimitive("Try again."), "tells" to JsonPrimitive(true))
+                store.command("block_tell", *again)
+            }
+        }
+    }
+    agent.made.forEach { path ->
+        Picture(store, Attached(path.substringAfterLast('/'), "image/*", "picture/${message.id}/$path"), agent.title)
     }
 }
 

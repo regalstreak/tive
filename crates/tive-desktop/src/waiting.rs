@@ -32,6 +32,8 @@ pub enum Asked {
     Edit(String),
     /// Show a file of the project.
     File(String),
+    /// Show the chat of an agent that this one started.
+    Agent(String),
     /// Something was put on the clipboard; say so.
     Copied,
 }
@@ -52,6 +54,7 @@ impl Workspace {
                 self.show_toast("A branch: the original chat stays as it is".into(), cx);
             }
             Asked::File(path) => self.show_file(path, window, cx),
+            Asked::Agent(sid) => return self.open_beside(Some(sid), window, cx),
             Asked::Edit(message) => {
                 let messages = &self.transcript.read(cx).replica.messages;
                 let Some(text) = messages.iter().find(|m| m.id == *message).map(|m| m.text.clone()) else { return };

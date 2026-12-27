@@ -57,6 +57,8 @@ enum Mark: Int { case blocked, working, unseen }
     private(set) var shells: [Shell] = []
     /// What the agent of the open chat started.
     private(set) var blocks: [Started] = []
+    /// The agents that a message of the open chat started, by its id.
+    private(set) var started: [String: [Started]] = [:]
     private(set) var parent: Parent?
     private(set) var pages: [LivePage] = []
     var sight: Sight?
@@ -131,9 +133,10 @@ enum Mark: Int { case blocked, working, unseen }
             let (id, text, why) = (u["id"].str, u["text"].text, u["problem"].text)
             return { [self] in voice.written(id, text, why) }
         case "sessions":
-            let list = u["sessions"].list.map(Session.init), started = u["blocks"].list.map(Started.init)
+            let list = u["sessions"].list.map(Session.init), running = u["blocks"].list.map(Started.init), agents = Self.agents(u)
             return { [self] in
-                if started != blocks { blocks = started }
+                if running != blocks { blocks = running }
+                if agents != started { started = agents }
                 if list != sessions { sessions = list }
                 prefs.giveColors(list.map(\.folder))
                 openFirst()
@@ -142,14 +145,15 @@ enum Mark: Int { case blocked, working, unseen }
             let list = u["schedules"].list.map(Schedule.init)
             return { [self] in schedules = list }
         case "meta":
-            let started = u["blocks"].list.map(Started.init)
+            let running = u["blocks"].list.map(Started.init), agents = Self.agents(u)
             let above = Parent(u["parent"])
             let next = Meta(u["meta"]), sid = u["open"].text, loads = u["loading"].flag
             return { [self] in
                 let before = meta, isSame = open == sid && !loading
                 (open, loading) = (sid, loads)
                 if next != meta { meta = next }
-                if started != blocks { blocks = started }
+                if running != blocks { blocks = running }
+                if agents != started { started = agents }
                 if above != parent { parent = above }
                 if isSame, let dialog = next.dialog, dialog.id != before.dialog?.id { feel(.asked) }
                 if standing != nil && before.changes != next.changes { refreshChanges() }
@@ -380,6 +384,18 @@ enum Mark: Int { case blocked, working, unseen }
         } else {
             command("set_model", model.fields)
         }
+    }
+
+    private static func agents(_ u: J) -> [String: [Started]] {
+        (u["started"].any as? [String: Any] ?? [:]).mapValues { J($0).list.map(Started.init) }
+    }
+
+    /// An answer to what an agent asks that this chat started.
+    func answer(_ agent: Started, _ option: String) {
+        guard let dialog = agent.dialog else { return }
+        feel(refuses(option) ? .no : .yes)
+        let confirms = dialog.method == "confirm"
+        request("ui_response", ["sid": agent.id, "id": dialog.id, "value": confirms ? nil : option, "confirmed": confirms ? option == "Allow" : nil])
     }
 
     func answer(_ value: String?) {

@@ -83,7 +83,7 @@ fn status(replica: &Replica) -> Value {
 
 fn sessions(replica: &Replica) -> Value {
     let sessions = tive_core::replica::nested(replica.sessions.clone());
-    json!({"t": "sessions", "sessions": sessions, "blocks": replica.blocks()})
+    json!({"t": "sessions", "sessions": sessions, "blocks": replica.blocks(), "started": replica.started()})
 }
 
 /// Pages of the computer's own browser.
@@ -102,7 +102,7 @@ fn terminals(replica: &Replica) -> Value {
 fn meta(replica: &Replica) -> Value {
     let parent = replica.parent().map(|row| json!({"sid": row.sid, "title": row.title()}));
     json!({"t": "meta", "open": replica.open, "creating": replica.is_creating(), "loading": replica.is_loading(),
-        "meta": replica.meta, "blocks": replica.blocks(), "parent": parent})
+        "meta": replica.meta, "blocks": replica.blocks(), "started": replica.started(), "parent": parent})
 }
 
 fn reset(replica: &Replica, live: Option<&Live>) -> Value {
@@ -145,6 +145,7 @@ fn message(message: &ChatMessage, live: Option<&Live>) -> Value {
         "id": message.id, "role": message.role, "text": message.text, "thinking": message.thinking,
         "streaming": message.is_streaming || live.is_some_and(|live| live.stream.is_behind()), "blocks": blocks, "files": files.collect::<Vec<_>>(),
         "tool": message.tool_name, "path": message.tool_path, "command": message.tool_command,
+        "starts": message.starts_agents(), "notice": message.notice(),
         "made": message.is_picture(), "diff": message.tool_diff, "result": message.tool_result, "added": count('+'), "removed": count('-'),
     })
 }

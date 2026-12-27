@@ -73,6 +73,14 @@ Env: `PORT`, `PI_TOKEN` (comma-separated allowlist), `PI_CWD`, `PI_BIN`,
   (`session/fork`). The first prompt also has what was said as text (`carried`), and the
   translator adds that only if its agent could not take on the memory.
 - **Questions.** An agent may ask several at once; they are shown one by one (`Asked`).
+- **Agents that use others.** `tive agent` (`agent_run` for agents that speak ACP) starts a chat that belongs to
+  the one it is called from (`marks.json`, `Child`). The guide an agent gets names the others here and
+  what they can do (`Kind::can`); one that was started by another is told to do its task itself and
+  cannot pass it on. Its limits are never wider than its parent's. Whoever waits (`--wait`) polls
+  `blocks {for}`; after 100 s it gives up, and once the child is done the parent is told by a prompt that
+  starts with `NOTICE`. Pictures of the parent's last prompt go along; those a child makes are put in
+  `made/`. Apps show a child in the message that started it: the tool's result has its id
+  (`Replica::started_by`), and `Block::say` words it the same everywhere. Lists only show its parent.
 - **Plans.** `meta.limits [{name, used, resetsAt}]` says how much of the plan of a chat's agent is
   used (0 to 1). Claude (`get_usage`) and Codex (`account/rateLimits/read`) are asked in the chat
   after each turn, Antigravity by a command (`Kind::limits`) that all its chats share for a minute.

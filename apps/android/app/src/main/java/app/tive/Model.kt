@@ -33,6 +33,8 @@ data class Session(
     val worktree: String? = null,
     /** The chat above it in the list, which started it. */
     val by: String? = null,
+    /** How many agents work for it right now. */
+    val helpers: Int = 0,
 ) {
     val folder get() = project ?: cwd ?: ""
     val title get() = tidyTitle((name ?: preview ?: "").lineSequence().firstOrNull { it.isNotBlank() } ?: "New chat")
@@ -176,6 +178,10 @@ data class Message(
     val removed: Int = 0,
     /** A tool that made a picture: an answer of its own. */
     val made: Boolean = false,
+    /** A tool that has other agents do something. */
+    val starts: Boolean = false,
+    /** What Tive told the agent by itself, in one line. */
+    val notice: String? = null,
 ) {
     /** Work on the way to an answer, rather than something said. */
     val isActivity get() = (role == "tool" && !made) || (role == "assistant" && text.isBlank())
@@ -235,6 +241,9 @@ data class Started(
     val id: String = "", val kind: String = "", val title: String = "", val detail: String = "",
     /** working, waiting for an answer, done or failed. */
     val state: String = "", val agent: String = "", val branch: String? = null,
+    /** Of an agent: a sentence about it, what it asks, since when it works, and the pictures it made. */
+    val name: String = "", val verb: String = "", val about: String = "",
+    val dialog: Dialog? = null, val since: Long = 0, val made: List<String> = emptyList(),
 ) {
     val runs get() = state == "working" || state == "waiting"
     val isChat get() = kind == "chat"

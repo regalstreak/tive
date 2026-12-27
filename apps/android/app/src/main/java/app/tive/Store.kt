@@ -97,6 +97,8 @@ class Store(private val context: Context) {
     var shells by mutableStateOf(emptyList<Shell>())
     /** What the agent of the open chat started. */
     var blocks by mutableStateOf(emptyList<Started>())
+    /** The agents that a message of the open chat started, by its id. */
+    var started by mutableStateOf(emptyMap<String, List<Started>>())
     var parent by mutableStateOf<Parent?>(null)
     var pages by mutableStateOf(emptyList<LivePage>())
     var sight by mutableStateOf<Sight?>(null)
@@ -189,10 +191,12 @@ class Store(private val context: Context) {
             }
         }
         "sessions" -> {
-            val started = update.read<List<Started>>("blocks").orEmpty()
+            val running = update.read<List<Started>>("blocks").orEmpty()
+            val agents = update.read<Map<String, List<Started>>>("started").orEmpty()
             val list = update.read<List<Session>>("sessions").orEmpty();
             {
-                blocks = started
+                blocks = running
+                started = agents
                 sessions = list
                 prefs.giveColors(list.map { it.folder })
                 openFirst()
@@ -203,7 +207,8 @@ class Store(private val context: Context) {
             { schedules = list }
         }
         "meta" -> {
-            val started = update.read<List<Started>>("blocks").orEmpty();
+            val running = update.read<List<Started>>("blocks").orEmpty();
+            val agents = update.read<Map<String, List<Started>>>("started").orEmpty()
             val above = update.read<Parent>("parent")
             val next = update.read<Meta>("meta") ?: Meta();
             {
@@ -212,7 +217,8 @@ class Store(private val context: Context) {
                 open = update.text("open")
                 loading = update.flag("loading")
                 meta = next
-                blocks = started
+                blocks = running
+                started = agents
                 parent = above
                 if (isSame && next.dialog != null && next.dialog.id != before.dialog?.id) feel(Feel.Asked)
                 if (standing != null && before.changes != next.changes) refreshChanges()
@@ -573,6 +579,14 @@ class Store(private val context: Context) {
         feel(if (value == null || refuses(value)) Feel.No else Feel.Yes)
         val confirmed = if (dialog.method == "confirm" && value != null) JsonPrimitive(value == "Allow") else null
         command("ui_response", "id" to text(dialog.id), reply, "confirmed" to confirmed)
+    }
+
+    /** An answer to what an agent asks that this chat started. */
+    fun answer(agent: Started, option: String) {
+        val dialog = agent.dialog ?: return
+        feel(if (refuses(option)) Feel.No else Feel.Yes)
+        val said = if (dialog.method == "confirm") "confirmed" to JsonPrimitive(option == "Allow") else "value" to JsonPrimitive(option)
+        request("ui_response", "sid" to text(agent.id), "id" to text(dialog.id), said)
     }
 
     fun picture(blob: String) {

@@ -24,15 +24,21 @@ private enum Item: Identifiable {
         }
     }
 
-    static func all(_ messages: [Message], busy: Bool) -> [Item] {
+    static func all(_ messages: [Message], busy: Bool, started: [String: [Started]]) -> [Item] {
         var out: [Item] = [], steps: [Message] = []
         for message in messages {
-            if message.isActivity { steps.append(message); continue }
+            if message.isActivity && started[message.id] == nil { steps.append(message); continue }
             if !steps.isEmpty { out.append(.work(steps, live: false)); steps = [] }
             out.append(.said(message))
         }
         if !steps.isEmpty { out.append(.work(steps, live: busy)) }
         return out
+    }
+
+    /// Whoever answers says so once, before the first that comes after a prompt.
+    static func heads(_ messages: [Message]) -> Set<String> {
+        let isPrompt = { (message: Message) in message.role == "user" && message.notice == nil }
+        return Set(zip(messages, messages.dropFirst()).filter { isPrompt($0) && !isPrompt($1) }.map { $1.id })
     }
 }
 
@@ -77,14 +83,16 @@ private struct Talk: View {
     @State private var opened: Set<String> = []
 
     var body: some View {
-        let items = Item.all(store.messages, busy: store.meta.busy)
+        let items = Item.all(store.messages, busy: store.meta.busy, started: store.started), heads = Item.heads(store.messages)
         ScrollView {
             // Not a lazy one, but see `Kept`: that only guesses how high things are, and at times shows a place where nothing is.
             VStack(alignment: .leading, spacing: 0) {
                 if store.earlier > 0 { Working().frame(maxWidth: .infinity).padding(16) }
                 ForEach(items) { item in
                     Kept {
+                        if heads.contains(where: item.has) { Head() }
                         switch item {
+                        case .said(let message) where store.started[message.id] != nil: Agents(message: message.id)
                         case .said(let message): Said(message: message).equatable().environment(\.writing, message.streaming).modifier(Written(streaming: message.streaming))
                         case .work(let steps, let live): Work(id: item.id, steps: steps, live: live, opened: opened.filter(item.has), onToggle: toggle).equatable()
                         }
@@ -407,7 +415,10 @@ private struct Said: View, Equatable {
     let message: Message
 
     var body: some View {
-        if message.role == "user" {
+        if let notice = message.notice {
+            HStack(spacing: 8) { Icon("check", 14, .faint); Text(notice).type(13, .faint).lineLimit(1) }
+                .frame(maxWidth: .infinity, alignment: .leading).padding(.vertical, 10)
+        } else if message.role == "user" {
             VStack(alignment: .trailing, spacing: 8) {
                 ForEach(message.files.indices, id: \.self) { Picture(file: message.files[$0]) }
                 if !message.text.isEmpty {
@@ -438,6 +449,83 @@ private struct Said: View, Equatable {
                 }
             }.frame(maxWidth: .infinity, alignment: .leading).padding(.vertical, 6)
         }
+    }
+}
+
+/// Who answers.
+private struct Head: View {
+    @Environment(Store.self) private var store
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Icon("agent-" + store.meta.agent, 16, .soft)
+            Text(store.agent?.name ?? store.meta.agent).type(13.5, .muted, .medium)
+        }.frame(maxWidth: .infinity, alignment: .leading).padding(.top, 2).padding(.bottom, 6)
+    }
+}
+
+/// The agents that a message started.
+private struct Agents: View {
+    @Environment(Store.self) private var store
+    let message: String
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            ForEach(store.started[message] ?? []) { AgentCard(message: message, agent: $0) }
+        }.padding(.vertical, 8)
+    }
+}
+
+/// An agent that this chat started: what it does and asks, and the pictures it made.
+private struct AgentCard: View {
+    @Environment(Store.self) private var store
+    let message: String, agent: Started
+
+    var body: some View {
+        let isCode = agent.verb.hasPrefix("wants")
+        VStack(alignment: .leading, spacing: 8) {
+            VStack(alignment: .leading, spacing: 12) {
+                HStack(spacing: 12) {
+                    Icon("agent-" + agent.agent, 18, agent.state == "waiting" ? .working : agent.state == "failed" ? .removed : .soft)
+                        .frame(width: 36, height: 36).background(Color.active, in: .rect(cornerRadius: 11, style: .continuous))
+                    VStack(alignment: .leading, spacing: 1) {
+                        HStack(spacing: 5) {
+                            Text(agent.name).type(15, .ink, .semibold).lineLimit(1)
+                            Text(agent.verb).type(15, .muted).lineLimit(1)
+                        }
+                        Text(agent.about).type(isCode ? 13 : 14.5, .ink, mono: isCode).lineLimit(isCode ? 3 : 1)
+                        if !isCode && agent.made.isEmpty && !agent.detail.isEmpty {
+                            Text(agent.detail.replacing("\n", with: " ")).type(13, .faint).lineLimit(1)
+                        }
+                    }.frame(maxWidth: .infinity, alignment: .leading)
+                    if agent.state == "working" {
+                        VStack(alignment: .trailing, spacing: 5) {
+                            if agent.since > 0 {
+                                TimelineView(.periodic(from: .now, by: 1)) { now in Text(time(now.date)).type(12.5, .faint).monospacedDigit() }
+                            }
+                            Working()
+                        }
+                    }
+                    if agent.runs { RoundButton("stop", "Stop it", size: 36, glyph: 15) { store.command("block_close", ["block": agent.id]) } }
+                }
+                if agent.state == "waiting", let dialog = agent.dialog {
+                    let options = dialog.method == "confirm" ? ["Allow", "Deny"] : dialog.options
+                    ForEach(options.indices, id: \.self) { ix in
+                        Pill(options[ix], primary: ix == 0, wide: true) { store.answer(agent, options[ix]) }
+                    }
+                }
+                if agent.state == "failed" {
+                    Pill("Try again", wide: true) { store.command("block_tell", ["block": agent.id, "text": "Try again.", "tells": true]) }
+                }
+            }
+            .padding(12).lit(.card, 16).tap("Open what \(agent.name) does", shrink: 0.985) { store.open(agent.id) }
+            ForEach(agent.made, id: \.self) { Picture(file: Attached(picture: $0, of: message), about: agent.title) }
+        }
+    }
+
+    private func time(_ now: Date) -> String {
+        let seconds = max(0, Int(now.timeIntervalSince1970 - agent.since / 1000))
+        return seconds < 60 ? "\(seconds)s" : "\(seconds / 60)m \(seconds % 60)s"
     }
 }
 

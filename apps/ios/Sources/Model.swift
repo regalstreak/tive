@@ -11,6 +11,8 @@ struct Session: Identifiable, Equatable {
     var activity: String, agent: String, pinned: Bool, archived: Bool, project: String?, worktree: String?
     /// The chat above it in the list, which started it.
     var by: String?
+    /// How many agents work for it right now.
+    var helpers: Int
 
     /// Worked out once, as lists ask for it again and again.
     let title: String
@@ -22,7 +24,7 @@ struct Session: Identifiable, Equatable {
         sid = j["sid"].str; name = j["name"].text; preview = j["preview"].text; mtime = j["mtime"].number ?? 0
         cwd = j["cwd"].text; busy = j["busy"].flag; blocked = j["blocked"].flag; activity = j["activity"].str
         agent = j["agent"].text ?? "pi"; pinned = j["pinned"].flag; archived = j["archived"].flag
-        project = j["project"].text; worktree = j["worktree"].text; by = j["by"].text
+        project = j["project"].text; worktree = j["worktree"].text; by = j["by"].text; helpers = j["helpers"].int
         let said = (name ?? preview ?? "").split(whereSeparator: \.isNewline).first { !$0.allSatisfy(\.isWhitespace) }
         title = tidyTitle(said.map(String.init) ?? "New chat")
     }
@@ -154,6 +156,12 @@ struct Block: Equatable {
 struct Attached: Equatable {
     let name: String, mime: String, blob: String, isText: Bool, data: String
 
+    /// A picture next to the computer that a message leads to.
+    init(picture path: String, of message: String) {
+        name = path.split(separator: "/").last.map(String.init) ?? path
+        mime = "image/*"; blob = "picture/\(message)/\(path)"; isText = false; data = ""
+    }
+
     init(_ j: J) {
         name = j["name"].str; mime = j["mime"].str; blob = j["blob"].str; isText = j["isText"].flag; data = j["data"].str
     }
@@ -166,6 +174,8 @@ struct Message: Equatable, Identifiable {
 
     /// A tool that made a picture: an answer of its own.
     let made: Bool
+    /// What Tive told the agent by itself, in one line.
+    let notice: String?
     /// Work on the way to an answer, rather than something said.
     private(set) var isActivity: Bool
 
@@ -179,7 +189,7 @@ struct Message: Equatable, Identifiable {
         blocks = j["blocks"].list.map(Block.init); files = j["files"].list.map(Attached.init); tool = j["tool"].text
         path = j["path"].text; command = j["command"].text; diff = j["diff"].str; result = j["result"].str
         added = j["added"].int; removed = j["removed"].int
-        made = j["made"].flag
+        made = j["made"].flag; notice = j["notice"].text
         isActivity = (role == "tool" && !made) || (role == "assistant" && text.allSatisfy(\.isWhitespace))
     }
 }
@@ -236,10 +246,14 @@ struct Shell: Identifiable, Equatable {
 struct Started: Identifiable, Equatable {
     /// `state`: working, waiting for an answer, done or failed.
     let id: String, title: String, detail: String, state: String, agent: String, branch: String?, isChat: Bool, isPage: Bool
+    /// Of an agent: a sentence about it, what it asks, since when it works, and the pictures it made.
+    let name: String, verb: String, about: String, dialog: Dialog?, since: Double, made: [String]
     var runs: Bool { state == "working" || state == "waiting" }
 
     init(_ j: J) {
         id = j["id"].str; title = j["title"].str; detail = j["detail"].str; state = j["state"].str
+        name = j["name"].str; verb = j["verb"].str; about = j["about"].str; dialog = Dialog(j["dialog"])
+        since = j["since"].number ?? 0; made = j["made"].list.map(\.str)
         agent = j["agent"].str; branch = j["branch"].text; isChat = j["kind"].str == "chat"; isPage = j["kind"].str == "page"
     }
 }
