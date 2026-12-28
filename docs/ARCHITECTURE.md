@@ -414,6 +414,9 @@ leaves when it has nothing to hold and no bridge.
   where in the output they were given (`note`), which it takes in one step with what was
   written to the agent. The next bridge works through the same again and gets to the same
   point; what the agent got already is not written twice.
+- **Only what may still change is written each time.** A long chat has tens of megabytes. Its settled
+  messages are in `live/<sid>.<n>.settled`, which only grows; the mark says how much of it counts, and has
+  the last ones itself (`Settled` in `live.rs`). If a settled message changes after all, a new file is begun.
 - A translator is written down with `serde` and must do no more than that from its state:
   no clocks, no randomness. If a new version cannot read it, the agent is ended and the
   chat says so.

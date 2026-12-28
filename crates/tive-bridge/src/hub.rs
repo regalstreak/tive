@@ -20,7 +20,7 @@ use crate::config::{Config, write_private};
 use crate::connection::{self, Frame, Health};
 use crate::disk::{self, FileInfo, Index};
 use crate::git::{Repo, Turn};
-use crate::live::{Messages, Op};
+use crate::live::{Messages, Op, drop_settled};
 use crate::lock::Lock;
 use crate::remote::Remote;
 use crate::schedules::{Reason, Schedule, Schedules};
@@ -428,25 +428,30 @@ impl Session {
     }
 
     /// What another bridge needs to go on with the turn, next to the agent's own.
-    fn live(&self) -> Value {
+    fn live(&mut self, folder: &Path, sid: &str) -> std::io::Result<Value> {
+        let messages = self.messages.state(folder, sid)?;
         let process = self.process.as_ref().map(|process| {
             json!({"run": process.run, "ready": process.ready, "live": process.live, "engaged": process.engaged,
                 "queued": process.queued, "asks": process.asks})
         });
-        json!({"head": self.head(), "path": self.path, "messages": self.messages.state(), "process": process,
+        // Under another name than once, as a bridge from then would miss the settled messages.
+        Ok(json!({"chat": self.head(), "path": self.path, "messages": messages, "process": process,
             "busy": self.busy, "turnActive": self.turn_active, "note": self.note, "problem": self.problem,
             "dialog": self.dialog, "mayUseTools": self.may_use_tools, "tasks": self.tasks, "began": self.began, "beganAt": self.began_at,
             "outstanding": self.outstanding, "changes": self.changes, "carried": self.carried,
             "fork": self.fork,
-            "carriedFrom": self.carried_from, "queueHeld": self.queue_held})
+            "carriedFrom": self.carried_from, "queueHeld": self.queue_held}))
     }
 
     /// The other way round, without the process.
-    fn revive(live: &Value) -> Option<Self> {
-        let mut session = Self::of(serde_json::from_value(live["head"].clone()).ok()?);
+    fn revive(folder: &Path, sid: &str, live: &Value) -> Option<Self> {
+        let head = live.get("chat").unwrap_or(&live["head"]);
+        let mut session = Self::of(serde_json::from_value(head.clone()).ok()?);
         let text = |key: &str| string(live, key).map(str::to_owned);
         session.path = text("path").map(PathBuf::from);
-        session.messages.restore(&live["messages"]);
+        if !session.messages.restore(folder, sid, &live["messages"]) {
+            return None;
+        }
         session.loaded = true;
         session.busy = live["busy"] == true;
         session.turn_active = live["turnActive"] == true;
@@ -1711,8 +1716,15 @@ impl State {
             session.process = None;
         }
         self.end_tasks(sid);
-        std::fs::remove_file(self.live_file(sid)).ok();
+        self.drop_live(sid);
         self.publish_health();
+    }
+
+    /// Its agent has ended, so nobody goes on from there.
+    fn drop_live(&self, sid: &str) {
+        let file = self.live_file(sid);
+        std::fs::remove_file(&file).ok();
+        drop_settled(file.parent().unwrap_or(&file), sid, None);
     }
 
     fn live_file(&self, sid: &str) -> PathBuf {
@@ -1722,14 +1734,19 @@ impl State {
     /// Everything the agent did so far has arrived here. Written down with what
     /// its translator knows, the two fit together.
     fn mark(&mut self, sid: &str, mark: &Value) {
-        let Some(session) = self.sessions.get(sid) else { return };
-        let mut live = session.live();
-        live["mark"] = mark.clone();
         let file = self.live_file(sid);
-        crate::config::private_folder(file.parent().unwrap_or(&file)).ok();
-        match write_private(&file, live.to_string().as_bytes()) {
+        let folder = file.parent().unwrap_or(&file);
+        crate::config::private_folder(folder).ok();
+        let Some(session) = self.sessions.get_mut(sid) else { return };
+        let written = session.live(folder, sid).and_then(|mut live| {
+            live["mark"] = mark.clone();
+            write_private(&file, live.to_string().as_bytes())?;
+            Ok(live)
+        });
+        match written {
             // Only now is what came before not needed any more.
-            Ok(()) => {
+            Ok(live) => {
+                drop_settled(folder, sid, Some(&live["messages"]));
                 std::fs::remove_file(file.with_extension("done")).ok();
                 let (at, through) = (&mark["at"], &mark["through"]);
                 self.link.say(json!({"type": "mark", "id": mark["id"], "at": at, "through": through}));
@@ -1741,7 +1758,7 @@ impl State {
     /// Goes on with the chats of the bridge before this one.
     fn go_on(&mut self, held: Vec<Value>) {
         let folder = self.config.state_dir.join("live");
-        let files = std::fs::read_dir(folder).into_iter().flatten().flatten().map(|entry| entry.path());
+        let files = std::fs::read_dir(&folder).into_iter().flatten().flatten().map(|entry| entry.path());
         let mut held: HashMap<String, Value> = held
             .into_iter()
             .filter(|held| held["note"]["kind"] == "agent")
@@ -1753,10 +1770,17 @@ impl State {
                 std::fs::remove_file(&path).ok();
                 continue;
             }
+            if path.extension().is_none_or(|extension| extension != "json") {
+                continue;
+            }
             let sid = path.file_stem().unwrap_or_default().to_string_lossy().into_owned();
             let live: Option<Value> = std::fs::read(&path).ok().and_then(|raw| serde_json::from_slice(&raw).ok());
             let Some(live) = live else { continue };
-            let Some(mut session) = Session::revive(&live) else { continue };
+            let Some(mut session) = Session::revive(&folder, &sid, &live) else {
+                log!("could not go on with {}, which is as it was last saved", short(&sid));
+                self.drop_live(&sid);
+                continue;
+            };
             session.queue = self.queues.get(&sid).cloned().unwrap_or_default();
             let there = held.remove(text_of(&live["mark"], "id"));
             let was_busy = session.busy;
@@ -1764,14 +1788,14 @@ impl State {
             if there.is_none() && done.exists() {
                 // It got to the end, and the chat on disk has that.
                 std::fs::remove_file(done).ok();
-                std::fs::remove_file(&path).ok();
+                self.drop_live(&sid);
                 continue;
             }
             self.sessions.insert(sid.clone(), session);
             match there {
                 Some(there) => self.reattach(&sid, &live, there),
                 None => {
-                    std::fs::remove_file(&path).ok();
+                    self.drop_live(&sid);
                     self.cut_off(&sid, was_busy);
                 }
             }

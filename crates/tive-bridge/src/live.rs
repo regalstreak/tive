@@ -1,8 +1,11 @@
 //! Live agent events -> transcript changes.
 
 use std::collections::HashMap;
+use std::io::{BufRead as _, BufReader, Read as _, Seek as _, SeekFrom, Write as _};
+use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use tive_proto::{ChatMessage, Role};
 
@@ -28,6 +31,74 @@ pub enum Op {
     Toast(String),
 }
 
+/// So many of the last messages may still change, and are written down each time.
+const UNSETTLED: usize = 40;
+/// No fewer than this many are put with those before them.
+const PIECE: usize = 60;
+
+/// The messages of a chat that do not change any more. They are written down once, in a file
+/// that only grows, as a long chat has too much to write every few seconds.
+#[derive(Clone, Default, Deserialize, Serialize)]
+struct Settled {
+    /// Which file: one that a message before its end changed in is not used again.
+    file: u64,
+    count: usize,
+    /// How long the file was then. What comes after belongs to nothing.
+    bytes: u64,
+}
+
+impl Settled {
+    fn path(&self, folder: &Path, sid: &str) -> PathBuf {
+        folder.join(format!("{sid}.{}.settled", self.file))
+    }
+
+    fn add(&mut self, folder: &Path, sid: &str, messages: &[ChatMessage]) -> std::io::Result<()> {
+        if self.count == 0 {
+            *self = Self { file: (now_ms() as u64).max(self.file + 1), count: 0, bytes: 0 };
+        }
+        let mut body = Vec::new();
+        for message in messages {
+            serde_json::to_writer(&mut body, message)?;
+            body.push(b'\n');
+        }
+        let mut options = std::fs::OpenOptions::new();
+        options.write(true).create(true).truncate(false);
+        #[cfg(unix)]
+        std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+        let mut file = options.open(self.path(folder, sid))?;
+        file.set_len(self.bytes)?;
+        file.seek(SeekFrom::End(0))?;
+        file.write_all(&body)?;
+        self.count += messages.len();
+        self.bytes += body.len() as u64;
+        Ok(())
+    }
+
+    /// None if not all of it is there.
+    fn read(&self, folder: &Path, sid: &str) -> Option<Vec<ChatMessage>> {
+        if self.count == 0 {
+            return Some(Vec::new());
+        }
+        let file = std::fs::File::open(self.path(folder, sid)).ok()?;
+        let lines = BufReader::new(file.take(self.bytes)).lines();
+        let all: Option<Vec<_>> = lines.map(|line| serde_json::from_str(&line.ok()?).ok()).collect();
+        all.filter(|all| all.len() == self.count)
+    }
+}
+
+/// Removes the settled messages of a chat, but for those that `list` goes on from.
+pub fn drop_settled(folder: &Path, sid: &str, list: Option<&Value>) {
+    let kept = list.and_then(|list| list["settled"]["file"].as_u64()).map(|file| format!("{sid}.{file}.settled"));
+    let files = std::fs::read_dir(folder).into_iter().flatten().flatten();
+    for file in files {
+        let name = file.file_name().to_string_lossy().into_owned();
+        let is_its = name.ends_with(".settled") && name.split('.').next() == Some(sid);
+        if is_its && kept.as_ref() != Some(&name) {
+            std::fs::remove_file(file.path()).ok();
+        }
+    }
+}
+
 #[derive(Default)]
 pub struct Messages {
     list: Vec<ChatMessage>,
@@ -36,6 +107,7 @@ pub struct Messages {
     live: Option<String>,
     counter: u64,
     tool_updates: HashMap<String, Instant>,
+    settled: Settled,
 }
 
 impl Messages {
@@ -44,17 +116,38 @@ impl Messages {
         self.list = list;
         self.live = None;
         self.tool_updates.clear();
+        self.settled.count = 0;
     }
 
-    /// All of it, for the next bridge.
-    pub fn state(&self) -> Value {
-        json!({"list": self.list, "live": self.live, "counter": self.counter})
+    /// All of it, for the next bridge: what may still change, and where the rest is.
+    pub fn state(&mut self, folder: &Path, sid: &str) -> std::io::Result<Value> {
+        let unsettled = self.list.len().saturating_sub(UNSETTLED);
+        let calm = self.list.iter().take(unsettled).position(|m| m.is_streaming).unwrap_or(unsettled);
+        let from = self.settled.count;
+        if calm >= from + PIECE {
+            self.settled.add(folder, sid, &self.list[from..calm])?;
+        }
+        let list = &self.list[self.settled.count..];
+        Ok(json!({"list": list, "settled": self.settled, "live": self.live, "counter": self.counter}))
     }
 
-    pub fn restore(&mut self, state: &Value) {
-        self.replace(serde_json::from_value(state["list"].clone()).unwrap_or_default());
+    /// Whether all of it was there.
+    pub fn restore(&mut self, folder: &Path, sid: &str, state: &Value) -> bool {
+        let settled: Settled = serde_json::from_value(state["settled"].clone()).unwrap_or_default();
+        let Some(mut list) = settled.read(folder, sid) else { return false };
+        list.extend(serde_json::from_value::<Vec<_>>(state["list"].clone()).unwrap_or_default());
+        self.replace(list);
+        self.settled = settled;
         self.live = string(state, "live").map(str::to_owned);
         self.counter = state["counter"].as_u64().unwrap_or_default();
+        true
+    }
+
+    /// A message changed: if it was settled, all are written down anew.
+    fn touch(&mut self, ix: usize) {
+        if ix < self.settled.count {
+            self.settled.count = 0;
+        }
     }
 
     pub fn all(&self) -> &[ChatMessage] {
@@ -66,13 +159,18 @@ impl Messages {
     }
 
     fn get_mut(&mut self, id: &str) -> Option<&mut ChatMessage> {
-        self.by_id.get(id).map(|&ix| &mut self.list[ix])
+        let ix = *self.by_id.get(id)?;
+        self.touch(ix);
+        self.list.get_mut(ix)
     }
 
     pub fn upsert(&mut self, message: ChatMessage) -> Op {
         let id = message.id.clone();
         match self.by_id.get(&id) {
-            Some(&ix) => self.list[ix] = message,
+            Some(&ix) => {
+                self.touch(ix);
+                self.list[ix] = message;
+            }
             None => {
                 self.by_id.insert(id.clone(), self.list.len());
                 self.list.push(message);
@@ -83,7 +181,7 @@ impl Messages {
 
     /// Lets go of the bytes of all but the newest pictures of tools: an agent
     /// that uses a browser takes hundreds. `drops` takes away their traces too,
-    /// where no file has them.
+    /// where no file has them. What is settled may keep them until then: they are only let go again.
     pub fn forget_pictures(&mut self, keep: usize, drops: bool) {
         let tools = self.list.iter_mut().rev().filter(|m| m.role == Role::Tool);
         let mut held = 0;
@@ -100,6 +198,7 @@ impl Messages {
 
     fn remove(&mut self, id: &str) {
         if let Some(ix) = self.by_id.remove(id) {
+            self.touch(ix);
             self.list.remove(ix);
             for at in self.by_id.values_mut().filter(|at| **at > ix) {
                 *at -= 1;
@@ -159,6 +258,7 @@ impl Messages {
         if let Some(id) = self.live.clone().filter(|id| self.by_id.contains_key(id)) {
             return id;
         }
+        self.touch(self.list.len().saturating_sub(1));
         let Some(last) = self.list.last_mut().filter(|m| m.role == Role::Assistant) else {
             return self.start_live(ops);
         };
@@ -188,6 +288,7 @@ impl Messages {
                 self.tool_execution(kind, event, &mut ops);
             }
             "agent_end" | "agent_settled" => {
+                // Settled ones never are.
                 for message in self.list.iter_mut().filter(|m| m.is_streaming) {
                     message.is_streaming = false;
                     ops.push(Op::Upsert(message.id.clone()));
@@ -368,6 +469,48 @@ mod tests {
         assert_eq!(held(&m), [0, 4, 4]);
         m.forget_pictures(1, true);
         assert_eq!(m.all().iter().map(|m| m.attachments.len()).collect::<Vec<_>>(), [1, 0, 1]);
+    }
+
+    #[test]
+    fn a_long_chat_is_written_down_piece_by_piece() {
+        let folder = std::env::temp_dir().join(format!("tive-live-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&folder).unwrap();
+        let message = |ix: usize| {
+            let mut message = ChatMessage::new(format!("m{ix}"), Role::User);
+            message.text = format!("said {ix}");
+            message
+        };
+        let mut m = Messages::default();
+        m.replace((0..300).map(message).collect());
+        let state = m.state(&folder, "s").unwrap();
+        assert_eq!((state["list"].as_array().unwrap().len(), &state["settled"]["count"]), (40, &json!(260)));
+        let back = |state: &Value| {
+            let mut back = Messages::default();
+            back.restore(&folder, "s", state).then(|| back.all().to_vec())
+        };
+        assert_eq!(back(&state).unwrap(), m.all());
+
+        // It only grows, and what was written after the last mark does not count.
+        m.replace(m.all().to_vec());
+        assert!(m.restore(&folder, "s", &state));
+        (300..400).for_each(|ix| drop(m.upsert(message(ix))));
+        let next = m.state(&folder, "s").unwrap();
+        assert_eq!((&next["settled"]["file"], &next["settled"]["count"]), (&state["settled"]["file"], &json!(360)));
+        assert_eq!(back(&next).unwrap(), m.all());
+        assert_eq!(back(&state).unwrap(), m.all()[..300]);
+
+        // An old message changes after all.
+        let mut old = message(3);
+        old.text = "changed".into();
+        m.upsert(old);
+        let last = m.state(&folder, "s").unwrap();
+        assert_ne!(last["settled"]["file"], next["settled"]["file"]);
+        assert_eq!(back(&last).unwrap(), m.all());
+        drop_settled(&folder, "s", Some(&last));
+        assert!(back(&last).is_some() && back(&next).is_none());
+        drop_settled(&folder, "s", None);
+        assert_eq!(std::fs::read_dir(&folder).unwrap().count(), 0);
+        std::fs::remove_dir_all(folder).unwrap();
     }
 
     #[test]
