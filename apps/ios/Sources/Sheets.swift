@@ -16,8 +16,6 @@ struct Sheets: ViewModifier {
                 case .models: Models().presentationDetents([.fraction(0.86)])
                 case .folders: Folders().presentationDetents([.fraction(0.7), .large])
                 case .add: Add().presentationDetents(store.agent?.commands.isEmpty == false ? [.fraction(0.72), .large] : [.height(290)])
-                case .thinking: Thinking().modifier(Fitted())
-                case .access: AccessSheet().modifier(Fitted())
                 case .usage: UsageSheet().modifier(Fitted())
                 case .dictation: DictationSheet().modifier(Fitted())
                 case .chat(let session): ChatMenu(session: session).modifier(Fitted())
@@ -111,46 +109,44 @@ private struct QueuedMenu: View {
     }
 }
 
-private struct Thinking: View {
+/// How the agent of this chat works: how long it thinks, and what it may do without asking.
+private struct Ways: View {
     @Environment(Store.self) private var store
-    @Environment(\.dismiss) private var dismiss
 
     var body: some View {
         let meta = store.meta
         let offered = meta.thinkingLevels ?? (store.agent?.thinkingLevels ?? []) + (meta.agent == "pi" ? ["off", "low", "medium", "high"] : []) + [meta.thinkingLevel ?? ""]
-        VStack(spacing: 0) {
-            SheetTitle("Thinking")
-            ForEach(["off", "minimal", "low", "medium", "high", "xhigh", "max"].filter(offered.contains), id: \.self) { level in
-                Option(level.prefix(1).uppercased() + level.dropFirst(), chosen: level == meta.thinkingLevel) {
-                    store.feel(.step)
-                    if meta.agent != "pi" { store.prefs.remember(meta.agent, "thinking", level) }
-                    store.command("set_thinking", ["level": level])
-                    dismiss()
+        let levels = ["off", "minimal", "low", "medium", "high", "xhigh", "max"].filter(offered.contains)
+        VStack(alignment: .leading, spacing: 12) {
+            if !levels.isEmpty {
+                way("Thinking", levels.map(\.capitalized), levels.firstIndex { $0 == meta.thinkingLevel } ?? -1) { ix in
+                    if meta.agent != "pi" { store.prefs.remember(meta.agent, "thinking", levels[ix]) }
+                    store.command("set_thinking", ["level": levels[ix]])
                 }
             }
-        }.padding(.horizontal, 8)
+            if let now = access.firstIndex(where: { $0.id == meta.access }) {
+                way("Access", access.map(\.name), now, access[now].detail) { ix in
+                    store.prefs.remember(meta.agent, "access", access[ix].id)
+                    store.command("set_access", ["access": access[ix].id])
+                }
+            }
+        }.frame(maxWidth: .infinity, alignment: .leading).padding(.top, 10).padding(.bottom, 8)
+    }
+
+    private func way(_ title: String, _ names: [String], _ chosen: Int, _ detail: String = "", choose: @escaping (Int) -> Void) -> some View {
+        VStack(alignment: .leading, spacing: 7) {
+            HStack(spacing: 8) {
+                Text(title).type(13.5, .soft, .medium)
+                if !detail.isEmpty { Text(detail).type(13.5, .faint).lineLimit(1) }
+            }.padding(.horizontal, 14)
+            ScrollView(.horizontal, showsIndicators: false) {
+                Choices(names: names, chosen: chosen) { ix in store.feel(.step); choose(ix) }.padding(.horizontal, 8)
+            }
+        }
     }
 }
 
-private struct AccessSheet: View {
-    @Environment(Store.self) private var store
-    @Environment(\.dismiss) private var dismiss
-
-    var body: some View {
-        VStack(spacing: 0) {
-            SheetTitle("What the agent may do")
-            ForEach(access, id: \.id) { one in
-                Option(one.name, one.detail, chosen: one.id == store.meta.access) {
-                    store.prefs.remember(store.meta.agent, "access", one.id)
-                    store.command("set_access", ["access": one.id])
-                    dismiss()
-                }
-            }
-        }.padding(.horizontal, 8)
-    }
-}
-
-/// Agents along the top, and the models of the one chosen below.
+/// Agents along the top, the models of the one chosen below, and at the foot how it works.
 private struct Models: View {
     @Environment(Store.self) private var store
     @Environment(\.dismiss) private var dismiss
@@ -172,6 +168,11 @@ private struct Models: View {
             ZStack(alignment: .top) {
                 offers(offered, agent).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading).id(agent)
                     .transition(.asymmetric(insertion: .offset(x: 14 * side).combined(with: .opacity), removal: .offset(x: -14 * side).combined(with: .opacity)))
+            }
+            // Of this chat, so not beside the models of another agent.
+            if agent == store.meta.agent {
+                Divider()
+                Ways()
             }
         }.padding(.horizontal, 8).padding(.top, 24).presentationDragIndicator(.visible).modifier(SheetBack())
     }

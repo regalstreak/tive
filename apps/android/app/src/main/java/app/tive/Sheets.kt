@@ -44,17 +44,6 @@ fun Sheets(store: Store, nav: Navigator, pickers: Pickers, sheet: Sheet) {
     val close = { nav.sheet = null }
     when (sheet) {
         Sheet.Models -> Models(store, close)
-        Sheet.Thinking -> Thinking(store, close)
-        Sheet.Access -> Column(Modifier.padding(8.dp)) {
-            SheetTitle("What the agent may do")
-            ACCESS.forEach { (id, name, detail) ->
-                Option(name, detail, chosen = id == store.meta.access) {
-                    store.prefs.remember(store.meta.agent) { it.copy(access = id) }
-                    store.command("set_access", "access" to JsonPrimitive(id))
-                    close()
-                }
-            }
-        }
         Sheet.Add -> Add(store, nav, pickers, close)
         Sheet.Folders -> Folders(store, close)
         Sheet.Usage -> UsageSheet(store, close)
@@ -110,25 +99,37 @@ fun Option(
     if (chosen) Icon("check", size = 20.dp, color = colors.accent)
 }
 
+/** How the agent of this chat works: how long it thinks, and what it may do without asking. */
 @Composable
-private fun Thinking(store: Store, close: () -> Unit) = Column(Modifier.padding(8.dp)) {
-    SheetTitle("Thinking")
+private fun Ways(store: Store) = Column(Modifier.fillMaxWidth().padding(top = 8.dp, bottom = 10.dp), Arrangement.spacedBy(12.dp)) {
     val meta = store.meta
     val offered = store.agents.firstOrNull { it.id == meta.agent }?.thinkingLevels.orEmpty()
     val usual = if (meta.agent == "pi") listOf("off", "low", "medium", "high") else emptyList()
-    listOf("off", "minimal", "low", "medium", "high", "xhigh", "max")
+    val levels = listOf("off", "minimal", "low", "medium", "high", "xhigh", "max")
         .filter { meta.thinkingLevels?.contains(it) ?: (it in usual || it in offered || it == meta.thinkingLevel) }
-        .forEach { level ->
-            Option(level.replaceFirstChar { it.uppercase() }, chosen = level == meta.thinkingLevel) {
-                store.feel(Feel.Step)
-                if (meta.agent != "pi") store.prefs.remember(meta.agent) { it.copy(thinking = level) }
-                store.command("set_thinking", "level" to JsonPrimitive(level))
-                close()
-            }
-        }
+    if (levels.isNotEmpty()) Way("Thinking", levels.map { level -> level.replaceFirstChar { it.uppercase() } }, levels.indexOf(meta.thinkingLevel)) {
+        store.feel(Feel.Step)
+        if (meta.agent != "pi") store.prefs.remember(meta.agent) { kept -> kept.copy(thinking = levels[it]) }
+        store.command("set_thinking", "level" to JsonPrimitive(levels[it]))
+    }
+    val access = ACCESS.indexOfFirst { it.first == meta.access }
+    if (access >= 0) Way("Access", ACCESS.map { it.second }, access, ACCESS[access].third) {
+        store.feel(Feel.Step)
+        store.prefs.remember(meta.agent) { kept -> kept.copy(access = ACCESS[it].first) }
+        store.command("set_access", "access" to JsonPrimitive(ACCESS[it].first))
+    }
 }
 
-/** Agents along the top, and the models of the one chosen below. */
+@Composable
+private fun Way(title: String, names: List<String>, chosen: Int, detail: String = "", onChoose: (Int) -> Unit) = Column(verticalArrangement = Arrangement.spacedBy(7.dp)) {
+    Row(Modifier.padding(horizontal = 14.dp), Arrangement.spacedBy(8.dp)) {
+        Txt(title, size = 13.5.sp, color = colors.soft, weight = FontWeight.Medium)
+        if (detail.isNotEmpty()) Txt(detail, size = 13.5.sp, color = colors.faint, lines = 1)
+    }
+    Box(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 8.dp)) { Choices(names, chosen, onChoose) }
+}
+
+/** Agents along the top, the models of the one chosen below, and at the foot how it works. */
 @Composable
 private fun Models(store: Store, close: () -> Unit) {
     var agent by remember { mutableStateOf(store.meta.agent) }
@@ -140,6 +141,11 @@ private fun Models(store: Store, close: () -> Unit) {
         ) { agent = it.id; query = "" }
         // The models of the next agent come in from its side.
         Swap(agent, Modifier.weight(1f), at = { id -> store.agents.indexOfFirst { it.id == id } }) { shown -> Offered(store, shown, query, { query = it }, close) }
+        // Of this chat, so not beside the models of another agent.
+        if (agent == store.meta.agent) {
+            Rule()
+            Ways(store)
+        }
     }
 }
 

@@ -79,12 +79,11 @@ struct Composer: View {
                     }
                     RoundButton("plus", "Add to the message", size: 42, glyph: 21) { nav.sheet = .add }
                     choice(meta.model?.short ?? "Model", .soft, .medium) { nav.sheet = .models }
-                    ScrollView(.horizontal, showsIndicators: false) {
-                        HStack(spacing: 0) {
-                            if let level = meta.thinkingLevel { choice(level.prefix(1).uppercased() + level.dropFirst()) { nav.sheet = .thinking } }
-                            if let access = access.first(where: { $0.id == meta.access }) { choice(access.name) { nav.sheet = .access } }
-                        }.frame(height: 44)
-                    }
+                    HStack(spacing: 0) {
+                        let ways = [meta.thinkingLevel?.capitalized, access.first { $0.id == meta.access }?.name].compactMap(\.self)
+                        if !ways.isEmpty { choice(ways.joined(separator: " · ")) { nav.sheet = .models } }
+                        Spacer(minLength: 0)
+                    }.frame(height: 44)
                     HStack(spacing: 0) {
                     RoundButton("mic", "Dictate", size: 40, glyph: 19) { store.voice.start(nav) }
                     if empty && meta.busy {

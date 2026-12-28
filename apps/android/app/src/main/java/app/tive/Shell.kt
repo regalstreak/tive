@@ -67,8 +67,6 @@ sealed interface Place {
 /** What rises from the bottom. */
 sealed interface Sheet {
     data object Models : Sheet
-    data object Thinking : Sheet
-    data object Access : Sheet
     data object Add : Sheet
     data object Folders : Sheet
     data object Usage : Sheet

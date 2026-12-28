@@ -850,10 +850,11 @@ impl Workspace {
                 }
             }
             ComposerEvent::Control(Control::Add) => self.show_palette(Kind::Add, window, cx),
-            ComposerEvent::Control(Control::Model) => self.show_palette(Kind::Models, window, cx),
-            ComposerEvent::Control(Control::Thinking) => self.show_palette(Kind::Thinking, window, cx),
+            // All of how this chat is answered is chosen in one place.
+            ComposerEvent::Control(Control::Model | Control::Thinking | Control::Access) => {
+                self.show_palette(Kind::Models, window, cx)
+            }
             ComposerEvent::Control(Control::Voice) => self.toggle_voice(window, cx),
-            ComposerEvent::Control(Control::Access) => self.show_palette(Kind::Access, window, cx),
             ComposerEvent::Menu(MenuKey::Up) => self.move_slash_menu(-1, cx),
             ComposerEvent::Menu(MenuKey::Down) => self.move_slash_menu(1, cx),
             ComposerEvent::Menu(MenuKey::Choose) => self.accept_slash_menu(true, window, cx),

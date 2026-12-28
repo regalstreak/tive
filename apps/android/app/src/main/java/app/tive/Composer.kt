@@ -239,12 +239,11 @@ fun Composer(store: Store, nav: Navigator, shared: Intent?, onShared: () -> Unit
                 plus = { RoundButton("plus", "Add to the message", size = 42.dp, glyph = 21.dp) { nav.sheet = Sheet.Add } },
                 model = { Choice(meta.model?.short ?: "Model", colors.soft, FontWeight.Medium) { nav.sheet = Sheet.Models } },
                 more = {
-                    Row(Modifier.horizontalScroll(rememberScrollState())) {
-                        meta.thinkingLevel?.let { level ->
-                            Choice(level.replaceFirstChar { it.uppercase() }) { nav.sheet = Sheet.Thinking }
-                        }
-                        ACCESS.firstOrNull { it.first == meta.access }?.let { Choice(it.second) { nav.sheet = Sheet.Access } }
-                    }
+                    val level = meta.thinkingLevel?.replaceFirstChar { it.uppercase() }
+                    val access = ACCESS.firstOrNull { it.first == meta.access }?.second
+                    val ways = listOfNotNull(level, access).joinToString(" · ")
+                    // It is measured also when there is nothing to say.
+                    Box { if (ways.isNotEmpty()) Choice(ways) { nav.sheet = Sheet.Models } }
                 },
                 end = {
                     Row(verticalAlignment = Alignment.CenterVertically) {

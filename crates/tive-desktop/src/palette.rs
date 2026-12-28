@@ -29,6 +29,8 @@ const TABS: f32 = 44.;
 const MOST_ROWS: f32 = 9.5;
 /// How far the models of the next agent come in from its side.
 const AWAY: f32 = 28.;
+/// How the agent works, one line for each way, below its models.
+const WAY: f32 = 32.;
 
 #[derive(Clone)]
 pub enum Choice {
@@ -567,7 +569,7 @@ impl Workspace {
         let end = |control| at.left + self.composer.as_ref().map_or(at.width, |c| c.end_of(control)) + 8.;
         match kind {
             _ if self.page != Page::Chat => ((viewport - 460.) / 2., 460., false),
-            Kind::Models => ((end(Control::Model) - 340.).max(at.left), 340., true),
+            Kind::Models => ((end(Control::Model) - 400.).max(at.left), 400., true),
             Kind::Access => (end(Control::Access) - 340., 340., true),
             Kind::Thinking => (end(Control::Thinking) - 180., 180., true),
             Kind::Folders => (at.left, 380_f32.min(at.width), true),
@@ -632,6 +634,47 @@ impl Workspace {
                 )
                 .into_any_element(),
         )
+    }
+
+    /// Below the models: how long the agent thinks, and what it may do without asking.
+    fn render_ways(&self, palette: &Palette, theme: Theme, cx: &Context<Self>) -> Vec<gpui::AnyElement> {
+        // Of this chat, so not beside the models of another agent.
+        let replica = &self.transcript.read(cx).replica;
+        let own = replica.current_agent().map_or("pi", |agent| &agent.id);
+        if palette.kind != Kind::Models || palette.agent != own {
+            return Vec::new();
+        }
+        let ways = [("Thinking", Kind::Thinking), ("Access", Kind::Access)].into_iter();
+        let ways = ways.filter(|(_, kind)| *kind != Kind::Access || replica.meta.access.is_some());
+        ways.filter_map(|(title, kind)| {
+            let items = self.palette_items(&kind, own, cx);
+            let chips = items.into_iter().enumerate().map(|(ix, item)| {
+                let (choice, kind) = (item.choice, kind.clone());
+                div()
+                    .id(gpui::ElementId::NamedInteger(title.into(), ix as u64))
+                    .h(px(24.))
+                    .px(px(8.))
+                    .flex()
+                    .flex_none()
+                    .items_center()
+                    .rounded(px(7.))
+                    .cursor_pointer()
+                    .text_size(px(12.))
+                    .when(item.current, |d| d.glass(Glass::Row, 7., &theme))
+                    .when(!item.current, |d| d.text_color(theme.muted).hover(|s| s.bg(theme.hover)))
+                    .when(!item.detail.is_empty(), |d| d.tooltip(ui::tip_of(item.detail)))
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        this.choose(kind.clone(), choice.clone(), window, cx);
+                        cx.notify();
+                    }))
+                    .child(item.label)
+            });
+            let chips: Vec<_> = chips.collect();
+            let line = div().h(px(WAY)).pl(px(14.)).pr(px(6.)).flex().items_center().gap(px(2.));
+            let title = div().w(px(62.)).flex_none().text_size(px(12.)).text_color(theme.faint).child(title);
+            (!chips.is_empty()).then(|| line.child(title).children(chips).into_any_element())
+        })
+        .collect()
     }
 
     pub fn render_palette(&self, theme: Theme, window: &Window, cx: &mut Context<Self>) -> Option<gpui::AnyElement> {
@@ -720,9 +763,12 @@ impl Workspace {
             agent.problem.clone()
         });
         let field_height = if searches { FIELD } else { 0. } + if tabs.is_some() { TABS } else { 0. };
+        let ways = self.render_ways(palette, theme, cx);
+        let ways_height = if ways.is_empty() { 0. } else { ways.len() as f32 * WAY + 11. };
         let top = if docked { 60. } else { 96. };
         let floor = if self.page == Page::Chat { self.composer_at.top - 8. } else { height - 24. };
-        let list = (count as f32 * ROW).min(ROW * MOST_ROWS).min(floor - top - field_height - 12.).max(ROW);
+        let list =
+            (count as f32 * ROW).min(ROW * MOST_ROWS).min(floor - top - field_height - ways_height - 12.).max(ROW);
 
         let input = palette.input.clone();
         let field = match searches {
@@ -764,7 +810,10 @@ impl Workspace {
                 let rows = div().relative().left(px(left)).opacity(done).child(rows.h(px(list)));
                 d.child(div().h(px(high)).my(px(5.)).overflow_hidden().child(rows))
             })
-            .when(count as f32 * ROW > list + 1., |d| d.child(more_below(&palette.scroll, &theme)));
+            .when(ways.is_empty() && count as f32 * ROW > list + 1., |d| d.child(more_below(&palette.scroll, &theme)))
+            .when(!ways.is_empty(), |d| {
+                d.child(div().border_t_1().border_color(theme.hairline).py(px(5.)).children(ways))
+            });
         // Rises out of the composer, or drops into place.
         let menu = menu.with_animation("palette-in", motion::fade(), move |d, t| {
             let off = SHIFT * (1. - t);
