@@ -57,6 +57,7 @@ import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
@@ -347,49 +348,98 @@ private fun GoingBack(store: Store, going: Going) = Column(
     Pill("Cancel", Modifier.fillMaxWidth()) { store.stay() }
 }
 
-/** What was started from this chat, agents and commands alike: how it stands, and a tap away. */
+/** How all of them stand, in as few words as it takes: "1 needs you · 2 working". */
+private fun summary(blocks: List<Started>): String {
+    val count = blocks.groupingBy { it.state }.eachCount()
+    val said = listOf("waiting" to if (count["waiting"] == 1) "needs you" else "need you", "working" to "working", "failed" to "failed", "open" to "open", "done" to "done")
+    return said.mapNotNull { (state, word) -> count[state]?.let { "$it $word" } }.take(2).joinToString(" · ")
+}
+
+@Composable
+private fun Mark(state: String, dot: Dp = 4.dp) {
+    if (state == "working") Working(dot = dot) else if (state != "open") Dot(
+        when (state) { "waiting" -> colors.working; "failed" -> colors.removed; else -> colors.added }, 6.dp, label = state,
+    )
+}
+
+/** What was started from this chat, agents and commands alike: one small line, and all of it behind a tap. */
 @Composable
 private fun Running(store: Store, nav: Navigator) {
-    store.parent?.let { above ->
-        key(above.sid) {
-            Strip("back", "Started from ${above.title}", Modifier.tap(label = "Back to ${above.title}") { store.open(above.sid) }) {
-                Spacer(Modifier.size(36.dp))
-            }
-        }
-    }
+    val above = store.parent
     // What needs the user first, and then what still works.
     val order = listOf("waiting", "working", "failed", "open", "done")
     val blocks = store.blocks.sortedBy { order.indexOf(it.state) }
-    var all by remember(store.open) { mutableStateOf(false) }
-    (if (all) blocks else blocks.take(3)).forEach { block ->
-        key(block.id) {
-            val open = {
-                when (block.kind) {
-                    "chat" -> store.open(block.id)
-                    "page" -> nav.sheet = Sheet.Live(block.id)
-                    "view" -> store.showView(block.id)
-                    else -> {
-                        store.meta.cwd?.let { store.chosenShell[it] = block.id }
-                        nav.show(Tool.Terminal)
-                    }
-                }
+    if (above == null && blocks.isEmpty()) return
+    var isOpen by remember(store.open) { mutableStateOf(false) }
+    // The next one to be started does not find it open.
+    LaunchedEffect(blocks.isEmpty()) { if (blocks.isEmpty()) isOpen = false }
+    val line = Modifier.height(34.dp).padding(horizontal = 12.dp)
+    val back: @Composable (Modifier) -> Unit = { modifier ->
+        if (above != null) Row(
+            modifier.appears().glass(RoundedCornerShape(17.dp)).tap(label = "Back to ${above.title}") { store.open(above.sid) }.then(line),
+            Arrangement.spacedBy(7.dp), Alignment.CenterVertically,
+        ) {
+            Icon("back", size = 12.dp, color = colors.faint)
+            Txt(tidyTitle(above.title), size = 13.sp, color = colors.soft, lines = 1)
+        }
+    }
+    val started: @Composable () -> Unit = {
+        val text = summary(blocks)
+        Column(
+            Modifier.appears().then(if (isOpen) Modifier.fillMaxWidth() else Modifier)
+                .glass(RoundedCornerShape(if (isOpen) 20.dp else 17.dp)).animateContentSize(glide(), Alignment.BottomStart),
+        ) {
+            Row(
+                Modifier.then(if (isOpen) Modifier.fillMaxWidth() else Modifier)
+                    .tap(label = if (isOpen) "$text, show less" else "$text, show all") { isOpen = !isOpen }.then(line),
+                Arrangement.spacedBy(8.dp), Alignment.CenterVertically,
+            ) {
+                if (!isOpen) Mark(blocks.first().state)
+                Txt(text, if (isOpen) Modifier.weight(1f) else Modifier, size = 13.sp, color = colors.soft, lines = 1)
+                Icon(if (isOpen) "down" else "up", size = 11.dp, color = colors.faint)
             }
-            val icon = if (block.isChat) "agent-${block.agent}" else when (block.kind) { "page" -> "globe"; "view" -> "puzzle"; else -> "terminal" }
-            val text = if (block.isChat) tidyTitle(block.title) else block.title
-            Strip(icon, text, Modifier.tap(label = "Open it", onTap = open), block.detail.replace('\n', ' ')) {
-                if (block.branch != null) Icon("branch", Modifier.padding(end = 8.dp), 14.dp, colors.faint)
-                if (block.state == "working") Working() else if (block.state != "open") Dot(
-                    when (block.state) { "waiting" -> colors.working; "failed" -> colors.removed; else -> colors.added }, label = block.state,
-                )
-                RoundButton(if (block.runs) "stop" else "close", if (block.runs) "Stop it" else "Put it away", size = 36.dp, glyph = 14.dp) {
-                    store.command("block_close", "block" to JsonPrimitive(block.id))
-                }
+            if (isOpen) Column(Modifier.heightIn(max = 228.dp).verticalScroll(rememberScrollState()).padding(bottom = 4.dp)) {
+                blocks.forEach { block -> key(block.id) { StartedRow(store, nav, block) } }
             }
         }
     }
-    if (blocks.size > 3) {
-        val more = Modifier.tap { all = !all }.padding(horizontal = 14.dp, vertical = 6.dp)
-        Txt(if (all) "Show less" else "${blocks.size - 3} more", more, size = 13.sp, color = colors.muted)
+    if (blocks.isEmpty()) back(Modifier)
+    else if (isOpen) { back(Modifier); started() }
+    else Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) { back(Modifier.weight(1f, fill = false)); started() }
+}
+
+@Composable
+private fun StartedRow(store: Store, nav: Navigator, block: Started) {
+    val open = {
+        when (block.kind) {
+            "chat" -> store.open(block.id)
+            "page" -> nav.sheet = Sheet.Live(block.id)
+            "view" -> store.showView(block.id)
+            else -> {
+                store.meta.cwd?.let { store.chosenShell[it] = block.id }
+                nav.show(Tool.Terminal)
+            }
+        }
+    }
+    val icon = if (block.isChat) "agent-${block.agent}" else when (block.kind) { "page" -> "globe"; "view" -> "puzzle"; else -> "terminal" }
+    val detail = block.detail.replace('\n', ' ')
+    Row(
+        Modifier.fillMaxWidth().tap(label = "Open it", shrink = 0.99f, onTap = open).height(38.dp).padding(start = 12.dp),
+        Arrangement.spacedBy(9.dp), Alignment.CenterVertically,
+    ) {
+        Icon(icon, size = 13.dp, color = colors.faint)
+        Txt(
+            if (block.isChat) tidyTitle(block.title) else block.title,
+            if (detail.isEmpty()) Modifier.weight(1f) else Modifier.widthIn(max = 190.dp), size = 13.5.sp, color = colors.text, lines = 1,
+        )
+        if (detail.isNotEmpty()) Txt(detail, Modifier.weight(1f), size = 12.5.sp, color = colors.faint, lines = 1)
+        if (block.branch != null) Icon("branch", size = 12.dp, color = colors.faint)
+        Mark(block.state)
+        val ends = if (block.runs) "Stop it" else "Put it away"
+        val end = Modifier.size(width = 44.dp, height = 38.dp).tap(label = ends, shrink = 0.9f) {
+            store.command("block_close", "block" to JsonPrimitive(block.id))
+        }
+        Box(end, Alignment.Center) { Icon(if (block.runs) "stop" else "close", size = 12.dp, color = colors.muted) }
     }
 }
 

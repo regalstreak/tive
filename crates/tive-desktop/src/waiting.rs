@@ -19,6 +19,11 @@ use crate::workspace::Workspace;
 pub const ROW: f32 = 38.;
 /// Of the question whether to go back, without what stays.
 const GOING: f32 = 112.;
+/// Of the line that says how all stand that was started here, and of each of them below it.
+const HEAD: f32 = 26.;
+const STARTED: f32 = 28.;
+/// More of them are scrolled to.
+const MOST_STARTED: usize = 7;
 /// Messages shown before the rest are only counted.
 const MOST: usize = 4;
 /// From here on the meter says that it gets tight.
@@ -44,6 +49,21 @@ pub enum Asked {
     Agent(String),
     /// Something was put on the clipboard; say so.
     Copied,
+}
+
+/// How all of them stand, in as few words as it takes.
+fn summary(states: &[BlockState]) -> String {
+    let count = |state: BlockState| states.iter().filter(|one| **one == state).count();
+    let needs = if count(BlockState::Waiting) == 1 { "needs you" } else { "need you" };
+    let said = [
+        (BlockState::Waiting, needs),
+        (BlockState::Working, "working"),
+        (BlockState::Failed, "failed"),
+        (BlockState::Open, "open"),
+        (BlockState::Done, "done"),
+    ];
+    let said = said.into_iter().map(|(state, word)| (count(state), word)).filter(|(count, _)| *count > 0);
+    said.take(2).map(|(count, word)| format!("{count} {word}")).collect::<Vec<_>>().join(" · ")
 }
 
 impl Workspace {
@@ -173,14 +193,17 @@ impl Workspace {
         let replica = &self.transcript.read(cx).replica;
         let queue = replica.meta.queue.len();
         let blocks = replica.blocks().len();
-        let rows = if self.all_blocks { blocks } else { blocks.min(MOST) }
-            + usize::from(blocks > MOST)
-            + queue.min(MOST)
+        let started = match blocks {
+            0 => 0.,
+            _ if self.all_blocks => HEAD + blocks.min(MOST_STARTED) as f32 * STARTED + 4. + 6.,
+            _ => HEAD + 6.,
+        };
+        let rows = queue.min(MOST)
             + usize::from(queue > MOST)
             + usize::from(self.editing.is_some())
             + usize::from(replica.meta.undone.is_some());
         let asks = replica.going.as_ref().filter(|_| self.editing.is_none());
-        rows as f32 * ROW + asks.map_or(0., |going| GOING + if going.left.is_empty() { 0. } else { 19. })
+        started + rows as f32 * ROW + asks.map_or(0., |going| GOING + if going.left.is_empty() { 0. } else { 19. })
     }
 
     pub fn render_waiting(&self, theme: Theme, cx: &mut Context<Self>) -> Option<AnyElement> {
@@ -291,25 +314,28 @@ impl Workspace {
                     })),
                 ))
         });
-        let more_blocks = blocks.len().saturating_sub(MOST);
-        let shown = if self.all_blocks { blocks.len() } else { MOST };
-        let blocks = blocks.into_iter().take(shown).map(|block| {
+        let says = summary(&blocks.iter().map(|block| block.state).collect::<Vec<_>>());
+        let first = blocks.first().map(|block| block.state);
+        let is_open = self.all_blocks;
+        let height = blocks.len().min(MOST_STARTED) as f32 * STARTED;
+        let mark_of = move |state: BlockState| match state {
+            BlockState::Working => ui::working("block", &theme).into_any_element(),
+            BlockState::Open => div().into_any_element(),
+            state => {
+                let color = match state {
+                    BlockState::Waiting => theme.working,
+                    BlockState::Failed => theme.removed,
+                    _ => theme.added,
+                };
+                ui::dot(color).into_any_element()
+            }
+        };
+        let blocks = blocks.into_iter().filter(|_| is_open).map(|block| {
             let runs = block.runs();
             let kind = block.kind;
             let is_chat = kind == BlockKind::Chat;
             let (icon, tip) = if runs { ("stop", "Stop it") } else { ("close", "Put it away") };
-            let mark = match block.state {
-                BlockState::Working => ui::working("block", &theme).into_any_element(),
-                BlockState::Open => div().into_any_element(),
-                state => {
-                    let color = match state {
-                        BlockState::Waiting => theme.working,
-                        BlockState::Failed => theme.removed,
-                        _ => theme.added,
-                    };
-                    ui::dot(color).into_any_element()
-                }
-            };
+            let mark = mark_of(block.state);
             let sign = match block.kind {
                 BlockKind::Chat => ui::agent_icon(&block.agent, &theme),
                 BlockKind::Terminal => ui::icon("terminal", &theme),
@@ -318,16 +344,31 @@ impl Workspace {
             };
             let detail = block.detail.split_whitespace().collect::<Vec<_>>().join(" ");
             let (opens, ends) = (block.id.clone(), block.id.clone());
-            strip(format!("block {}", block.id).into())
+            div()
+                .id(SharedString::from(format!("block {}", block.id)))
+                .flex_none()
+                .h(px(STARTED))
+                .pl(px(8.))
+                .pr(px(3.))
+                .flex()
+                .items_center()
+                .gap(px(8.))
+                .rounded(px(7.))
+                .text_size(px(12.5))
                 .reachable(&theme)
                 .cursor_pointer()
                 .hover(move |s| s.bg(theme.raised))
                 .child(sign.size(px(13.)).text_color(theme.muted))
-                .child(div().flex_none().max_w(px(260.)).truncate().text_color(theme.text).child(match is_chat {
-                    true => tidy_title(&block.title),
-                    false => block.title.clone(),
-                }))
-                .child(div().flex_1().min_w_0().truncate().text_color(theme.faint).child(detail))
+                .child({
+                    let title = if is_chat { tidy_title(&block.title) } else { block.title.clone() };
+                    let title = div().truncate().text_color(theme.text).child(title);
+                    // All the room is its own if there is nothing more to say.
+                    if detail.is_empty() { title.flex_1().min_w_0() } else { title.flex_none().max_w(px(260.)) }
+                })
+                .children(
+                    (!detail.is_empty())
+                        .then(|| div().flex_1().min_w_0().truncate().text_color(theme.faint).child(detail)),
+                )
                 .children(block.branch.map(|branch| {
                     let copy = ui::icon("branch", &theme).size(px(12.)).text_color(theme.faint);
                     div()
@@ -354,6 +395,41 @@ impl Workspace {
                 }))
         });
         let blocks: Vec<_> = blocks.collect();
+        // One small line, and all of it behind a click.
+        let started = first.map(|first| {
+            let head = div()
+                .id("started")
+                .flex_none()
+                .h(px(HEAD))
+                .px(px(10.))
+                .flex()
+                .items_center()
+                .gap(px(7.))
+                .rounded(px(if is_open { 9. } else { HEAD / 2. }))
+                .text_size(px(12.))
+                .text_color(theme.soft)
+                .reachable(&theme)
+                .cursor_pointer()
+                .hover(move |s| s.text_color(theme.text))
+                .children((!is_open).then(|| mark_of(first)))
+                .child(div().when(is_open, |d| d.flex_1()).child(says))
+                .child(ui::icon(if is_open { "down" } else { "up" }, &theme).size(px(10.)).text_color(theme.faint))
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.all_blocks = !this.all_blocks;
+                    cx.notify();
+                }));
+            let list = is_open.then(|| {
+                div().id("started-list").h(px(height)).px(px(4.)).flex().flex_col().overflow_y_scroll().children(blocks)
+            });
+            div()
+                .when(!is_open, |d| d.self_start())
+                .when(is_open, |d| d.pb(px(4.)))
+                .flex()
+                .flex_col()
+                .glass(Glass::Card, if is_open { 12. } else { HEAD / 2. }, &theme)
+                .child(head)
+                .children(list)
+        });
         let hidden = queue.len().saturating_sub(MOST);
         let rows = queue.into_iter().take(MOST).map(|queued| {
             let tool = |name: &'static str, icon: &'static str, tip: &'static str| {
@@ -412,17 +488,7 @@ impl Workspace {
                 .flex()
                 .flex_col()
                 .gap(px(6.))
-                .children(blocks)
-                .children((more_blocks > 0).then(|| {
-                    strip("more-blocks".into())
-                        .cursor_pointer()
-                        .hover(move |s| s.text_color(theme.text))
-                        .child(if self.all_blocks { "Show less".into() } else { format!("{more_blocks} more") })
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            this.all_blocks = !this.all_blocks;
-                            cx.notify();
-                        }))
-                }))
+                .children(started)
                 .children(rows)
                 .children(undone)
                 .children(asks)
@@ -606,6 +672,14 @@ mod tests {
             ["950", "24k", "200k", "1M", "0"]
         );
         assert_eq!((dollars(0.004), dollars(1.239)), ("under $0.01".into(), "$1.24".into()));
+    }
+
+    #[test]
+    fn what_needs_the_user_is_said_first() {
+        use BlockState::{Done, Failed, Waiting, Working};
+        assert_eq!(summary(&[Working]), "1 working");
+        assert_eq!(summary(&[Done, Working, Waiting, Working]), "1 needs you · 2 working");
+        assert_eq!(summary(&[Waiting, Waiting, Failed]), "2 need you · 1 failed");
     }
 
     #[test]

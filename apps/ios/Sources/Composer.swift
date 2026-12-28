@@ -239,40 +239,103 @@ private struct GoingBack: View {
     }
 }
 
-/// What was started from this chat, agents and commands alike: how it stands, and a tap away.
+/// How one of them stands.
+private struct StateMark: View {
+    let state: String
+
+    var body: some View {
+        if state == "working" { Working(dot: 4) } else if state != "open" {
+            Dot(state == "waiting" ? .working : state == "failed" ? .removed : .added, 6).accessibilityLabel(state)
+        }
+    }
+}
+
+/// What was started from this chat, agents and commands alike: one small line, and all of it behind a tap.
 private struct Running: View {
     @Environment(Store.self) private var store
     let nav: Navigator
-    @State private var all = false
+    @State private var isOpen = false
 
     var body: some View {
-        if let above = store.parent {
-            Strip(icon: "back", text: "Started from \(above.title)") { Color.clear.frame(width: 36, height: 36) }
-                .tap("Back to \(above.title)") { store.open(above.sid) }
-        }
         // What needs the user first, and then what still works.
         let order = ["waiting", "working", "failed", "open", "done"]
         let blocks = store.blocks.sorted { order.firstIndex(of: $0.state) ?? 9 < order.firstIndex(of: $1.state) ?? 9 }
-        ForEach(blocks.prefix(all ? blocks.count : 3)) { block in
-            Strip(icon: block.isChat ? "agent-\(block.agent)" : block.isPage ? "globe" : block.isView ? "puzzle" : "terminal", text: block.isChat ? tidyTitle(block.title) : block.title, detail: block.detail.replacing("\n", with: " ")) {
-                HStack(spacing: 0) {
-                    if block.branch != nil { Icon("branch", 14, .faint).padding(.trailing, 8) }
-                    if block.state == "working" { Working() } else if block.state != "open" {
-                        Dot(block.state == "waiting" ? .working : block.state == "failed" ? .removed : .added).accessibilityLabel(block.state)
-                    }
-                    RoundButton(block.runs ? "stop" : "close", block.runs ? "Stop it" : "Put it away", size: 36, glyph: 14) { store.command("block_close", ["block": block.id]) }
+        if store.parent != nil || !blocks.isEmpty {
+            Group {
+                if isOpen && !blocks.isEmpty {
+                    VStack(alignment: .leading, spacing: 8) { back; started(blocks) }
+                } else {
+                    HStack(spacing: 8) { back; if !blocks.isEmpty { started(blocks) } }
                 }
-            }.tap("Open it: \(block.title)") {
-                if block.isChat { store.open(block.id); return }
-                if block.isPage { nav.sheet = .live(block.id); return }
-                if block.isView { store.showView(block.id); return }
-                if let folder = store.meta.cwd { store.chosenShell[folder] = block.id }
-                nav.show(.terminal)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            // The next one to be started does not find it open, nor does another chat.
+            .onChange(of: blocks.isEmpty) { _, none in if none { isOpen = false } }
+            .onChange(of: store.open) { isOpen = false }
+        }
+    }
+
+    /// In as few words as it takes: "1 needs you · 2 working".
+    private func summary(_ blocks: [Started]) -> String {
+        let words = [("waiting", "need you"), ("working", "working"), ("failed", "failed"), ("open", "open"), ("done", "done")]
+        let said = words.compactMap { state, word -> String? in
+            let count = blocks.count { $0.state == state }
+            return count == 0 ? nil : "\(count) \(state == "waiting" && count == 1 ? "needs you" : word)"
+        }
+        return said.prefix(2).joined(separator: " · ")
+    }
+
+    @ViewBuilder private var back: some View {
+        if let above = store.parent {
+            HStack(spacing: 7) {
+                Icon("back", 12, .faint)
+                Text(tidyTitle(above.title)).type(13, .soft).lineLimit(1)
+            }
+            .padding(.horizontal, 12).frame(height: 34).glass(Capsule()).appears()
+            .tap("Back to \(above.title)") { store.open(above.sid) }
+        }
+    }
+
+    private func started(_ blocks: [Started]) -> some View {
+        let text = summary(blocks)
+        return VStack(spacing: 0) {
+            HStack(spacing: 8) {
+                if !isOpen { StateMark(state: blocks[0].state) }
+                Text(text).type(13, .soft).lineLimit(1).fixedSize()
+                if isOpen { Spacer(minLength: 0) }
+                Icon(isOpen ? "down" : "up", 11, .faint)
+            }
+            .padding(.horizontal, 12).frame(height: 34).contentShape(Rectangle())
+            .tap(isOpen ? "\(text), show less" : "\(text), show all") { withAnimation(.glide) { isOpen.toggle() } }
+            if isOpen {
+                ScrollView {
+                    VStack(spacing: 0) { ForEach(blocks) { row($0) } }
+                }
+                .scrollBounceBehavior(.basedOnSize).frame(height: min(CGFloat(blocks.count) * 38, 228)).padding(.bottom, 4)
             }
         }
-        if blocks.count > 3 {
-            Text(all ? "Show less" : "\(blocks.count - 3) more").type(13, .muted).padding(.horizontal, 14).padding(.vertical, 6)
-                .tap { withAnimation(.glide) { all.toggle() } }.frame(maxWidth: .infinity, alignment: .leading)
+        .glass(RoundedRectangle(cornerRadius: isOpen ? 20 : 17, style: .continuous)).appears()
+    }
+
+    private func row(_ block: Started) -> some View {
+        let detail = block.detail.replacing("\n", with: " ")
+        return HStack(spacing: 9) {
+            Icon(block.isChat ? "agent-\(block.agent)" : block.isPage ? "globe" : block.isView ? "puzzle" : "terminal", 13, .faint)
+            Text(block.isChat ? tidyTitle(block.title) : block.title).type(13.5, .ink).lineLimit(1)
+                .frame(maxWidth: detail.isEmpty ? .infinity : nil, alignment: .leading).layoutPriority(1)
+            if !detail.isEmpty { Text(detail).type(12.5, .faint).lineLimit(1).frame(maxWidth: .infinity, alignment: .leading) }
+            if block.branch != nil { Icon("branch", 12, .faint) }
+            StateMark(state: block.state)
+            Icon(block.runs ? "stop" : "close", 12, .muted).frame(width: 44, height: 38).contentShape(Rectangle())
+                .tap(block.runs ? "Stop it" : "Put it away", shrink: 0.9) { store.command("block_close", ["block": block.id]) }
+        }
+        .padding(.leading, 12).frame(height: 38).contentShape(Rectangle())
+        .tap("Open it: \(block.title)") {
+            if block.isChat { store.open(block.id); return }
+            if block.isPage { nav.sheet = .live(block.id); return }
+            if block.isView { store.showView(block.id); return }
+            if let folder = store.meta.cwd { store.chosenShell[folder] = block.id }
+            nav.show(.terminal)
         }
     }
 }

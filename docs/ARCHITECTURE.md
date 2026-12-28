@@ -496,7 +496,8 @@ What opens is uncovered like a curtain: it stands still and at most a screen of 
 Whatever runs is one kind of thing: a `Block` has an id, a kind (chat, terminal, page or the
 view of a plugin), a state (working, waiting for the user, done, failed) and the chat that
 started it. `Replica::blocks` tells those of the open chat, and every app shows them as cards
-above the message box. `blocks`, `block_text`, `block_tell` and `block_close` work on any;
+above the message box: one small line that says how they stand ("1 needs you · 2 working"),
+which opens into a list. `blocks`, `block_text`, `block_tell` and `block_close` work on any;
 the last stops what works and puts away the card of what does not.
 
 - **An agent beside another** is a chat that belongs to a chat (`children` in `marks.json`),
