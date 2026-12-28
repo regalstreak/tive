@@ -445,7 +445,14 @@ impl Workspace {
                     current: replica.meta.cwd.as_ref() == Some(&path),
                     choice: Choice::Folder(path),
                 });
-                [browse].into_iter().chain(folders).collect()
+                let none = Item {
+                    label: "No project".into(),
+                    detail: "An empty folder of its own".into(),
+                    icon: Some("spark"),
+                    current: false,
+                    choice: Choice::Folder(tive_core::replica::NO_PROJECT.into()),
+                };
+                [browse, none].into_iter().chain(folders).collect()
             }
             Kind::Browse => self.browsing.as_ref().map(folders_of).unwrap_or_default(),
             Kind::Computers => {

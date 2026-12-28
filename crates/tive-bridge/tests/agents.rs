@@ -408,6 +408,27 @@ fn agents_are_updated_by_their_own_commands() {
     assert_eq!(says("cursor"), "no permission to write");
 }
 
+#[test]
+fn a_chat_without_a_project_moves_into_one() {
+    let bridge = Bridge::start_with_acp(&[]);
+    let project = bridge.project("a").canonicalize().unwrap();
+    let mut app = bridge.connect();
+    let sid = new_chat(&mut app, json!({"cwd": "scratch:", "access": "full"}));
+    let own = text(&app.open(&sid)["meta"], "cwd").to_owned();
+    assert!(own.contains("scratch") && std::path::Path::new(&own).is_dir(), "{own}");
+    ask(&mut app, &sid, "remember seven");
+    let from = app.mark();
+    app.send(json!({"type": "move_chat", "sid": sid, "cwd": project}));
+    let moved = text(&app.wait_type(from, "created"), "sid").to_owned();
+    let meta = app.open(&moved)["meta"].clone();
+    assert_eq!((&meta["cwd"], meta["carriedFrom"].is_string()), (&json!(project), true), "{meta}");
+    // The agent is told what was said there. A chat of a project stays where it is.
+    assert!(ask(&mut app, &moved, "go on").contains("remember seven"));
+    let from = app.mark();
+    app.send(json!({"type": "move_chat", "sid": moved, "cwd": own}));
+    assert!(text(&app.wait_type(from, "error"), "message").contains("without a project"));
+}
+
 /// Of several chats, only the one that is looked at says everything.
 fn ask_in(app: &mut Client, sid: &str, prompt: &str) -> String {
     app.open(sid);

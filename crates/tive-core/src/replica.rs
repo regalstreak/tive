@@ -167,6 +167,9 @@ pub struct SessionRow {
     pub helpers: usize,
 }
 
+/// The folder to ask for if a chat is to have no project.
+pub const NO_PROJECT: &str = "scratch:";
+
 /// An open issue of the project.
 #[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq)]
 #[serde(default)]
@@ -1293,6 +1296,21 @@ impl Replica {
         }
         let agents: Vec<_> = agents.iter().map(|agent| json!({"agent": agent})).collect();
         self.command("compare", json!({"text": text.trim(), "attachments": attachments, "agents": agents}));
+        true
+    }
+
+    /// Whether a folder is of a chat that has no project.
+    pub fn is_scratch(folder: &str) -> bool {
+        folder.replace('\\', "/").contains("/scratch/20")
+    }
+
+    /// Moves the open chat into a project, if it has none yet and something was said. False otherwise.
+    pub fn move_into(&mut self, folder: &str) -> bool {
+        let is_free = self.meta.cwd.as_deref().is_some_and(Self::is_scratch);
+        if !is_free || self.messages.is_empty() || folder == NO_PROJECT || self.open.is_none() {
+            return false;
+        }
+        self.command("move_chat", json!({"cwd": folder}));
         true
     }
 

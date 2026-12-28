@@ -250,6 +250,9 @@ private fun Add(store: Store, nav: Navigator, pickers: Pickers, close: () -> Uni
     }
 }
 
+/** The folder to ask for if a chat is to have no project. */
+const val NO_PROJECT = "scratch:"
+
 @Composable
 private fun Folders(store: Store, close: () -> Unit) {
     var query by remember { mutableStateOf("") }
@@ -258,7 +261,11 @@ private fun Folders(store: Store, close: () -> Unit) {
     // A chat stays where it started; another folder means another chat.
     fun choose(folder: String) {
         val fresh = store.messages.isEmpty() && store.open != null
-        if (fresh) store.command("set_cwd", "cwd" to JsonPrimitive(folder)) else store.newChat(folder)
+        // Out of no project into one. The agent is told what was said.
+        val free = "/scratch/20" in store.meta.cwd.orEmpty() && folder != NO_PROJECT
+        if (fresh) store.command("set_cwd", "cwd" to JsonPrimitive(folder))
+        else if (free) store.command("move_chat", "cwd" to JsonPrimitive(folder))
+        else store.newChat(folder)
         close()
     }
     Column(Modifier.fillMaxHeight(0.7f).padding(horizontal = 8.dp)) {
@@ -267,6 +274,7 @@ private fun Folders(store: Store, close: () -> Unit) {
         val typed = query.trim().takeIf { it.startsWith("/") }
         val list = rememberLazyListState()
         LazyColumn(Modifier.dismissKeyboardOnScroll(list), list) {
+            if (query.isBlank()) item { Option("No project", "An empty folder of its own", "spark") { choose(NO_PROJECT) } }
             if (typed != null) item { Option(projectName(typed), typed, "folder") { choose(typed) } }
             items(folders, { it }) { folder ->
                 Row(

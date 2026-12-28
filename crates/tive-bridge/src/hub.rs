@@ -11,6 +11,7 @@ mod kit;
 mod layouts;
 mod notice;
 mod prompts;
+mod scratch;
 mod settings;
 mod updates;
 mod usage;
@@ -1641,6 +1642,9 @@ impl State {
     }
 
     fn is_trusted(&self, folder: &Path) -> bool {
+        if self.is_scratch(folder) {
+            return true;
+        }
         // A copy is as good as what it was made from.
         self.trust.has(self.worktrees.get(folder).map_or(folder, |tree| &tree.project))
     }
@@ -3338,6 +3342,7 @@ impl State {
             || self.compare_command(conn, &command)
             || self.update_command(conn, &command)
             || self.kit_command(conn, &command)
+            || self.scratch_command(conn, &command)
             || self.settings_command(conn, &command)
         {
             return;
@@ -3505,7 +3510,7 @@ impl State {
                 });
             }
             "new" => {
-                let requested = PathBuf::from(text_of(&command, "cwd"));
+                let requested = self.folder_for(text_of(&command, "cwd")).unwrap_or_default();
                 let cwd = if requested.is_dir() { requested } else { self.config.cwd.clone() };
                 let sid = uuid::Uuid::new_v4().to_string();
                 let mut session = Session::new(cwd);
@@ -3535,11 +3540,15 @@ impl State {
                 self.schedule_scan();
             }
             "set_cwd" => {
+                let wanted = text_of(&command, "cwd");
+                let requested = match self.folder_for(wanted) {
+                    Ok(folder) => folder,
+                    Err(why) => return self.send(conn, &error(&why)),
+                };
                 let Some(session) = self.sessions.get_mut(&sid) else { return };
-                let requested = text_of(&command, "cwd");
                 let cwd = session.cwd.join(requested);
-                if requested.is_empty() || !cwd.is_dir() {
-                    return self.send(conn, &error(&format!("not a directory: {requested}")));
+                if wanted.is_empty() || !cwd.is_dir() {
+                    return self.send(conn, &error(&format!("not a directory: {wanted}")));
                 }
                 if !session.is_draft() {
                     let why = "a chat's folder is fixed once it has messages; start a new chat";

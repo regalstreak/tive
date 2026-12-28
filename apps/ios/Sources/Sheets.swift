@@ -334,6 +334,7 @@ private struct Folders: View {
             Search(query: $query, hint: "Search folders, or type a path").padding(6)
             ScrollView {
                 LazyVStack(spacing: 0) {
+                    if typed.isEmpty { Option("No project", "An empty folder of its own", icon: "spark") { choose(noProject) } }
                     if typed.hasPrefix("/") { Option(projectName(typed), typed, icon: "folder") { choose(typed) } }
                     ForEach(folders, id: \.self) { folder in
                         HStack(spacing: 13) {
@@ -359,9 +360,14 @@ private struct Folders: View {
 
     /// A chat stays where it started; another folder means another chat.
     private func choose(_ folder: String) {
-        if store.messages.isEmpty && store.open != nil { store.command("set_cwd", ["cwd": folder]) } else { store.newChat(folder) }
+        // Out of no project into one. The agent is told what was said.
+        let free = (store.meta.cwd ?? "").contains("/scratch/20") && folder != noProject
+        if store.messages.isEmpty && store.open != nil { store.command("set_cwd", ["cwd": folder]) } else if free { store.command("move_chat", ["cwd": folder]) } else { store.newChat(folder) }
         dismiss()
     }
+
+    /// The folder to ask for if a chat is to have no project.
+    private let noProject = "scratch:"
 }
 
 private struct UsageSheet: View {

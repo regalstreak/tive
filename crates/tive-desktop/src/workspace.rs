@@ -787,6 +787,16 @@ impl Workspace {
     }
 
     pub fn set_folder(&mut self, path: &str, window: &mut Window, cx: &mut Context<Self>) {
+        // Out of no project into one. The agent is told what was said.
+        let mut moves = false;
+        self.replica(cx, |r| {
+            moves = r.move_into(path);
+            Vec::new()
+        });
+        if moves {
+            self.flush(cx);
+            return self.show_toast("Moved, with what was said".into(), cx);
+        }
         // A chat stays where it started; another folder means another chat.
         if self.transcript.read(cx).is_empty() && self.transcript.read(cx).replica.open.is_some() {
             self.command("set_cwd", json!({"cwd": path}), cx);
