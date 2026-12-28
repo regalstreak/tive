@@ -190,7 +190,9 @@ Transport: WS text frames, one JSON object each. Auth via `?token=`.
 | `files {sid, query}` | Files of the project that fit, best first. |
 | `list_files {sid, path}` / `read_file {sid, path}` / `write_file {sid, path, text, modified}` | Files of the project, and nothing outside of it. Answered with `folder`, `file` and `file_saved`, with a `problem` if it did not work. Saving needs the `modified` that reading gave, so that no other change is lost. |
 | `servers {sid}` | What listens on a port of this machine, that of the project first (`servers.rs`). |
-| `terminals`, `terminal_new {sid, columns?, lines?}`, `terminal_view`, `terminal_resize {terminal, columns, lines}`, `terminal_input {terminal, data}`, `terminal_got`, `terminal_leave`, `terminal_close` | See §5b. |
+| `terminals`, `terminal_new {sid, columns?, lines?, run?, key?}`, `terminal_view`, `terminal_resize {terminal, columns, lines}`, `terminal_input {terminal, data}`, `terminal_got`, `terminal_leave`, `terminal_close {terminal, undo?}` | See §5b. |
+| `status`, `logs {lines}`, `rename {block, name}`, `undo`, `events_follow {what}` | The bridge itself, and what happens; see §5p. |
+| `blocks`, `block_text`, `block_tell`, `block_close`, `start_beside` | Blocks; see §5l. |
 | `changes {sid, scope?}` / `diff {sid, path, scope?}` | What is not committed, or with `scope: "turn"` what the last turn changed. |
 | `discard {sid, path}` / `undo_turn {sid, path?}` | Take a file, or a turn, back. Files changed since the turn are left alone. |
 | `commit {sid, message, paths?, branch?, push?}` / `push {sid}` / `pull_request {sid, title, body}` | Answered with `changes` and a `note`, or the address of the pull request. |
@@ -219,7 +221,8 @@ Transport: WS text frames, one JSON object each. Auth via `?token=`.
 | `meta {sid, seq, meta}` | Session meta changed (busy, model, name, dialog). |
 | `status {sid, busy, blocked, activity, done?, name?, snippet?}` | Broadcast to every client for every chat; drives the sidebar and notifications. `blocked` means it waits for an answer; `activity` says in a few words what it is doing or asking. Rows in `sessions` carry both too. |
 | `schedules {schedules[]}` | The schedule list, pushed on every change. |
-| `created`, `ack`, `aborted`, `toast`, `error`, `dir_listing`, `schedule_saved`, `schedule_deleted`, `schedule_ran` | Command results. |
+| `created`, `ack`, `aborted`, `toast`, `error`, `dir_listing`, `schedule_saved`, `schedule_deleted`, `schedule_ran` | Command results. An `error` carries `code` (`not_found`, `not_allowed`, `bad_request`, `away`, `timeout`, `conflict`, `failed`), `message` and, where known, `next`. |
+| `event {event, at, block}` | From `events_follow`; see §5p. |
 
 `ChatMessage`: `{id, role: "user"|"assistant"|"tool", text, thinking,
 attachments[], toolName, toolPath, toolCommand, toolDiff, toolResult,
@@ -347,7 +350,7 @@ page for old browsers. `Opener` in `panes.rs` answers what a page asks of a brow
 dialogs, files to upload, downloads, ⌘-click, links into other apps, failures. The phone keeps the
 addresses but frees the pages when the browser is left.
 
-## 5c. `tive`, for agents (`cli.rs` in the bridge, `agents.rs` and `agents.js` in the app)
+## 5c. `tive`, for agents (`cli/` in the bridge, `agents.rs` and `agents.js` in the app)
 
 A command with which agents use the terminals and the browser that the user sees. It is
 the bridge's program under another name (`~/.tivecode/bin/tive`, linked at every start),
@@ -377,9 +380,31 @@ shell command, it falls under whatever the agent has to ask for before it runs o
   and nothing hidden is given, except from a hidden folder that a page was opened from.
   `sites.json` remembers ports, so that tabs load after a restart.
 - **A wrong command** fails and says which was meant (`meant`); `tive help browser` is only about that.
+- **One table of commands** (`cli/help.rs`) is the help, the completion and the tests alike, grouped
+  by what one wants to do, each with an example. `tive help`, `tive help TOOL`, `tive TOOL --help`.
+- **Every failure has a code** (`failure.rs`): `not_found`, `not_allowed`, `bad_request`, `away`,
+  `timeout`, `conflict` or `failed`. Error frames carry it, `tive` exits with a number for it (1 failed,
+  2 asked wrong, 3 not found, 4 not allowed, 5 does not fit, 6 away, 7 took too long), and with `--json`
+  it comes as `{code, message, next}` on stderr. `run --wait` and `wait` still end as what they waited for.
+- **`--json`** gives one value on stdout for every command that prints something; for people the same
+  is a calm table of short ids, in colour only on a terminal and never with `NO_COLOR`.
+- **Ids** are the start of an id, a name or a title, without case; when several fit, it says which
+  (`cli/bridge.rs`, `pick`). `tive ids` prints id and name for scripts and completion.
+- **`tive api`** lists and calls every method meant for others, from one table (`cli/api.rs`) which
+  `docs/API.md` is made from, kept in step by a test. A method that is not in it cannot be called;
+  those that act for the user are the same frames as the commands, so the bridge asks as it always has.
+- **`tive events`** follows what happens (§5p). **`status`**, **`logs`** (the ring kept by `log!`),
+  **`rename`**, **`undo`** (the last terminal closed here, within its minute) and **`wait --for
+  done|waiting|idle|text|port`** are the rest of it.
+- **Reading a terminal** (`term_text.rs`) is text, the colours it had, or a page: `--format
+  text|ansi|html`, and `--unwrap`, `--trim`, `--all`.
+- **Completion** for bash, zsh, fish, PowerShell and nu (`cli/complete.rs`) comes from the same table
+  and asks the bridge for ids as one types; `tive completion --install` only says where it goes.
+- **Asking twice** with one `--key` makes one of a terminal, an agent or a view, and gives the first
+  answer again (`hub/api.rs`, `Keys`).
 - **Pictures pasted into a terminal** go as `terminal_picture`; the bridge keeps them for a week
   in `pasted/` of its state folder and pastes the path, which agents take for the picture.
-- **Terminals** are the bridge's: `terminal_text`, `terminal_type`, `project`.
+- **Terminals** are the bridge's: `terminal_text` (with `format`, `unwrap`, `trim`), `terminal_type`, `project`.
 - **The browser** is that of the Mac app if one is open and its settings allow it
   (`browser_host {on, allowed}`): the bridge passes `browser` on as `browser_ask`, and
   `browser_answer` back. Otherwise it is the bridge's own (§5m). A no in the settings holds
@@ -392,6 +417,18 @@ shell command, it falls under whatever the agent has to ask for before it runs o
   talk an agent into something, not a sandbox.
 - **Pages** cannot change what an agent reads: scripts of ours run in a world of their own.
   Only `eval` runs in that of the page.
+
+## 5p. What happens, as frames (`hub/events.rs`)
+
+`events_follow {what: {block | cwd | all}}` answers `events_started` and then one `event {event, at,
+block {id, kind, title, state}}` each: `opened`, `state`, `renamed`, `closed`, for chats, terminals,
+pages and views alike. It is the same for `tive events`, an app and a plugin. Nothing is emitted until
+someone follows, and what changed is what is new against the last look (every 400 ms), which keeps
+every kind of block in one place. An agent hears of its own project only: the folder of its chat
+decides, and `all` is for a person at this computer.
+
+`status`, `logs`, `rename`, `undo` and the idempotency keys are in `hub/api.rs`; every error frame gets
+its `code` in `State::send`, so no place has to remember.
 
 ## 5j. The holder (`holder.rs`, and `held.rs` on the bridge's side)
 
