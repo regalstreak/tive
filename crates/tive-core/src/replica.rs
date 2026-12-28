@@ -962,6 +962,11 @@ pub struct Shell {
     pub name: Option<String>,
     /// What it runs, if that is not a shell for the user.
     pub job: Option<Job>,
+    /// What the program in it calls itself.
+    #[serde(rename = "title")]
+    pub called: Option<String>,
+    /// It rang, and nobody typed there since.
+    pub rang: bool,
 }
 
 /// A command with a terminal of its own.
@@ -998,6 +1003,7 @@ impl Shell {
     pub fn title(&self) -> String {
         match &self.name {
             Some(name) => name.clone(),
+            None if self.called.is_some() => self.called.clone().unwrap_or_default(),
             None if self.number < 2 => "Terminal".into(),
             None => format!("Terminal {}", self.number),
         }

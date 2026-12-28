@@ -127,6 +127,8 @@ pub enum Msg {
     /// Something that was put away until later is due back.
     Later,
     LookAtPulls,
+    /// Programs in terminals call themselves something else.
+    Titles,
     /// An agent was updated, or not.
     Updated {
         agent: &'static str,
@@ -666,6 +668,7 @@ struct State {
     /// It will be looked whether a chat is due that was put away.
     watches_later: bool,
     watches_pulls: bool,
+    titles_wait: bool,
 }
 
 /// Chats the user put somewhere.
@@ -798,6 +801,7 @@ pub async fn run(config: Config) -> anyhow::Result<()> {
         keys: api::Keys::default(),
         watches_later: false,
         watches_pulls: false,
+        titles_wait: false,
     };
     state.watch_later();
     state.watch_pulls();
@@ -1010,6 +1014,11 @@ impl State {
             }
             Msg::Later => self.later_due(),
             Msg::LookAtPulls => self.look_at_pulls(),
+            Msg::Titles => {
+                self.titles_wait = false;
+                self.shells.take_titles();
+                self.broadcast(&self.shells.wire());
+            }
             Msg::Updated { agent, ended } => self.updated(agent, ended),
             Msg::Kept(kept) => self.kept(*kept),
             Msg::PullSeen { sid, pull, me } => self.pull_seen(&sid, &pull, &me),
@@ -2047,6 +2056,10 @@ impl State {
                 let at = frame["at"].as_u64().unwrap_or(0) + bytes.len() as u64;
                 let frames = self.shells.output(id, at, &bytes);
                 self.send_all(frames);
+                // Some change it with every step of a spinner.
+                if self.shells.is_called_anew(id) && !std::mem::replace(&mut self.titles_wait, true) {
+                    self.hub.after(Duration::from_millis(400), Msg::Titles);
+                }
             }
             kind @ ("exited" | "failed") => {
                 if kind == "failed" {
@@ -3886,7 +3899,12 @@ impl State {
                     }
                     "terminal_leave" => self.shells.leave(terminal, conn),
                     "terminal_got" => frames = self.shells.got(terminal, conn),
-                    "terminal_input" => self.shells.input(terminal, text_of(&command, "data")),
+                    "terminal_input" => {
+                        self.shells.input(terminal, text_of(&command, "data"));
+                        if self.shells.heard(terminal) {
+                            self.broadcast(&self.shells.wire());
+                        }
+                    }
                     "terminal_resize" => frames = self.shells.resize(terminal, &command),
                     "terminal_split" => {
                         let split = command["split"].as_u64().unwrap_or_default() as usize;

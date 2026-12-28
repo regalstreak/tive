@@ -408,7 +408,11 @@ data class Problem(val title: String = "", val advice: String = "", val detail: 
 @Serializable
 data class Shell(
     val id: String = "", val folder: String = "", val number: Int = 1, val name: String? = null, val job: Job? = null,
+    /** What the program in it calls itself, and whether it rang and nobody typed there since. */
+    val title: String? = null, val rang: Boolean = false,
 ) {
+    val label get() = (if (rang) "• " else "") + (name ?: title ?: if (number == 1) "Terminal" else "Terminal $number")
+
     /** A command, unlike a shell, can be over while its terminal still shows it. */
     @Immutable
     @Serializable

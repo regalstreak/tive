@@ -374,6 +374,8 @@ impl Render for Terminal {
         let theme = Theme::new(window.appearance());
         let screen = self.engine.screen();
         let focused = self.focus.is_focused(window);
+        let is_low = screen.cursor.is_some_and(|(line, ..)| line * 2 >= self.engine.size().lines);
+        let says = self.engine.is_in_copy_mode().then(|| (self.engine.copy_mode_says(), is_low));
         let (entity, zoom) = (cx.entity(), self.zoom);
         div()
             .size_full()
@@ -394,18 +396,6 @@ impl Render for Terminal {
                 cx.notify();
             }))
             .relative()
-            .children(self.engine.is_in_copy_mode().then(|| {
-                div()
-                    .absolute()
-                    .right(px(10.))
-                    .bottom(px(8.))
-                    .px(px(10.))
-                    .py(px(4.))
-                    .glass(Glass::Menu, 9., &theme)
-                    .text_size(px(12.))
-                    .text_color(theme.soft)
-                    .child(self.engine.copy_mode_says())
-            }))
             .on_mouse_down(MouseButton::Left, cx.listener(Self::mouse_down))
             .on_mouse_move(cx.listener(|this, event, _, cx| this.mouse_move(event, cx)))
             .on_mouse_up(MouseButton::Left, cx.listener(|this, _, _, _| this.selecting = false))
@@ -430,6 +420,12 @@ impl Render for Terminal {
                 )
                 .size_full(),
             )
+            .children(says.map(|(says, is_low)| {
+                let hint = div().absolute().right(px(10.)).px(px(10.)).py(px(4.)).glass(Glass::Menu, 9., &theme);
+                let hint = hint.text_size(px(12.)).text_color(theme.soft).child(says);
+                // Never on the line that is looked at.
+                if is_low { hint.top(px(6.)) } else { hint.bottom(px(8.)) }
+            }))
     }
 }
 
@@ -995,6 +991,7 @@ impl Workspace {
             let ids: Vec<_> = pane.shells().into_iter().map(str::to_owned).collect();
             let first = ids.first()?.clone();
             let name = shells.iter().find(|shell| shell.id == first).map(tive_core::replica::Shell::title);
+            let rang = shells.iter().any(|shell| shell.rang && ids.contains(&shell.id));
             let renamed = first.clone();
             let name_of_tab = name.clone().unwrap_or_default();
             let close = cx.listener(move |this: &mut Self, _: &gpui::ClickEvent, _, cx| {
@@ -1002,7 +999,9 @@ impl Workspace {
                 ids.iter().for_each(|id| this.end_terminal(id, cx));
             });
             let (folder, key) = (folder.clone(), gpui::ElementId::Name(format!("terminal-{first}").into()));
-            let tab = ui::open_tab(key, name.unwrap_or_default(), ix == at, "End this terminal", close, &theme);
+            // It rang for something that nobody looked at yet.
+            let shown = if rang { format!("• {name_of_tab}") } else { name_of_tab.clone() };
+            let tab = ui::open_tab(key, shown, ix == at, "End this terminal", close, &theme);
             // Dragged out of here, it is a block of its own.
             let held = Held { id: Block::Shell(first.clone()).id(), title: name_of_tab, icon: "terminal" };
             let tab = tab.on_drag(held, |held, _, _, cx| cx.new(|_| held.clone()));

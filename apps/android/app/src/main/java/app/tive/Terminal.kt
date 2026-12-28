@@ -346,7 +346,7 @@ fun TerminalPage(store: Store, nav: Navigator) = Column(Modifier.fillMaxSize()) 
 
     Row(Modifier.fillMaxWidth().padding(end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
         TabStrip(
-            store.ownShells, shell, { it.id }, { it.name ?: if (it.number == 1) "Terminal" else "Terminal ${it.number}" },
+            store.ownShells, shell, { it.id }, { it.label },
             "End this terminal", { store.chosenShell[it.folder] = it.id },
             { one ->
                 val own = store.ownShells

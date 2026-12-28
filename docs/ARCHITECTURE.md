@@ -377,6 +377,8 @@ with the bridge, and are the same on every device. The bridge keeps the last
   the room of another one, `terminal_split {split, ratio}` moves what is between them.
   Phones show them one by one. Opening and closing them moves as in Rex, measured from a
   recording at 120 Hz (`motion.rs`, and the constants in `terminal.rs`). `terminal_rename {terminal, name}` names the tab it is in.
+- **Titles and the bell.** What a program calls itself (`title`) and that it rang (`rang`, until someone types there) are in
+  `terminals`, told at most every 400 ms. Titles of a prompt that only say where it is are left out (`shells::worth`).
 - **Copy mode** (`copy_mode.rs` in the core): going through a terminal by keyboard as in vi, to select, search and copy.
   It uses the vi cursor of the engine; `copy_mode_key` takes every key while it is on, and `copy_mode_says` is the line at the foot.
 - **Undo close.** `terminal_close` with `undo` (what the apps send) takes a terminal out of sight

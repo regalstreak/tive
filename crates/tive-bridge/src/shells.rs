@@ -5,8 +5,8 @@
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use alacritty_terminal::event::{Event, EventListener};
@@ -42,10 +42,36 @@ struct Answers {
     /// earlier bridge had, all of it was answered.
     at: Arc<AtomicU64>,
     answered: u64,
+    told: Arc<Mutex<Told>>,
+}
+
+/// What a program says about itself.
+#[derive(Clone, Debug, Default, PartialEq)]
+struct Told {
+    title: Option<String>,
+    /// It rang, and nobody typed there since.
+    rang: bool,
+}
+
+/// What a tab can say of a title. That of a prompt is mostly `me@computer:~/folder`,
+/// which says nothing that is not known.
+fn worth(title: &str) -> Option<String> {
+    let title: String = title.trim().chars().filter(|c| !c.is_control()).take(80).collect();
+    let is_place = title.split_once('@').is_some_and(|(_, rest)| rest.contains(':') && !title.contains(' '));
+    let is_path = title.starts_with(['~', '/']) && !title.contains(' ');
+    (!title.is_empty() && !is_place && !is_path).then_some(title)
 }
 
 impl EventListener for Answers {
     fn send_event(&self, event: Event) {
+        let told = || self.told.lock().unwrap_or_else(PoisonError::into_inner);
+        match &event {
+            Event::Title(title) => told().title = worth(title),
+            Event::ResetTitle => told().title = None,
+            // What rang before a restart of the bridge is an old story.
+            Event::Bell => told().rang = self.at.load(Ordering::Relaxed) > self.answered,
+            _ => {}
+        }
         if let Event::PtyWrite(text) = event {
             let at = self.at.load(Ordering::Relaxed);
             if at > self.answered {
@@ -106,6 +132,9 @@ struct Shell {
     /// Changed since it was last saved.
     is_new: bool,
     viewers: HashMap<u64, Viewer>,
+    told: Arc<Mutex<Told>>,
+    /// As the apps know it.
+    said: Told,
 }
 
 /// A command with a terminal of its own. It stays when it has ended, to be read.
@@ -269,10 +298,9 @@ impl Shells {
     pub fn wire(&self) -> Value {
         let mut shells: Vec<_> = self.all.iter().filter(|(id, _)| !self.closed.contains_key(*id)).collect();
         shells.sort_by_key(|(_, shell)| (&shell.folder, shell.number));
-        let shells = shells
-            .into_iter()
-            .map(|(id, shell)| {
-            json!({"id": id, "folder": shell.folder, "number": shell.number, "name": shell.name, "job": shell.job})
+        let shells = shells.into_iter().map(|(id, shell)| {
+            json!({"id": id, "folder": shell.folder, "number": shell.number, "name": shell.name, "job": shell.job,
+                "title": shell.said.title, "rang": shell.said.rang})
         });
         let tabs: Vec<_> = self.tabs.iter().map(Pane::wire).collect();
         json!({"type": "terminals", "terminals": shells.collect::<Vec<_>>(), "tabs": tabs})
@@ -443,7 +471,9 @@ impl Shells {
 
     fn add(&mut self, id: &str, folder: &Path, number: usize, name: Option<String>, size: Size, answered: u64) {
         let at = Arc::new(AtomicU64::new(0));
-        let answers = Answers { id: id.to_owned(), link: self.link.clone(), at: at.clone(), answered };
+        let told = Arc::<Mutex<Told>>::default();
+        let answers =
+            Answers { id: id.to_owned(), link: self.link.clone(), at: at.clone(), answered, told: told.clone() };
         let shell = Shell {
             folder: folder.to_owned(),
             number,
@@ -458,6 +488,8 @@ impl Shells {
             start: 0,
             is_new: true,
             viewers: HashMap::new(),
+            told,
+            said: Told::default(),
         };
         self.all.insert(id.to_owned(), shell);
     }
@@ -631,6 +663,24 @@ impl Shells {
         out
     }
 
+    /// Whether a program calls itself something else now, or rang. The apps are to be told then.
+    pub fn is_called_anew(&self, id: &str) -> bool {
+        self.all.get(id).is_some_and(|shell| *shell.told.lock().unwrap_or_else(PoisonError::into_inner) != shell.said)
+    }
+
+    pub fn take_titles(&mut self) {
+        for shell in self.all.values_mut() {
+            shell.said = shell.told.lock().unwrap_or_else(PoisonError::into_inner).clone();
+        }
+    }
+
+    /// Someone types there, and so has heard it. True if it had rung.
+    pub fn heard(&mut self, id: &str) -> bool {
+        let Some(shell) = self.all.get_mut(id) else { return false };
+        shell.told.lock().unwrap_or_else(PoisonError::into_inner).rang = false;
+        std::mem::take(&mut shell.said.rang)
+    }
+
     pub fn input(&self, id: &str, data: &str) {
         if let Ok(bytes) = BASE64_STANDARD.decode(data) {
             self.write(id, &bytes);
@@ -740,8 +790,15 @@ fn shell() -> Vec<String> {
 
 #[cfg(test)]
 mod tests {
-    use super::{Instant, Link, Pane, Shells};
+    use super::{Instant, Link, Pane, Shells, worth};
     use serde_json::json;
+
+    #[test]
+    fn only_titles_that_say_something_are_shown() {
+        assert_eq!(worth("cargo test").as_deref(), Some("cargo test"));
+        assert_eq!(worth(" vim: a.rs\u{7} ").as_deref(), Some("vim: a.rs"));
+        assert_eq!((worth("me@mac:~/shop"), worth("~/shop"), worth("  ")), (None, None, None));
+    }
 
     #[test]
     fn panes_split_and_close_up_again() {

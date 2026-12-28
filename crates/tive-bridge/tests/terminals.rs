@@ -281,3 +281,22 @@ fn files_are_listed_read_and_saved() {
     app.send(json!({"type": "read_file", "sid": sid, "path": "../../etc/hosts"}));
     app.wait(from, "a refusal", |f| f["type"] == "file" && f["problem"].is_string());
 }
+
+#[test]
+fn a_tab_is_called_what_its_program_says_and_shows_that_it_rang() {
+    let bridge = Bridge::start();
+    let project = bridge.project("titles");
+    let mut app = bridge.connect();
+    let (sid, _) = app.new_chat(&project);
+    let from = app.mark();
+    app.send(json!({"type": "terminal_new", "sid": sid, "run": "printf '\\033]2;cargo test\\007\\007'; read x; printf '\\033]2;me@mac:~/shop\\007'; sleep 5"}));
+    let terminal = text(&app.wait_type(from, "terminal_started"), "terminal").to_owned();
+    app.wait(from, "its title", |f| {
+        f["type"] == "terminals" && f["terminals"][0]["title"] == "cargo test" && f["terminals"][0]["rang"] == true
+    });
+    let from = app.mark();
+    run(&mut app, &terminal, "");
+    app.wait(from, "that it was heard, and the prompt", |f| {
+        f["type"] == "terminals" && f["terminals"][0]["title"].is_null() && f["terminals"][0]["rang"] == false
+    });
+}

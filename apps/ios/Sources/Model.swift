@@ -361,9 +361,11 @@ struct Schedule: Identifiable, Equatable {
 struct Shell: Identifiable, Equatable {
     /// `isOver`: a command, unlike a shell, can end while its terminal still shows it.
     let id: String, folder: String, number: Int, name: String?, isOver: Bool
-    var title: String { name ?? (number == 1 ? "Terminal" : "Terminal \(number)") }
+    /// What the program in it calls itself, and whether it rang and nobody typed there since.
+    let called: String?, rang: Bool
+    var title: String { (rang ? "• " : "") + (name ?? called ?? (number == 1 ? "Terminal" : "Terminal \(number)")) }
 
-    init(_ j: J) { id = j["id"].str; folder = j["folder"].str; number = j["number"].int; name = j["name"].text; isOver = j["job"]["has_ended"].flag }
+    init(_ j: J) { id = j["id"].str; folder = j["folder"].str; number = j["number"].int; name = j["name"].text; isOver = j["job"]["has_ended"].flag; called = j["title"].text; rang = j["rang"].flag }
 }
 
 /// Something the agent of the open chat started.
