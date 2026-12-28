@@ -19,11 +19,7 @@ async fn main() -> anyhow::Result<()> {
         _ => {}
     }
     if cli::is_wanted() {
-        if let Err(why) = cli::run().await {
-            eprintln!("tive: {why:#}");
-            std::process::exit(1);
-        }
-        return Ok(());
+        std::process::exit(cli::run().await);
     }
     tive_bridge::run(Config::from_env().with_token()?).await
 }

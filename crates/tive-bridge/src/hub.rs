@@ -1,7 +1,9 @@
 //! The one task that owns all chat state. See the crate docs.
 
+mod api;
 mod back;
 mod blocks;
+mod events;
 
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -187,6 +189,8 @@ pub enum Msg {
     Heartbeat,
     ScheduleTick,
     Sweep,
+    /// Look at what is followed, while someone follows it.
+    EventsTick,
 }
 
 struct Connection {
@@ -615,6 +619,12 @@ struct State {
     /// What waits in every chat, as it is on disk.
     queues: HashMap<String, Vec<Value>>,
     runs: u64,
+    /// When this bridge started, for `status`.
+    started: Instant,
+    /// Who follows what happens.
+    events: events::Events,
+    /// What was asked with a key, so that asking twice makes one.
+    keys: api::Keys,
 }
 
 /// Chats the user put somewhere.
@@ -728,6 +738,9 @@ pub async fn run(config: Config) -> anyhow::Result<()> {
         probe: None,
         to_probe: Vec::new(),
         runs: 0,
+        started: Instant::now(),
+        events: events::Events::default(),
+        keys: api::Keys::default(),
     };
     if state.lock.held {
         state.go_on(held);
@@ -855,6 +868,7 @@ impl State {
                 self.shells.disconnected(conn);
                 self.pages.disconnected(conn);
                 self.plugins.disconnected(conn);
+                self.events.forget(conn);
             }
             Msg::Held(Some(frame)) => self.held(&frame),
             Msg::Holding(link, held) => {
@@ -1048,6 +1062,7 @@ impl State {
                 self.sweep();
                 self.shells.save_output();
             }
+            Msg::EventsTick => self.events_poll(),
         }
         std::ops::ControlFlow::Continue(())
     }
@@ -1064,8 +1079,11 @@ impl State {
     // --- frames ---
 
     fn send(&self, conn: u64, value: &Value) {
+        self.keys.note(value);
+        // Every failure says what kind it is, for `tive` and for the apps.
+        let coded = api::with_code(value);
         if let Some(connection) = self.connections.get(&conn) {
-            connection.sender.send(frame(value)).ok();
+            connection.sender.send(frame(&coded)).ok();
         }
     }
 
@@ -3162,6 +3180,9 @@ impl State {
             json!({"type": "error", "cmd": kind, "id": id, "sid": command["sid"],
                 "localId": command["localId"], "message": message})
         };
+        if self.api_command(conn, &command) {
+            return;
+        }
         if self.holds_tool(conn, &sid, &command) {
             return;
         }
@@ -3187,7 +3208,6 @@ impl State {
                 | "read_file"
                 | "fetch_file"
                 | "write_file"
-                | "servers"
                 | "find"
                 | "merge"
                 | "remove_worktree"
@@ -3562,11 +3582,13 @@ impl State {
                 });
             }
             "servers" => {
-                let Some(session) = self.sessions.get(&sid) else { return };
-                let (hub, cwd) = (self.hub.clone(), session.cwd.clone());
+                let Some(cwd) = self.project_of(&sid, &command).or_else(|| Some(self.config.cwd.clone())) else {
+                    return;
+                };
+                let (hub, id) = (self.hub.clone(), id.clone());
                 tokio::task::spawn_blocking(move || {
                     let mut frame = crate::servers::list(&cwd);
-                    frame["sid"] = sid.into();
+                    frame["id"] = id;
                     hub.send(Msg::Reply { conn, frame });
                 });
             }
@@ -3631,7 +3653,11 @@ impl State {
                     self.send(from, &command);
                 }
             }
-            "pages" => self.send(conn, &self.pages.wire()),
+            "pages" => {
+                let mut wire = self.pages.wire();
+                wire["id"] = id;
+                self.send(conn, &wire);
+            }
             "page_open" | "page_view" | "page_got" | "page_leave" | "page_go" | "page_input" | "page_close" => {
                 let folder = (kind == "page_open").then(|| self.project_of(&sid, &command)).flatten();
                 let folder = folder.map(|folder| folder.to_string_lossy().into_owned());
@@ -3697,8 +3723,7 @@ impl State {
                         return self.terminals_changed();
                     }
                     "terminal_text" => {
-                        let lines = command["lines"].as_u64().unwrap_or(100) as usize;
-                        let Some(text) = self.shells.text(terminal, lines) else {
+                        let Some(text) = self.shells.render(terminal, &command) else {
                             return self.send(conn, &error("there is no such terminal"));
                         };
                         return self.send(conn, &json!({"type": "terminal_text", "id": id, "text": text}));
@@ -3724,7 +3749,10 @@ impl State {
                     {
                         let Some(name) = self.shells.put_away(terminal) else { return };
                         self.terminals_changed();
-                        self.send(conn, &json!({"type": "terminal_closed", "terminal": terminal, "name": name}));
+                        self.send(
+                            conn,
+                            &json!({"type": "terminal_closed", "id": id, "terminal": terminal, "name": name}),
+                        );
                         let hub = self.hub.clone();
                         tokio::spawn(async move {
                             tokio::time::sleep(crate::shells::UNDO).await;
@@ -3746,6 +3774,8 @@ impl State {
                         if self.shells.close(terminal) {
                             self.terminals_changed();
                         }
+                        // `tive` waits for the word that it is done.
+                        self.send(conn, &json!({"type": "terminal_closed", "id": id, "terminal": terminal}));
                     }
                 }
                 self.send_all(frames);
@@ -3973,7 +4003,11 @@ impl State {
                     .collect();
                 self.send(conn, &json!({"type": "matches", "id": id, "sid": sid, "query": command["query"], "at": at}));
             }
-            "list_sessions" => self.send(conn, &self.session_list()),
+            "list_sessions" => {
+                let mut list = self.session_list();
+                list["id"] = id;
+                self.send(conn, &list);
+            }
             "list_schedules" => {
                 self.send(conn, &json!({"type": "schedules", "id": id, "schedules": self.schedules.wire()}));
             }
@@ -4007,7 +4041,9 @@ impl State {
                 self.send(conn, &ran);
             }
             "models" => {
-                self.send(conn, &self.catalog_frame());
+                let mut catalog = self.catalog_frame();
+                catalog["id"] = id.clone();
+                self.send(conn, &catalog);
                 if command["refresh"] == true {
                     let installed =
                         kinds().into_iter().filter_map(|kind| Some((kind.id, program(&self.config, kind)?)));

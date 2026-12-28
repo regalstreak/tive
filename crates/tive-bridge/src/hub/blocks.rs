@@ -50,7 +50,7 @@ impl Marks {
 }
 
 impl Session {
-    fn state(&self) -> &'static str {
+    pub(super) fn state(&self) -> &'static str {
         match self.doing().0 {
             true => "waiting",
             false if self.busy => "working",
