@@ -7,6 +7,7 @@ pub mod gate;
 pub mod highlight;
 pub mod kind;
 pub mod layout;
+pub mod links;
 pub mod look;
 pub mod markdown;
 pub mod parts;

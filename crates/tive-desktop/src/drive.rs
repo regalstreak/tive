@@ -227,7 +227,12 @@ pub fn press_keys(workspace: Entity<Workspace>, window: &Window, cx: &mut App) {
                         let position = point(px(at.next().unwrap_or(0.)), px(at.next().unwrap_or(0.)));
                         let click_count = if step.ends_with(",twice") { 2 } else { 1 };
                         let button = if step.ends_with(",right") { MouseButton::Right } else { MouseButton::Left };
-                        let down = MouseDownEvent { position, click_count, button, ..Default::default() };
+                        let modifiers = match step.ends_with(",cmd") {
+                            true if cfg!(mac) => gpui::Modifiers::command(),
+                            true => gpui::Modifiers::control(),
+                            false => gpui::Modifiers::none(),
+                        };
+                        let down = MouseDownEvent { position, click_count, button, modifiers, ..Default::default() };
                         let up = MouseUpEvent { position, click_count, button, ..Default::default() };
                         cx.update(|window, cx| {
                             window.dispatch_event(PlatformInput::MouseDown(down), cx);

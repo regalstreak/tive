@@ -17,6 +17,7 @@ use gpui::{
 };
 use serde_json::{Value, json};
 use tive_core::layout::{Side, Spot};
+use tive_core::links::Lead;
 use tive_core::look::Look;
 use tive_core::replica::Pane;
 use tive_core::terminal::{self, Cursor, Ink, Key, Screen, Size};
@@ -250,6 +251,16 @@ impl Terminal {
         window.focus(&self.focus, cx);
         cx.stop_propagation();
         let (cell, side) = self.cell_at(event.position);
+        let follows = if cfg!(mac) { event.modifiers.platform } else { event.modifiers.control };
+        if follows && let Some((shown, lead)) = self.engine.lead_at(cell) {
+            match lead {
+                Lead::Web(target) => crate::follow::follow(&shown, &target, window, cx),
+                Lead::File(path, line) => {
+                    cx.emit(Say(json!({"type": "open_path", "path": path, "line": line, "terminal": self.id})));
+                }
+            }
+            return;
+        }
         let kind = match event.click_count {
             1 => SelectionType::Simple,
             2 => SelectionType::Semantic,
@@ -758,6 +769,16 @@ impl Workspace {
         shells.filter(|id| !layout.has(&Block::Shell(id.clone()).id())).collect()
     }
 
+    /// A path that a program printed: from the folder its shell is in, or that of the project.
+    fn open_path_of_shell(&mut self, command: &Value, window: &mut Window, cx: &mut Context<Self>) {
+        let path = command["path"].as_str().unwrap_or_default();
+        let replica = &self.transcript.read(cx).replica;
+        let shell = replica.terminals.iter().find(|shell| command["terminal"] == *shell.id);
+        let at = shell.and_then(|shell| shell.at.clone()).filter(|_| !path.starts_with(['/', '~']));
+        let path = at.map_or_else(|| path.to_owned(), |at| format!("{}/{path}", at.trim_end_matches('/')));
+        self.open_path(&path, window, cx);
+    }
+
     pub fn port_of(&self, id: &str, cx: &gpui::App) -> Option<u16> {
         let shells = &self.transcript.read(cx).replica.terminals;
         shells.iter().find(|shell| shell.id == id)?.ports.first().copied()
@@ -1017,7 +1038,7 @@ impl Workspace {
     pub fn prepare_terminal(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         for id in self.blocks.layout.tab().blocks() {
             if let Some(Block::Shell(shell)) = Block::parse(&id) {
-                self.know_terminal(&shell, cx);
+                self.know_terminal(&shell, window, cx);
             }
         }
         let wanted = self.terminals.wants_shell.take_if(|id| self.terminals.all.contains_key(id));
@@ -1041,18 +1062,19 @@ impl Workspace {
         };
         self.place_terminals(window, cx);
         let shown: Vec<_> = self.terminals.placed.iter().map(|placed| placed.id.clone()).collect();
-        shown.iter().chain([&id]).for_each(|id| self.know_terminal(id, cx));
+        shown.iter().chain([&id]).for_each(|id| self.know_terminal(id, window, cx));
         self.show_prepared(id, window, cx);
     }
 
     /// It is drawn, and so the bridge is asked for what is in it.
-    fn know_terminal(&mut self, id: &str, cx: &mut Context<Self>) {
+    fn know_terminal(&mut self, id: &str, window: &Window, cx: &mut Context<Self>) {
         if self.terminals.all.contains_key(id) {
             return;
         }
         let id = id.to_owned();
         let terminal = cx.new(|cx| Terminal::new(id.clone(), cx));
-        cx.subscribe(&terminal, |this, _, Say(command), cx| match command["type"].as_str() {
+        cx.subscribe_in(&terminal, window, |this, _, Say(command), window, cx| match command["type"].as_str() {
+            Some("open_path") => this.open_path_of_shell(command, window, cx),
             // The setting stays for people who want this automatic.
             Some("wants_to_copy") => match command["text"].as_str() {
                 Some(text) => this.show_toast_copy(

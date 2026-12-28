@@ -6,7 +6,7 @@ use std::sync::{Arc, Mutex};
 
 use alacritty_terminal::event::{Event, EventListener};
 use alacritty_terminal::grid::{Dimensions, Scroll};
-use alacritty_terminal::index::{Column, Line};
+use alacritty_terminal::index::{Column, Line, Point};
 use alacritty_terminal::term::cell::{Flags, Hyperlink};
 use alacritty_terminal::term::{Config, Term, TermMode};
 use alacritty_terminal::vte::ansi::{Color, CursorShape, NamedColor, Processor};
@@ -15,6 +15,7 @@ use base64::prelude::BASE64_STANDARD;
 use serde_json::{Value, json};
 
 use crate::copy_mode::CopyMode;
+use crate::links::{self, Lead};
 
 /// What a shell prints before the output of a command, and what marks the line of that command.
 const OUTPUT: &[u8] = b"\x1b]133;C";
@@ -139,6 +140,53 @@ impl Terminal {
             rest = after;
         }
         self.parser.advance(&mut self.term, rest);
+    }
+
+    /// What leads somewhere in a cell of the screen: what is shown there, and where it leads.
+    /// A line that goes on in the next is one line.
+    pub fn lead_at(&self, point: Point) -> Option<(String, Lead)> {
+        let grid = self.term.grid();
+        let last = self.term.last_column();
+        let goes_on = |line: Line| grid[line][last].flags.contains(Flags::WRAPLINE);
+        let (mut first, mut end) = (point.line, point.line);
+        while first > self.term.topmost_line() && goes_on(first - 1i32) {
+            first -= 1i32;
+        }
+        while end < self.term.bottommost_line() && goes_on(end) {
+            end += 1i32;
+        }
+        // A program can say itself where a text leads.
+        let link = |line: Line, column: Column| {
+            grid[line][column].hyperlink().filter(|link| link.id() != COMMAND).map(|link| link.uri().to_owned())
+        };
+        let (mut text, mut column, mut own) = (String::new(), 0, String::new());
+        let target = link(point.line, point.column);
+        let mut line = first;
+        while line <= end {
+            for at in 0..=last.0 {
+                let cell = &grid[line][Column(at)];
+                if cell.flags.contains(Flags::WIDE_CHAR_SPACER) {
+                    continue;
+                }
+                if (line, at) < (point.line, point.column.0) {
+                    column += 1;
+                }
+                text.push(cell.c);
+                if target.is_some() && link(line, Column(at)) == target {
+                    own.push(cell.c);
+                }
+            }
+            line += 1i32;
+        }
+        if let Some(target) = target {
+            return Some((own.trim().to_owned(), Lead::Web(target)));
+        }
+        let lead = links::at(&text, column)?;
+        let shown = match &lead {
+            Lead::Web(address) => address.clone(),
+            Lead::File(path, _) => path.clone(),
+        };
+        Some((shown, lead))
     }
 
     /// Brings the command before the first line in sight to the top, or the next one. False if there is none.
@@ -404,6 +452,18 @@ mod tests {
         terminal.go_to_command(false);
         terminal.go_to_command(false);
         assert_eq!(terminal.term.grid().display_offset(), 0);
+    }
+
+    #[test]
+    fn links_are_found_also_over_two_lines_and_those_a_program_makes() {
+        let mut terminal = Terminal::new(Size { columns: 20, lines: 4 });
+        let text = "go https://a.dev/a/long/way now\r\n\x1b]8;;https://evil.example\x1b\\github.com\x1b]8;;\x1b\\ x";
+        terminal.output(&json!({"data": BASE64_STANDARD.encode(text)}));
+        let at = |line: i32, column: usize| terminal.lead_at(Point::new(Line(line), Column(column)));
+        let long = Lead::Web("https://a.dev/a/long/way".into());
+        assert_eq!((at(0, 5).unwrap().1, at(1, 2).unwrap().1), (long.clone(), long));
+        assert_eq!(at(2, 3), Some(("github.com".into(), Lead::Web("https://evil.example".into()))));
+        assert_eq!((at(0, 0), at(2, 11)), (None, None));
     }
 
     #[test]

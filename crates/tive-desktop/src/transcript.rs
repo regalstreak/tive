@@ -689,7 +689,7 @@ impl Transcript {
                 style.color = Some(theme.accent);
                 style.underline =
                     Some(UnderlineStyle { thickness: px(1.), color: Some(theme.accent.opacity(0.4)), wavy: false });
-                links.push((span.range.clone(), url.clone()));
+                links.push((span.range.clone(), (rich.text[span.range.clone()].to_owned(), url.clone())));
             }
             styles.push((span.range.clone(), style));
         }
@@ -702,14 +702,10 @@ impl Transcript {
         InteractiveText::new(("text", fragment.0 * 4096 + fragment.1), text)
             // Where it leads, as its text can say anything.
             .tooltip(move |at, window, cx| {
-                let (_, url) = places.iter().find(|(range, _)| range.contains(&at))?;
+                let (_, (_, url)) = places.iter().find(|(range, _)| range.contains(&at))?;
                 Some(ui::tip_of(url.clone())(window, cx))
             })
-            .on_click(ranges, move |ix, _, cx| {
-                if urls[ix].starts_with("http://") || urls[ix].starts_with("https://") {
-                    cx.open_url(&urls[ix]);
-                }
-            })
+            .on_click(ranges, move |ix, window, cx| crate::follow::follow(&urls[ix].0, &urls[ix].1, window, cx))
             .into_any_element()
     }
 

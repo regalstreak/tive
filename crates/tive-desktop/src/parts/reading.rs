@@ -324,10 +324,11 @@ fn rich(rich: &Rich, key: &str, theme: &Theme) -> AnyElement {
     let styled = StyledText::new(rich.text.clone()).with_highlights(styles.collect::<Vec<_>>());
     // Only the web: a plugin has other ways to open what is on the computer.
     let links = rich.spans.iter().filter_map(|span| Some((span.range.clone(), span.link.clone()?)));
-    let links: Vec<_> = links.filter(|(_, link)| link.starts_with("https://") || link.starts_with("http://")).collect();
+    let links: Vec<_> = links.filter(|(_, link)| tive_core::links::is_web(link)).collect();
+    let shown: Vec<_> = links.iter().map(|(range, _)| rich.text[range.clone()].to_owned()).collect();
     let ranges = links.iter().map(|(range, _)| range.clone()).collect();
     InteractiveText::new(element("rich", key), styled)
-        .on_click(ranges, move |ix, _, cx| cx.open_url(&links[ix].1))
+        .on_click(ranges, move |ix, window, cx| crate::follow::follow(&shown[ix], &links[ix].1, window, cx))
         .into_any_element()
 }
 
