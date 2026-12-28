@@ -144,6 +144,7 @@ pub enum SettingsTab {
     #[default]
     General,
     Agents,
+    Terminal,
     Dictation,
     Plugins,
     Devices,
@@ -152,14 +153,15 @@ pub enum SettingsTab {
     About,
 }
 
-const TABS: [(SettingsTab, &str, &str); 8] = [
+const TABS: [(SettingsTab, &str, &str); 9] = [
     (SettingsTab::General, "General", "settings"),
     (SettingsTab::Agents, "Agents", "spark"),
+    (SettingsTab::Terminal, "Terminal", "terminal"),
     (SettingsTab::Dictation, "Dictation", "mic"),
     (SettingsTab::Plugins, "Plugins", "puzzle"),
     (SettingsTab::Devices, "Devices", "laptop"),
     (SettingsTab::Shortcuts, "Shortcuts", "keyboard"),
-    (SettingsTab::Bridge, "Bridge", "terminal"),
+    (SettingsTab::Bridge, "Bridge", "command"),
     (SettingsTab::About, "About", "info"),
 ];
 
@@ -226,6 +228,9 @@ const GROUPS: [(&str, &[&str]); 5] = [
             "split-right",
             "split-down",
             "copy-mode",
+            "terminal-larger",
+            "terminal-smaller",
+            "terminal-usual",
             "schedules",
             "settings",
             "computer",
@@ -320,6 +325,7 @@ impl Workspace {
         let page = match self.settings_tab {
             SettingsTab::General => self.render_general(theme, cx),
             SettingsTab::Agents => self.render_agent_settings(theme, cx),
+            SettingsTab::Terminal => self.render_terminal_settings(theme, cx),
             SettingsTab::Dictation => self.render_dictation(theme, cx),
             SettingsTab::Plugins => self.render_plugin_settings(theme, cx),
             SettingsTab::Devices => self.render_devices(theme, cx),
@@ -354,12 +360,109 @@ impl Workspace {
         div().flex_none().p(px(2.)).flex().glass(Glass::Card, 10., &theme).children(options)
     }
 
-    fn render_general(&self, theme: Theme, cx: &Context<Self>) -> gpui::Div {
+    fn render_terminal_settings(&self, theme: Theme, cx: &Context<Self>) -> gpui::Div {
+        let prefs = cx.global::<Prefs>();
         let replica = &self.transcript.read(cx).replica;
         let name = |look: &Option<tive_core::look::Look>, usual: &str| {
             look.as_ref().map_or_else(|| usual.to_owned(), |look| look.name.clone())
         };
         let look_names = (name(&replica.look_dark, "Dark: Tive"), name(&replica.look_light, "Light: Tive"));
+        let font =
+            if prefs.terminal_font.is_empty() { "The usual one".to_owned() } else { prefs.terminal_font.clone() };
+        let step = |id: &'static str, icon: &'static str, by: f32| {
+            ui::icon_button(id, icon, &theme)
+                .on_click(move |_, _, cx| Prefs::change(cx, |prefs| prefs.larger_terminal(Some(by))))
+        };
+        let looks = [
+            ui::setting(
+                "Terminal colours",
+                Some("In the dark and in the light, on all your devices".into()),
+                div().flex().gap(px(6.)).children([true, false].map(|dark| {
+                    let used = if dark { &look_names.0 } else { &look_names.1 };
+                    ui::button(if dark { "look-dark" } else { "look-light" }, used.clone(), &theme)
+                        .on_click(cx.listener(move |this, _, window, cx| this.show_looks(dark, window, cx)))
+                })),
+                &theme,
+            )
+            .into_any_element(),
+            ui::setting(
+                "Font",
+                None,
+                ui::button("terminal-font", font, &theme).on_click(
+                    cx.listener(|this, _, window, cx| this.show_palette(crate::palette::Kind::Fonts, window, cx)),
+                ),
+                &theme,
+            )
+            .into_any_element(),
+            ui::setting(
+                "Text size",
+                Some("Also ⌘+ and ⌘− in a terminal".replace('⌘', if cfg!(mac) { "⌘" } else { "Ctrl " })),
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(4.))
+                    .child(step("terminal-smaller", "minimize", -1.))
+                    .child(div().w(px(34.)).text_center().child(format!("{}", prefs.terminal_size())))
+                    .child(step("terminal-larger", "plus", 1.)),
+                &theme,
+            )
+            .into_any_element(),
+            ui::setting(
+                "Line height",
+                None,
+                choices(
+                    "terminal-line",
+                    &[("Tight", 1.2_f32), ("Default", 1.42), ("Loose", 1.65)],
+                    prefs.terminal_line,
+                    theme,
+                    |v, p| p.terminal_line = v,
+                ),
+                &theme,
+            )
+            .into_any_element(),
+        ];
+        let cursors = [("Automatic", ""), ("Block", "block"), ("Line", "beam"), ("Underline", "underline")];
+        let cursor = cursors.iter().find(|(_, name)| *name == prefs.terminal_cursor).map_or("", |(_, name)| *name);
+        let uses = [
+            ui::setting(
+                "Cursor",
+                Some("Automatic is what the program asks for".into()),
+                choices("terminal-cursor", &cursors, cursor, theme, |v, p| p.terminal_cursor = v.to_owned()),
+                &theme,
+            )
+            .into_any_element(),
+            ui::setting(
+                "It blinks",
+                None,
+                ui::toggle("terminal-blinks", prefs.terminal_blinks, &theme)
+                    .on_click(|_, _, cx| Prefs::change(cx, |p| p.terminal_blinks = !p.terminal_blinks)),
+                &theme,
+            )
+            .into_any_element(),
+            ui::setting(
+                "Copy what I select",
+                Some("As soon as you let go of the mouse".into()),
+                ui::toggle("terminal-selects", prefs.terminal_selects, &theme)
+                    .on_click(|_, _, cx| Prefs::change(cx, |p| p.terminal_selects = !p.terminal_selects)),
+                &theme,
+            )
+            .into_any_element(),
+            ui::setting(
+                "Programs in the terminal may copy",
+                Some("Also those on other computers, and files made to do it when shown".into()),
+                ui::toggle("terminals-copy", prefs.terminals_copy, &theme)
+                    .on_click(|_, _, cx| Prefs::change(cx, |p| p.terminals_copy = !p.terminals_copy)),
+                &theme,
+            )
+            .into_any_element(),
+        ];
+        ui::page("Terminal", &theme)
+            .child(ui::card(looks, &theme))
+            .child(div().h(px(14.)))
+            .child(ui::card(uses, &theme))
+    }
+
+    fn render_general(&self, theme: Theme, cx: &Context<Self>) -> gpui::Div {
         let prefs = cx.global::<Prefs>().clone();
         let appearance = [("System", Appearance::System), ("Dark", Appearance::Dark), ("Light", Appearance::Light)];
         let sizes = [("Small", 13.), ("Default", 14.), ("Large", 16.)];
@@ -376,17 +479,6 @@ impl Workspace {
                 "Text size",
                 None,
                 choices("size", &sizes, prefs.text_size, theme, |v, p| p.text_size = v),
-                &theme,
-            )
-            .into_any_element(),
-            ui::setting(
-                "Terminal colours",
-                Some("In the dark and in the light, on all your devices".into()),
-                div().flex().gap(px(6.)).children([true, false].map(|dark| {
-                    let used = if dark { &look_names.0 } else { &look_names.1 };
-                    ui::button(if dark { "look-dark" } else { "look-light" }, used.clone(), &theme)
-                        .on_click(cx.listener(move |this, _, window, cx| this.show_looks(dark, window, cx)))
-                })),
                 &theme,
             )
             .into_any_element(),
@@ -435,23 +527,13 @@ impl Workspace {
             })
             .collect();
         let current = editors.iter().find(|(_, name)| *name == prefs.editor).map_or("", |(_, name)| *name);
-        let files = [
-            ui::setting(
-                "Open files in",
-                None,
-                choices("editor", &editors, current, theme, |v, p| p.editor = v.to_owned()),
-                &theme,
-            )
-            .into_any_element(),
-            ui::setting(
-                "Programs in the terminal may copy",
-                Some("Also those on other computers, and files made to do it when shown".into()),
-                ui::toggle("terminals-copy", prefs.terminals_copy, &theme)
-                    .on_click(|_, _, cx| Prefs::change(cx, |p| p.terminals_copy = !p.terminals_copy)),
-                &theme,
-            )
-            .into_any_element(),
-        ];
+        let files = [ui::setting(
+            "Open files in",
+            None,
+            choices("editor", &editors, current, theme, |v, p| p.editor = v.to_owned()),
+            &theme,
+        )
+        .into_any_element()];
         ui::page("General", &theme)
             .child(ui::card(looks, &theme))
             .child(div().h(px(14.)))

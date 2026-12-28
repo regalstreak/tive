@@ -55,6 +55,9 @@ actions!(
         ChooseFolder,
         ShowIssues,
         CopyMode,
+        LargerText,
+        SmallerText,
+        UsualText,
         CompareAgents,
         ChooseComputer,
         InParallel,
@@ -149,6 +152,9 @@ shortcuts! {
     "folder", "Choose folder", "cmd-o", Some("folder"), ChooseFolder;
     "compare", "Give what is typed to several agents", "", Some("compare"), CompareAgents;
     "copy-mode", "Select in the terminal by keyboard", "cmd-shift-c", None, CopyMode;
+    "terminal-larger", "Larger text in the terminal", "", None, LargerText;
+    "terminal-smaller", "Smaller text in the terminal", "", None, SmallerText;
+    "terminal-usual", "Usual text size in the terminal", "", None, UsualText;
     "issues", "Work on an issue", "", Some("issues"), ShowIssues;
     "attach", "Attach files", "cmd-u", None, AttachFiles;
     "computer", "Switch computer", "", Some("computer"), ChooseComputer;
@@ -413,6 +419,10 @@ pub fn apply(cx: &mut App) {
         KeyBinding::new("shift-tab", gpui::NoAction, Some("Terminal")),
         KeyBinding::new("tab", gpui::NoAction, Some("Page")),
         KeyBinding::new("shift-tab", gpui::NoAction, Some("Page")),
+        bind("cmd-=", LargerText, Some("Terminal"), cx),
+        bind("cmd-+", LargerText, Some("Terminal"), cx),
+        bind("cmd--", SmallerText, Some("Terminal"), cx),
+        bind("cmd-0", UsualText, Some("Terminal"), cx),
         bind("cmd-alt-left", FocusLeft, Some("Terminal"), cx),
         bind("cmd-alt-right", FocusRight, Some("Terminal"), cx),
         bind("cmd-alt-up", FocusUp, Some("Terminal"), cx),

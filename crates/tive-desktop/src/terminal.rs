@@ -28,7 +28,7 @@ use crate::motion::{Glide, between};
 use crate::palette::Kind;
 use crate::panel::{EDGE, Held, Tool};
 use crate::prefs::Prefs;
-use crate::theme::{MONO, Theme};
+use crate::theme::Theme;
 use crate::ui;
 use crate::workspace::{Page, Workspace};
 
@@ -38,9 +38,12 @@ const PADDING: f32 = 12.;
 const APART: f32 = 6.;
 
 /// The line between rows, which follows the text size.
-fn line(size: f32) -> f32 {
-    (size * 1.42).round()
+fn line(size: f32, tall: f32) -> f32 {
+    (size * tall.clamp(1., 2.5)).round().max(1.)
 }
+
+/// The cursor is there for so long, and then gone for as long.
+const BLINK: std::time::Duration = std::time::Duration::from_millis(530);
 
 /// A part of the room: left, top, width and height, each of 1.
 type Part = [f32; 4];
@@ -148,6 +151,10 @@ pub struct Terminal {
     zoom: f32,
     /// The text size, from the settings, set as it is drawn.
     size: f32,
+    tall: f32,
+    /// The cursor blinks, and is not there right now.
+    is_dark: bool,
+    blinks: bool,
     /// Pieces of output so far, for measuring.
     pub pieces: usize,
 }
@@ -170,6 +177,9 @@ impl Terminal {
             scrolled: 0.,
             zoom: 1.,
             size: TEXT,
+            tall: 1.42,
+            is_dark: false,
+            blinks: false,
             pieces: 0,
         }
     }
@@ -208,7 +218,7 @@ impl Terminal {
         let bounds = Bounds::new(bounds.origin, bounds.size / self.zoom);
         let room = Size {
             columns: (bounds.size.width / cell).floor().max(8.) as usize,
-            lines: (bounds.size.height / px(line(self.size))).floor().max(2.) as usize,
+            lines: (bounds.size.height / px(line(self.size, self.tall))).floor().max(2.) as usize,
         };
         if self.room != Some(room) {
             let kind = if self.room.is_none() { "terminal_view" } else { "terminal_resize" };
@@ -229,7 +239,7 @@ impl Terminal {
         let at = position - self.origin;
         let size = self.engine.size();
         let column = (at.x / self.cell).max(0.);
-        let line = ((at.y / px(line(self.size))).max(0.) as usize).min(size.lines - 1);
+        let line = ((at.y / px(line(self.size, self.tall))).max(0.) as usize).min(size.lines - 1);
         let side = if column.fract() < 0.5 { Half::Left } else { Half::Right };
         let offset = self.engine.term.grid().display_offset() as i32;
         (Cell::new(Line(line as i32 - offset), Column((column as usize).min(size.columns - 1))), side)
@@ -250,6 +260,41 @@ impl Terminal {
         cx.notify();
     }
 
+    /// On and off while it has the keyboard, if the user wants that.
+    fn blink(&mut self, window: &Window, cx: &mut Context<Self>) {
+        let wants = cx.global::<crate::prefs::Prefs>().terminal_blinks && self.focus.is_focused(window);
+        if !wants {
+            (self.blinks, self.is_dark) = (false, false);
+            return;
+        }
+        if std::mem::replace(&mut self.blinks, true) {
+            return;
+        }
+        cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor().timer(BLINK).await;
+                let goes_on = this.update(cx, |this, cx| {
+                    this.is_dark = this.blinks && !this.is_dark;
+                    cx.notify();
+                    this.blinks
+                });
+                if !goes_on.unwrap_or(false) {
+                    break;
+                }
+            }
+        })
+        .detach();
+    }
+
+    fn mouse_up(&mut self, cx: &mut Context<Self>) {
+        if std::mem::take(&mut self.selecting)
+            && cx.global::<crate::prefs::Prefs>().terminal_selects
+            && let Some(text) = self.selected()
+        {
+            cx.write_to_clipboard(ClipboardItem::new_string(text));
+        }
+    }
+
     fn mouse_move(&mut self, event: &MouseMoveEvent, cx: &mut Context<Self>) {
         if self.selecting && event.pressed_button == Some(MouseButton::Left) {
             let (cell, side) = self.cell_at(event.position);
@@ -262,7 +307,8 @@ impl Terminal {
 
     fn scroll(&mut self, event: &ScrollEvent, cx: &mut Context<Self>) {
         cx.stop_propagation();
-        self.scrolled += f32::from(event.delta.pixel_delta(px(line(self.size))).y) / line(self.size);
+        self.scrolled +=
+            f32::from(event.delta.pixel_delta(px(line(self.size, self.tall))).y) / line(self.size, self.tall);
         let lines = self.scrolled.trunc();
         self.scrolled -= lines;
         if lines == 0. {
@@ -373,7 +419,11 @@ impl Focusable for Terminal {
 impl Render for Terminal {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = Theme::new(window.appearance());
-        let screen = self.engine.screen();
+        let mut screen = self.engine.screen();
+        self.blink(window, cx);
+        if self.is_dark {
+            screen.cursor = None;
+        }
         let focused = self.focus.is_focused(window);
         let is_low = screen.cursor.is_some_and(|(line, ..)| line * 2 >= self.engine.size().lines);
         let says = self.engine.is_in_copy_mode().then(|| (self.engine.copy_mode_says(), is_low));
@@ -400,18 +450,19 @@ impl Render for Terminal {
             .relative()
             .on_mouse_down(MouseButton::Left, cx.listener(Self::mouse_down))
             .on_mouse_move(cx.listener(|this, event, _, cx| this.mouse_move(event, cx)))
-            .on_mouse_up(MouseButton::Left, cx.listener(|this, _, _, _| this.selecting = false))
-            .on_mouse_up_out(MouseButton::Left, cx.listener(|this, _, _, _| this.selecting = false))
+            .on_mouse_up(MouseButton::Left, cx.listener(|this, _, _, cx| this.mouse_up(cx)))
+            .on_mouse_up_out(MouseButton::Left, cx.listener(|this, _, _, cx| this.mouse_up(cx)))
             .on_scroll(cx.listener(|this, event, _, cx| this.scroll(event, cx)))
             .child(
                 canvas(
                     move |bounds, window, cx| {
                         let system = window.text_system();
-                        let size = cx.global::<crate::prefs::Prefs>().terminal_size();
-                        let id = system.resolve_font(&font(MONO));
+                        let prefs = cx.global::<crate::prefs::Prefs>();
+                        let (size, tall) = (prefs.terminal_size(), prefs.terminal_line);
+                        let id = system.resolve_font(&font(SharedString::from(prefs.terminal_family().to_owned())));
                         let cell = system.advance(id, px(size), 'm').map_or(px(7.), |advance| advance.width);
                         entity.update(cx, |this, cx| {
-                            this.size = size;
+                            (this.size, this.tall) = (size, tall);
                             this.fit(bounds, cell, cx);
                         });
                         (cell, size)
@@ -444,7 +495,9 @@ fn draw(
     cx: &mut App,
 ) {
     let look = Looks::of(theme, cx).cloned();
-    let (cell, height, text_size) = (cell * zoom, px(line(text) * zoom), px(text * zoom));
+    let prefs = cx.global::<crate::prefs::Prefs>().clone();
+    let family = SharedString::from(prefs.terminal_family().to_owned());
+    let (cell, height, text_size) = (cell * zoom, px(line(text, prefs.terminal_line) * zoom), px(text * zoom));
     let at = |line: usize, column: usize| bounds.origin + point(cell * column as f32, height * line as f32);
     for (line, columns, ink) in &screen.fills {
         let area = size(cell * columns.len() as f32, height);
@@ -452,6 +505,12 @@ fn draw(
     }
     let cursor = screen.cursor.map(|(line, column, shape)| {
         let corner = at(line, column);
+        let shape = match &*prefs.terminal_cursor {
+            "block" => Cursor::Block,
+            "beam" => Cursor::Beam,
+            "underline" => Cursor::Underline,
+            _ => shape,
+        };
         match shape {
             Cursor::Beam => Bounds::new(corner, size(px(1.5), height)),
             Cursor::Underline => Bounds::new(corner + point(px(0.), height - px(2.)), size(cell, px(2.))),
@@ -466,7 +525,7 @@ fn draw(
         }));
     }
     for run in &screen.runs {
-        let mut face = font(MONO);
+        let mut face = font(family.clone());
         if run.bold {
             face.weight = FontWeight::BOLD;
         }
@@ -1326,8 +1385,8 @@ impl Workspace {
 mod tests {
     #[test]
     fn a_line_grows_with_the_text() {
-        assert_eq!(super::line(12.), 17.);
-        assert!(super::line(20.) > super::line(12.));
+        assert_eq!(super::line(12., 1.42), 17.);
+        assert!(super::line(20., 1.42) > super::line(12., 1.42));
     }
 
     use super::{Pane, divide};

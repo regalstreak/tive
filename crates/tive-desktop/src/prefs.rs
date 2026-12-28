@@ -46,6 +46,17 @@ pub struct Prefs {
     pub dictation: String,
     /// Programs in the terminal may change the clipboard.
     pub terminals_copy: bool,
+    /// Of the terminal; the usual one if empty.
+    pub terminal_font: String,
+    /// So much larger than usual its text is.
+    pub terminal_larger: f32,
+    /// How tall its lines are, as a share of the text.
+    pub terminal_line: f32,
+    /// `block`, `beam` or `underline`; what the program asks for if empty.
+    pub terminal_cursor: String,
+    pub terminal_blinks: bool,
+    /// What is selected in it is copied at once.
+    pub terminal_selects: bool,
     pub sidebar_width: f32,
     pub changes_width: f32,
     pub terminal_height: f32,
@@ -81,6 +92,12 @@ impl Default for Prefs {
             agents_browse: true,
             dictation: String::new(),
             terminals_copy: false,
+            terminal_font: String::new(),
+            terminal_larger: 0.,
+            terminal_line: 1.42,
+            terminal_cursor: String::new(),
+            terminal_blinks: false,
+            terminal_selects: false,
             sidebar_width: crate::sidebar::WIDTH,
             changes_width: crate::panel::WIDTH,
             terminal_height: 260.,
@@ -132,7 +149,20 @@ impl Prefs {
 
     /// A terminal's text, a little below the chat's own.
     pub fn terminal_size(&self) -> f32 {
-        (self.text_size - 2.).max(9.)
+        (self.text_size - 2. + self.terminal_larger).clamp(7., 40.)
+    }
+
+    /// The text of terminals one step larger or smaller, or as usual again.
+    pub fn larger_terminal(&mut self, by: Option<f32>) {
+        let size = self.terminal_size() + by.unwrap_or(0.);
+        self.terminal_larger = match by {
+            Some(_) => size.clamp(7., 40.) - (self.text_size - 2.),
+            None => 0.,
+        };
+    }
+
+    pub fn terminal_family(&self) -> &str {
+        if self.terminal_font.is_empty() { crate::theme::MONO } else { &self.terminal_font }
     }
 
     /// Code and diffs, a touch smaller still.

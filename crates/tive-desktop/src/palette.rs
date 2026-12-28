@@ -58,6 +58,8 @@ pub enum Choice {
     /// None is the usual one.
     Look(Option<String>),
     ImportLook,
+    /// None is the usual one.
+    Font(Option<String>),
     /// A view of a plugin.
     View(String, String),
     /// A command of a plugin.
@@ -94,6 +96,8 @@ pub enum Kind {
     Compare,
     /// Colors of terminals, for the dark or the light.
     Looks(bool),
+    /// Of terminals.
+    Fonts,
     /// Text for a chat's new name.
     Rename(String),
     /// The same for the tab of a terminal.
@@ -192,6 +196,7 @@ impl Workspace {
             Kind::Computers => ("Switch computer", String::new()),
             Kind::Issues => ("Search issues", String::new()),
             Kind::Compare => ("Which agents do it?", String::new()),
+            Kind::Fonts => ("Search fonts", String::new()),
             Kind::Looks(dark) => (if *dark { "Search dark themes" } else { "Search light themes" }, String::new()),
             Kind::Rename(sid) => {
                 let sessions = &self.transcript.read(cx).replica.sessions;
@@ -481,6 +486,37 @@ impl Workspace {
                 };
                 known.chain([add]).collect()
             }
+            Kind::Fonts => {
+                let system = cx.text_system();
+                // All letters are as wide as each other, or it is none for a terminal.
+                let is_even = |name: &String| {
+                    let font = system.resolve_font(&gpui::font(gpui::SharedString::from(name.clone())));
+                    let wide =
+                        |letter| system.advance(font, px(20.), letter).map(|advance| f32::from(advance.width)).ok();
+                    wide('i').zip(wide('m')).is_some_and(|(i, m)| i > 0. && (i - m).abs() < 0.05)
+                };
+                let words = [
+                    "mono", "code", "courier", "menlo", "monaco", "consol", "hack", "iosevka", "term", "nerd", "fixed",
+                    "pt m",
+                ];
+                let names = system.all_font_names().into_iter().filter(|name| {
+                    let small = name.to_lowercase();
+                    !name.starts_with('.') && words.iter().any(|word| small.contains(word)) && is_even(name)
+                });
+                let item = |label: String, current, choice| Item {
+                    label,
+                    detail: String::new(),
+                    icon: Some("file-font"),
+                    current,
+                    choice,
+                };
+                let usual = item("The usual one".into(), prefs.terminal_font.is_empty(), Choice::Font(None));
+                let names = names.map(|name| item(name.clone(), prefs.terminal_font == name, Choice::Font(Some(name))));
+                let mut all = vec![usual];
+                all.extend(names);
+                all.dedup_by(|a, b| a.label == b.label);
+                all
+            }
             Kind::Looks(dark) => {
                 let used = if *dark { &replica.look_dark } else { &replica.look_light };
                 let item = |label: &str, detail: &str, icon, current, choice| Item {
@@ -669,6 +705,7 @@ impl Workspace {
                 self.request(json!({"type": "look_use", "name": name, "dark": dark}), cx);
             }
             Choice::ImportLook => self.import_look(window, cx),
+            Choice::Font(name) => Prefs::change(cx, |prefs| prefs.terminal_font = name.unwrap_or_default()),
             Choice::Computer(id) => self.look_at_computer(id, window, cx),
             Choice::AddComputer => self.add_computer(window, cx),
         }
