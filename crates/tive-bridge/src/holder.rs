@@ -273,16 +273,30 @@ fn in_terminal(
             }
         }
     });
-    std::thread::spawn(move || {
+    let (told, name) = (events.clone(), id.clone());
+    let reads = std::thread::spawn(move || {
         let mut buffer = vec![0; PIECE];
         while let Ok(count @ 1..) = reader.read(&mut buffer) {
             let (taken, wait) = oneshot::channel();
-            events.send(Event::Output(id.clone(), buffer[..count].to_vec(), taken)).ok();
+            told.send(Event::Output(name.clone(), buffer[..count].to_vec(), taken)).ok();
             if wait.blocking_recv().is_err() {
                 break;
             }
         }
-        let status = child.wait();
+    });
+    std::thread::spawn(move || {
+        // Windows keeps the output open until we let go of the terminal, so there the program
+        // tells the end, and what it said last gets a moment to arrive.
+        let early = cfg!(windows).then(|| child.wait());
+        if early.is_some() {
+            let since = std::time::Instant::now();
+            while !reads.is_finished() && since.elapsed() < DRAIN {
+                std::thread::sleep(DRAIN / 10);
+            }
+        } else {
+            reads.join().ok();
+        }
+        let status = early.unwrap_or_else(|| child.wait());
         let code = status.as_ref().ok().filter(|status| status.signal().is_none());
         let code = code.map(|status| i64::from(status.exit_code()));
         let status = status.map_or_else(|error| error.to_string(), |status| status.to_string());
