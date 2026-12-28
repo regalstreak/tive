@@ -58,6 +58,14 @@
             android:name=".Keep"
             android:exported="false"
             android:foregroundServiceType="remoteMessaging" />
+        <!-- An answer tapped on a notification, before the app is open. -->
+        <service
+            android:name=".AnswerService"
+            android:exported="false"
+            android:foregroundServiceType="shortService" />
+        <receiver
+            android:name=".AnswerGave"
+            android:exported="false" />
         <provider
             android:name="androidx.core.content.FileProvider"
             android:authorities="${applicationId}.files"

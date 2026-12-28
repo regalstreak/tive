@@ -233,6 +233,8 @@ class Store(private val context: Context) {
                 sessions = list
                 prefs.giveColors(list.map { it.folder })
                 openFirst()
+                answeredWhileAway(list)
+                list.filter { it.blocked }.forEach(::waited)
             }
         }
         "schedules" -> {
@@ -500,13 +502,65 @@ class Store(private val context: Context) {
             prefs.pushes = false
             return tell("push")
         }
+        var answered = false
         Push.address { token ->
-            // Without an address, staying connected is what remains.
-            if (token != null || !prefs.pushes) {
-                prefs.pushes = token != null
-                tell("push", "token" to text(token))
-            }
+            answered = true
+            prefs.pushes = token != null
+            tell("push", "token" to text(token))
         }
+        // Google is not always there to answer, and a phone that waits for it
+        // would hear nothing at all: the connection itself keeps telling then.
+        main.postDelayed({
+            if (!answered) {
+                prefs.pushes = false
+                tell("push")
+            }
+        }, 8_000)
+    }
+
+    /** Chats that were told of because they wait, by the question that was told. */
+    private val told = mutableMapOf<String, String>()
+
+    /** A question that the phone was told of, and that is not asked any more. */
+    private fun answeredWhileAway(list: List<Session>) {
+        val asking = list.filter { it.blocked }.map { it.sid }.toSet()
+        (told.keys - asking).forEach { sid ->
+            notices.clear(sid)
+            told.remove(sid)
+            unseen.remove(sid)
+        }
+    }
+
+    /** A chat that waits for the user, told without the app on screen. */
+    private fun waited(row: Session) {
+        if (visible || !prefs.stay) return
+        // The answers it offers can come a moment after it starts to wait.
+        val asked = row.dialog?.id.orEmpty()
+        if (told[row.sid] == asked) return
+        told[row.sid] = asked
+        unseen[row.sid] = true
+        notices.finished(row.sid, row.title, row.activity.ifBlank { "Needs you" }, prefs.lock, null, row.dialog)
+    }
+
+    /** The app left the screen: what waits there now is told of. */
+    fun away() {
+        sessions.filter { it.blocked }.forEach { row ->
+            told.remove(row.sid)
+            waited(row)
+        }
+    }
+
+    /** An answer that was given on a notification, which no screen waits for. */
+    fun answerOnNotice(said: Said): String? {
+        val asked = call("answer", "sid" to text(said.sid), "dialog" to text(said.dialog), "value" to text(said.value), "text" to text(said.text))
+        val answer = json.parseToJsonElement(Native.call(asked)) as? JsonObject
+        return if (answer?.get("ok")?.jsonPrimitive?.booleanOrNull == true) null else answer?.text("why").orEmpty()
+    }
+
+    /** A question that was answered where the notification was. */
+    fun forgetAsked(sid: String) = onMain {
+        unseen.remove(sid)
+        told.remove(sid)
     }
 
     /** A computer says that an agent is done or waits. */
@@ -518,7 +572,10 @@ class Store(private val context: Context) {
         val said = notice.text("text").orEmpty()
         val shown = if (notice.flag("blocked")) "Needs you: $said".removeSuffix(": ") else said
         val title = tidyTitle(notice.text("title").orEmpty().ifEmpty { "Chat" })
-        notices.finished(sid, title, shown, prefs.lock, notice.text("computer"))
+        val dialog = (notice["dialog"] as? JsonObject)?.takeIf { it["id"] != null && it["id"] !is JsonNull }
+        val asked = dialog?.let { runCatching { json.decodeFromJsonElement<Dialog>(it) }.getOrNull() }
+        if (notice.flag("blocked")) told[sid] = asked?.id.orEmpty()
+        notices.finished(sid, title, shown, prefs.lock, notice.text("computer"), asked)
     }
 
     /** From a notification, which can be about another computer. */
@@ -533,8 +590,8 @@ class Store(private val context: Context) {
             return
         }
         unseen[sid] = true
-        // Whoever is woken for it is told that way, and once.
-        if (!visible && !prefs.pushes) notices.finished(sid, tidyTitle(title.orEmpty().ifEmpty { "Chat" }), snippet.orEmpty(), prefs.lock)
+        // A push says it as well when the app is closed; both are one notification.
+        if (!visible && prefs.stay) notices.finished(sid, tidyTitle(title.orEmpty().ifEmpty { "Chat" }), snippet.orEmpty(), prefs.lock)
     }
 
     /** At the start, the chat of last time, or the latest one. */

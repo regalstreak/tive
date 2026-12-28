@@ -55,6 +55,8 @@ final class Delegate: NSObject, UIApplicationDelegate, UNUserNotificationCenterD
             store.voice.finish(false)
             left = .now
             store.keep()
+            // What waits for an answer there is worth a notification.
+            store.away()
             // The system lets it go on for half a minute, in which an agent may well finish.
             staying = UIApplication.shared.beginBackgroundTask { [weak self] in self?.release() }
         @unknown default: break
@@ -69,7 +71,17 @@ final class Delegate: NSObject, UIApplicationDelegate, UNUserNotificationCenterD
 
     func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse, withCompletionHandler done: @escaping () -> Void) {
         let about = response.notification.request.content.userInfo
-        if let sid = about["sid"] as? String { store.show(sid, of: about["computer"] as? String) }
+        let said = Notices.Said(about)
+        // What was typed there is an answer when a question waits for words, and
+        // what comes next otherwise, which the computer decides.
+        let typed = (response as? UNTextInputNotificationResponse)?.userText
+        let tapped = response.actionIdentifier.hasPrefix("UN") ? nil : response.actionIdentifier
+        if typed != nil || tapped != nil {
+            let answer = Notices.Said(sid: said.sid, dialog: said.dialog, value: typed == nil ? tapped : nil,
+                                      text: typed, title: said.title, computer: said.computer, locked: said.locked)
+            return store.answerOnNotice(answer, done: done)
+        }
+        store.show(said.sid, of: said.computer)
         done()
     }
 }

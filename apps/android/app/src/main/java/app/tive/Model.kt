@@ -35,6 +35,8 @@ data class Session(
     val by: String? = null,
     /** How many agents work for it right now. */
     val helpers: Int = 0,
+    /** What it asks, when it waits for the user. */
+    val dialog: Dialog? = null,
 ) {
     val folder get() = project ?: cwd ?: ""
     val title get() = tidyTitle((name ?: preview ?: "").lineSequence().firstOrNull { it.isNotBlank() } ?: "New chat")

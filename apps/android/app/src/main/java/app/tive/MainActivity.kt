@@ -148,6 +148,8 @@ class MainActivity : ComponentActivity() {
         store.voice.finish(false)
         left = SystemClock.elapsedRealtime()
         store.keep()
+        // What waits for an answer there is worth a notification.
+        store.away()
         if (store.prefs.stay && !store.prefs.pushes && store.computers.isNotEmpty()) Keep.start(this)
     }
 

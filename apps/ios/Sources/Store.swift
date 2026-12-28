@@ -168,6 +168,12 @@ enum Mark: Int { case blocked, working, unseen }
                 if list != sessions { sessions = list }
                 prefs.giveColors(list.map(\.folder))
                 openFirst()
+                for row in list where row.blocked { waited(row) }
+                for sid in told.keys.filter({ asked in !list.contains { $0.sid == asked && $0.blocked } }) {
+                    Notices.clear(sid)
+                    told.removeValue(forKey: sid)
+                    unseen.remove(sid)
+                }
             }
         case "schedules":
             let list = u["schedules"].list.map(Schedule.init)
@@ -346,6 +352,41 @@ enum Mark: Int { case blocked, working, unseen }
         called += 1
     }
 
+    /// Chats that were told of because they wait, by the question that was told.
+    private var told = [String: String]()
+
+    /// A chat that waits for the user, told without the app on screen.
+    private func waited(_ row: Session) {
+        if visible || !prefs.stay { return }
+        // The answers it offers can come a moment after it starts to wait.
+        let asked = row.dialog?.id ?? ""
+        if told[row.sid] == asked { return }
+        told[row.sid] = asked
+        unseen.insert(row.sid)
+        Notices.finished(row.sid, row.title, row.activity.isEmpty ? "Needs you" : row.activity,
+                         locked: prefs.lock, computer: current, dialog: row.dialog)
+    }
+
+    /// The app left the screen: what waits there now is told of.
+    func away() {
+        for row in sessions where row.blocked {
+            told.removeValue(forKey: row.sid)
+            waited(row)
+        }
+    }
+
+    /// An answer tapped or typed on a notification, before a chat is looked at.
+    func answerOnNotice(_ said: Notices.Said, done: @escaping () -> Void) {
+        DispatchQueue.global(qos: .userInitiated).async {
+            let answer = Core.call("answer", ["sid": said.sid, "dialog": said.dialog, "value": said.value, "text": said.text])
+            let why = answer["ok"].flag ? nil : answer["why"].text
+            DispatchQueue.main.async {
+                Notices.told(said, why)
+                done()
+            }
+        }
+    }
+
     private func finished(_ sid: String, _ title: String, _ snippet: String) {
         if visible && open == sid {
             if stopped.timeIntervalSinceNow < -5 { feel(.done) }
@@ -353,7 +394,8 @@ enum Mark: Int { case blocked, working, unseen }
         }
         unseen.insert(sid)
         if !visible && prefs.stay {
-            Notices.finished(sid, tidyTitle(title.isEmpty ? "Chat" : title), snippet, locked: prefs.lock, computer: current)
+            Notices.finished(sid, tidyTitle(title.isEmpty ? "Chat" : title), snippet, locked: prefs.lock,
+                             computer: current, dialog: nil)
         }
     }
 

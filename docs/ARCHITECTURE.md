@@ -309,7 +309,15 @@ goes to everyone, and content ops go to that session's viewers.
   `tive-push`, which passes it to Google. Neither can read it. 410 means the phone is
   gone, and its token is forgotten. The phone shows nothing while the app is on screen.
   Without Google's services, or in a build without `TIVE_FIREBASE`, a foreground service
-  keeps the connection instead. The iPhone app is not woken yet: it needs a key of Apple's
+  keeps the connection instead.
+- **Answering where it is.** What is sealed also carries `dialog` (the id of the question, its
+  answers, three at most) when a chat waits. A phone shows those as actions and a reply field,
+  and an answer goes back as `notice_answer {sid, dialog, value|text}` over a short connection
+  of its own, so it also works when no app is open: `answered {ok, why}` says what came of it, or
+  that the computer could not be reached. Words are the answer to a question that wants words,
+  and the next prompt otherwise; a question that is not open any more is refused, and nothing is
+  ever allowed by itself. With the app locked the actions are only taken once the phone is
+  unlocked (`setAuthenticationRequired`). The iPhone app is not woken yet: it needs a key of Apple's
   in `tive-push`, and an extension that opens the seal. Until then it tells of what
   happens in the half minute that iOS leaves it.
 - **`tive-push`** holds the key of the service account, so that nobody else needs one.

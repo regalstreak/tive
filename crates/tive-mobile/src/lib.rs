@@ -81,6 +81,8 @@ struct State {
     forwards: HashMap<u16, Forward>,
     /// The way to its files, once one was wanted.
     gate: Option<Gate>,
+    /// Answers that were tapped on a notification, by what they were asked as.
+    answers: HashMap<String, std::sync::mpsc::Sender<Value>>,
 }
 
 pub struct App {
@@ -313,6 +315,13 @@ impl App {
                 Event::Frame(frame) => {
                     match frame["type"].as_str() {
                         Some("pong") => state.checking = false,
+                        // What came of an answer that was given on a notification.
+                        Some("answered") => {
+                            let asked = frame["id"].as_str().unwrap_or_default().to_owned();
+                            if let Some(waiter) = state.answers.remove(&asked) {
+                                waiter.send(frame.clone()).ok();
+                            }
+                        }
                         Some("error") if frame["cmd"] == "open" => state.gone = true,
                         // Rows go on as they are; the rest of the view stays as it was.
                         Some("view_rows") => {
@@ -441,6 +450,9 @@ impl App {
                 });
                 return opened.unwrap_or_default().to_string();
             }
+            // An answer tapped or typed on a notification, before the app is open
+            // at all. It waits, as nobody would see what came of it otherwise.
+            "answer" => return self.answer(&call).to_string(),
             "calm" => self.is_calm.store(call["on"] == true, std::sync::atomic::Ordering::Relaxed),
             // The app came to the front, or the network changed.
             "wake" => {
@@ -497,6 +509,50 @@ impl App {
             _ => self.act(&call),
         }
         "null".into()
+    }
+
+    /// How long an answer on a notification waits for the computer to be there,
+    /// and then for it to say what came of it.
+    const REACH: std::time::Duration = std::time::Duration::from_secs(25);
+    const ANSWERED: std::time::Duration = std::time::Duration::from_secs(15);
+
+    /// An answer on a notification. The app may not be open at all, in which
+    /// case this is the first it hears of the computer.
+    fn answer(&self, call: &Value) -> Value {
+        static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+        let id = format!("notice{}", NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed));
+        let (sender, heard) = std::sync::mpsc::channel();
+        self.lock().answers.insert(id.clone(), sender);
+        let mut command = json!({"type": "notice_answer", "id": id, "sid": call["sid"]});
+        for key in ["dialog", "value", "text"] {
+            if let Some(given) = call.get(key).filter(|given| given.is_string()) {
+                command[key] = given.clone();
+            }
+        }
+        let sent = {
+            let until = std::time::Instant::now() + Self::REACH;
+            loop {
+                {
+                    let state = self.lock();
+                    if state.replica.connected
+                        && let Some(commands) = &state.commands
+                    {
+                        break commands.send(command).is_ok();
+                    }
+                }
+                if std::time::Instant::now() >= until {
+                    break false;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(120));
+            }
+        };
+        let answer = sent.then(|| heard.recv_timeout(Self::ANSWERED).ok()).flatten();
+        self.lock().answers.remove(&id);
+        match answer {
+            Some(frame) if frame["ok"] == true => json!({"ok": true}),
+            Some(frame) => json!({"ok": false, "why": frame["why"]}),
+            None => json!({"ok": false, "why": "unreachable"}),
+        }
     }
 
     /// Something about chats.

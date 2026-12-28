@@ -2,6 +2,7 @@
 
 mod back;
 mod blocks;
+mod notice;
 
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -1178,6 +1179,10 @@ impl State {
         for (_, row) in &mut rows {
             let sid = text_of(row, "sid").to_owned();
             row["pinned"] = self.marks.pinned.contains(&sid).into();
+            // What it asks, so that a phone can offer the answers.
+            if let Some(session) = self.sessions.get(&sid).filter(|session| session.dialog.is_object()) {
+                row["dialog"] = session.dialog.clone();
+            }
             row["archived"] = self.marks.archived.contains(&sid).into();
             if let Some(parent) = self.marks.parent(&sid) {
                 row["by"] = parent.into();
@@ -1317,7 +1322,8 @@ impl State {
         if done || *blocked && !was_blocked {
             let text = if *blocked { activity.clone() } else { session.outcome() };
             let title = session.title().unwrap_or("Chat").chars().take(120).collect::<String>();
-            self.remote.notify(&json!({"sid": sid, "title": title, "text": text, "blocked": blocked}));
+            let waking = notice::waking(sid, &title, &text, *blocked, &session.dialog);
+            self.remote.notify(&waking);
         }
         let mut status =
             json!({"type": "status", "sid": sid, "busy": session.busy, "blocked": blocked, "activity": activity});
@@ -3174,6 +3180,7 @@ impl State {
                 | "set_thinking"
                 | "set_access"
                 | "set_session_name"
+                | "notice_answer"
                 | "history"
                 | "blob"
                 | "hand_over"
@@ -3860,6 +3867,7 @@ impl State {
                 }
                 self.write(&sid, compact);
             }
+            "notice_answer" => self.notice_answer(conn, &sid, &command),
             "ui_response" if self.answered(&sid, &command) => {}
             "ui_response" => {
                 let Some(session) = self.sessions.get_mut(&sid) else { return };

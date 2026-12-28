@@ -13,6 +13,8 @@ struct Session: Identifiable, Equatable {
     var by: String?
     /// How many agents work for it right now.
     var helpers: Int
+    /// What it asks, when it waits for the user.
+    var dialog: Dialog?
 
     /// Worked out once, as lists ask for it again and again.
     let title: String
@@ -25,6 +27,7 @@ struct Session: Identifiable, Equatable {
         cwd = j["cwd"].text; busy = j["busy"].flag; blocked = j["blocked"].flag; activity = j["activity"].str
         agent = j["agent"].text ?? "pi"; pinned = j["pinned"].flag; archived = j["archived"].flag
         project = j["project"].text; worktree = j["worktree"].text; by = j["by"].text; helpers = j["helpers"].int
+        dialog = Dialog(j["dialog"])
         let said = (name ?? preview ?? "").split(whereSeparator: \.isNewline).first { !$0.allSatisfy(\.isWhitespace) }
         title = tidyTitle(said.map(String.init) ?? "New chat")
     }
