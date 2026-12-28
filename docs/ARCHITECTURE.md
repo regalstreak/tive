@@ -68,6 +68,9 @@ Env: `PORT`, `PI_TOKEN` (comma-separated allowlist), `PI_CWD`, `PI_BIN`,
   retried once. A slash command pi reports as `handled` ends its turn instead.
 - **Steering.** A prompt sent during a turn is written as a steer. ACP has no such thing: `acp.rs`
   cancels the turn and goes on with all that was said meanwhile, as one prompt.
+- **Steer or wait.** `settings {steers}` (`hub/settings.rs`, changed by `settings_set`) is the same for all devices, and on
+  unless the user turns it off. Apps then send with `whenDone: false`; `/steer` and `/queue` before a message, or holding
+  the send button on a phone, choose the other way for one. An agent hears it after the step it is on.
 - **Branching.** pi's file is copied up to the prompt. Others get a `Fork`: the chat they go on
   from, and the first prompt left out. Claude resumes it with `--fork-session`
   (`--resume-session-at`), Codex cuts it after a turn (`thread/fork`), ACP copies it whole

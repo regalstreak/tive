@@ -590,7 +590,13 @@ impl App {
                 replica.say_again(text("message"), text("text"), attachments, call["files"] == true);
                 vec![tive_core::replica::Change::Meta]
             }
-            "send" => replica.send(text("text"), call["attachments"].as_array().cloned().unwrap_or_default()),
+            "send" => {
+                let files = call["attachments"].as_array().cloned().unwrap_or_default();
+                match call["whenDone"].as_bool() {
+                    Some(when_done) => replica.say(text("text"), files, when_done),
+                    None => replica.send(text("text"), files),
+                }
+            }
             "earlier" => {
                 replica.load_earlier();
                 Vec::new()

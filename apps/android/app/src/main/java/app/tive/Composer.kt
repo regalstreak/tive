@@ -132,19 +132,19 @@ fun Composer(store: Store, nav: Navigator, shared: Intent?, onShared: () -> Unit
     }
     BackHandler(nav.editing != null) { stopEditing() }
 
-    fun send() {
+    fun send(whenDone: Boolean? = null) {
         val text = draft.text.trim()
         if (text.isEmpty() && draft.files.isEmpty()) return
         val again = nav.editing
         nav.editing = null
-        if (again == null) store.send(text, draft.files.toList()) else store.sayAgain(again.id, text, draft.files.toList(), undoesFiles)
+        if (again == null) store.send(text, draft.files.toList(), whenDone) else store.sayAgain(again.id, text, draft.files.toList(), undoesFiles)
         undoesFiles = false
         store.prefs.keepDraft(sid, "")
         draft.put("")
         draft.files.clear()
     }
 
-    SideEffect { store.sendDraft = ::send }
+    SideEffect { store.sendDraft = { send() } }
 
     // Pictures come from the clipboard, from a keyboard, or are dragged here.
     val pasted = remember {
@@ -256,7 +256,10 @@ fun Composer(store: Store, nav: Navigator, shared: Intent?, onShared: () -> Unit
                                 Alignment.Center,
                             ) { Box(Modifier.size(13.dp).clip(RoundedCornerShape(3.dp)).background(Color.White)) }
                         } else {
-                            Box(Modifier.size(40.dp).tap(label = "Send", shrink = 0.9f) { send() }.bead(!empty), Alignment.Center) {
+                            Box(Modifier.size(40.dp).tap(label = "Send", shrink = 0.9f, onHold = { if (meta.busy && !empty) nav.sheet = Sheet.Sending { way ->
+                                if (way == "beside") draft.put("/parallel ${draft.text.trim()}")
+                                send(way == "later")
+                            } }) { send() }.bead(!empty), Alignment.Center) {
                                 Icon("send", size = 20.dp, color = if (empty) colors.muted else Color.White)
                             }
                         }
@@ -442,23 +445,50 @@ private fun StartedRow(store: Store, nav: Navigator, block: Started) {
     }
 }
 
-/** Messages for when the agent is done. */
+/** Messages for when the agent is done: one small line, and all of them behind a tap. */
 @Composable
 private fun Waiting(store: Store, nav: Navigator) {
     val queue = store.meta.queue
-    queue.take(3).forEach { queued ->
-        val id = "message" to JsonPrimitive(queued.id)
-        val more = Modifier.tap(label = "What to do with it") { nav.sheet = Sheet.Queued(queued) }
-        Strip("clock", queued.text.ifEmpty { "Files" }.replace('\n', ' '), more) {
-            Row {
-                RoundButton("send", "Send now", size = 36.dp, glyph = 15.dp) { store.command("send_queued", id) }
-                RoundButton("parallel", "Do it in parallel", size = 36.dp, glyph = 15.dp) { store.command("start_beside", id) }
-                RoundButton("close", "Remove", size = 36.dp, glyph = 15.dp) { store.command("unqueue", id) }
+    if (queue.isEmpty()) return
+    var isOpen by remember(store.open) { mutableStateOf(false) }
+    LaunchedEffect(queue.isEmpty()) { if (queue.isEmpty()) isOpen = false }
+    val says = if (queue.size == 1) "Waiting: ${queue.first().line}" else "${queue.size} messages waiting"
+    Column(
+        Modifier.appears().then(if (isOpen) Modifier.fillMaxWidth() else Modifier)
+            .glass(RoundedCornerShape(if (isOpen) 20.dp else 17.dp)).animateContentSize(glide(), Alignment.BottomStart),
+    ) {
+        Row(
+            Modifier.then(if (isOpen) Modifier.fillMaxWidth() else Modifier)
+                .tap(label = if (isOpen) "Show less" else "$says, show all") { isOpen = !isOpen }.height(34.dp).padding(horizontal = 12.dp),
+            Arrangement.spacedBy(8.dp), Alignment.CenterVertically,
+        ) {
+            Icon("clock", size = 13.dp, color = colors.faint)
+            val title = if (isOpen) "Sent when it is done" else says
+            Txt(title, Modifier.weight(1f, fill = isOpen), size = 13.sp, color = colors.soft, lines = 1)
+            Icon(if (isOpen) "down" else "up", size = 11.dp, color = colors.faint)
+        }
+        if (isOpen) Column(Modifier.heightIn(max = 220.dp).verticalScroll(rememberScrollState()).padding(bottom = 6.dp)) {
+            queue.forEach { queued ->
+                key(queued.id) {
+                    Row(
+                        Modifier.fillMaxWidth().press(RoundedCornerShape(14.dp)) { nav.sheet = Sheet.Queued(queued) }.heightIn(min = 44.dp)
+                            .padding(start = 12.dp, end = 6.dp),
+                        Arrangement.spacedBy(8.dp), Alignment.CenterVertically,
+                    ) {
+                        Txt(queued.line, Modifier.weight(1f), size = 14.sp, lines = 1)
+                        Pill(if (store.meta.busy) "Steer" else "Send", height = 32.dp) {
+                            store.command("send_queued", "message" to JsonPrimitive(queued.id))
+                        }
+                        Icon("more", size = 16.dp, color = colors.muted)
+                        Spacer(Modifier.width(4.dp))
+                    }
+                }
             }
         }
     }
-    if (queue.size > 3) Txt("${queue.size - 3} more waiting", Modifier.padding(start = 14.dp), size = 13.sp, color = colors.faint)
 }
+
+private val Queued.line get() = text.replace(Regex("\\s+"), " ").trim().ifEmpty { "Files" }
 
 /** Files for an `@`, commands for a `/`: what they are called, what they are, what to type. */
 @Composable

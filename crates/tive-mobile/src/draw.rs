@@ -12,7 +12,7 @@ use tive_proto::{ChatMessage, Role};
 pub fn everything(replica: &Replica, live: Option<&Live>) -> Vec<Value> {
     // The open chat first, or none would seem to be open.
     let mut all = vec![status(replica), reset(replica, live), meta(replica), sessions(replica), schedules(replica)];
-    all.extend([plugins(replica), views(replica), prompts(replica)]);
+    all.extend([plugins(replica), views(replica), prompts(replica), settings(replica)]);
     all.extend(replica.seen.keys().filter_map(|id| view(replica, id)));
     all
 }
@@ -26,6 +26,7 @@ pub fn changes(replica: &Replica, live: Option<&Live>, changes: Vec<Change>, out
             Change::Reset => reset(replica, live),
             Change::Schedules => schedules(replica),
             Change::Prompts => prompts(replica),
+            Change::Settings => settings(replica),
             Change::ScheduleSaved => json!({"t": "schedule_saved"}),
             Change::Inserted { at, count } => {
                 let messages = replica.messages.get(at..at + count).unwrap_or_default();
@@ -142,6 +143,10 @@ fn dressed(part: &Value) -> Value {
     // It is in the lines.
     out["text"] = Value::Null;
     out
+}
+
+fn settings(replica: &Replica) -> Value {
+    json!({"t": "settings", "steers": !replica.waits})
 }
 
 fn prompts(replica: &Replica) -> Value {

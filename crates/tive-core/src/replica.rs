@@ -96,6 +96,8 @@ pub enum Change {
     Plugin(Value),
     /// The saved prompts.
     Prompts,
+    /// What the user chose for all devices.
+    Settings,
     /// The bridge stored the schedule just sent.
     ScheduleSaved,
     /// An attachment asked for with `blob` arrived: its id, type and base64.
@@ -909,6 +911,8 @@ pub struct Replica {
     pub pairing: Option<String>,
     pub schedules: Vec<Schedule>,
     pub prompts: Vec<SavedPrompt>,
+    /// What is said while the agent works waits until it is done, instead of steering it.
+    pub waits: bool,
     pub terminals: Vec<Shell>,
     /// Every project's layout, as the bridge keeps it: `{folder, rev, layout}`.
     pub layouts: Vec<Value>,
@@ -1084,7 +1088,16 @@ impl Replica {
         self.agent(if self.meta.agent.is_empty() { "pi" } else { &self.meta.agent })
     }
 
+    /// Says something as the settings have it while the agent works: at once, or when it is done.
     pub fn send(&mut self, text: &str, attachments: Vec<Value>) -> Vec<Change> {
+        match text.split_once(char::is_whitespace) {
+            Some(("/queue", rest)) if !rest.trim().is_empty() => self.say(rest.trim(), attachments, true),
+            Some(("/steer", rest)) if !rest.trim().is_empty() => self.say(rest.trim(), attachments, false),
+            _ => self.say(text, attachments, self.waits),
+        }
+    }
+
+    pub fn say(&mut self, text: &str, attachments: Vec<Value>, when_done: bool) -> Vec<Change> {
         if self.open.is_none() && self.creating.is_none() {
             return Vec::new();
         }
@@ -1094,9 +1107,8 @@ impl Replica {
             return Vec::new();
         }
         let id = uuid::Uuid::new_v4().to_string();
-        // While the agent works, this waits for it; the bridge decides, as it
-        // may have finished in the meantime.
-        let waits = self.meta.busy && self.open.is_some();
+        // The bridge decides, as the agent may have finished in the meantime.
+        let waits = when_done && self.meta.busy && self.open.is_some();
         let count = attachments.len();
         let prompt = json!({"type": "prompt", "sid": self.open, "localId": id, "text": text,
             "attachments": attachments, "whenDone": waits, "from": DEVICE});
@@ -1328,6 +1340,10 @@ impl Replica {
                 vec![Change::Status]
             }
             "status" => self.status(&frame),
+            "settings" => {
+                self.waits = frame["steers"] == false;
+                vec![Change::Settings]
+            }
             "prompts" => {
                 self.prompts = parse(&frame["prompts"]);
                 vec![Change::Prompts]
@@ -1674,10 +1690,24 @@ mod tests {
     fn a_prompt_during_a_turn_waits_in_line() {
         let mut r = opened(json!([]), 0);
         r.apply(json!({"type": "meta", "sid": "s", "seq": 6, "meta": {"busy": true}}));
-        assert_eq!(r.send("next", Vec::new()), [Change::Meta]);
+        assert_eq!(r.send("/queue next", Vec::new()), [Change::Meta]);
         assert!(r.messages.is_empty());
         assert_eq!(r.meta.queue[0].text, "next");
         assert_eq!(r.take_outbox()[0]["whenDone"], true);
+        r.apply(json!({"type": "settings", "steers": false}));
+        r.send("then", Vec::new());
+        assert_eq!((r.meta.queue.len(), &r.take_outbox()[0]["whenDone"]), (2, &json!(true)));
+        r.send("/steer now", Vec::new());
+        assert_eq!(r.take_outbox()[0]["whenDone"], false);
+    }
+
+    #[test]
+    fn a_prompt_steers_unless_the_user_chose_otherwise() {
+        let mut r = opened(json!([]), 0);
+        r.apply(json!({"type": "meta", "sid": "s", "seq": 6, "meta": {"busy": true}}));
+        r.send("not that way", Vec::new());
+        assert_eq!((r.messages.len(), r.meta.queue.len()), (1, 0));
+        assert_eq!(r.take_outbox()[0]["whenDone"], false);
     }
 
     #[test]

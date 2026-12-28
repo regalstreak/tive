@@ -326,6 +326,30 @@ impl Workspace {
         div().id("settings-page").size_full().overflow_y_scroll().child(page)
     }
 
+    /// Kept by the bridge, so it is the same on all devices.
+    fn steering_choice(&self, theme: Theme, cx: &Context<Self>) -> gpui::Div {
+        let waits = self.transcript.read(cx).replica.waits;
+        let options = [("Steers it", false), ("Waits", true)].into_iter().map(|(label, value)| {
+            div()
+                .id(label)
+                .reachable(&theme)
+                .px_3()
+                .h(px(24.))
+                .flex()
+                .items_center()
+                .rounded(px(7.))
+                .text_size(px(12.5))
+                .cursor_pointer()
+                .when(value == waits, |d| d.glass(Glass::Chosen, 8., &theme).font_weight(FontWeight::MEDIUM))
+                .when(value != waits, |d| d.text_color(theme.muted).hover(move |s| s.bg(theme.hover)))
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.request(json!({"type": "settings_set", "steers": !value}), cx);
+                }))
+                .child(label)
+        });
+        div().flex_none().p(px(2.)).flex().glass(Glass::Card, 10., &theme).children(options)
+    }
+
     fn render_general(&self, theme: Theme, cx: &Context<Self>) -> gpui::Div {
         let prefs = cx.global::<Prefs>().clone();
         let appearance = [("System", Appearance::System), ("Dark", Appearance::Dark), ("Light", Appearance::Light)];
@@ -360,6 +384,13 @@ impl Workspace {
                         p.send_with_command = v;
                     },
                 ),
+                &theme,
+            )
+            .into_any_element(),
+            ui::setting(
+                "What I send while an agent works",
+                Some("Steering reaches it after the step it is on. /queue and /steer before a message do it the other way".into()),
+                self.steering_choice(theme, cx),
                 &theme,
             )
             .into_any_element(),

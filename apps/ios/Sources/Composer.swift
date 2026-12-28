@@ -86,12 +86,7 @@ struct Composer: View {
                     }.frame(height: 44)
                     HStack(spacing: 0) {
                     RoundButton("mic", "Dictate", size: 40, glyph: 19) { store.voice.start(nav) }
-                    if empty && meta.busy {
-                        RoundedRectangle(cornerRadius: 3).fill(.white).frame(width: 13, height: 13).frame(width: 40, height: 40)
-                            .bead().tap("Stop", shrink: 0.9) { store.stop() }
-                    } else {
-                        Icon("send", 20, empty ? .muted : .white).frame(width: 40, height: 40).bead(!empty).tap("Send", shrink: 0.9, onTap: send)
-                    }
+                    end(empty: empty)
                     }
                 }
                 }
@@ -105,7 +100,7 @@ struct Composer: View {
             LinearGradient(colors: [.canvas.opacity(0), .canvas.opacity(0.85)], startPoint: .top, endPoint: .bottom).ignoresSafeArea().allowsHitTesting(false)
         }
         .animation(.glide, value: store.voice.stage)
-        .onAppear { store.sendDraft = send }
+        .onAppear { store.sendDraft = send; store.sendDraftAs = { send(whenDone: $0) } }
         .onChange(of: store.speech) { if store.speech != nil && store.voice.isWanted { store.voice.isWanted = false; store.voice.start(nav) } }
         .animation(.glide, value: focused).animation(.glide, value: draft.text.isEmpty).animation(.glide, value: draft.files.count)
         .animation(.glide, value: nav.editing?.id).animation(.glide, value: meta.queue).animation(.glide, value: store.blocks)
@@ -140,10 +135,23 @@ struct Composer: View {
         }
     }
 
-    private func send() {
+    /// Sends what is typed, or stops the agent when nothing is.
+    @ViewBuilder private func end(empty: Bool) -> some View {
+        if empty && store.meta.busy {
+            RoundedRectangle(cornerRadius: 3).fill(.white).frame(width: 13, height: 13).frame(width: 40, height: 40)
+                .bead().tap("Stop", shrink: 0.9) { store.stop() }
+        } else {
+            Icon("send", 20, empty ? .muted : .white).frame(width: 40, height: 40).bead(!empty)
+                .tap("Send", shrink: 0.9, onHold: { if store.meta.busy && !empty { nav.sheet = .sending } }) { send(whenDone: nil) }
+        }
+    }
+
+    private func send() { send(whenDone: nil) }
+
+    private func send(whenDone: Bool?) {
         let draft = store.draft, text = draft.text.trimmingCharacters(in: .whitespacesAndNewlines)
         if text.isEmpty && draft.files.isEmpty { return }
-        if let message = nav.editing { store.sayAgain(message.id, text, draft.files, files: undoesFiles) } else { store.send(text, draft.files) }
+        if let message = nav.editing { store.sayAgain(message.id, text, draft.files, files: undoesFiles) } else { store.send(text, draft.files, whenDone: whenDone) }
         nav.editing = nil
         undoesFiles = false
         if let sid { store.prefs.keepDraft(sid, "") }
@@ -343,19 +351,44 @@ private struct Running: View {
 private struct Waiting: View {
     @Environment(Store.self) private var store
     @Environment(Navigator.self) private var nav
+    @State private var isOpen = false
 
     var body: some View {
         let queue = store.meta.queue
-        ForEach(queue.prefix(3)) { queued in
-            Strip(icon: "clock", text: queued.text.isEmpty ? "Files" : queued.text.replacing("\n", with: " ")) {
-                HStack(spacing: 0) {
-                    RoundButton("send", "Send now", size: 36, glyph: 15) { store.command("send_queued", ["message": queued.id]) }
-                    RoundButton("parallel", "Do it in parallel", size: 36, glyph: 15) { store.command("start_beside", ["message": queued.id]) }
-                    RoundButton("close", "Remove", size: 36, glyph: 15) { store.command("unqueue", ["message": queued.id]) }
+        if !queue.isEmpty {
+            let says = queue.count == 1 ? "Waiting: \(line(queue[0]))" : "\(queue.count) messages waiting"
+            VStack(spacing: 0) {
+                HStack(spacing: 8) {
+                    Icon("clock", 13, .faint)
+                    Text(isOpen ? "Sent when it is done" : says).type(13, .soft).lineLimit(1)
+                    if isOpen { Spacer(minLength: 0) }
+                    Icon(isOpen ? "down" : "up", 11, .faint)
                 }
-            }.tap("What to do with it") { nav.sheet = .queued(queued) }
+                .padding(.horizontal, 12).frame(height: 34).contentShape(Rectangle())
+                .tap(isOpen ? "Show less" : "\(says), show all") { withAnimation(.glide) { isOpen.toggle() } }
+                if isOpen {
+                    ScrollView {
+                        VStack(spacing: 0) {
+                            ForEach(queue) { queued in
+                                HStack(spacing: 8) {
+                                    Text(line(queued)).type(14).lineLimit(1).frame(maxWidth: .infinity, alignment: .leading)
+                                    Pill(store.meta.busy ? "Steer" : "Send", height: 32) { store.command("send_queued", ["message": queued.id]) }
+                                    Icon("more", 16, .muted)
+                                }.padding(.leading, 12).padding(.trailing, 10).frame(height: 44).press(14) { nav.sheet = .queued(queued) }
+                            }
+                        }
+                    }.scrollBounceBehavior(.basedOnSize).frame(height: min(CGFloat(queue.count) * 44, 220)).padding(.bottom, 6)
+                }
+            }
+            .glass(RoundedRectangle(cornerRadius: isOpen ? 20 : 17, style: .continuous)).appears()
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .onChange(of: store.open) { isOpen = false }
         }
-        if queue.count > 3 { Text("\(queue.count - 3) more waiting").type(13, .faint).frame(maxWidth: .infinity, alignment: .leading).padding(.leading, 14) }
+    }
+
+    private func line(_ queued: Queued) -> String {
+        let text = queued.text.split(whereSeparator: \.isWhitespace).joined(separator: " ")
+        return text.isEmpty ? "Files" : text
     }
 }
 

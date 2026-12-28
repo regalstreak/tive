@@ -145,6 +145,8 @@ class Store(private val context: Context) {
     /** What was searched for in the open chat, and which messages say it. */
     var matches by mutableStateOf<Pair<String, List<Int>>>("" to emptyList())
 
+    /** What is said while the agent works reaches it at once. The same on all devices. */
+    var steers by mutableStateOf(true)
     var prompts by mutableStateOf<List<SavedPrompt>>(emptyList())
 
     /** A page of the computer that the browser is to open. */
@@ -249,6 +251,7 @@ class Store(private val context: Context) {
                 list.filter { it.blocked }.forEach(::waited)
             }
         }
+        "settings" -> ({ steers = update.flag("steers") })
         "prompts" -> {
             val list = update.read<List<SavedPrompt>>("prompts").orEmpty();
             { prompts = list }
@@ -698,9 +701,9 @@ class Store(private val context: Context) {
         )
     }
 
-    fun send(message: String, outgoing: List<Outgoing>) {
+    fun send(message: String, outgoing: List<Outgoing>, whenDone: Boolean? = null) {
         feel(Feel.Sent)
-        tell("send", "text" to text(message), "attachments" to wire(outgoing))
+        tell("send", "text" to text(message), "attachments" to wire(outgoing), "whenDone" to whenDone?.let { JsonPrimitive(it) })
     }
 
     private fun wire(outgoing: List<Outgoing>) = JsonArray(outgoing.map {

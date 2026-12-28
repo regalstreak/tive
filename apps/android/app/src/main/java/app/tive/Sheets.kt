@@ -45,6 +45,12 @@ fun Sheets(store: Store, nav: Navigator, pickers: Pickers, sheet: Sheet) {
     val close = { nav.sheet = null }
     when (sheet) {
         Sheet.Models -> Models(store, close)
+        is Sheet.Sending -> Column(Modifier.padding(8.dp)) {
+            SheetTitle("While it works")
+            Option("Steer it now", "It reads this after the step it is on", "arrow-up", store.steers) { close(); sheet.pick("now") }
+            Option("When it is done", "This waits until then", "clock", !store.steers) { close(); sheet.pick("later") }
+            Option("Give it to another agent", "Both work at once", "parallel") { close(); sheet.pick("beside") }
+        }
         is Sheet.Prompts -> PromptsSheet(store, sheet.fresh, close)
         Sheet.Add -> Add(store, nav, pickers, close)
         Sheet.Folders -> Folders(store, close)
@@ -64,12 +70,13 @@ fun Sheets(store: Store, nav: Navigator, pickers: Pickers, sheet: Sheet) {
 private fun QueuedMenu(store: Store, queued: Queued, close: () -> Unit) = Column(Modifier.padding(8.dp)) {
     val id = "message" to JsonPrimitive(queued.id)
     SheetTitle(queued.text.ifEmpty { "Files" }.lineSequence().first())
-    Option("Do it in parallel", "Another agent, beside this one", "parallel") { store.command("start_beside", id); close() }
-    Option("In parallel, in a copy", "So that they do not change the same files", "branch") {
+    if (store.meta.busy) Option("Steer with it now", "The agent reads it after the step it is on", "arrow-up") { store.command("send_queued", id); close() }
+    else Option("Send it", icon = "arrow-up") { store.command("send_queued", id); close() }
+    Option("Give it to another agent", "Both work at once, in the same files", "parallel") { store.command("start_beside", id); close() }
+    Option("Another agent, in a copy", "So that they do not change the same files", "branch") {
         store.command("start_beside", id, "copy" to JsonPrimitive(true))
         close()
     }
-    Option("Send it now", "The agent hears it while it works", "send") { store.command("send_queued", id); close() }
     Option("Edit", icon = "edit") {
         store.command("unqueue", id)
         draft.put((queued.text + "\n" + draft.text).trim())

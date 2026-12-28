@@ -24,8 +24,8 @@ const HEAD: f32 = 26.;
 const STARTED: f32 = 28.;
 /// More of them are scrolled to.
 const MOST_STARTED: usize = 7;
-/// Messages shown before the rest are only counted.
-const MOST: usize = 4;
+/// More messages that wait are scrolled to.
+const MOST: usize = 6;
 /// From here on the meter says that it gets tight.
 const TIGHT: f32 = 0.8;
 
@@ -198,12 +198,17 @@ impl Workspace {
             _ if self.all_blocks => HEAD + blocks.min(MOST_STARTED) as f32 * STARTED + 4. + 6.,
             _ => HEAD + 6.,
         };
-        let rows = queue.min(MOST)
-            + usize::from(queue > MOST)
-            + usize::from(self.editing.is_some())
-            + usize::from(replica.meta.undone.is_some());
+        let waits = match queue {
+            0 => 0.,
+            _ if self.all_queued => HEAD + queue.min(MOST) as f32 * STARTED + 4. + 6.,
+            _ => HEAD + 6.,
+        };
+        let rows = usize::from(self.editing.is_some()) + usize::from(replica.meta.undone.is_some());
         let asks = replica.going.as_ref().filter(|_| self.editing.is_none());
-        started + rows as f32 * ROW + asks.map_or(0., |going| GOING + if going.left.is_empty() { 0. } else { 19. })
+        started
+            + waits
+            + rows as f32 * ROW
+            + asks.map_or(0., |going| GOING + if going.left.is_empty() { 0. } else { 19. })
     }
 
     pub fn render_waiting(&self, theme: Theme, cx: &mut Context<Self>) -> Option<AnyElement> {
@@ -430,13 +435,34 @@ impl Workspace {
                 .child(head)
                 .children(list)
         });
-        let hidden = queue.len().saturating_sub(MOST);
-        let rows = queue.into_iter().take(MOST).map(|queued| {
-            let tool = |name: &'static str, icon: &'static str, tip: &'static str| {
-                ui::icon_button(SharedString::from(format!("{name} {}", queued.id)), icon, &theme)
-                    .size(px(22.))
+        let count = queue.len();
+        let line = |queued: &Queued| {
+            let text = queued.text.split_whitespace().collect::<Vec<_>>().join(" ");
+            if text.is_empty() { "Files".to_owned() } else { text }
+        };
+        let says = match &queue[..] {
+            [] => None,
+            _ if self.all_queued => Some("Sent when it is done".to_owned()),
+            [one] => Some(format!("Waiting: {}", line(one))),
+            _ => Some(format!("{count} messages waiting")),
+        };
+        let shows = self.all_queued;
+        let rows = queue.into_iter().filter(|_| shows).map(|queued| {
+            let word = |name: &'static str, label: &'static str, tip: &'static str| {
+                div()
+                    .id(SharedString::from(format!("{name} {}", queued.id)))
+                    .reachable(&theme)
+                    .flex_none()
+                    .h(px(22.))
+                    .px(px(7.))
+                    .flex()
+                    .items_center()
                     .rounded(px(6.))
+                    .cursor_pointer()
+                    .text_color(theme.muted)
+                    .hover(move |s| s.bg(theme.hover).text_color(theme.text))
                     .tooltip(ui::tip_of(tip))
+                    .child(label)
             };
             let [sends, removes, beside, copied] = [(); 4].map(|()| queued.id.clone());
             let edits = queued.clone();
@@ -445,43 +471,93 @@ impl Workspace {
                 1 => Some("1 file".to_owned()),
                 count => Some(format!("{count} files")),
             };
-            let text = queued.text.split_whitespace().collect::<Vec<_>>().join(" ");
-            let text = if text.is_empty() { "Files".to_owned() } else { text };
-            strip(format!("queued {}", queued.id).into())
-                .child(ui::icon("clock", &theme).size(px(13.)).text_color(theme.faint))
-                .child(div().flex_1().min_w_0().truncate().child(text))
+            // Held after a stop, so there is nothing to steer.
+            let (send, tip) = match busy {
+                true => ("Steer", "The agent reads it now, after the step it is on"),
+                false => ("Send", "Send it now"),
+            };
+            div()
+                .id(SharedString::from(format!("queued {}", queued.id)))
+                .group("waiting")
+                .flex_none()
+                .h(px(STARTED))
+                .pl(px(8.))
+                .pr(px(3.))
+                .flex()
+                .items_center()
+                .gap(px(4.))
+                .rounded(px(7.))
+                .text_size(px(12.5))
+                .hover(move |s| s.bg(theme.raised))
+                .child(div().flex_1().min_w_0().truncate().text_color(theme.text).child(line(&queued)))
                 .children(files.map(|files| div().flex_none().text_color(theme.faint).child(files)))
                 .child(
                     div()
                         .flex_none()
                         .flex()
-                        // Held after a stop, so say what can be done with it.
-                        .when(busy, |d| d.invisible().group_hover("waiting", |s| s.visible()))
-                        .child(tool("send", "send", if busy { "Send now, without waiting" } else { "Send" }).on_click(
-                            cx.listener(move |this, _, _, cx| {
-                                this.command("send_queued", json!({"message": sends}), cx);
-                            }),
-                        ))
-                        .child(tool("parallel", "parallel", "Do it now, by another agent beside this one").on_click(
+                        .invisible()
+                        .group_hover("waiting", |s| s.visible())
+                        .child(word("beside", "Another agent", "It does this now, beside this one").on_click(
                             cx.listener(move |this, _, _, cx| {
                                 this.command("start_beside", json!({"message": beside}), cx);
                             }),
                         ))
-                        .child(tool("copy", "branch", "The same, in a copy of the project of its own").on_click(
-                            cx.listener(move |this, _, _, cx| {
-                                this.command("start_beside", json!({"message": copied, "copy": true}), cx);
-                            }),
-                        ))
                         .child(
-                            tool("edit", "edit", "Edit")
+                            word("copy", "In a copy", "Another agent does this now, in its own copy of the project")
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    this.command("start_beside", json!({"message": copied, "copy": true}), cx);
+                                })),
+                        )
+                        .child(
+                            word("edit", "Edit", "Back into the message box")
                                 .on_click(cx.listener(move |this, _, window, cx| this.edit_queued(&edits, window, cx))),
                         )
-                        .child(tool("remove", "close", "Remove").on_click(cx.listener(move |this, _, _, cx| {
-                            this.command("unqueue", json!({"message": removes}), cx);
-                        }))),
+                        .child(word("remove", "Remove", "It is not sent").on_click(cx.listener(
+                            move |this, _, _, cx| {
+                                this.command("unqueue", json!({"message": removes}), cx);
+                            },
+                        ))),
                 )
+                .child(word("send", send, tip).text_color(theme.text).on_click(cx.listener(move |this, _, _, cx| {
+                    this.command("send_queued", json!({"message": sends}), cx);
+                })))
         });
         let rows: Vec<_> = rows.collect();
+        let waits = says.map(|says| {
+            let head = div()
+                .id("queue")
+                .flex_none()
+                .h(px(HEAD))
+                .px(px(10.))
+                .flex()
+                .items_center()
+                .gap(px(7.))
+                .text_size(px(12.))
+                .text_color(theme.soft)
+                .reachable(&theme)
+                .cursor_pointer()
+                .hover(move |s| s.text_color(theme.text))
+                .child(ui::icon("clock", &theme).size(px(12.)).text_color(theme.faint))
+                .child(div().min_w_0().truncate().when(shows, |d| d.flex_1()).child(says))
+                .child(ui::icon(if shows { "down" } else { "up" }, &theme).size(px(10.)).text_color(theme.faint))
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.all_queued = !this.all_queued;
+                    cx.notify();
+                }));
+            let height = count.min(MOST) as f32 * STARTED;
+            let list = shows.then(|| {
+                div().id("queue-list").h(px(height)).px(px(4.)).flex().flex_col().overflow_y_scroll().children(rows)
+            });
+            div()
+                .max_w_full()
+                .when(!shows, |d| d.self_start())
+                .when(shows, |d| d.pb(px(4.)))
+                .flex()
+                .flex_col()
+                .glass(Glass::Card, if shows { 12. } else { HEAD / 2. }, &theme)
+                .child(head)
+                .children(list)
+        });
         Some(
             div()
                 .occlude()
@@ -489,10 +565,9 @@ impl Workspace {
                 .flex_col()
                 .gap(px(6.))
                 .children(started)
-                .children(rows)
+                .children(waits)
                 .children(undone)
                 .children(asks)
-                .children((hidden > 0).then(|| strip("more".into()).child(format!("{hidden} more waiting"))))
                 .children(editing)
                 .with_animation("waiting", motion::fade(), |d, t| d.opacity(t))
                 .into_any_element(),

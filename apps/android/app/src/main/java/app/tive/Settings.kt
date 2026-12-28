@@ -118,6 +118,13 @@ fun SettingsPage(store: Store, nav: Navigator, askToNotify: () -> Unit, onBack: 
                     }
                 }
                 Rule(16.dp)
+                Line("While an agent works", if (store.steers) "What you send steers it, after the step it is on. Hold Send for other ways." else "What you send waits until it is done. Hold Send for other ways.") {
+                    Choices(listOf("Steer", "Wait"), if (store.steers) 0 else 1) {
+                        store.steers = it == 0
+                        store.request("settings_set", "steers" to JsonPrimitive(it == 0))
+                    }
+                }
+                Rule(16.dp)
                 Line("Vibration", "When an agent is done or asks, and for what you send, answer and swipe") {
                     Toggle(store.prefs.vibrates, "Vibration") {
                         store.prefs.vibrates = it

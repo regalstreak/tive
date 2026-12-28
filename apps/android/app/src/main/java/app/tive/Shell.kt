@@ -67,6 +67,8 @@ sealed interface Place {
 /** What rises from the bottom. */
 sealed interface Sheet {
     data object Models : Sheet
+    /** The ways to say something while the agent works: `now`, `later` or `beside`. */
+    data class Sending(val pick: (String) -> Unit) : Sheet
     data class Prompts(val fresh: String? = null) : Sheet
     data object Add : Sheet
     data object Folders : Sheet

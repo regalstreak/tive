@@ -91,6 +91,13 @@ struct SettingsPage: View {
                             }
                         })
                         Rule(inset: 16)
+                        Line(title: "While an agent works", detail: store.steers ? "What you send steers it, after the step it is on. Hold Send for other ways." : "What you send waits until it is done. Hold Send for other ways.") {
+                            Choices(names: ["Steer", "Wait"], chosen: store.steers ? 0 : 1) { ix in
+                                store.steers = ix == 0
+                                store.request("settings_set", ["steers": ix == 0])
+                            }
+                        }
+                        Rule(inset: 16)
                         Switch(title: "Vibration", detail: "When an agent is done or asks, and for what you send, answer and swipe", on: Binding { prefs.vibrates } set: { prefs.vibrates = $0; store.feel(.yes) })
                         Rule(inset: 16)
                         Switch(title: "Programs in the terminal may copy", detail: "Lets what runs in a terminal change your clipboard. Otherwise Tive shows it and you decide.", on: $prefs.programsCopy)

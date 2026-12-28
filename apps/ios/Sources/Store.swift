@@ -22,6 +22,8 @@ enum Mark: Int { case blocked, working, unseen }
     private(set) var sessions: [Session] = []
     private(set) var schedules: [Schedule] = []
     private(set) var prompts: [SavedPrompt] = []
+    /// What is said while the agent works reaches it at once. The same on all devices.
+    var steers = true
 
     private(set) var open: String?
     private(set) var loading = false
@@ -45,6 +47,8 @@ enum Mark: Int { case blocked, working, unseen }
     @ObservationIgnored private(set) lazy var voice = Voice(self)
     /// What the message box does with what is in it.
     @ObservationIgnored var sendDraft: () -> Void = {}
+    /// The same, but when the agent is done, or at once.
+    @ObservationIgnored var sendDraftAs: (Bool) -> Void = { _ in }
 
     /// What a program in the terminal wants on the clipboard.
     var offered: Offer?
@@ -181,6 +185,9 @@ enum Mark: Int { case blocked, working, unseen }
                     unseen.remove(sid)
                 }
             }
+        case "settings":
+            let now = u["steers"].flag
+            return { [self] in steers = now }
         case "prompts":
             let list = u["prompts"].list.map(SavedPrompt.init)
             return { [self] in prompts = list }
@@ -478,9 +485,11 @@ enum Mark: Int { case blocked, working, unseen }
         ])
     }
 
-    func send(_ message: String, _ outgoing: [Outgoing]) {
+    func send(_ message: String, _ outgoing: [Outgoing], whenDone: Bool? = nil) {
         feel(.sent)
-        Core.call("send", ["text": message, "attachments": wire(outgoing)])
+        var said: [String: Any] = ["text": message, "attachments": wire(outgoing)]
+        if let whenDone { said["whenDone"] = whenDone }
+        Core.call("send", said)
     }
 
     private func wire(_ outgoing: [Outgoing]) -> [[String: Any]] {

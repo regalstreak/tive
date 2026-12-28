@@ -14,6 +14,7 @@ struct Sheets: ViewModifier {
             Group {
                 switch sheet {
                 case .models: Models().presentationDetents([.fraction(0.86)])
+                case .sending: Sending().modifier(Fitted())
                 case .prompts(let fresh): PromptsSheet(fresh: fresh).presentationDetents([.medium, .large])
                 case .folders: Folders().presentationDetents([.fraction(0.7), .large])
                 case .add: Add().presentationDetents(store.agent?.commands.isEmpty == false ? [.fraction(0.72), .large] : [.height(340)])
@@ -84,6 +85,23 @@ struct Option: View {
     }
 }
 
+/// The ways to say something while the agent works.
+private struct Sending: View {
+    @Environment(Store.self) private var store
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        VStack(spacing: 0) {
+            SheetTitle("While it works")
+            Option("Steer it now", "It reads this after the step it is on", icon: "arrow-up", chosen: store.steers) { say(false) }
+            Option("When it is done", "This waits until then", icon: "clock", chosen: !store.steers) { say(true) }
+            Option("Give it to another agent", "Both work at once", icon: "parallel") { store.draft.put("/parallel " + store.draft.text); say(false) }
+        }.padding(.horizontal, 8)
+    }
+
+    private func say(_ whenDone: Bool) { dismiss(); store.sendDraftAs(whenDone) }
+}
+
 /// A message that waits until the agent is done.
 private struct QueuedMenu: View {
     @Environment(Store.self) private var store
@@ -93,9 +111,11 @@ private struct QueuedMenu: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             SheetTitle(queued.text.isEmpty ? "Files" : String(queued.text.prefix { !$0.isNewline }))
-            Option("Do it in parallel", "Another agent, beside this one", icon: "parallel") { tell("start_beside") }
-            Option("In parallel, in a copy", "So that they do not change the same files", icon: "branch") { tell("start_beside", ["copy": true]) }
-            Option("Send it now", "The agent hears it while it works", icon: "send") { tell("send_queued") }
+            if store.meta.busy {
+                Option("Steer with it now", "The agent reads it after the step it is on", icon: "arrow-up") { tell("send_queued") }
+            } else { Option("Send it", icon: "arrow-up") { tell("send_queued") } }
+            Option("Give it to another agent", "Both work at once, in the same files", icon: "parallel") { tell("start_beside") }
+            Option("Another agent, in a copy", "So that they do not change the same files", icon: "branch") { tell("start_beside", ["copy": true]) }
             Option("Edit", icon: "edit") {
                 store.draft.put((queued.text + "\n" + store.draft.text).trimmingCharacters(in: .whitespacesAndNewlines))
                 tell("unqueue")

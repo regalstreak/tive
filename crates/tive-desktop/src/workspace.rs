@@ -122,6 +122,8 @@ pub struct Workspace {
     pub stopping_bridge: bool,
     /// All that the chat started is shown, not only the first few.
     pub all_blocks: bool,
+    /// All messages that wait are shown, not only how many there are.
+    pub all_queued: bool,
     pub editing: Option<String>,
     /// What the agent did to files since goes back as well.
     pub undoes_files: bool,
@@ -289,6 +291,7 @@ impl Workspace {
             terminals: Terminals::default(),
             stopping_bridge: false,
             all_blocks: false,
+            all_queued: false,
             editing: None,
             undoes_files: false,
             message_menu: None,
