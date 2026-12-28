@@ -48,6 +48,17 @@ data class Session(
     val isDraft get() = name == null && preview == null
 }
 
+private val BLANK = Regex("""\{\{([^{}\n]{1,60})\}\}""")
+
+/** One to be used again. What is `{{like this}}` in it is asked for. */
+@Immutable
+@Serializable
+data class SavedPrompt(val id: String = "", val name: String = "", val text: String = "") {
+    val blanks get() = BLANK.findAll(text).map { it.groupValues[1].trim() }.distinct().toList()
+
+    fun filled(words: Map<String, String>) = BLANK.replace(text) { words[it.groupValues[1].trim()]?.trim().orEmpty() }
+}
+
 /** Put away until then, in milliseconds, or else until it is done. */
 @Immutable
 @Serializable

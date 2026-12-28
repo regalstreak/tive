@@ -67,6 +67,7 @@ sealed interface Place {
 /** What rises from the bottom. */
 sealed interface Sheet {
     data object Models : Sheet
+    data class Prompts(val fresh: String? = null) : Sheet
     data object Add : Sheet
     data object Folders : Sheet
     data object Usage : Sheet

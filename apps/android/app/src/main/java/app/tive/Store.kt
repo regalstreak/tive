@@ -145,6 +145,8 @@ class Store(private val context: Context) {
     /** What was searched for in the open chat, and which messages say it. */
     var matches by mutableStateOf<Pair<String, List<Int>>>("" to emptyList())
 
+    var prompts by mutableStateOf<List<SavedPrompt>>(emptyList())
+
     /** A page of the computer that the browser is to open. */
     var wantsPage by mutableStateOf<String?>(null)
 
@@ -246,6 +248,10 @@ class Store(private val context: Context) {
                 answeredWhileAway(list)
                 list.filter { it.blocked }.forEach(::waited)
             }
+        }
+        "prompts" -> {
+            val list = update.read<List<SavedPrompt>>("prompts").orEmpty();
+            { prompts = list }
         }
         "schedules" -> {
             val list = update.read<List<Schedule>>("schedules").orEmpty();

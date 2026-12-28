@@ -94,6 +94,8 @@ pub enum Change {
     /// Something about plugins that asks for something to be done: `view_opened`,
     /// `file_opened`, `view_says`.
     Plugin(Value),
+    /// The saved prompts.
+    Prompts,
     /// The bridge stored the schedule just sent.
     ScheduleSaved,
     /// An attachment asked for with `blob` arrived: its id, type and base64.
@@ -148,6 +150,15 @@ pub struct SessionRow {
     pub made: Vec<String>,
     /// How many that it started work right now. Set by `nested`.
     pub helpers: usize,
+}
+
+/// One to be used again. What is `{{like this}}` in it is asked for.
+#[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq)]
+#[serde(default)]
+pub struct SavedPrompt {
+    pub id: String,
+    pub name: String,
+    pub text: String,
 }
 
 /// When a chat comes back that was put away: at a time, in milliseconds, or else once it is done.
@@ -897,6 +908,7 @@ pub struct Replica {
     /// What a phone has to scan, while one is being paired.
     pub pairing: Option<String>,
     pub schedules: Vec<Schedule>,
+    pub prompts: Vec<SavedPrompt>,
     pub terminals: Vec<Shell>,
     /// Every project's layout, as the bridge keeps it: `{folder, rev, layout}`.
     pub layouts: Vec<Value>,
@@ -1316,6 +1328,10 @@ impl Replica {
                 vec![Change::Status]
             }
             "status" => self.status(&frame),
+            "prompts" => {
+                self.prompts = parse(&frame["prompts"]);
+                vec![Change::Prompts]
+            }
             "schedules" => {
                 self.schedules = parse(&frame["schedules"]);
                 vec![Change::Schedules]

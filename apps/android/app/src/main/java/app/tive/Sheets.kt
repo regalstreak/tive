@@ -45,6 +45,7 @@ fun Sheets(store: Store, nav: Navigator, pickers: Pickers, sheet: Sheet) {
     val close = { nav.sheet = null }
     when (sheet) {
         Sheet.Models -> Models(store, close)
+        is Sheet.Prompts -> PromptsSheet(store, sheet.fresh, close)
         Sheet.Add -> Add(store, nav, pickers, close)
         Sheet.Folders -> Folders(store, close)
         Sheet.Usage -> UsageSheet(store, close)
@@ -213,6 +214,7 @@ private fun Add(store: Store, nav: Navigator, pickers: Pickers, close: () -> Uni
             draft.put(if (typed.isEmpty()) "@" else "$typed @")
             close()
         }
+        Option("Saved prompts", if (store.prompts.isEmpty()) "To say again what you often say" else "", "star") { nav.sheet = Sheet.Prompts() }
         Option("Work in another folder", icon = "folder") { nav.sheet = Sheet.Folders }
         if (commands.isEmpty()) return@Column
         Search(query, Modifier.padding(6.dp), "Search skills and commands") { query = it }
@@ -383,6 +385,7 @@ private fun ChatMenu(
 @Composable
 private fun SaidMenu(store: Store, message: Message, nav: Navigator, close: () -> Unit) = Column(Modifier.padding(horizontal = 8.dp)) {
     val copy = rememberCopy()
+    if (message.text.isNotBlank()) Option("Save to use again", icon = "star") { nav.sheet = Sheet.Prompts(message.text) }
     Option("Edit and send again", "The replies after it are put aside", "edit") {
         // Whether there are files to go back with it.
         store.askBack(message.id)

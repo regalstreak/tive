@@ -49,6 +49,9 @@ pub enum Choice {
     Command(&'static str),
     /// Something the agent offers as `/name`.
     Skill(String),
+    /// One that was saved, and what is typed, to be saved.
+    Prompt(String),
+    SavePrompt(String),
     /// A view of a plugin.
     View(String, String),
     /// A command of a plugin.
@@ -321,7 +324,22 @@ impl Workspace {
                     current: false,
                     choice: Choice::Skill(c.name.clone()),
                 });
-                own.chain(offered).collect()
+                let typed = self.composer.as_ref().map(|composer| composer.text()).unwrap_or_default();
+                let save = (!typed.trim().is_empty()).then(|| Item {
+                    label: "Save what is typed as a prompt".into(),
+                    detail: String::new(),
+                    icon: Some("star"),
+                    current: false,
+                    choice: Choice::SavePrompt(typed),
+                });
+                let prompts = replica.prompts.iter().map(|one| Item {
+                    label: one.name.clone(),
+                    detail: one.text.split_whitespace().collect::<Vec<_>>().join(" "),
+                    icon: Some("star"),
+                    current: false,
+                    choice: Choice::Prompt(one.text.clone()),
+                });
+                own.chain(save).chain(prompts).chain(offered).collect()
             }
             Kind::Models | Kind::ScheduleModel => {
                 let chosen = replica.meta.model.as_ref().filter(|_| *kind == Kind::Models);
@@ -499,6 +517,17 @@ impl Workspace {
 
     fn choose(&mut self, kind: Kind, choice: Choice, window: &mut Window, cx: &mut Context<Self>) {
         match choice {
+            Choice::SavePrompt(text) => {
+                self.request(json!({"type": "prompt_save", "prompt": {"text": text}}), cx);
+                self.show_toast("Saved. It is under + from now on.".into(), cx);
+            }
+            Choice::Prompt(text) => {
+                if let Some(composer) = &self.composer {
+                    let typed = composer.text();
+                    let typed = typed.trim_end();
+                    composer.set_text(&if typed.is_empty() { text } else { format!("{typed}\n\n{text}") });
+                }
+            }
             Choice::Skill(name) => {
                 if let Some(composer) = &self.composer {
                     composer.set_text(&format!("/{name} {}", composer.text().trim_start()));

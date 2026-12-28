@@ -7,6 +7,7 @@ mod events;
 mod kept;
 mod layouts;
 mod notice;
+mod prompts;
 
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -615,6 +616,7 @@ struct State {
     pages: crate::pages::Pages,
     /// The tabs and blocks of every project, which every device follows.
     layouts: layouts::Layouts,
+    prompts: prompts::Prompts,
     /// Pages of projects, for the browser.
     sites: crate::site::Sites,
     plugins: crate::plugins::Plugins,
@@ -731,6 +733,7 @@ pub async fn run(config: Config) -> anyhow::Result<()> {
         schedules: Schedules::load(config.schedules.clone()),
         shells: crate::shells::Shells::restore(link.clone(), &config.state_dir, &held),
         layouts: layouts::Layouts::load(&config.state_dir),
+        prompts: prompts::Prompts::load(config.state_dir.join("prompts.json")),
         pages: crate::pages::Pages::new(&config.state_dir, hub.clone()),
         sites: crate::site::Sites::load(&config.state_dir),
         plugins: crate::plugins::Plugins::load(&config.state_dir, hub.clone()),
@@ -874,6 +877,7 @@ impl State {
                     .insert(id, Connection { sender, viewing: None, local, paged: false, has_browser: false });
                 self.send(id, &self.hello());
                 self.send(id, &self.layouts.wire());
+                self.send(id, &self.prompts.wire());
                 self.send(id, &json!({"type": "schedules", "schedules": self.schedules.wire()}));
                 self.send(id, &self.pages.wire());
                 self.send(id, &self.plugins.wire());
@@ -3270,7 +3274,7 @@ impl State {
             json!({"type": "error", "cmd": kind, "id": id, "sid": command["sid"],
                 "localId": command["localId"], "message": message})
         };
-        if self.api_command(conn, &command) {
+        if self.api_command(conn, &command) || self.prompt_command(conn, &command) {
             return;
         }
         if self.holds_tool(conn, &sid, &command) {

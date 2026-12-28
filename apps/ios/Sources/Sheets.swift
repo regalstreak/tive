@@ -14,8 +14,9 @@ struct Sheets: ViewModifier {
             Group {
                 switch sheet {
                 case .models: Models().presentationDetents([.fraction(0.86)])
+                case .prompts(let fresh): PromptsSheet(fresh: fresh).presentationDetents([.medium, .large])
                 case .folders: Folders().presentationDetents([.fraction(0.7), .large])
-                case .add: Add().presentationDetents(store.agent?.commands.isEmpty == false ? [.fraction(0.72), .large] : [.height(290)])
+                case .add: Add().presentationDetents(store.agent?.commands.isEmpty == false ? [.fraction(0.72), .large] : [.height(340)])
                 case .usage: UsageSheet().modifier(Fitted())
                 case .dictation: DictationSheet().modifier(Fitted())
                 case .chat(let session): ChatMenu(session: session).modifier(Fitted())
@@ -232,6 +233,7 @@ private struct Add: View {
                 draft.put(typed.isEmpty ? "@" : typed + " @")
                 dismiss()
             }
+            Option("Saved prompts", icon: "star") { nav.sheet = .prompts(nil) }
             Option("Work in another folder", icon: "folder") { nav.sheet = .folders }
             if commands.isEmpty { Spacer() } else {
                 Search(query: $query, hint: "Search skills and commands").padding(6)

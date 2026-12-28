@@ -90,6 +90,8 @@ Env: `PORT`, `PI_TOKEN` (comma-separated allowlist), `PI_CWD`, `PI_BIN`,
   are in `marks.json` and in the rows of `sessions`, so that devices agree. A chat that is done or needs the user
   while nobody has it open is unread until someone opens it; then its notification goes from other phones. A muted
   one wakes nobody. `later: {until}` (or `{}`: until it is done) takes a chat out of the lists until then.
+- **Saved prompts** (`hub/prompts.rs`). `prompts` tells all devices those there are, `prompt_save {prompt: {id?,
+  name, text}}` and `prompt_remove {prompt}` change them. The apps ask for what is `{{like this}}`.
 - **Free commands.** `tive help`, `show`, `list` and those about agents are never asked about (`is_ours`).
 - **Going back** (`hub/back.rs`). `go_back {message, chat?, files?, then?}` takes a chat back to before a prompt,
   in place; `then` is a prompt to send at once, for one that is said in another way. What it was stays as

@@ -36,6 +36,28 @@ struct Session: Identifiable, Equatable {
     }
 }
 
+/// One to be used again. What is `{{like this}}` in it is asked for.
+struct SavedPrompt: Identifiable, Equatable, Hashable {
+    var id = "", name = "", text = ""
+
+    init(text: String) { self.text = text }
+
+    init(_ j: J) { id = j["id"].str; name = j["name"].str; text = j["text"].str }
+
+    var blanks: [String] {
+        var seen: [String] = []
+        for match in text.matches(of: /\{\{([^{}\n]{1,60})\}\}/) {
+            let name = match.1.trimmingCharacters(in: .whitespaces)
+            if !seen.contains(name) { seen.append(name) }
+        }
+        return seen
+    }
+
+    func filled(_ words: [String: String]) -> String {
+        text.replacing(/\{\{([^{}\n]{1,60})\}\}/) { words[$0.1.trimmingCharacters(in: .whitespaces)] ?? "" }
+    }
+}
+
 /// Put away until then, or else until it is done.
 struct Later: Equatable {
     var until: Date?

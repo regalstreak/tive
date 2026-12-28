@@ -21,6 +21,7 @@ enum Mark: Int { case blocked, working, unseen }
     private(set) var defaultCwd = ""
     private(set) var sessions: [Session] = []
     private(set) var schedules: [Schedule] = []
+    private(set) var prompts: [SavedPrompt] = []
 
     private(set) var open: String?
     private(set) var loading = false
@@ -180,6 +181,9 @@ enum Mark: Int { case blocked, working, unseen }
                     unseen.remove(sid)
                 }
             }
+        case "prompts":
+            let list = u["prompts"].list.map(SavedPrompt.init)
+            return { [self] in prompts = list }
         case "schedules":
             let list = u["schedules"].list.map(Schedule.init)
             return { [self] in schedules = list }
