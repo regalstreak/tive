@@ -1,9 +1,9 @@
 //! A web page beside the chat: mostly the one that is being made.
 
 use std::cell::RefCell;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use futures::StreamExt as _;
 use futures::channel::mpsc::{UnboundedSender, unbounded};
@@ -11,12 +11,15 @@ use gpui::{AnyElement, Context, Entity, FontWeight, ImageFormat, Subscription, W
 use serde::Deserialize;
 use serde_json::{Value, json};
 
+use crate::blocks::Block;
 use crate::computers::Forwards;
 use crate::glass::{Glass, Material as _};
 use crate::input::{InputEvent, TextInput};
 use crate::motion::Glide;
-use crate::panel::{EDGE, Tool};
+use crate::panel::{EDGE, Held, Tool};
 use crate::panes::{Visit, Web, Wish};
+use crate::prefs::Prefs;
+use crate::tabs::UNDO;
 use crate::theme::Theme;
 use crate::ui::{self, Reachable as _};
 use crate::workspace::Workspace;
@@ -33,6 +36,8 @@ pub struct Server {
 
 struct Tab {
     id: usize,
+    /// What a layout calls it, also after a restart.
+    key: String,
     /// There once it has been somewhere.
     web: Option<Rc<Web>>,
     visit: Visit,
@@ -45,6 +50,11 @@ struct Tab {
 }
 
 impl Tab {
+    fn new(id: usize, web: Option<Rc<Web>>) -> Self {
+        let key = uuid::Uuid::new_v4().simple().to_string();
+        Self { id, key, web, visit: Visit::default(), opener: None, problem: None, phone: false }
+    }
+
     /// Without one, it shows what runs here.
     fn has_page(&self) -> bool {
         self.web.is_some() && self.problem.is_none() && (self.visit.loading || !self.visit.address.is_empty())
@@ -81,6 +91,14 @@ pub struct Browser {
     pub forwards: Forwards,
     wishes: UnboundedSender<Wish>,
     turn: RefCell<Turn>,
+    /// Pages that are blocks of their own, by what the layout calls them.
+    out: HashSet<String>,
+    /// The address of each of those.
+    fields: HashMap<usize, (Entity<TextInput>, Subscription)>,
+    /// Closed a moment ago, by folder.
+    parked: Vec<(Instant, String, Tab)>,
+    /// Closed by themselves; their blocks go as well.
+    gone: Vec<String>,
     _typed: Subscription,
 }
 
@@ -100,6 +118,19 @@ const AWAY: f32 = 18.;
 
 pub use tive_proto::address::of as address;
 
+/// So many addresses are kept of pages that are blocks.
+const MOST_KEPT: usize = 200;
+
+/// For the next start.
+fn remember_address(key: String, address: String, cx: &mut gpui::App) {
+    Prefs::change(cx, |prefs| {
+        if prefs.pages.len() >= MOST_KEPT && !prefs.pages.contains_key(&key) {
+            prefs.pages.pop_first();
+        }
+        prefs.pages.insert(key, address);
+    });
+}
+
 impl Browser {
     pub fn is_typing(&self, window: &Window, cx: &gpui::App) -> bool {
         gpui::Focusable::focus_handle(self.address.read(cx), cx).is_focused(window)
@@ -115,27 +146,97 @@ impl Browser {
         self.tab()?.web.as_ref()
     }
 
-    /// Only the chosen page is in sight, if any.
-    pub fn show(&self, visible: bool) {
-        let chosen = self.tab().filter(|tab| visible && tab.has_page()).map(|tab| tab.id);
-        for tab in self.tabs.values().flat_map(|tabs| &tabs.all) {
+    /// What is in sight: the chosen page of the tool, and those that are blocks.
+    pub fn show(&self, tool: bool, pages: &[String]) {
+        let chosen = self.tab().filter(|_| tool).map(|tab| tab.id);
+        for tab in self.all() {
             if let Some(web) = &tab.web {
-                web.set_visible(Some(tab.id) == chosen);
+                web.set_visible(tab.has_page() && (Some(tab.id) == chosen || pages.contains(&tab.key)));
             }
         }
+    }
+
+    fn all(&self) -> impl Iterator<Item = &Tab> {
+        self.tabs.values().flat_map(|tabs| &tabs.all)
+    }
+
+    fn by_id(&self, id: usize) -> Option<&Tab> {
+        self.all().find(|tab| tab.id == id)
+    }
+
+    fn by_key(&self, key: &str) -> Option<&Tab> {
+        self.all().find(|tab| tab.key == key)
+    }
+
+    pub fn is_out(&self, id: usize) -> bool {
+        self.by_id(id).is_some_and(|tab| self.out.contains(&tab.key))
+    }
+
+    /// The field with the address of a page.
+    fn field(&self, id: usize) -> &Entity<TextInput> {
+        self.fields.get(&id).filter(|_| self.is_out(id)).map_or(&self.address, |(field, _)| field)
+    }
+
+    /// The tool shows a page that is not a block of its own, or an empty one.
+    fn settle(&mut self) {
+        for tabs in self.tabs.values_mut() {
+            let is_in = |tab: &Tab| !self.out.contains(&tab.key);
+            if tabs.all.get(tabs.chosen).is_some_and(is_in) {
+                continue;
+            }
+            let near = (0..tabs.all.len()).filter(|ix| is_in(&tabs.all[*ix])).min_by_key(|ix| ix.abs_diff(tabs.chosen));
+            tabs.chosen = near.unwrap_or_else(|| {
+                tabs.all.push(Tab::new(self.next_id, None));
+                self.next_id += 1;
+                tabs.all.len() - 1
+            });
+        }
+    }
+
+    /// Out of sight and quiet, for as long as it can be brought back.
+    fn park(&mut self, id: usize) {
+        for (folder, tabs) in &mut self.tabs {
+            let Some(ix) = tabs.all.iter().position(|tab| tab.id == id) else { continue };
+            let tab = tabs.all.remove(ix);
+            let opener = tabs.all.iter().position(|one| Some(one.id) == tab.opener);
+            tabs.chosen = match opener.filter(|_| ix == tabs.chosen) {
+                Some(opener) => opener,
+                None => after_closing(tabs.chosen, ix, tabs.all.len()),
+            };
+            if let Some(web) = &tab.web {
+                web.set_visible(false);
+                web.run("document.querySelectorAll('video,audio').forEach(one => one.pause())");
+                self.parked.push((Instant::now(), folder.clone(), tab));
+            }
+            break;
+        }
+        self.fields.remove(&id);
+        self.settle();
+    }
+
+    /// Whether it was still there.
+    fn unpark(&mut self, key: &str) -> bool {
+        let Some(at) = self.parked.iter().position(|(_, _, tab)| tab.key == key) else { return false };
+        let (_, folder, tab) = self.parked.remove(at);
+        self.insert(folder, tab);
+        true
+    }
+
+    /// Ends those that nobody wanted back.
+    fn forget_parked(&mut self) {
+        self.parked.retain(|(at, _, tab)| {
+            let stays = at.elapsed() < UNDO;
+            if !stays {
+                tab.web.iter().for_each(|web| web.close());
+            }
+            stays
+        });
     }
 
     /// Adds a tab after the chosen one and chooses it.
     fn add(&mut self, web: Option<Web>) {
         let opener = self.tab().filter(|_| web.is_some()).map(|tab| tab.id);
-        let tab = Tab {
-            id: self.next_id,
-            web: web.map(Rc::new),
-            visit: Visit::default(),
-            opener,
-            problem: None,
-            phone: false,
-        };
+        let tab = Tab { opener, ..Tab::new(self.next_id, web.map(Rc::new)) };
         self.next_id += 1;
         self.insert(self.folder.clone(), tab);
     }
@@ -152,6 +253,8 @@ impl Browser {
         for tabs in self.tabs.values_mut() {
             if let Some(ix) = tabs.all.iter().position(&is_it) {
                 let gone = tabs.all.remove(ix);
+                self.gone.push(gone.key.clone());
+                self.fields.remove(&gone.id);
                 let opener = tabs.all.iter().position(|tab| Some(tab.id) == gone.opener);
                 tabs.chosen = match opener.filter(|_| ix == tabs.chosen) {
                     Some(opener) => opener,
@@ -162,6 +265,7 @@ impl Browser {
         if self.tab().is_none() {
             self.add(None);
         }
+        self.settle();
     }
 
     fn write_address(&self, cx: &mut gpui::App) {
@@ -184,19 +288,7 @@ impl Workspace {
 
     fn start_browser(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.browser.is_none() {
-            let input = cx.new(|cx| TextInput::new("Port, address or search", "", cx).selecting_all());
-            let typed = cx.subscribe_in(&input, window, |this, input, event, window, cx| match event {
-                InputEvent::Submit => {
-                    if let Some(address) = address(input.read(cx).text()) {
-                        this.visit(&address, window, cx);
-                        if let Some(web) = this.browser.as_ref().and_then(Browser::web) {
-                            web.focus();
-                        }
-                    }
-                }
-                InputEvent::Cancel => this.focus_main(window, cx),
-                _ => {}
-            });
+            let (input, typed) = Self::address_field(None, window, cx);
             let (wishes, mut wished) = unbounded();
             self.browser = Some(Browser {
                 tabs: HashMap::new(),
@@ -208,6 +300,10 @@ impl Workspace {
                 forwards: Forwards::default(),
                 wishes,
                 turn: RefCell::default(),
+                out: HashSet::new(),
+                fields: HashMap::new(),
+                parked: Vec::new(),
+                gone: Vec::new(),
                 _typed: typed,
             });
             cx.spawn_in(window, async move |this, cx| {
@@ -229,6 +325,27 @@ impl Workspace {
             })
             .detach();
         }
+    }
+
+    /// Where an address is typed: of one page, or of the one in the tool.
+    fn address_field(
+        id: Option<usize>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> (Entity<TextInput>, Subscription) {
+        let input = cx.new(|cx| TextInput::new("Port, address or search", "", cx).selecting_all());
+        let typed = cx.subscribe_in(&input, window, move |this, input, event, window, cx| match event {
+            InputEvent::Submit => {
+                let Some(address) = address(input.read(cx).text()) else { return };
+                let Some(id) = id.or_else(|| Some(this.browser.as_ref()?.tab()?.id)) else { return };
+                this.visit_in(id, &address, window, cx);
+                let tab = this.browser.as_ref().and_then(|browser| browser.by_id(id));
+                tab.and_then(|tab| tab.web.as_ref()).into_iter().for_each(|web| web.focus());
+            }
+            InputEvent::Cancel => this.focus_main(window, cx),
+            _ => {}
+        });
+        (input, typed)
     }
 
     /// Every project has its own tabs.
@@ -272,18 +389,24 @@ impl Workspace {
     }
 
     fn look_at_pages(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if !self.shows_tool(Tool::Browser) {
+        let is_in_tool = self.shows_tool(Tool::Browser);
+        let Some(browser) = &mut self.browser else { return };
+        browser.forget_parked();
+        if !is_in_tool && browser.out.is_empty() {
             return;
         }
-        let Some(browser) = &mut self.browser else { return };
         let Some(tabs) = browser.tabs.get_mut(&browser.folder) else { return };
         let (mut changed, mut moved) = (false, false);
+        let mut went = Vec::new();
         for (ix, tab) in tabs.all.iter_mut().enumerate() {
             let Some(web) = &tab.web else { continue };
             let visit = web.visit();
             if visit != tab.visit {
                 changed = true;
                 moved |= ix == tabs.chosen && visit.address != tab.visit.address;
+                if browser.out.contains(&tab.key) && !visit.address.is_empty() && visit.address != tab.visit.address {
+                    went.push((tab.id, tab.key.clone(), browser.forwards.there(&visit.address)));
+                }
                 if visit.loading {
                     tab.problem = None;
                 }
@@ -296,21 +419,34 @@ impl Workspace {
                 browser.write_address(cx);
             }
         }
+        for (id, key, address) in went {
+            if let Some((field, _)) = browser.fields.get(&id) {
+                field.update(cx, |input, cx| input.set_text(&address, cx));
+            }
+            remember_address(key, address, cx);
+        }
         if changed {
             cx.notify();
         }
     }
 
+    /// In the page of the tool.
     pub fn visit(&mut self, address: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let id = self.browser.as_ref().and_then(Browser::tab).map(|tab| tab.id);
+        id.into_iter().for_each(|id| self.visit_in(id, address, window, cx));
+    }
+
+    fn visit_in(&mut self, id: usize, address: &str, window: &mut Window, cx: &mut Context<Self>) {
         let Some(browser) = &mut self.browser else { return };
-        let Some(tabs) = browser.tabs.get_mut(&browser.folder) else { return };
-        let Some(tab) = tabs.all.get_mut(tabs.chosen) else { return };
+        let wishes = browser.wishes.clone();
+        let Some(tab) = browser.tabs.values_mut().flat_map(|tabs| &mut tabs.all).find(|tab| tab.id == id) else {
+            return;
+        };
         if tab.web.is_none() {
-            tab.web = Web::new(browser.wishes.clone(), window).map(Rc::new);
+            tab.web = Web::new(wishes, window).map(Rc::new);
         }
         (tab.problem, tab.visit.loading) = (None, tab.web.is_some());
-        let id = tab.id;
-        browser.address.update(cx, |input, cx| input.set_text(address, cx));
+        browser.field(id).clone().update(cx, |input, cx| input.set_text(address, cx));
         self.load(id, address, window, cx);
         cx.notify();
     }
@@ -338,9 +474,11 @@ impl Workspace {
                 return cx.notify();
             }
             Wish::Failed(page, why) => {
-                let typed = browser.address.read(cx).text().to_owned();
-                let tabs = browser.tabs.values_mut().flat_map(|tabs| &mut tabs.all);
-                for tab in tabs.filter(|tab| tab.web.as_ref().is_some_and(|web| web.is(&page))) {
+                let is_it = |tab: &Tab| tab.web.as_ref().is_some_and(|web| web.is(&page));
+                let id = browser.all().find(|tab| is_it(tab)).map(|tab| tab.id);
+                let field = id.map_or(&browser.address, |id| browser.field(id));
+                let typed = field.read(cx).text().to_owned();
+                for tab in browser.tabs.values_mut().flat_map(|tabs| &mut tabs.all).filter(|tab| is_it(tab)) {
                     tab.problem = Some((typed.clone(), why.clone()));
                     tab.visit.loading = false;
                 }
@@ -390,7 +528,7 @@ impl Workspace {
             // One of an agent, or that another page opened.
             let web = Some(Rc::new(Web::known(page, browser.wishes.clone())));
             let visit = web.as_ref().map(|web| web.visit()).unwrap_or_default();
-            let tab = Tab { id: browser.next_id, web, visit, opener: None, problem: None, phone: false };
+            let tab = Tab { visit, ..Tab::new(browser.next_id, web) };
             browser.next_id += 1;
             // The empty one that every project has makes room for it.
             let tabs = browser.tabs.entry(page.folder.clone()).or_insert(Tabs { all: Vec::new(), chosen: 0 });
@@ -447,6 +585,13 @@ impl Workspace {
     }
 
     pub fn new_page(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        // Pages may only be blocks here, and then this one goes with them.
+        let here = self.blocks.layout.tab().blocks();
+        if !here.contains(&Block::Tool(Tool::Browser).id()) {
+            if let Some(page) = here.iter().find(|id| matches!(Block::parse(id), Some(Block::Page(_)))) {
+                return self.new_page_with(page, window, cx);
+            }
+        }
         self.show_tool(Tool::Browser, window, cx);
         let Some(browser) = self.browser.as_mut().filter(|browser| !browser.folder.is_empty()) else { return };
         // One that is still empty will do.
@@ -470,25 +615,187 @@ impl Workspace {
         cx.notify();
     }
 
-    /// Something for the page in sight, if the keyboard is in the browser.
+    /// Something for the page that has the keyboard.
     pub fn with_page(&self, window: &Window, cx: &Context<Self>, run: impl FnOnce(&Web)) {
-        let browser = self.browser.as_ref().filter(|browser| browser.is_typing(window, cx));
-        if let Some(web) = browser.and_then(Browser::web) {
+        let Some(browser) = &self.browser else { return };
+        let own = self.page_in_use(window, cx).and_then(|key| browser.by_key(&key)?.web.as_ref());
+        if let Some(web) = own.or_else(|| browser.web().filter(|_| browser.is_typing(window, cx))) {
             run(web);
         }
     }
 
-    pub fn focus_address(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(browser) = &self.browser else { return };
-        crate::mac::take_keyboard(window);
-        browser.address.update(cx, |input, cx| input.select_all(cx));
-        window.focus(&gpui::Focusable::focus_handle(browser.address.read(cx), cx), cx);
+    /// The page with the keyboard, if it is a block of its own.
+    pub fn page_in_use(&self, window: &Window, cx: &gpui::App) -> Option<String> {
+        let browser = self.browser.as_ref()?;
+        let here = self.blocks.layout.tab();
+        let has_keys = |tab: &&Tab| {
+            let field = browser.fields.get(&tab.id);
+            field.is_some_and(|(field, _)| gpui::Focusable::focus_handle(field.read(cx), cx).is_focused(window))
+                || tab.web.as_ref().is_some_and(|web| web.has_keyboard())
+        };
+        let out = browser.all().filter(|tab| here.has(&Block::Page(tab.key.clone()).id()));
+        out.filter(has_keys).map(|tab| tab.key.clone()).next()
     }
 
-    fn toggle_phone(&mut self, cx: &mut Context<Self>) {
+    #[cfg(any(debug_assertions, feature = "pictures"))]
+    pub fn describe_pages(&self) -> String {
+        let Some(browser) = &self.browser else { return "none".into() };
+        let one = |tab: &Tab| {
+            let web = tab.web.as_ref().map(|web| (web.visit().address, web.visit().title, web.describe()));
+            format!("{} out={} {web:?}", tab.id, browser.out.contains(&tab.key))
+        };
+        browser.all().map(one).collect::<Vec<_>>().join("; ")
+    }
+
+    pub fn page_name(&self, key: &str) -> String {
+        let tab = self.browser.as_ref().and_then(|browser| browser.by_key(key));
+        tab.map_or_else(|| "Page".into(), Tab::name)
+    }
+
+    /// The keyboard goes to the address of a page that is a block, or into the page.
+    pub fn focus_page(&mut self, key: &str, window: &mut Window, cx: &mut Context<Self>) {
+        self.prepare_pages(window, cx);
+        let Some(browser) = &self.browser else { return };
+        let Some(tab) = browser.by_key(key) else { return };
+        if let Some(web) = tab.web.as_ref().filter(|_| tab.has_page()) {
+            return web.focus();
+        }
+        let field = browser.field(tab.id).clone();
+        self.focus_field(&field, window, cx);
+    }
+
+    fn focus_field(&mut self, field: &Entity<TextInput>, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(composer) = &self.composer {
+            composer.blur();
+        }
+        crate::mac::take_keyboard(window);
+        field.update(cx, |input, cx| input.select_all(cx));
+        window.focus(&gpui::Focusable::focus_handle(field.read(cx), cx), cx);
+    }
+
+    pub fn focus_address(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let own = self.page_in_use(window, cx);
+        let Some(browser) = &self.browser else { return };
+        let id = own.and_then(|key| browser.by_key(&key)).map(|tab| tab.id);
+        let field = id.map_or(&browser.address, |id| browser.field(id)).clone();
+        self.focus_field(&field, window, cx);
+    }
+
+    /// Every page in the layout has what it needs: also after a restart, from
+    /// another device, or once it was brought back.
+    pub fn prepare_pages(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let gone = self.browser.as_mut().map(|browser| std::mem::take(&mut browser.gone)).unwrap_or_default();
+        let gone = gone.into_iter().map(|key| Block::Page(key).id()).filter(|id| self.blocks.layout.has(id));
+        let gone: Vec<_> = gone.collect();
+        if !gone.is_empty() {
+            gone.iter().for_each(|id| self.blocks.layout.remove(id));
+            self.blocks.layout.leave_empty();
+            self.keep_layout(cx);
+        }
+        let out: HashSet<_> = self
+            .blocks
+            .layout
+            .blocks()
+            .iter()
+            .filter_map(|id| match Block::parse(id) {
+                Some(Block::Page(key)) => Some(key),
+                _ => None,
+            })
+            .collect();
+        if out.is_empty() && self.browser.as_ref().is_none_or(|browser| browser.out.is_empty()) {
+            return;
+        }
+        let Some(folder) = self.transcript.read(cx).replica.meta.cwd.clone() else { return };
+        self.start_browser(window, cx);
+        if self.browser.as_ref().is_some_and(|browser| browser.folder != folder) {
+            self.refresh_browser(cx);
+        }
         let Some(browser) = &mut self.browser else { return };
-        let Some(tabs) = browser.tabs.get_mut(&browser.folder) else { return };
-        let Some(tab) = tabs.all.get_mut(tabs.chosen) else { return };
+        browser.out = out;
+        let missing: Vec<_> = browser.out.iter().filter(|key| browser.by_key(key).is_none()).cloned().collect();
+        let mut loads = Vec::new();
+        for key in missing {
+            if browser.unpark(&key) {
+                continue;
+            }
+            let address = cx.global::<Prefs>().pages.get(&key).cloned();
+            // The bridge may have kept it open meanwhile.
+            let forwards = &browser.forwards;
+            let same = browser.tabs.get_mut(&folder).into_iter().flat_map(|tabs| &mut tabs.all).find(|tab| {
+                tab.web.is_some()
+                    && !browser.out.contains(&tab.key)
+                    && address.as_ref().is_some_and(|address| forwards.there(&tab.visit.address) == *address)
+            });
+            if let Some(tab) = same {
+                tab.key = key;
+                continue;
+            }
+            let id = browser.next_id;
+            browser.next_id += 1;
+            browser.insert(folder.clone(), Tab { key, ..Tab::new(id, None) });
+            loads.extend(address.map(|address| (id, address)));
+        }
+        browser.settle();
+        let shown = browser.all().filter(|tab| browser.out.contains(&tab.key));
+        let new = shown.filter(|tab| !browser.fields.contains_key(&tab.id));
+        let new = new.map(|tab| (tab.id, tab.key.clone(), browser.forwards.there(&tab.visit.address)));
+        let new: Vec<_> = new.collect();
+        for (id, key, address) in new {
+            let field = Self::address_field(Some(id), window, cx);
+            field.0.update(cx, |input, cx| input.set_text(&address, cx));
+            if !address.is_empty() {
+                remember_address(key, address, cx);
+            }
+            if let Some(browser) = &mut self.browser {
+                browser.fields.insert(id, field);
+            }
+        }
+        for (id, address) in loads {
+            self.visit_in(id, &address, window, cx);
+        }
+    }
+
+    /// Takes a page out of the tool, to a place of its own.
+    fn take_out(&mut self, id: usize, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(tab) = self.browser.as_ref().and_then(|browser| browser.by_id(id)) else { return };
+        let block = Block::Page(tab.key.clone()).id();
+        let anchor = Block::Tool(Tool::Browser).id();
+        self.blocks.layout.replace(&anchor, &block);
+        self.choose_block(&block, window, cx);
+        self.tools_shown(window, cx);
+    }
+
+    /// Puts it back among the tabs of the browser.
+    fn put_back(&mut self, id: usize, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(browser) = &mut self.browser else { return };
+        let Some(key) = browser.by_id(id).map(|tab| tab.key.clone()) else { return };
+        browser.out.remove(&key);
+        browser.fields.remove(&id);
+        if let Some(tabs) = browser.tabs.get_mut(&browser.folder) {
+            tabs.chosen = tabs.all.iter().position(|tab| tab.id == id).unwrap_or(tabs.chosen);
+        }
+        browser.write_address(cx);
+        let (block, tool) = (Block::Page(key).id(), Block::Tool(Tool::Browser).id());
+        if self.blocks.layout.has(&tool) {
+            self.blocks.layout.remove(&block);
+        } else {
+            self.blocks.layout.replace(&block, &tool);
+        }
+        self.show_tool(Tool::Browser, window, cx);
+    }
+
+    /// A new page as a block, behind the same tabs as another one.
+    pub fn new_page_with(&mut self, anchor: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let key = uuid::Uuid::new_v4().simple().to_string();
+        let block = Block::Page(key).id();
+        self.blocks.layout.place(&block, &tive_core::layout::Spot::With(anchor.to_owned()));
+        self.choose_block(&block, window, cx);
+    }
+
+    fn toggle_phone(&mut self, id: usize, cx: &mut Context<Self>) {
+        let Some(browser) = &mut self.browser else { return };
+        let mut tabs = browser.tabs.values_mut().flat_map(|tabs| &mut tabs.all);
+        let Some(tab) = tabs.find(|tab| tab.id == id) else { return };
         tab.phone = !tab.phone;
         if let Some(web) = &tab.web {
             web.set_phone(tab.phone);
@@ -497,11 +804,12 @@ impl Workspace {
     }
 
     pub fn step_page(&mut self, by: isize, cx: &mut Context<Self>) {
-        let tabs = self.browser.as_ref().and_then(|browser| browser.tabs.get(&browser.folder));
-        if let Some(tabs) = tabs.filter(|tabs| !tabs.all.is_empty()) {
-            let next = (tabs.chosen as isize + by).rem_euclid(tabs.all.len() as isize);
-            self.choose_page(next as usize, cx);
-        }
+        let Some(browser) = &self.browser else { return };
+        let Some(tabs) = browser.tabs.get(&browser.folder) else { return };
+        let ours: Vec<_> = (0..tabs.all.len()).filter(|ix| !browser.out.contains(&tabs.all[*ix].key)).collect();
+        let Some(at) = ours.iter().position(|ix| *ix == tabs.chosen) else { return };
+        let next = ours[(at as isize + by).rem_euclid(ours.len() as isize) as usize];
+        self.choose_page(next, cx);
     }
 
     /// The tabs of a project, for an agent.
@@ -558,7 +866,7 @@ impl Workspace {
         let at = known.unwrap_or_else(|| {
             let id = browser.next_id;
             browser.next_id += 1;
-            let tab = Tab { id, web: None, visit: Visit::default(), opener: None, problem: None, phone: false };
+            let tab = Tab::new(id, None);
             browser.insert(folder.to_owned(), tab);
             browser.tabs[folder].chosen
         });
@@ -583,22 +891,56 @@ impl Workspace {
         self.has_terminal_focus(window, cx) || (self.shows_a_tool() && !self.shows_tool(Tool::Browser))
     }
 
+    /// Closes one. For a minute it can be brought back as it was.
     pub fn close_page(&mut self, id: usize, cx: &mut Context<Self>) {
-        if let Some(browser) = &mut self.browser {
-            let mut tabs = browser.tabs.values().flat_map(|tabs| &tabs.all);
-            if let Some(web) = tabs.find(|tab| tab.id == id).and_then(|tab| tab.web.as_ref()) {
-                web.close();
-            }
-            browser.remove(|tab| tab.id == id);
-            browser.write_address(cx);
+        let Some(browser) = &mut self.browser else { return };
+        let Some(tab) = browser.by_id(id) else { return };
+        let (key, had_page) = (tab.key.clone(), tab.web.is_some());
+        browser.park(id);
+        browser.write_address(cx);
+        let block = Block::Page(key.clone()).id();
+        let before = self.blocks.kept(self.active);
+        if before.has(&block) {
+            self.blocks.layout.remove(&block);
+            self.blocks.layout.leave_empty();
+            self.keep_layout(cx);
+        }
+        if had_page {
+            self.remember_page(before, key);
         }
         cx.notify();
     }
 
+    pub fn close_page_block(&mut self, key: &str, window: &mut Window, cx: &mut Context<Self>) {
+        match self.browser.as_ref().and_then(|browser| browser.by_key(key)).map(|tab| tab.id) {
+            Some(id) => self.close_page(id, cx),
+            None => {
+                self.blocks.layout.remove(&Block::Page(key.to_owned()).id());
+                self.blocks.layout.leave_empty();
+                self.keep_layout(cx);
+            }
+        }
+        self.focus_main(window, cx);
+    }
+
+    /// Brings back one that was closed a moment ago.
+    pub fn reopen_page(&mut self, key: &str, cx: &mut Context<Self>) {
+        if let Some(browser) = &mut self.browser {
+            browser.unpark(key);
+            browser.write_address(cx);
+        }
+    }
+
     /// Closes the chosen tab, or the panel if there is nothing left in it.
     pub fn close_this_page(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(key) = self.page_in_use(window, cx) {
+            return self.close_page_block(&key, window, cx);
+        }
         let Some(browser) = &self.browser else { return };
-        let is_last = browser.tabs.get(&browser.folder).is_none_or(|tabs| tabs.all.len() < 2);
+        let is_last = browser
+            .tabs
+            .get(&browser.folder)
+            .is_none_or(|tabs| tabs.all.iter().filter(|tab| !browser.out.contains(&tab.key)).count() < 2);
         match browser.tab() {
             Some(tab) if !is_last || tab.web.is_some() => {
                 self.close_page(tab.id, cx);
@@ -612,8 +954,8 @@ impl Workspace {
     }
 
     /// Puts a picture of the page and its address into the message.
-    fn quote_page(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(tab) = self.browser.as_ref().and_then(Browser::tab) else { return };
+    fn quote_page(&mut self, id: usize, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(tab) = self.browser.as_ref().and_then(|browser| browser.by_id(id)) else { return };
         let Some(web) = &tab.web else { return };
         let (send, taken) = futures::channel::oneshot::channel();
         let send = std::cell::Cell::new(Some(send));
@@ -652,14 +994,18 @@ impl Workspace {
         if let Some(web) = tab.web.as_ref().filter(|_| turned < 1.) {
             web.set_opacity(turned);
         }
-        let visit = &tab.visit;
-        let pages = tabs.all.iter().enumerate().map(|(ix, tab)| {
+        let ours = tabs.all.iter().enumerate().filter(|(_, tab)| !browser.out.contains(&tab.key));
+        let several = ours.clone().count() > 1;
+        let at = ours.clone().position(|(ix, _)| ix == tabs.chosen).unwrap_or(0);
+        let pages = ours.map(|(ix, tab)| {
             let id = tab.id;
+            let held = Held { id: Block::Page(tab.key.clone()).id(), title: tab.name(), icon: "globe" };
             let close = cx.listener(move |this: &mut Self, _: &gpui::ClickEvent, _, cx| {
                 cx.stop_propagation();
                 this.close_page(id, cx);
             });
             ui::open_tab(("page-tab", id), tab.name(), ix == tabs.chosen, "Close this tab", close, &theme)
+                .on_drag(held, |held, _, _, cx| cx.new(|_| held.clone()))
                 .on_click(cx.listener(move |this, _, _, cx| this.choose_page(ix, cx)))
         });
         let plus = || {
@@ -670,7 +1016,6 @@ impl Workspace {
                 .on_click(cx.listener(|this, _, window, cx| this.new_page(window, cx)))
         };
         // One page needs no tab, and the tools above already have theirs.
-        let several = tabs.all.len() > 1;
         let strip = div()
             .flex_none()
             .pl(px(EDGE))
@@ -680,14 +1025,37 @@ impl Workspace {
             .items_center()
             .gap(px(2.))
             .text_size(px(12.))
-            .child(ui::tabs("page-tabs", &browser.strip, tabs.chosen, pages.collect(), &theme, window, cx))
+            .child(ui::tabs("page-tabs", &browser.strip, at, pages.collect(), &theme, window, cx))
             .child(plus());
+        let more = (!several && tab.web.is_some()).then(|| plus().into_any_element());
+        let (bar, body) = self.page_parts(browser, tab, more, theme, cx);
+        div()
+            .size_full()
+            .flex()
+            .flex_col()
+            .when(several, |d| d.child(strip))
+            .child(bar)
+            .child(div().flex_1().min_h_0().relative().left(px(left)).opacity(turned).flex().flex_col().child(body))
+            .into_any_element()
+    }
+
+    /// What is above a page, and the page.
+    fn page_parts(
+        &self,
+        browser: &Browser,
+        tab: &Tab,
+        more: Option<AnyElement>,
+        theme: Theme,
+        cx: &Context<Self>,
+    ) -> (gpui::Div, AnyElement) {
+        let (id, visit, is_out) = (tab.id, &tab.visit, browser.out.contains(&tab.key));
         let tool = |id: &'static str, icon: &'static str, tip: &'static str, enabled: bool| {
             ui::icon_button(id, icon, &theme).size(px(26.)).when(!enabled, |d| d.opacity(0.35)).tooltip(ui::tip_of(tip))
         };
         let go = |step: fn(&Web)| {
             cx.listener(move |this: &mut Self, _: &gpui::ClickEvent, _, _| {
-                this.browser.as_ref().and_then(Browser::web).into_iter().for_each(|web| step(web));
+                let tab = this.browser.as_ref().and_then(|browser| browser.by_id(id));
+                tab.and_then(|tab| tab.web.as_ref()).into_iter().for_each(|web| step(web));
             })
         };
         let has_page = tab.has_page();
@@ -714,24 +1082,33 @@ impl Workspace {
                     .flex_1()
                     .min_w_0()
                     .when(tab.web.is_some(), |d| d.px_1())
-                    .child(ui::field(&browser.address, &theme).py(px(3.))),
+                    .child(ui::field(browser.field(id), &theme).py(px(3.))),
             )
             .when(has_page, |d| {
                 let phone =
                     tool("page-phone", "phone", if tab.phone { "As on a computer" } else { "As on a phone" }, true)
                         .when(tab.phone, |d| d.glass(Glass::Chosen, 9., &theme))
-                        .on_click(cx.listener(|this, _, _, cx| this.toggle_phone(cx)));
+                        .on_click(cx.listener(move |this, _, _, cx| this.toggle_phone(id, cx)));
                 d.child(phone)
                     .child(
                         tool("page-quote", "camera", "Add a picture of it to the message", true)
-                            .on_click(cx.listener(|this, _, window, cx| this.quote_page(window, cx))),
+                            .on_click(cx.listener(move |this, _, window, cx| this.quote_page(id, window, cx))),
                     )
                     .child(
                         tool("page-outside", "open", "Open in your browser", true)
                             .on_click(move |_, _, cx| cx.open_url(&outside)),
                     )
             })
-            .when(!several && tab.web.is_some(), |d| d.child(plus()));
+            .when(has_page, |d| {
+                let (icon, tip) = match is_out {
+                    true => ("dock", "Put it back into the browser"),
+                    false => ("split-right", "Give it a place of its own"),
+                };
+                d.child(tool("page-out", icon, tip, true).on_click(cx.listener(move |this, _, window, cx| {
+                    if is_out { this.put_back(id, window, cx) } else { this.take_out(id, window, cx) }
+                })))
+            })
+            .children(more);
         let body = if let Some(web) = tab.web.clone().filter(|_| has_page) {
             let drawn = web.clone();
             let place = canvas(move |bounds, window, _| web.place(bounds, window), |_, (), _, _| {});
@@ -758,25 +1135,26 @@ impl Workspace {
                 .child(div().text_size(px(12.5)).text_center().text_color(theme.faint).child(why.clone()))
                 .child(ui::button("load-again", "Try again", &theme).mt_3().on_click(cx.listener(
                     move |this, _, window, cx| {
-                        this.visit(&again, window, cx);
+                        this.visit_in(id, &again, window, cx);
                     },
                 )))
                 .into_any_element()
         } else {
-            self.render_servers(browser, theme, cx)
+            self.render_servers(id, browser, theme, cx)
         };
-        div()
-            .size_full()
-            .flex()
-            .flex_col()
-            .when(several, |d| d.child(strip))
-            .child(bar)
-            .child(div().flex_1().min_h_0().relative().left(px(left)).opacity(turned).flex().flex_col().child(body))
-            .into_any_element()
+        (bar, body)
+    }
+
+    /// A page that is a block of its own.
+    pub fn render_page_block(&self, key: &str, theme: Theme, cx: &Context<Self>) -> AnyElement {
+        let Some(browser) = &self.browser else { return div().into_any_element() };
+        let Some(tab) = browser.by_key(key) else { return div().into_any_element() };
+        let (bar, body) = self.page_parts(browser, tab, None, theme, cx);
+        div().size_full().flex().flex_col().child(bar).child(body).into_any_element()
     }
 
     /// Instead of an empty page: what runs here.
-    fn render_servers(&self, browser: &Browser, theme: Theme, cx: &Context<Self>) -> AnyElement {
+    fn render_servers(&self, id: usize, browser: &Browser, theme: Theme, cx: &Context<Self>) -> AnyElement {
         let page = div().flex_1().flex().flex_col().items_center().justify_center().gap(px(4.)).p_6();
         if browser.servers.is_empty() {
             return page
@@ -810,9 +1188,17 @@ impl Workspace {
                 .active(move |s| s.bg(theme.pressed))
                 .child(ui::dot(if server.ours { theme.added } else { theme.faint }))
                 .child(div().font_weight(FontWeight::MEDIUM).child(format!("localhost:{}", server.port)))
-                .child(div().flex_1())
-                .child(div().text_size(px(12.)).text_color(theme.faint).child(server.name.clone()))
-                .on_click(cx.listener(move |this, _, window, cx| this.visit(&address, window, cx)))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .truncate()
+                        .text_right()
+                        .text_size(px(12.))
+                        .text_color(theme.faint)
+                        .child(server.name.clone()),
+                )
+                .on_click(cx.listener(move |this, _, window, cx| this.visit_in(id, &address, window, cx)))
                 .into_any_element()
         });
         page.child(div().pb_2().text_color(theme.muted).child("Running on this computer"))

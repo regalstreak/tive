@@ -206,6 +206,7 @@ impl Workspace {
             Some(Block::Tool(tool)) => self.tool_shown(tool, window, cx),
             Some(Block::Chat(column)) => self.look_at(column, window, cx),
             Some(Block::Shell(shell)) => self.focus_shell(shell),
+            Some(Block::Page(page)) => self.focus_page(&page, window, cx),
             _ => {}
         }
         self.keep_layout(cx);
@@ -222,6 +223,9 @@ impl Workspace {
         }
         if let Some(Block::Shell(shell)) = Block::parse(id) {
             return self.end_terminal(&shell, cx);
+        }
+        if let Some(Block::Page(page)) = Block::parse(id) {
+            return self.close_page_block(&page, window, cx);
         }
         let before = self.blocks.kept(self.active);
         self.blocks.layout.remove(id);
@@ -250,6 +254,7 @@ impl Workspace {
                 let shell = shells.iter().find(|shell| shell.id == id);
                 (shell.map_or_else(|| "Terminal".into(), tive_core::replica::Shell::title), "terminal")
             }
+            Some(Block::Page(page)) => (self.page_name(&page), "globe"),
             None => (String::new(), "puzzle"),
         }
     }

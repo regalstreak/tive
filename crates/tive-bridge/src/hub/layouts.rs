@@ -95,7 +95,10 @@ impl super::State {
             let kind = block["kind"].as_str().filter(|kind| matches!(*kind, "terminal" | "view"))?;
             Some((format!("{kind}:{}", block["id"].as_str()?), block["title"].clone()))
         });
-        Value::Object(all.chain([("chat:0".to_owned(), "Chat".into())]).collect())
+        // Web pages that stand on their own are known to the apps; here only where they are.
+        let pages = self.layouts.get(folder).layout.blocks().into_iter().filter(|id| id.starts_with("page:"));
+        let pages = pages.map(|id| (id, "Web page".into()));
+        Value::Object(all.chain(pages).chain([("chat:0".to_owned(), "Chat".into())]).collect())
     }
 
     /// A command with the blocks it names, by the start of an id or by a name, as a layout calls them.

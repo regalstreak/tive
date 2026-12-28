@@ -51,6 +51,8 @@ pub struct Prefs {
     pub terminal_height: f32,
     /// Where everything is on the page.
     pub blocks: Option<tive_core::layout::Layout>,
+    /// The addresses of pages that are blocks of their own.
+    pub pages: BTreeMap<String, String>,
     /// The app that opens files; the first installed one if empty.
     pub editor: String,
     /// Shortcut id to keystroke, only where it differs from the default. An
@@ -83,6 +85,7 @@ impl Default for Prefs {
             changes_width: crate::panel::WIDTH,
             terminal_height: 260.,
             blocks: None,
+            pages: BTreeMap::new(),
             editor: String::new(),
             keys: BTreeMap::new(),
             agent: "pi".into(),

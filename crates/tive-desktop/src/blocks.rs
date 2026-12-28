@@ -22,6 +22,8 @@ pub enum Block {
     View(String),
     /// A single terminal, taken out of the tool.
     Shell(String),
+    /// A single web page, taken out of the browser.
+    Page(String),
 }
 
 const TOOLS: [(Tool, &str); 5] = [
@@ -43,6 +45,9 @@ impl Block {
         if let Some(shell) = id.strip_prefix("terminal:") {
             return Some(Self::Shell(shell.to_owned()));
         }
+        if let Some(page) = id.strip_prefix("page:") {
+            return Some(Self::Page(page.to_owned()));
+        }
         TOOLS.iter().find(|(_, name)| *name == id).map(|(tool, _)| Self::Tool(*tool))
     }
 
@@ -51,6 +56,7 @@ impl Block {
             Self::Chat(column) => format!("chat:{column}"),
             Self::View(view) => format!("view:{view}"),
             Self::Shell(shell) => format!("terminal:{shell}"),
+            Self::Page(page) => format!("page:{page}"),
             Self::Tool(tool) => TOOLS.iter().find(|(one, _)| one == tool).map_or("", |(_, name)| name).to_owned(),
         }
     }
@@ -364,7 +370,8 @@ impl Blocks {
     pub fn restore(&mut self, kept: Option<Layout>, chat: u64) {
         // Views that are gone go once it is known which there are.
         let known = |id: &str| {
-            matches!(Block::parse(id), Some(Block::Chat(0) | Block::Tool(_) | Block::View(_) | Block::Shell(_)))
+            use Block::{Chat, Page, Shell, Tool, View};
+            matches!(Block::parse(id), Some(Chat(0) | Tool(_) | View(_) | Shell(_) | Page(_)))
         };
         let mut layout = kept.unwrap_or_default().mended(known);
         let id = Block::Chat(chat).id();
@@ -389,8 +396,13 @@ mod tests {
 
     #[test]
     fn names_lead_back_to_blocks() {
-        for block in [Block::Chat(7), Block::Tool(Tool::Terminal), Block::View("v-1".into()), Block::Shell("t".into())]
-        {
+        for block in [
+            Block::Chat(7),
+            Block::Tool(Tool::Terminal),
+            Block::View("v-1".into()),
+            Block::Shell("t".into()),
+            Block::Page("p".into()),
+        ] {
             assert_eq!(Block::parse(&block.id()), Some(block));
         }
         assert_eq!(Block::parse("chat:x"), None);

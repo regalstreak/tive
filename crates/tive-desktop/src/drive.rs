@@ -148,6 +148,10 @@ pub fn press_keys(workspace: Entity<Workspace>, window: &Window, cx: &mut App) {
                             );
                         }
                     }
+                    // How the pages stand that are blocks of their own.
+                    _ if step == "pages" => {
+                        workspace.update(cx, |w, _| eprintln!("pages {}", w.describe_pages()));
+                    }
                     _ if step.starts_with("js@") => {
                         let web = workspace.update(cx, |w, _| w.browser.as_ref().and_then(|b| b.web().cloned()));
                         web.iter().for_each(|web| web.run(&step["js@".len()..]));

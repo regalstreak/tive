@@ -21,7 +21,7 @@ use crate::workspace::{Page, Workspace};
 /// The strip with the tabs, which is only there when there are several.
 pub const BAR: f32 = 38.;
 /// So long the bridge keeps a terminal that was closed.
-const UNDO: Duration = Duration::from_secs(60);
+pub const UNDO: Duration = Duration::from_secs(60);
 const MOST_UNDO: usize = 20;
 
 /// The layout of the bridge that this window follows.
@@ -42,6 +42,8 @@ pub struct Closed {
     after: Layout,
     /// A terminal that goes on for a while.
     shell: Option<String>,
+    /// A web page that is kept for a while.
+    page: Option<String>,
 }
 
 /// A tab that is held.
@@ -96,7 +98,7 @@ impl Workspace {
                 let mut kept = self.blocks.kept(self.active);
                 kept.only_tab_of("chat:0");
                 for id in kept.blocks() {
-                    if matches!(Block::parse(&id), Some(Block::Shell(_) | Block::View(_))) {
+                    if matches!(Block::parse(&id), Some(Block::Shell(_) | Block::View(_) | Block::Page(_))) {
                         kept.remove(&id);
                     }
                 }
@@ -323,15 +325,22 @@ impl Workspace {
             }
             None => after = self.blocks.kept(self.active),
         }
-        self.closed.push(Closed { at: Instant::now(), before, after, shell });
+        self.closed.push(Closed { at: Instant::now(), before, after, shell, page: None });
         if self.closed.len() > MOST_UNDO {
             self.closed.remove(0);
         }
     }
 
+    pub fn remember_page(&mut self, before: Layout, page: String) {
+        self.remember_closed(before, None);
+        if let Some(closed) = self.closed.last_mut() {
+            closed.page = Some(page);
+        }
+    }
+
     /// Brings back what was closed last, or one terminal, to where it was.
     pub fn undo_close(&mut self, shell: Option<&str>, window: &mut Window, cx: &mut Context<Self>) {
-        self.closed.retain(|closed| closed.shell.is_none() || closed.at.elapsed() < UNDO);
+        self.closed.retain(|closed| (closed.shell.is_none() && closed.page.is_none()) || closed.at.elapsed() < UNDO);
         let at = match shell {
             Some(shell) => self.closed.iter().rposition(|closed| closed.shell.as_deref() == Some(shell)),
             None => self.closed.len().checked_sub(1),
@@ -344,6 +353,9 @@ impl Workspace {
         };
         if let Some(shell) = &closed.shell {
             self.request(json!({"type": "terminal_reopen", "terminal": shell}), cx);
+        }
+        if let Some(page) = &closed.page {
+            self.reopen_page(page, cx);
         }
         self.page = Page::Chat;
         // Only what is missing, if it was arranged differently since.
@@ -367,6 +379,9 @@ impl Workspace {
         if let Some(shell) = self.shell_in_use(window, cx) {
             return Block::Shell(shell).id();
         }
+        if let Some(page) = self.page_in_use(window, cx) {
+            return Block::Page(page).id();
+        }
         let in_tool = |tool| self.shows_tool(tool);
         let block = match () {
             () if self.has_terminal_focus(window, cx) => Block::Tool(Tool::Terminal),
@@ -388,7 +403,7 @@ impl Workspace {
     fn go_to_block(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
         self.choose_block(id, window, cx);
         match Block::parse(id) {
-            Some(Block::Shell(_) | Block::Tool(Tool::Terminal)) => {}
+            Some(Block::Shell(_) | Block::Page(_) | Block::Tool(Tool::Terminal)) => {}
             Some(Block::Tool(Tool::Browser)) => self.focus_address(window, cx),
             _ => self.focus_main(window, cx),
         }

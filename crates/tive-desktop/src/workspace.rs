@@ -931,6 +931,7 @@ impl Workspace {
             || self.changes.as_ref().is_some_and(|changes| changes.is_typing(window, cx))
             || self.files.as_ref().is_some_and(|files| files.is_typing(window, cx))
             || self.browser.as_ref().is_some_and(|browser| browser.is_typing(window, cx))
+            || self.page_in_use(window, cx).is_some()
             || self.is_typing_in_view(window, cx)
             || self.transcript.read(cx).answer_field().is_some()
     }
@@ -1312,7 +1313,8 @@ impl Workspace {
     }
 
     pub fn is_in_browser(&self, window: &Window, cx: &Context<Self>) -> bool {
-        self.shows_tool(Tool::Browser) && self.browser.as_ref().is_some_and(|browser| browser.is_typing(window, cx))
+        let in_tool = self.browser.as_ref().is_some_and(|browser| browser.is_typing(window, cx));
+        (in_tool && self.shows_tool(Tool::Browser)) || self.page_in_use(window, cx).is_some()
     }
 
     /// Of the tool that has the keyboard, or else of the one in sight.
@@ -1321,6 +1323,8 @@ impl Workspace {
         if let Some(shell) = self.shell_in_use(window, cx) {
             // Behind the same tab strip.
             self.new_shell(Some(Block::Shell(shell).id()), None, cx);
+        } else if let Some(page) = self.page_in_use(window, cx) {
+            self.new_page_with(&Block::Page(page).id(), window, cx);
         } else if self.page == Page::Chat && (self.has_terminal_focus(window, cx) || has_terminal) {
             self.new_terminal(cx);
         } else {
@@ -1528,13 +1532,19 @@ impl Render for Workspace {
         let access = meta.access.as_deref().map_or("", access_label);
         let welcoming = self.welcoming.to(if welcome { 1. } else { 0. }, window, cx);
         self.prepare_terminal(window, cx);
+        self.prepare_pages(window, cx);
         // Views of the system are above all of ours, so they make way.
         let covered = self.palette.is_some() || self.row_menu.is_some() || self.icon_panel.is_some() || self.usage_open;
         let covered = covered || is_held || !is_chat;
         let sight = |tool| drawn.iter().find(|one| one.stack.shown() == Block::Tool(tool).id());
         let shows = |tool| !covered && sight(tool).is_some_and(|one| one.rests && !one.covered);
         if let Some(browser) = &self.browser {
-            browser.show(shows(Tool::Browser));
+            let own = drawn.iter().filter(|one| !covered && one.rests && !one.covered);
+            let own = own.filter_map(|one| match Block::parse(one.stack.shown()) {
+                Some(Block::Page(page)) => Some(page),
+                _ => None,
+            });
+            browser.show(shows(Tool::Browser), &own.collect::<Vec<_>>());
         }
         if let Some(files) = &self.files {
             files.show_editor(shows(Tool::Files));
@@ -1769,6 +1779,10 @@ impl Render for Workspace {
                 Some(Block::Shell(shell)) => {
                     let body = div().flex_1().min_h_0().relative().overflow_hidden();
                     Some(body.children(self.shell_of(&shell)).into_any_element())
+                }
+                Some(Block::Page(page)) => {
+                    let body = self.render_page_block(&page, theme, cx);
+                    Some(div().flex_1().min_h_0().relative().overflow_hidden().child(body).into_any_element())
                 }
                 Some(Block::View(view)) => {
                     let body = self.render_view(&view, one.stack.bounds.w, theme, cx);
