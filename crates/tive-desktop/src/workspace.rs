@@ -132,6 +132,14 @@ pub struct Workspace {
     pub last_tool: Tool,
     /// What was beside the chats until the panel was closed.
     pub put_away: Option<tive_core::layout::Layout>,
+    /// The number of this project's layout, as the bridge last told it.
+    pub layout_rev: u64,
+    /// The layout last sent or taken, so that a change is sent to the bridge once.
+    pub layout_sent: Option<tive_core::layout::Layout>,
+    /// The project whose layout has been taken from the bridge.
+    layout_folder: Option<String>,
+    /// What the app had in its settings has been handed to a bridge that keeps layouts.
+    migrated_layout: bool,
     /// The corner of the page in the window.
     pub page_at: (f32, f32),
     pub changes: Option<Changes>,
@@ -290,6 +298,10 @@ impl Workspace {
             blocks: Blocks::default(),
             last_tool: Tool::Changes,
             put_away: None,
+            layout_rev: 0,
+            layout_sent: None,
+            layout_folder: None,
+            migrated_layout: false,
             page_at: (0., 0.),
             changes: None,
             files: None,
@@ -377,6 +389,97 @@ impl Workspace {
     // --- the bridge ---
 
     /// Something for the chat looked at.
+    // --- the layout ---
+
+    /// The folder of the chat that is looked at, as the bridge knows it.
+    pub(crate) fn active_folder(&self, cx: &gpui::App) -> Option<String> {
+        let column = self.columns.iter().find(|column| column.id == self.active)?;
+        column.transcript.read(cx).replica.meta.cwd.clone()
+    }
+
+    /// The bridge keeps layouts, so the app follows it instead of its own settings.
+    pub(crate) fn follows_bridge(&self, cx: &gpui::App) -> bool {
+        let home = self.columns.iter().find(|column| column.id == self.home);
+        home.is_some_and(|column| column.transcript.read(cx).replica.layouts_known)
+    }
+
+    /// Every project's layout arrived. Hand over what the app had once, then follow.
+    pub(crate) fn layouts_listed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.layout_folder = None;
+        self.sync_layout(window, cx);
+    }
+
+    /// Follows the bridge's layout for the project looked at, once per project.
+    pub(crate) fn sync_layout(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(folder) = self.active_folder(cx) else { return };
+        if self.layout_folder.as_deref() == Some(&*folder) {
+            return;
+        }
+        self.layout_folder = Some(folder.clone());
+        if !self.follows_bridge(cx) {
+            return;
+        }
+        let known = self
+            .columns
+            .iter()
+            .find(|column| column.id == self.home)
+            .map(|column| column.transcript.read(cx).replica.layouts.clone())
+            .unwrap_or_default();
+        if let Some(one) = known.into_iter().find(|one| one["folder"].as_str() == Some(&*folder)) {
+            return self.take_layout(&one, window, cx);
+        }
+        // The bridge has nothing for this project: what the app had is taken over.
+        if self.migrated_layout {
+            return;
+        }
+        self.migrated_layout = true;
+        if let Some(prefs_layout) = cx.global::<Prefs>().blocks.clone().filter(|layout| !layout.is_empty()) {
+            self.layout_sent = Some(prefs_layout.clone());
+            self.request_home(json!({"type": "layout_set", "folder": folder, "rev": 0, "layout": prefs_layout}));
+            Prefs::change(cx, |prefs| prefs.blocks = None);
+        }
+    }
+
+    /// One project's layout changed, here or on another device.
+    pub(crate) fn layout_said(&mut self, frame: &Value, window: &mut Window, cx: &mut Context<Self>) {
+        if frame["folder"].as_str().is_none_or(|folder| self.active_folder(cx).as_deref() != Some(folder)) {
+            return;
+        }
+        self.take_layout(frame, window, cx);
+    }
+
+    /// Applies a layout the bridge sent, unless it is the one we just sent.
+    pub(crate) fn take_layout(&mut self, one: &Value, window: &mut Window, cx: &mut Context<Self>) {
+        let Ok(layout) = serde_json::from_value::<tive_core::layout::Layout>(one["layout"].clone()) else { return };
+        let rev = one["rev"].as_u64().unwrap_or(0);
+        self.layout_rev = self.layout_rev.max(rev);
+        if self.layout_sent.as_ref() == Some(&layout) {
+            return;
+        }
+        self.layout_sent = Some(layout.clone());
+        self.blocks.restore(Some(layout), self.active);
+        self.tools_shown(window, cx);
+        cx.notify();
+    }
+
+    /// Keeps the layout: with the bridge if it keeps layouts, else in the settings.
+    pub fn save_layout(&mut self, kept: tive_core::layout::Layout, cx: &mut Context<Self>) {
+        if !self.follows_bridge(cx) {
+            if cx.global::<Prefs>().blocks.as_ref() != Some(&kept) {
+                Prefs::change(cx, |prefs| prefs.blocks = Some(kept));
+            }
+            return;
+        }
+        if self.layout_sent.as_ref() == Some(&kept) {
+            return;
+        }
+        self.layout_sent = Some(kept.clone());
+        if let Some(folder) = self.active_folder(cx) {
+            self.request_home(json!({"type": "layout_set", "folder": folder, "rev": self.layout_rev,
+                "layout": kept}));
+        }
+    }
+
     pub fn bridge_event(&mut self, event: Event, window: &mut Window, cx: &mut Context<Self>) {
         let had_question = self.transcript.read(cx).answer_field().is_some();
         match &event {
@@ -439,6 +542,8 @@ impl Workspace {
                 Change::Transcribed(frame) => self.voice_written(&frame, window, cx),
                 Change::Listing(frame) => self.folders_listed(&frame, window, cx),
                 Change::Pages if self.active == self.home => self.pages_listed(cx),
+                Change::Layouts if self.active == self.home => self.layouts_listed(window, cx),
+                Change::Layout(frame) if self.active == self.home => self.layout_said(&frame, window, cx),
                 Change::Page(frame) if self.active == self.home => self.page_said(&frame, window, cx),
                 Change::BrowserAsk(frame) if self.active == self.home => self.browser_asked(frame, window, cx),
                 Change::Terminals => self.terminals_listed(window, cx),
@@ -637,6 +742,7 @@ impl Workspace {
         self.flush(cx);
         self.clear_search(cx);
         self.reveal_open(cx);
+        self.sync_layout(window, cx);
         self.focus_main(window, cx);
     }
 

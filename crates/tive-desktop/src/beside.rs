@@ -150,6 +150,8 @@ impl Workspace {
             match change {
                 Change::Terminal(frame) if id == self.home => self.terminal_said(&frame, cx),
                 Change::Pages if id == self.home => self.pages_listed(cx),
+                Change::Layouts if id == self.home => self.layouts_listed(window, cx),
+                Change::Layout(frame) if id == self.home => self.layout_said(&frame, window, cx),
                 Change::Page(frame) if id == self.home => self.page_said(&frame, window, cx),
                 Change::BrowserAsk(frame) if id == self.home => self.browser_asked(frame, window, cx),
                 Change::Toast(text) => self.show_toast(text, cx),
@@ -232,6 +234,7 @@ impl Workspace {
         self.chat_changed();
         self.mark_seen(cx);
         self.refresh_panel(cx);
+        self.sync_layout(window, cx);
         self.focus_main(window, cx);
         cx.notify();
     }

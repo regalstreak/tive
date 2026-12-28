@@ -39,7 +39,9 @@ Everything on the page is a block with a place of its own: a chat (`chat:<column
 - A block is laid out at the size it will have and cut off meanwhile, so nothing is laid out anew while it moves.
 - Views of the system (message box, web pages, editor, players) lie above all we draw. One that a layer covers, or while
   a block is held, hides; the message box leaves a stand-in.
-- The layout is kept in the settings of the app, with one chat, and follows whichever chat is looked at.
+- The layout belongs to the bridge (`hub/layouts.rs`), one per project folder, with tabs; the app follows it and sends a
+  change when a person or an agent is done, never on every frame of a drag. An older bridge has no such frames, and then
+  the app keeps the layout in its settings as before; what was there is taken over once, the first time a new bridge is met.
 
 Not there yet: the list of chats as a block, a canvas, agents that arrange blocks, and phones.
 

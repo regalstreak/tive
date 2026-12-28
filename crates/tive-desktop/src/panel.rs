@@ -189,9 +189,7 @@ impl Workspace {
 
     pub fn keep_layout(&mut self, cx: &mut Context<Self>) {
         let kept = self.blocks.kept(self.active);
-        if cx.global::<Prefs>().blocks.as_ref() != Some(&kept) {
-            Prefs::change(cx, |prefs| prefs.blocks = Some(kept));
-        }
+        self.save_layout(kept, cx);
     }
 
     pub fn choose_block(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {

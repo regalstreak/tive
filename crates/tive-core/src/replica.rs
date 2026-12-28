@@ -37,6 +37,10 @@ pub enum Change {
     Schedules,
     /// An answer about git: `changes`, `diff`, `pull_request`, or an error.
     Git(Value),
+    /// Every project's layout, as the bridge keeps it: `{folder, rev, layout}`.
+    Layouts,
+    /// One project's layout, changed here or on another device.
+    Layout(Value),
     /// Chats in which `query` was said; more may come unless `complete`.
     Found {
         query: String,
@@ -881,6 +885,10 @@ pub struct Replica {
     pub pairing: Option<String>,
     pub schedules: Vec<Schedule>,
     pub terminals: Vec<Shell>,
+    /// Every project's layout, as the bridge keeps it: `{folder, rev, layout}`.
+    pub layouts: Vec<Value>,
+    /// The bridge keeps layouts, so the app follows it instead of its own settings.
+    pub layouts_known: bool,
     pub pages: Vec<Page>,
     pub plugins: Vec<Plugin>,
     /// Those of ours that are not there yet.
@@ -1303,6 +1311,20 @@ impl Replica {
                 self.terminals = parse(&frame["terminals"]);
                 self.terminal_tabs = parse(&frame["tabs"]);
                 vec![Change::Terminals]
+            }
+            "layouts" => {
+                self.layouts = parse(&frame["layouts"]);
+                self.layouts_known = true;
+                vec![Change::Layouts]
+            }
+            "layout" => {
+                let folder = frame["folder"].as_str().unwrap_or_default().to_owned();
+                let entry = json!({"folder": folder, "rev": frame["rev"], "layout": frame["layout"]});
+                match self.layouts.iter_mut().find(|one| one["folder"] == json!(folder)) {
+                    Some(known) => *known = entry,
+                    None => self.layouts.push(entry),
+                }
+                vec![Change::Layout(frame)]
             }
             "terminal_started" | "terminal_output" | "terminal_size" => vec![Change::Terminal(frame)],
             "terminal_closed" => vec![Change::TerminalClosed(parse(&frame["terminal"]), parse(&frame["name"]))],
