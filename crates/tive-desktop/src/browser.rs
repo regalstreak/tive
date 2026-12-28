@@ -637,7 +637,7 @@ impl Workspace {
         out.filter(has_keys).map(|tab| tab.key.clone()).next()
     }
 
-    #[cfg(any(debug_assertions, feature = "pictures"))]
+    /// For the steps that test the app, which are in every build.
     pub fn describe_pages(&self) -> String {
         let Some(browser) = &self.browser else { return "none".into() };
         let one = |tab: &Tab| {
