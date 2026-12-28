@@ -11,10 +11,11 @@ mod layouts;
 mod notice;
 mod prompts;
 mod settings;
+mod updates;
 mod usage;
 mod watching;
 
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -124,6 +125,11 @@ pub enum Msg {
     /// Something that was put away until later is due back.
     Later,
     LookAtPulls,
+    /// An agent was updated, or not.
+    Updated {
+        agent: &'static str,
+        ended: Value,
+    },
     /// One of several that did the same was kept.
     Kept(Box<compare::Kept>),
     /// How a pull request stands that a chat watches, and who asked GitHub.
@@ -622,6 +628,8 @@ struct State {
     plans: HashMap<&'static str, (Instant, Vec<Value>)>,
     /// Installed agents, and where.
     programs: HashMap<&'static str, PathBuf>,
+    /// How the last update of each agent went.
+    updates: BTreeMap<&'static str, Value>,
     /// Processes that serve all chats of their agent.
     probe: Option<(&'static str, Agent)>,
     to_probe: Vec<&'static str>,
@@ -778,6 +786,7 @@ pub async fn run(config: Config) -> anyhow::Result<()> {
         plans: HashMap::new(),
         looks: HashMap::new(),
         versions: back::load(&config.state_dir),
+        updates: BTreeMap::new(),
         programs: kinds().into_iter().filter_map(|kind| Some((kind.id, program(&config, kind)?))).collect(),
         probe: None,
         to_probe: Vec::new(),
@@ -907,6 +916,7 @@ impl State {
                 self.send(id, &self.prompts.wire());
                 self.send(id, &self.settings.wire());
                 self.send(id, &self.used.wire());
+                self.send(id, &self.updates_wire());
                 self.send(id, &json!({"type": "schedules", "schedules": self.schedules.wire()}));
                 self.send(id, &self.pages.wire());
                 self.send(id, &self.plugins.wire());
@@ -998,6 +1008,7 @@ impl State {
             }
             Msg::Later => self.later_due(),
             Msg::LookAtPulls => self.look_at_pulls(),
+            Msg::Updated { agent, ended } => self.updated(agent, ended),
             Msg::Kept(kept) => self.kept(*kept),
             Msg::PullSeen { sid, pull, me } => self.pull_seen(&sid, &pull, &me),
             Msg::Loaded { sid, transcript } => self.loaded(&sid, transcript),
@@ -3320,6 +3331,7 @@ impl State {
             || self.comment_command(conn, &command)
             || self.watch_command(conn, &command)
             || self.compare_command(conn, &command)
+            || self.update_command(conn, &command)
             || self.settings_command(conn, &command)
         {
             return;

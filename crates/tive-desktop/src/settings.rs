@@ -538,6 +538,8 @@ impl Workspace {
         }
         let replica = &self.transcript.read(cx).replica;
         let (agents, missing) = (replica.agents.clone(), replica.missing.clone());
+        let updates = replica.updates.clone();
+        let updating = updates.iter().any(|update| update.state == "running");
         let chosen = cx.global::<Prefs>().agent.clone();
         let rows: Vec<_> = agents
             .into_iter()
@@ -596,6 +598,8 @@ impl Workspace {
                         div().flex().items_center().gap(px(8.)).child(control).child(remove).into_any_element()
                     }
                 };
+                let update = updates.iter().find(|update| update.agent == agent.id);
+                let detail = update.map_or(detail, |update| update.says.clone().into());
                 row(ui::agent_icon(&agent.id, &theme), agent.name, detail, control, ready, theme)
             })
             .collect();
@@ -637,6 +641,10 @@ impl Workspace {
                     .child(
                         ui::button("add-agent", "Add an agent", &theme)
                             .on_click(cx.listener(|this, _, window, cx| this.add_agents(window, cx))),
+                    )
+                    .child(
+                        ui::button("update-agents", if updating { "Updating…" } else { "Update all" }, &theme)
+                            .on_click(cx.listener(|this, _, _, cx| this.request(json!({"type": "agents_update"}), cx))),
                     )
                     .child(ui::button("check-agents", "Check again", &theme).on_click(cx.listener(
                         |this, _, _, cx| {

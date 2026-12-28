@@ -145,6 +145,9 @@ struct Usage: Equatable {
 struct Totals: Equatable { let files: Int, additions: Int, deletions: Int }
 
 /// How much of a plan is used, from 0 to 1, and when that starts over.
+/// The last update of an agent: `running`, `updated`, `current`, `failed` or `by hand`, and that as a sentence.
+struct Update: Equatable { let agent: String, state: String, says: String }
+
 /// What is left of the plan of an agent, and by limit whether that lasts.
 struct Plan: Equatable, Identifiable {
     let agent: String, name: String, left: String?, paces: [String: String]

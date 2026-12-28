@@ -58,10 +58,16 @@ struct SettingsPage: View {
                         ForEach(store.agents) { agent in
                             let ready = agent.problem == nil
                             if agent.id != store.agents.first?.id { Rule(inset: 65) }
-                            Line(title: agent.name, detail: ready ? "\(agent.models.count) models" : "Not ready on your computer", icon: "agent-" + agent.id, dim: !ready, onTap: ready ? { prefs.agent = agent.id } : nil) {
+                            let update = store.updates.first { $0.agent == agent.id }?.says
+                            Line(title: agent.name, detail: update ?? (ready ? "\(agent.models.count) models" : "Not ready on your computer"), icon: "agent-" + agent.id, dim: !ready, onTap: ready ? { prefs.agent = agent.id } : nil) {
                                 if prefs.agent == agent.id { Icon("check", 20, .accent) }
                                 else if !ready { Pill("Check again", height: 34) { store.request("models", ["refresh": true]); store.toast = "Asking your agents again…" } }
                             }
+                        }
+                        if !store.agents.isEmpty {
+                            Rule(inset: 16)
+                            let busy = store.updates.contains { $0.state == "running" }
+                            Line(title: busy ? "Updating…" : "Update all agents", detail: "Each on your computer, by its own command", onTap: busy ? nil : { store.request("agents_update") }) {}
                         }
                         if store.agents.isEmpty { Line(title: "Not connected", detail: "Your agents show up here once it is") {} }
                     }

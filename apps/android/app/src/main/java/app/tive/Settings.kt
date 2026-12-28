@@ -60,7 +60,8 @@ fun SettingsPage(store: Store, nav: Navigator, askToNotify: () -> Unit, onBack: 
                     if (ix > 0) Rule(INSET)
                     val ready = agent.problem == null
                     val pick = { chosen = agent.id; store.prefs.agent = agent.id }
-                    val detail = if (ready) "${agent.models.size} models" else "Not ready on your computer"
+                    val update = store.updates.firstOrNull { it.agent == agent.id }?.says
+                    val detail = update ?: if (ready) "${agent.models.size} models" else "Not ready on your computer"
                     Line(agent.name, detail, "agent-${agent.id}", !ready, pick.takeIf { ready }) {
                         if (chosen == agent.id) Icon("check", size = 20.dp, color = colors.accent)
                         if (!ready) Pill("Check again", height = 36.dp) {
@@ -69,7 +70,12 @@ fun SettingsPage(store: Store, nav: Navigator, askToNotify: () -> Unit, onBack: 
                         }
                     }
                 }
-                if (store.agents.isEmpty()) Line("Not connected", "Your agents show up here once it is")
+                if (store.agents.isNotEmpty()) {
+                    Rule(INSET)
+                    val busy = store.updates.any { it.state == "running" }
+                    val update = { store.request("agents_update") }
+                    Line(if (busy) "Updating…" else "Update all agents", "Each on your computer, by its own command", "download", onTap = update.takeIf { !busy })
+                } else Line("Not connected", "Your agents show up here once it is")
             }
         }
 

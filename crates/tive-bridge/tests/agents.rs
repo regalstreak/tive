@@ -370,6 +370,41 @@ fn several_agents_do_the_same_and_the_user_keeps_one() {
     assert_eq!(git(&["worktree", "list"]).lines().count(), 1);
 }
 
+#[test]
+#[cfg(unix)]
+fn agents_are_updated_by_their_own_commands() {
+    use std::os::unix::fs::PermissionsExt as _;
+    let folder = std::env::temp_dir().join(format!("tive-updates-{}", uuid::Uuid::new_v4().simple()));
+    std::fs::create_dir_all(&folder).unwrap();
+    let agent = |name: &str, update: &str| {
+        let path = folder.join(name);
+        let script = format!(
+            "#!/bin/sh\ncase \"$1\" in\n--version) cat \"$0.v\" 2>/dev/null || echo '1.0.0 (It)' ;;\nupdate|upgrade) {update} ;;\n*) exit 1 ;;\nesac\n"
+        );
+        std::fs::write(&path, script).unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+        path.to_str().unwrap().to_owned()
+    };
+    let new = agent("new", "echo 'v1.1.0' > \"$0.v\"");
+    let (same, bad) = (agent("same", "echo fine"), agent("bad", "echo 'no permission to write' >&2; exit 3"));
+    let bridge =
+        Bridge::start_with_acp(&[("TIVE_CLAUDE_BIN", &new), ("TIVE_CODEX_BIN", &same), ("TIVE_CURSOR_BIN", &bad)]);
+    let mut app = bridge.connect();
+    let from = app.mark();
+    app.send(json!({"type": "agents_update", "agents": ["claude", "codex", "cursor"]}));
+    let ended = app.wait(from, "all of them", |f| {
+        let updates = f["updates"].as_array().into_iter().flatten().collect::<Vec<_>>();
+        f["type"] == "agents_update" && updates.len() == 3 && updates.iter().all(|one| one["state"] != "running")
+    });
+    let says = |agent: &str| {
+        let one = ended["updates"].as_array().unwrap().iter().find(|one| one["agent"] == agent).unwrap();
+        text_of(one, "says")
+    };
+    assert_eq!(says("claude"), "Updated to 1.1.0");
+    assert_eq!(says("codex"), "Up to date");
+    assert_eq!(says("cursor"), "no permission to write");
+}
+
 /// Of several chats, only the one that is looked at says everything.
 fn ask_in(app: &mut Client, sid: &str, prompt: &str) -> String {
     app.open(sid);

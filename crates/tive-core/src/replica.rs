@@ -100,6 +100,8 @@ pub enum Change {
     Comments,
     /// What is left of the plans, or what the chats cost.
     Usage,
+    /// How the updates of agents go.
+    Updates,
     /// Open issues of the project, or why that is not known.
     Issues(Vec<Issue>, Option<String>),
     /// What the user chose for all devices.
@@ -493,6 +495,18 @@ pub struct Limit {
     pub used: f32,
     /// When it starts over, in milliseconds.
     pub resets_at: Option<i64>,
+}
+
+/// The last update of an agent.
+#[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq)]
+#[serde(default)]
+pub struct Update {
+    pub agent: String,
+    pub name: String,
+    /// `running`, `updated`, `current`, `failed` or `by hand`.
+    pub state: String,
+    /// The same as a sentence.
+    pub says: String,
 }
 
 /// The plan of an agent, as it last said.
@@ -1007,6 +1021,7 @@ pub struct Replica {
     pub comments: Vec<LineComment>,
     /// What is left for each agent, and what all chats cost in the last 30 days, in dollars.
     pub plans: Vec<Plan>,
+    pub updates: Vec<Update>,
     pub month: f64,
     /// What is said while the agent works waits until it is done, instead of steering it.
     pub waits: bool,
@@ -1244,6 +1259,15 @@ impl Replica {
         true
     }
 
+    /// Until the agent of this chat says how much is left, what it last said elsewhere holds.
+    fn know_limits(&mut self) {
+        if self.meta.limits.is_empty()
+            && let Some(plan) = self.plans.iter().find(|plan| plan.agent == self.meta.agent)
+        {
+            self.meta.limits.clone_from(&plan.limits);
+        }
+    }
+
     /// The chat that the open one was started from.
     pub fn parent(&self) -> Option<&SessionRow> {
         let row = self.sessions.iter().find(|row| Some(&row.sid) == self.open.as_ref())?;
@@ -1466,7 +1490,12 @@ impl Replica {
             "usage" => {
                 self.plans = parse(&frame["plans"]);
                 self.month = frame["cost"]["month"]["all"].as_f64().unwrap_or(0.);
+                self.know_limits();
                 vec![Change::Usage]
+            }
+            "agents_update" => {
+                self.updates = parse(&frame["updates"]);
+                vec![Change::Updates]
             }
             "comments" => {
                 if frame["sid"].as_str() != self.open.as_deref() {
@@ -1641,6 +1670,7 @@ impl Replica {
         self.going = None;
         self.seq = frame["seq"].as_u64().unwrap_or(0);
         self.meta = parse(&frame["meta"]);
+        self.know_limits();
         self.earlier = frame["start"].as_u64().unwrap_or(0) as usize;
         self.set_messages(serde_json::from_value(frame["messages"].take()).unwrap_or_default());
         // A prompt the bridge hasn't seen yet stays on screen.
@@ -1706,6 +1736,7 @@ impl Replica {
             }
             _ => {
                 self.meta = parse(&frame["meta"]);
+                self.know_limits();
                 vec![Change::Meta]
             }
         }

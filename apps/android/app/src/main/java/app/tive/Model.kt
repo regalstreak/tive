@@ -148,6 +148,10 @@ data class Going(val message: String = "", val files: Int = 0, val says: String 
 data class ShownFile(val path: String = "", val size: Long = 0)
 
 /** How much of a plan is used, from 0 to 1, and when that starts over. */
+/** The last update of an agent: `running`, `updated`, `current`, `failed` or `by hand`, and that as a sentence. */
+@Serializable
+data class Update(val agent: String = "", val name: String = "", val state: String = "", val says: String = "")
+
 /** What is left of the plan of an agent, and by limit whether that lasts. */
 @Serializable
 data class Plan(val agent: String = "", val name: String = "", val left: String? = null, val paces: Map<String, String> = emptyMap())
