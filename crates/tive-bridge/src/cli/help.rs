@@ -37,12 +37,15 @@ pub const COMMANDS: &[Command] = &[
         tool: "agent",
         group: "Other agents",
         about: "Has another agent do a part of the task; the user sees it work in this chat.",
-        usage: &["agent [--agent ID] [--name NAME] [--copy] [--fresh] [--key KEY] [--wait [--seconds N]] -- TASK..."],
+        usage: &[
+            "agent [--agent ID] [--model MODEL] [--thinking LEVEL] [--name NAME] [--copy] [--fresh] [--key KEY] [--wait [--seconds N]] -- TASK...",
+        ],
         example: "tive agent --name \"Fix the login\" --copy --wait -- fix the failing test in auth.rs",
         more: &[
             "It knows what was said in this chat, and has the pictures of the last message, unless --fresh.",
             "--copy gives it a copy of the project on a branch of its own: use that if both of you change files.",
             "--agent pi, claude, codex, opencode, ...; the same as you unless given.",
+            "--model by its name or a part of it, such as opus or gpt; a wrong one tells which there are.",
             "--wait prints its last words and the pictures it made once it is done. If that takes long, you are told",
             "later: go on, or end your turn. The same if you do not wait.",
         ],

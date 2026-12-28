@@ -36,6 +36,17 @@ pub struct Child {
     waited: Option<Instant>,
 }
 
+/// The first whose id or name is that, or else has all of its words.
+fn pick_model<'a>(models: &'a [Value], wanted: &str) -> Option<&'a Value> {
+    let wanted = wanted.trim().to_lowercase();
+    let words: Vec<_> =
+        wanted.split(|c: char| !c.is_alphanumeric() && c != '.').filter(|word| !word.is_empty()).collect();
+    let names = |model: &Value| [text_of(model, "modelId").to_lowercase(), text_of(model, "label").to_lowercase()];
+    let is_it = |model: &&Value| names(model).contains(&wanted);
+    let has_all = |model: &&Value| words.iter().all(|word| names(model).iter().any(|name| name.contains(word)));
+    models.iter().find(is_it).or_else(|| models.iter().find(has_all).filter(|_| !words.is_empty()))
+}
+
 impl Marks {
     /// The chat that started this one, as long as that shows.
     pub fn parent(&self, sid: &str) -> Option<&str> {
@@ -113,7 +124,7 @@ impl State {
 
     /// Starts an agent beside the one of this chat. It knows what was said here,
     /// and works in the same folder or in a copy of it.
-    fn start_beside(&mut self, conn: u64, sid: &str, command: &Value) -> Result<String, &'static str> {
+    fn start_beside(&mut self, conn: u64, sid: &str, command: &Value) -> Result<String, String> {
         // Or what already waits for the agent here.
         let waits = string(command, "message").map(str::to_owned);
         let given = match &waits {
@@ -132,26 +143,36 @@ impl State {
             false => self.pictures_sent(sid),
         };
         if text.trim().is_empty() && !has_files {
-            return Err("say what it is to do");
+            return Err("say what it is to do".into());
         }
         // A task that one agent gives to the next is done by nobody.
         if self.marks.depth(sid) >= if command["tells"] == true { 1 } else { DEEPEST } {
-            return Err("you were started for this task yourself; do it, or say that you cannot");
+            return Err("you were started for this task yourself; do it, or say that you cannot".into());
         }
-        let Some(old) = self.sessions.get(sid) else { return Err("no such session") };
+        let Some(old) = self.sessions.get(sid) else { return Err("no such session".into()) };
         let agent = string(command, "agent").unwrap_or(old.kind.id);
         if !self.programs.contains_key(agent) {
-            return Err("that agent is not installed");
+            return Err("that agent is not installed".into());
         }
         let mut session = Session::new(old.cwd.clone());
         session.kind = translate::kind(agent);
-        let model = command.get("model").filter(|m| m["modelId"].is_string()).cloned();
+        let wanted = string(command, "wants").filter(|wanted| !wanted.trim().is_empty());
+        let named = wanted.map(|wanted| self.model_named(agent, wanted)).transpose()?;
+        let model = named.or_else(|| command.get("model").filter(|m| m["modelId"].is_string()).cloned());
         let same = (agent == old.kind.id).then(|| (old.model.clone(), old.thinking.clone()));
         (session.model, session.thinking) = match (model, same) {
             (Some(model), _) => (model, None),
             (None, Some(same)) => same,
             (None, None) => (self.default_model(agent), None),
         };
+        if let Some(level) = string(command, "thinking").filter(|level| !level.is_empty()) {
+            let levels = self.catalogs.get(agent).map(|known| known.thinking_levels.clone()).unwrap_or_default();
+            let levels: Vec<_> = levels.iter().filter_map(Value::as_str).collect();
+            if !levels.is_empty() && !levels.contains(&level) {
+                return Err(format!("{agent} does not think “{level}”; there is {}", levels.join(", ")));
+            }
+            session.thinking = Some(level.to_owned());
+        }
         // Never more than the one that starts it. A pi without limits has none to
         // pass on, which is no reason for others to have none.
         let most = old.access(sid, &self.marks);
@@ -184,6 +205,16 @@ impl State {
         self.client_prompt(conn, &id, &prompt);
         self.save_marks();
         Ok(id)
+    }
+
+    /// A model of an agent by what it is called, or a part of that.
+    fn model_named(&self, agent: &str, wanted: &str) -> Result<Value, String> {
+        let known = self.catalogs.get(agent).map(|known| &known.models[..]).unwrap_or_default();
+        let models: Vec<Value> = known.iter().map(|model| json!(model)).collect();
+        pick_model(&models, wanted).cloned().ok_or_else(|| {
+            let names: Vec<_> = models.iter().map(|model| text_of(model, "label")).take(30).collect();
+            format!("{agent} has no model “{wanted}”; there is {}", names.join(", "))
+        })
     }
 
     /// For the chat that started it, which shows it in a line of its own.
@@ -421,7 +452,7 @@ impl State {
         let answer = match kind {
             "start_beside" => match self.start_beside(conn, sid, command) {
                 Ok(block) => json!({"type": "started_beside", "id": id, "sid": sid, "block": block}),
-                Err(why) => error(why),
+                Err(why) => error(&why),
             },
             "show_file" => {
                 let paths = command["paths"].as_array().into_iter().flatten().filter_map(Value::as_str);
@@ -470,5 +501,26 @@ impl State {
         };
         self.send(conn, &answer);
         true
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_model_is_found_by_a_part_of_its_name() {
+        let model = |id: &str, label: &str| json!({"modelId": id, "label": label});
+        let all = [
+            model("default", "Default"),
+            model("claude-opus-5-6", "Claude Opus 5.6"),
+            model("claude-opus-5-5", "Claude Opus 5.5"),
+        ];
+        let of = |wanted: &str| pick_model(&all, wanted).map(|model| text_of(model, "modelId"));
+        assert_eq!(
+            [of("opus"), of("Opus 5.5"), of("claude-opus-5-5")],
+            [Some("claude-opus-5-6"), Some("claude-opus-5-5"), Some("claude-opus-5-5")]
+        );
+        assert_eq!([of("gpt"), of(" - ")], [None, None]);
     }
 }

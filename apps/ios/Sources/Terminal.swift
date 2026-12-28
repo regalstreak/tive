@@ -29,9 +29,25 @@ final class TerminalView: UIView, UIKeyInput, UITextInputTraits {
     var hasText: Bool { true }
     override var canBecomeFirstResponder: Bool { true }
 
-    private let font = UIFont.monospacedSystemFont(ofSize: 12.5, weight: .regular), bold = UIFont.monospacedSystemFont(ofSize: 12.5, weight: .bold)
-    private lazy var cell = ("m" as NSString).size(withAttributes: [.font: font]).width
+    /// Of the text, by which everything else goes.
+    var size: CGFloat = 12.5 {
+        didSet {
+            if size == oldValue { return }
+            font = .monospacedSystemFont(ofSize: size, weight: .regular)
+            bold = .monospacedSystemFont(ofSize: size, weight: .bold)
+            cell = Self.wide(font)
+            line = (size * 1.32).rounded()
+            setNeedsLayout()
+            setNeedsDisplay()
+        }
+    }
+    var onPinched: (CGFloat) -> Void = { _ in }
+    private var font = UIFont.monospacedSystemFont(ofSize: 12.5, weight: .regular), bold = UIFont.monospacedSystemFont(ofSize: 12.5, weight: .bold)
+    private lazy var cell = Self.wide(font)
     private lazy var line = (12.5 * 1.32).rounded()
+    private var pinchedFrom: CGFloat = 12.5
+
+    private static func wide(_ font: UIFont) -> CGFloat { ("m" as NSString).size(withAttributes: [.font: font]).width }
     private let edge: CGFloat = 12
     private var scrolled: CGFloat = 0
     private var told = (0, 0)
@@ -43,7 +59,9 @@ final class TerminalView: UIView, UIKeyInput, UITextInputTraits {
         isAccessibilityElement = true
         accessibilityLabel = "Terminal"
         addGestureRecognizer(UITapGestureRecognizer(target: self, action: #selector(tapped)))
+        addGestureRecognizer(UIPinchGestureRecognizer(target: self, action: #selector(pinched)))
         let pan = UIPanGestureRecognizer(target: self, action: #selector(panned))
+        pan.maximumNumberOfTouches = 1
         pan.delegate = self
         addGestureRecognizer(pan)
     }
@@ -57,6 +75,13 @@ final class TerminalView: UIView, UIKeyInput, UITextInputTraits {
     }
 
     @objc private func tapped() { _ = becomeFirstResponder() }
+
+    @objc private func pinched(_ pinch: UIPinchGestureRecognizer) {
+        if pinch.state == .began { pinchedFrom = size }
+        // In steps, as every one lays out the whole terminal anew.
+        let next = min(max((pinchedFrom * pinch.scale * 2).rounded() / 2, 7), 24)
+        if next != size { size = next; onPinched(next) }
+    }
 
     @objc private func panned(_ pan: UIPanGestureRecognizer) {
         scrolled += pan.translation(in: self).y / line
@@ -168,6 +193,7 @@ struct TerminalPage: View {
     @State private var control = false
     @State private var view: TerminalView?
     @State private var room: [Int] = []
+    @AppStorage("terminal text") private var size = 12.5
 
     var body: some View {
         let shell = store.shell
@@ -182,6 +208,8 @@ struct TerminalPage: View {
                     view.onSize = { columns, lines in DispatchQueue.main.async { room = [columns, lines] } }
                     view.onKey = { name, text, held in key(name, text, hold: control || held.contains(.control), shift: held.contains(.shift), alt: held.contains(.alternate)) }
                     view.onText = { store.terminal("key", ["key": "", "text": $0]) }
+                    view.size = size
+                    view.onPinched = { size = $0 }
                     view.onScroll = { store.terminal("scroll", ["lines": $0]) }
                 }
                 if shell == nil { Working() }
@@ -195,7 +223,7 @@ struct TerminalPage: View {
                     button("^C") { key("c", hold: true) }
                     ForEach([("left", "←"), ("up", "↑"), ("down", "↓"), ("right", "→")], id: \.0) { name, sign in button(sign) { key(name) } }
                     ForEach(["/", "-", "|", "~"], id: \.self) { sign in button(sign) { key(sign, sign) } }
-                    PasteKey { text in store.terminal("paste", ["text": text]) } onPicture: { picture in
+                    PasteKey { text in paste(text) } onPicture: { picture in
                         guard let picture, let file = outgoing("picture", picture) else { store.toast = "That picture could not be read"; return }
                         store.terminal("picture", ["mimeType": file.mime, "data": file.data])
                     }.frame(width: 62, height: 40)
@@ -215,6 +243,13 @@ struct TerminalPage: View {
             if let id = store.shell?.id, room.count == 2 { store.terminal("view", ["terminal": id, "columns": room[0], "lines": room[1]]) }
         }
         .onDisappear { store.terminal("leave") }
+    }
+
+    private func paste(_ text: String) {
+        let lines = text.trimmingCharacters(in: .newlines).split(separator: "\n", omittingEmptySubsequences: false).count
+        if lines < 2 { return store.terminal("paste", ["text": text]) }
+        let detail = "A terminal may run each of them at once.\n\n" + text.prefix(300)
+        store.questions.append(Question(title: "Paste \(lines) lines?", detail: detail, yes: "Paste", kind: .link) { store.terminal("paste", ["text": text]) })
     }
 
     private func close(_ one: Shell) {

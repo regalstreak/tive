@@ -57,12 +57,13 @@ pub async fn agent(mut bridge: Bridge, mut words: Words, out: &Out) -> anyhow::R
     let task = words.split_at_task("tive agent -- TASK")?.join(" ");
     ensure!(!task.trim().is_empty(), "say what it is to do");
     let (name, agent) = (words.option("--name")?, words.option("--agent")?);
+    let (model, thinking) = (words.option("--model")?, words.option("--thinking")?);
     let (copy, fresh, key) = (words.flag("--copy"), words.flag("--fresh"), words.option("--key")?);
     let waits = words.flag("--wait");
     let patience = words.number("--seconds")?;
     words.nothing_left("agent")?;
     let ask = json!({"text": task, "name": name, "agent": agent, "copy": copy, "fresh": fresh, "tells": true,
-        "key": key});
+        "key": key, "wants": model, "thinking": thinking});
     let made =
         bridge.ask("start_beside", ask).await.context("only an agent in a chat of Tive can start another").map_err(
             |why| {

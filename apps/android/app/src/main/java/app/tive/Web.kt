@@ -521,6 +521,12 @@ fun WebPage(store: Store, nav: Navigator) {
         }
     }
     LaunchedEffect(folder, store.connected) { store.command("servers") }
+    LaunchedEffect(store.wantsPage) {
+        val page = store.wantsPage ?: return@LaunchedEffect
+        store.wantsPage = null
+        if (tab.address.isNotEmpty()) tabs.add()
+        visit(tabs.chosen, page)
+    }
     // A tab from before loads again once it is looked at, and one whose view was lost.
     LaunchedEffect(tab, store.connected, web == null) {
         if (store.connected && tab.web == null && tab.address.isNotEmpty() && tab.problem == null) visit(tab, tab.address)

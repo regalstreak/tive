@@ -145,6 +145,9 @@ class Store(private val context: Context) {
     /** What was searched for in the open chat, and which messages say it. */
     var matches by mutableStateOf<Pair<String, List<Int>>>("" to emptyList())
 
+    /** A page of the computer that the browser is to open. */
+    var wantsPage by mutableStateOf<String?>(null)
+
     val prefs = Prefs(context)
     val notices = Notices(context)
     val saves = Saves(context, this)
@@ -1013,6 +1016,14 @@ class Prefs(context: Context) {
         set(value) {
             appearanceState = value
             stored.edit { putString("appearance", value) }
+        }
+
+    private var terminalState by mutableStateOf(stored.getFloat("terminal text", 12.5f))
+    var terminalText: Float
+        get() = terminalState
+        set(value) {
+            terminalState = value
+            stored.edit { putFloat("terminal text", value) }
         }
 
     private var stayState by mutableStateOf(stored.getBoolean("stay", false))
