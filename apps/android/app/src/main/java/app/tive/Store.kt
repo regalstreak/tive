@@ -148,6 +148,9 @@ class Store(private val context: Context) {
     /** What is said while the agent works reaches it at once. The same on all devices. */
     var steers by mutableStateOf(true)
     var prompts by mutableStateOf<List<SavedPrompt>>(emptyList())
+    /** Open ones of the project; null while they are asked for. */
+    var issues by mutableStateOf<List<Issue>?>(null)
+    var issuesProblem by mutableStateOf<String?>(null)
     /** On changed lines of the open chat, until they are sent to the agent. */
     var comments by mutableStateOf<List<LineComment>>(emptyList())
 
@@ -254,6 +257,11 @@ class Store(private val context: Context) {
             }
         }
         "settings" -> ({ steers = update.flag("steers") })
+        "issues" -> {
+            val list = update.read<List<Issue>>("issues").orEmpty()
+            val problem = update.text("problem");
+            { issues = list; issuesProblem = problem }
+        }
         "comments" -> {
             val list = update.read<List<LineComment>>("comments").orEmpty();
             { comments = list }

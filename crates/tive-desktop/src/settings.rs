@@ -184,7 +184,7 @@ const GROUPS: [(&str, &[&str]); 5] = [
         ],
     ),
     ("Message", &["composer", "add", "attach", "voice", "stop"]),
-    ("Agent", &["model", "thinking", "access", "folder"]),
+    ("Agent", &["model", "thinking", "access", "folder", "issues"]),
     (
         "Tabs and blocks",
         &[

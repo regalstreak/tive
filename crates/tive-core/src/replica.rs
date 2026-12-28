@@ -98,6 +98,8 @@ pub enum Change {
     Prompts,
     /// The comments on changed lines that wait to be sent.
     Comments,
+    /// Open issues of the project, or why that is not known.
+    Issues(Vec<Issue>, Option<String>),
     /// What the user chose for all devices.
     Settings,
     /// The bridge stored the schedule just sent.
@@ -154,6 +156,21 @@ pub struct SessionRow {
     pub made: Vec<String>,
     /// How many that it started work right now. Set by `nested`.
     pub helpers: usize,
+}
+
+/// An open issue of the project.
+#[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq)]
+#[serde(default)]
+pub struct Issue {
+    pub number: u64,
+    pub title: String,
+    pub by: String,
+    pub labels: Vec<String>,
+    /// When something last happened to it, in milliseconds.
+    pub at: Option<i64>,
+    pub url: String,
+    /// What to ask an agent for.
+    pub task: String,
 }
 
 /// On a changed line, until it is sent to the agent.
@@ -1449,6 +1466,7 @@ impl Replica {
             }
             "servers" if ours => vec![Change::Servers(frame)],
             "dir_listing" => vec![Change::Listing(frame)],
+            "issues" if ours => vec![Change::Issues(parse(&frame["issues"]), parse(&frame["problem"]))],
             "speech" => {
                 self.speech = Some(parse(&frame));
                 vec![Change::Speech]

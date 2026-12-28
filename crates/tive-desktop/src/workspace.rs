@@ -102,6 +102,8 @@ pub struct Workspace {
     pub columns_made: u64,
     pub page: Page,
     pub palette: Option<Palette>,
+    /// Those of the project on GitHub, or why they are not known. None while it is asked.
+    pub issues: Option<(Vec<tive_core::replica::Issue>, Option<String>)>,
     pub slash: Option<SlashMenu>,
     pub row_menu: Option<RowMenu>,
     pub settings_tab: SettingsTab,
@@ -279,6 +281,7 @@ impl Workspace {
             columns_made: 0,
             page: Page::Chat,
             palette: None,
+            issues: None,
             slash: None,
             row_menu: None,
             settings_tab: SettingsTab::default(),
@@ -458,6 +461,7 @@ impl Workspace {
                 Change::Terminals => self.terminals_listed(window, cx),
                 // One just started answers whoever asked for it.
                 Change::Comments => self.comments_told(cx),
+                Change::Issues(issues, problem) => self.issues_listed(issues, problem, cx),
                 Change::Terminal(frame) if self.active == self.home || frame["type"] == "terminal_started" => {
                     self.terminal_said(&frame, cx);
                 }
@@ -1417,6 +1421,7 @@ impl Workspace {
             .on_action(|_: &FocusNext, window, cx| window.focus_next(cx))
             .on_action(|_: &FocusPrevious, window, cx| window.focus_prev(cx))
             .on_action(cx.listener(|this, _: &InParallel, _, cx| this.send_beside(cx)))
+            .on_action(cx.listener(|this, _: &ShowIssues, window, cx| this.show_issues(window, cx)))
             .on_action(cx.listener(|this, _: &ChooseFolder, window, cx| this.show_palette(Kind::Folders, window, cx)))
             .on_action(cx.listener(|this, _: &RenameChat, window, cx| {
                 if let Some(sid) = this.transcript.read(cx).replica.open.clone() {

@@ -22,6 +22,9 @@ enum Mark: Int { case blocked, working, unseen }
     private(set) var sessions: [Session] = []
     private(set) var schedules: [Schedule] = []
     private(set) var prompts: [SavedPrompt] = []
+    /// Open ones of the project; nil while they are asked for.
+    var issues: [Issue]?
+    private(set) var issuesProblem: String?
     /// On changed lines of the open chat, until they are sent to the agent.
     private(set) var comments: [LineComment] = []
     /// What is said while the agent works reaches it at once. The same on all devices.
@@ -190,6 +193,9 @@ enum Mark: Int { case blocked, working, unseen }
         case "settings":
             let now = u["steers"].flag
             return { [self] in steers = now }
+        case "issues":
+            let list = u["issues"].list.map(Issue.init), problem = u["problem"].text
+            return { [self] in (issues, issuesProblem) = (list, problem) }
         case "comments":
             let list = u["comments"].list.map(LineComment.init)
             return { [self] in comments = list }

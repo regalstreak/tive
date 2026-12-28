@@ -689,6 +689,7 @@ case "$1 $2" in
 END
 ;;
 "api "*) echo '[{"user":{"login":"bob"},"body":"This leaks","path":"src/a.rs","line":4,"created_at":"2026-12-01T11:00:00Z"}]' ;;
+"issue list") echo '[{"number":3,"title":"Slow","author":{"login":"eve"},"labels":[],"url":"https://g/3","updatedAt":"2026-12-01T10:00:00Z","body":"Very"},{"number":4,"title":"It crashes","author":{"login":"ann"},"labels":[{"name":"bug"}],"url":"https://g/4","updatedAt":"2026-12-02T10:00:00Z","body":""}]' ;;
 "repo view") echo SQUASH ;;
 "pr merge") echo "$@" > "$0.merged" ;;
 esac
@@ -710,6 +711,10 @@ esac
     assert_eq!(pull["blocks"], "Checks have to pass first");
     let said: Vec<_> = pull["comments"].as_array().unwrap().iter().map(|c| text_of(c, "text")).collect();
     assert_eq!(said, ["Nice!", "This leaks"]);
+
+    let issues = back(&mut app, json!({"type": "issues", "sid": sid}), "issues")["issues"].clone();
+    assert_eq!((&issues[0]["number"], &issues[1]["number"]), (&json!(4), &json!(3)), "the latest first");
+    assert!(text_of(&issues[1], "task").contains("what eve wrote") && text_of(&issues[1], "task").ends_with("> Very"));
 
     let from = app.frames.len();
     app.send(json!({"type": "pull_task", "sid": sid, "about": "comments", "pull": pull}));

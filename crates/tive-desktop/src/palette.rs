@@ -9,7 +9,7 @@ use gpui::{
     UniformListScrollHandle, Window, div, prelude::*, px, uniform_list,
 };
 use serde_json::{Value, json};
-use tive_core::replica::Model;
+use tive_core::replica::{Issue, Model};
 
 use crate::glass::{Glass, Material as _, more_below};
 use crate::input::{InputEvent, TextInput};
@@ -82,6 +82,8 @@ pub enum Kind {
     /// Folders of another computer, one after the other.
     Browse,
     Computers,
+    /// Of the project, on GitHub.
+    Issues,
     /// Text for a chat's new name.
     Rename(String),
     /// The same for the tab of a terminal.
@@ -178,6 +180,7 @@ impl Workspace {
             Kind::Folders => ("Choose a folder, or type a path", String::new()),
             Kind::Browse => ("Search folders", String::new()),
             Kind::Computers => ("Switch computer", String::new()),
+            Kind::Issues => ("Search issues", String::new()),
             Kind::Rename(sid) => {
                 let sessions = &self.transcript.read(cx).replica.sessions;
                 let title = sessions.iter().find(|s| s.sid == *sid).map(|s| s.title().to_owned());
@@ -300,7 +303,8 @@ impl Workspace {
                 own.chain(offered).collect()
             }
             Kind::Add => {
-                let own = [("attach", "Attach files"), ("folder", "Work in another folder")];
+                let own =
+                    [("attach", "Attach files"), ("folder", "Work in another folder"), ("issues", "Work on an issue")];
                 let own = own.into_iter().filter_map(|(id, label)| {
                     let shortcut = keys::find(id)?;
                     Some(Item {
@@ -458,6 +462,18 @@ impl Workspace {
                 };
                 known.chain([add]).collect()
             }
+            Kind::Issues => {
+                let issues = self.issues.iter().flat_map(|(issues, _)| issues);
+                issues
+                    .map(|one| Item {
+                        label: format!("#{}  {}", one.number, one.title),
+                        detail: if one.labels.is_empty() { one.by.clone() } else { one.labels.join(", ") },
+                        icon: None,
+                        current: false,
+                        choice: Choice::Prompt(one.task.clone()),
+                    })
+                    .collect()
+            }
             Kind::Rename(_) | Kind::RenameTerminal(_) | Kind::RenameTab(_) => Vec::new(),
         }
     }
@@ -583,6 +599,25 @@ impl Workspace {
             Choice::Computer(id) => self.look_at_computer(id, window, cx),
             Choice::AddComputer => self.add_computer(window, cx),
         }
+    }
+
+    /// Asks for the issues of the project, and lists them once they are here.
+    pub fn show_issues(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.issues = None;
+        self.command("issues", json!({}), cx);
+        self.show_palette(Kind::Issues, window, cx);
+    }
+
+    pub fn issues_listed(&mut self, issues: Vec<Issue>, problem: Option<String>, cx: &mut Context<Self>) {
+        self.issues = Some((issues, problem));
+        let Some(agent) = self.palette.as_ref().filter(|p| p.kind == Kind::Issues).map(|p| p.agent.clone()) else {
+            return;
+        };
+        let items = self.palette_items(&Kind::Issues, &agent, cx);
+        if let Some(palette) = &mut self.palette {
+            palette.items = items;
+        }
+        self.filter_palette(cx);
     }
 
     /// The folders in a folder of another computer.
@@ -794,7 +829,12 @@ impl Workspace {
         let (left, wide, docked) = self.palette_place(&kind, width);
         let renames = matches!(kind, Kind::Rename(_) | Kind::RenameTerminal(_) | Kind::RenameTab(_));
         let searches = !matches!(kind, Kind::Thinking | Kind::Access);
-        let hint = (count == 0 && !renames).then_some("Nothing matches");
+        let hint = (count == 0 && !renames).then(|| match (&kind, &self.issues) {
+            (Kind::Issues, None) => "Asking GitHub…".to_owned(),
+            (Kind::Issues, Some((_, Some(why)))) => why.clone(),
+            (Kind::Issues, Some((issues, _))) if issues.is_empty() => "There are no open issues".to_owned(),
+            _ => "Nothing matches".to_owned(),
+        });
         // Never under the composer, which is always on top.
         let tabs = palette.lists_models().then(|| self.render_agents(palette, theme, window, cx)).flatten();
         let problem = palette.lists_models().then(|| {

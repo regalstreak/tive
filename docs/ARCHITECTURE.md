@@ -101,6 +101,8 @@ Env: `PORT`, `PI_TOKEN` (comma-separated allowlist), `PI_CWD`, `PI_BIN`,
   more), of a conflict, and of comments by people who may change the project (`authorAssociation`). Never of what others
   or the user's own account wrote: anyone can comment on a public one, and an agent must not answer itself. It ends when
   the request is merged or closed, or after five rounds of failing checks, with a notice to the user.
+- **Issues** (`pulls::issues`). `issues {sid}` answers with the open ones of the repository, each with a `task`: the words an
+  app puts into the message box. They are never sent by themselves, as anyone can write an issue.
 - **Saved prompts** (`hub/prompts.rs`). `prompts` tells all devices those there are, `prompt_save {prompt: {id?,
   name, text}}` and `prompt_remove {prompt}` change them. The apps ask for what is `{{like this}}`.
 - **Free commands.** `tive help`, `show`, `list` and those about agents are never asked about (`is_ours`).

@@ -52,6 +52,13 @@ private val BLANK = Regex("""\{\{([^{}\n]{1,60})\}\}""")
 
 /** One to be used again. What is `{{like this}}` in it is asked for. */
 @Immutable
+/** An open issue of the project. */
+@Serializable
+data class Issue(
+    val number: Long = 0, val title: String = "", val by: String = "", val labels: List<String> = emptyList(),
+    val at: Long? = null, val task: String = "",
+)
+
 @Serializable
 data class LineComment(
     val path: String = "", val line: Int = 0, val removed: Boolean = false, val code: String = "", val text: String = "",

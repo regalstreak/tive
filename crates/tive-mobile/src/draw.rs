@@ -26,6 +26,7 @@ pub fn changes(replica: &Replica, live: Option<&Live>, changes: Vec<Change>, out
             Change::Reset => reset(replica, live),
             Change::Schedules => schedules(replica),
             Change::Prompts => prompts(replica),
+            Change::Issues(issues, problem) => json!({"t": "issues", "issues": issues, "problem": problem}),
             Change::Comments => json!({"t": "comments", "comments": replica.comments}),
             Change::Settings => settings(replica),
             Change::ScheduleSaved => json!({"t": "schedule_saved"}),

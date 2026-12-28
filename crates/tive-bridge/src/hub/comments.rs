@@ -95,10 +95,9 @@ impl Comments {
             String::from(if all.len() == 1 { "A comment on your change:\n" } else { "Comments on your changes:\n" });
         for one in all {
             let side = if one.removed { ", a line you removed" } else { "" };
-            write!(told, "\n**{}:{}**{side}\n", one.path, one.line).ok();
+            write!(told, "\n{}:{}{side}\n", one.path, one.line).ok();
             if !one.code.is_empty() {
-                // Code may have backticks of its own.
-                writeln!(told, "````\n{}\n````", one.code).ok();
+                writeln!(told, "> {}", one.code).ok();
             }
             writeln!(told, "{}", one.text).ok();
         }

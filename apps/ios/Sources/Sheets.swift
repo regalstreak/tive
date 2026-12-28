@@ -15,6 +15,7 @@ struct Sheets: ViewModifier {
                 switch sheet {
                 case .models: Models().presentationDetents([.fraction(0.86)])
                 case .sending: Sending().modifier(Fitted())
+                case .issues: IssuesSheet().presentationDetents([.medium, .large])
                 case .prompts(let fresh): PromptsSheet(fresh: fresh).presentationDetents([.medium, .large])
                 case .folders: Folders().presentationDetents([.fraction(0.7), .large])
                 case .add: Add().presentationDetents(store.agent?.commands.isEmpty == false ? [.fraction(0.72), .large] : [.height(340)])
@@ -254,6 +255,7 @@ private struct Add: View {
                 dismiss()
             }
             Option("Saved prompts", icon: "star") { nav.sheet = .prompts(nil) }
+            Option("Work on an issue", "From the project on GitHub", icon: "target") { nav.sheet = .issues }
             Option("Work in another folder", icon: "folder") { nav.sheet = .folders }
             if commands.isEmpty { Spacer() } else {
                 Search(query: $query, hint: "Search skills and commands").padding(6)

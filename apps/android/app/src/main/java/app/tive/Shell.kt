@@ -70,6 +70,7 @@ sealed interface Sheet {
     /** The ways to say something while the agent works: `now`, `later` or `beside`. */
     data class Sending(val pick: (String) -> Unit) : Sheet
     data class Prompts(val fresh: String? = null) : Sheet
+    data object Issues : Sheet
     data object Add : Sheet
     data object Folders : Sheet
     data object Usage : Sheet

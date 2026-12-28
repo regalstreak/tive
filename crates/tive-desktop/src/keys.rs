@@ -53,6 +53,7 @@ actions!(
         ChooseThinking,
         ChooseAccess,
         ChooseFolder,
+        ShowIssues,
         ChooseComputer,
         InParallel,
         FocusNext,
@@ -144,6 +145,7 @@ shortcuts! {
     "access", "Choose what the agent may do", "cmd-shift-a", Some("access"), ChooseAccess;
     "parallel", "Do what is typed in parallel", "cmd-shift-enter", None, InParallel;
     "folder", "Choose folder", "cmd-o", Some("folder"), ChooseFolder;
+    "issues", "Work on an issue", "", Some("issues"), ShowIssues;
     "attach", "Attach files", "cmd-u", None, AttachFiles;
     "computer", "Switch computer", "", Some("computer"), ChooseComputer;
     "changes", "Show changes", "cmd-shift-g", Some("changes"), ToggleChanges;
@@ -281,6 +283,7 @@ impl Shortcut {
             "search" => "search",
             "model" | "thinking" => "sliders",
             "folder" => "folder",
+            "issues" => "target",
             "computer" => "laptop",
             "attach" => "clip",
             "access" => "shield",

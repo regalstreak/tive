@@ -51,6 +51,7 @@ fun Sheets(store: Store, nav: Navigator, pickers: Pickers, sheet: Sheet) {
             Option("When it is done", "This waits until then", "clock", !store.steers) { close(); sheet.pick("later") }
             Option("Give it to another agent", "Both work at once", "parallel") { close(); sheet.pick("beside") }
         }
+        Sheet.Issues -> IssuesSheet(store, close)
         is Sheet.Prompts -> PromptsSheet(store, sheet.fresh, close)
         Sheet.Add -> Add(store, nav, pickers, close)
         Sheet.Folders -> Folders(store, close)
@@ -222,6 +223,7 @@ private fun Add(store: Store, nav: Navigator, pickers: Pickers, close: () -> Uni
             close()
         }
         Option("Saved prompts", if (store.prompts.isEmpty()) "To say again what you often say" else "", "star") { nav.sheet = Sheet.Prompts() }
+        Option("Work on an issue", "From the project on GitHub", "target") { nav.sheet = Sheet.Issues }
         Option("Work in another folder", icon = "folder") { nav.sheet = Sheet.Folders }
         if (commands.isEmpty()) return@Column
         Search(query, Modifier.padding(6.dp), "Search skills and commands") { query = it }

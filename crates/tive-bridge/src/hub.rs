@@ -3346,6 +3346,7 @@ impl State {
                 | "push"
                 | "pull_request"
                 | "pull"
+                | "issues"
                 | "pull_merge"
                 | "pull_task"
         );
@@ -3909,7 +3910,7 @@ impl State {
                 self.send_all(frames);
             }
             "changes" | "diff" | "discard" | "undo_turn" | "commit" | "push" | "pull_request" | "pull"
-            | "pull_merge" => {
+            | "pull_merge" | "issues" => {
                 self.git_command(conn, &sid, command);
             }
             // Agents that could be added, and adding one by its entry there or by a command.
@@ -4426,6 +4427,12 @@ fn run_git(cwd: &Path, sid: &str, kind: &str, command: &Value) -> Result<Value, 
             note = "Pushed".into();
         }
         "pull" => return Ok(json!({"type": "pull", "pull": crate::pulls::read(repo.root())?})),
+        "issues" => {
+            return Ok(match crate::pulls::issues(repo.root()) {
+                Ok(issues) => json!({"type": "issues", "issues": issues}),
+                Err(why) => json!({"type": "issues", "issues": [], "problem": why}),
+            });
+        }
         "pull_merge" => {
             crate::pulls::merge(repo.root(), command["number"].as_u64().ok_or("which one?")?)?;
             let pull = crate::pulls::read(repo.root()).unwrap_or_default();
