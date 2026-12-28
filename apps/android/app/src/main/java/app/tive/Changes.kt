@@ -12,6 +12,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.layout.layout
@@ -23,6 +25,8 @@ import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
 import kotlin.math.roundToInt
 
 private val TURN = "scope" to JsonPrimitive("turn")
@@ -48,6 +52,8 @@ fun ChangesPage(store: Store) {
     val files = standing?.files.orEmpty()
     // Rather than files, the page about the pull request.
     var pulls by remember(store.open) { mutableStateOf(false) }
+    // The comment that is being written.
+    var writing by remember(store.open) { mutableStateOf<LineComment?>(null) }
     LaunchedEffect(store.open) { store.pull = null; store.pullAsked = false; store.pullProblem = null }
     fun undo(path: String) {
         if (sure != path) {
@@ -124,12 +130,90 @@ fun ChangesPage(store: Store) {
                         file.binary -> item("${file.path} note") { Note(BINARY, Modifier) }
                         lines == null || wanted == file.path -> item("${file.path} waits") { Late { Box(Modifier.padding(20.dp)) { Working() } } }
                         lines.isEmpty() -> item("${file.path} note") { Note(NO_LINES, Modifier) }
-                        else -> items(lines.size, { "${file.path} $it" }) { DiffRow(lines[it], Modifier) }
+                        else -> items(lines.size, { "${file.path} $it" }) { ix ->
+                            val line = lines[ix]
+                            val about = LineComment(file.path, line.number, line.kind == "-", line.text)
+                            val known = store.comments.find { it.isAt(about) }
+                            Column {
+                                val row = if (line.kind == "~") Modifier else Modifier.tap { writing = known ?: about }
+                                DiffRow(line, row)
+                                when {
+                                    line.kind == "~" -> {}
+                                    writing?.isAt(about) == true -> WriteComment(known?.text.orEmpty(), { writing = null }) { text ->
+                                        store.comment(about.copy(text = text))
+                                        writing = null
+                                    }
+                                    known != null -> Commented(known) { writing = known }
+                                }
+                            }
+                        }
                     }
                 }
             }
         }
-        if (standing?.isRepo == true) Foot(store, standing)
+        if (writing == null && store.comments.isNotEmpty()) CommentBar(store)
+        // The keyboard has the room while a comment is written.
+        if (standing?.isRepo == true && writing == null) Foot(store, standing)
+        else if (writing != null) Spacer(Modifier.navigationBarsPadding().imePadding())
+    }
+}
+
+private fun LineComment.isAt(other: LineComment) = path == other.path && line == other.line && removed == other.removed
+
+/** Without words, the one at that line goes. */
+private fun Store.comment(about: LineComment) = request("comment_set", "comment" to buildJsonObject {
+    put("path", about.path)
+    put("line", about.line)
+    put("removed", about.removed)
+    put("code", about.code)
+    put("text", about.text.trim())
+}, "sid" to JsonPrimitive(open.orEmpty()))
+
+@Composable
+private fun Commented(comment: LineComment, onTap: () -> Unit) = Row(
+    Modifier.fillMaxWidth().padding(start = 38.dp, end = 8.dp, top = 5.dp, bottom = 5.dp)
+        .lit(Lit.Card, RoundedCornerShape(13.dp)).press(onTap = onTap).padding(horizontal = 12.dp, vertical = 9.dp),
+    Arrangement.spacedBy(9.dp),
+) {
+    Icon("chat", Modifier.padding(top = 3.dp), 14.dp, colors.faint)
+    Txt(comment.text, Modifier.weight(1f), size = 14.5.sp)
+}
+
+@Composable
+private fun WriteComment(before: String, onCancel: () -> Unit, onKeep: (String) -> Unit) {
+    var text by remember { mutableStateOf(before) }
+    val focus = remember { FocusRequester() }
+    LaunchedEffect(Unit) { focus.requestFocus() }
+    Column(
+        Modifier.fillMaxWidth().padding(start = 12.dp, end = 8.dp, top = 6.dp, bottom = 6.dp)
+            .lit(Lit.Card, RoundedCornerShape(16.dp)).padding(8.dp),
+    ) {
+        Box(Modifier.focusRequester(focus)) { Field(text, "What should change here?", bare = true) { text = it } }
+        Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(8.dp, Alignment.End), Alignment.CenterVertically) {
+            Pill("Cancel", height = 34.dp, onTap = onCancel)
+            if (before.isNotEmpty()) Pill("Remove", height = 34.dp) { onKeep("") }
+            Pill(if (before.isEmpty()) "Comment" else "Save", primary = true, enabled = text.isNotBlank(), height = 34.dp) { onKeep(text) }
+        }
+    }
+}
+
+/** How many wait, and sending them all at once. */
+@Composable
+private fun CommentBar(store: Store) {
+    var sure by remember { mutableStateOf(false) }
+    val sid = "sid" to JsonPrimitive(store.open.orEmpty())
+    val count = store.comments.size
+    Row(
+        Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp).lit(Lit.Card, RoundedCornerShape(20.dp))
+            .padding(start = 14.dp, end = 7.dp, top = 7.dp, bottom = 7.dp),
+        Arrangement.spacedBy(8.dp), Alignment.CenterVertically,
+    ) {
+        Txt(if (count == 1) "1 comment" else "$count comments", Modifier.weight(1f), size = 14.sp, color = colors.soft, lines = 1)
+        Pill(if (sure) "Tap again" else "Discard", height = 34.dp) {
+            if (sure) store.request("comments_drop", sid)
+            sure = !sure
+        }
+        Pill("Send", primary = true, height = 34.dp) { store.request("comments_send", sid, "whenDone" to JsonPrimitive(!store.steers)) }
     }
 }
 

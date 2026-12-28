@@ -22,6 +22,8 @@ enum Mark: Int { case blocked, working, unseen }
     private(set) var sessions: [Session] = []
     private(set) var schedules: [Schedule] = []
     private(set) var prompts: [SavedPrompt] = []
+    /// On changed lines of the open chat, until they are sent to the agent.
+    private(set) var comments: [LineComment] = []
     /// What is said while the agent works reaches it at once. The same on all devices.
     var steers = true
 
@@ -188,6 +190,9 @@ enum Mark: Int { case blocked, working, unseen }
         case "settings":
             let now = u["steers"].flag
             return { [self] in steers = now }
+        case "comments":
+            let list = u["comments"].list.map(LineComment.init)
+            return { [self] in comments = list }
         case "prompts":
             let list = u["prompts"].list.map(SavedPrompt.init)
             return { [self] in prompts = list }

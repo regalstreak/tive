@@ -104,7 +104,17 @@ impl Workspace {
                 }
                 self.take_layout(kept, window, cx);
             }
-            None => {}
+            // What was here at the last start may be of another project: its pages are not of this one.
+            None => {
+                let mut kept = self.blocks.kept(self.active);
+                let pages = kept.blocks().into_iter().filter(|id| matches!(Block::parse(id), Some(Block::Page(_))));
+                let pages: Vec<_> = pages.collect();
+                if !pages.is_empty() {
+                    pages.iter().for_each(|id| kept.remove(id));
+                    kept.leave_empty();
+                    self.take_layout(kept, window, cx);
+                }
+            }
         }
     }
 

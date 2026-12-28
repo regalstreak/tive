@@ -16,7 +16,7 @@ use serde_json::{Value, json};
 use tive_core::diff::{self, Kind, Line};
 use tive_core::highlight::{Token, highlight};
 use tive_core::kind;
-use tive_core::replica::Pull;
+use tive_core::replica::{LineComment as Comment, Pull};
 
 use crate::glass::{Glass, Material as _};
 use crate::input::{InputEvent, TextInput};
@@ -62,6 +62,10 @@ enum Row {
     Line(usize, usize),
     /// Said instead of a diff.
     Note(&'static str),
+    /// A comment, below the line it is about.
+    Comment(usize),
+    /// Where one is being written.
+    Writing,
     /// A diff on its way open or closed: as much of it as fits on the screen,
     /// uncovered from the top.
     Curtain(usize),
@@ -87,6 +91,13 @@ const BINARY: &str = "Not text, so there is nothing to show";
 const NO_LINES: &str = "Only its name or permissions changed";
 const LOADING: &str = "Loading…";
 
+/// A comment that is being written.
+struct Writing {
+    about: Comment,
+    field: Entity<TextInput>,
+    _typed: Subscription,
+}
+
 struct Unfolding {
     path: String,
     opens: bool,
@@ -109,6 +120,9 @@ pub struct Changes {
     late: HashSet<String>,
     /// The diff that is opening or closing, and how much of it shows.
     unfolding: Option<Unfolding>,
+    /// They wait to be sent, and are the same on all devices.
+    comments: Vec<Comment>,
+    writing: Option<Writing>,
     rows: Rc<Vec<Row>>,
     list: ListState,
     /// Of the list, which cannot be asked while it draws.
@@ -159,7 +173,18 @@ impl Changes {
             match self.diffs.get(&file.path) {
                 _ if file.binary => rows.push(Row::Note(BINARY)),
                 Some(lines) if lines.is_empty() => rows.push(Row::Note(NO_LINES)),
-                Some(lines) => rows.extend((0..lines.len()).map(|line| Row::Line(ix, line))),
+                Some(lines) => {
+                    for (at, shown) in lines.iter().enumerate() {
+                        rows.push(Row::Line(ix, at));
+                        let is_here = |one: &Comment| is_about(one, &file.path, &shown.line);
+                        let writes = self.writing.as_ref().is_some_and(|writing| is_here(&writing.about));
+                        if writes {
+                            rows.push(Row::Writing);
+                        } else {
+                            rows.extend(self.comments.iter().position(is_here).map(Row::Comment));
+                        }
+                    }
+                }
                 // It opens once it is here, which is mostly at once.
                 None if !self.late.contains(&file.path) => {}
                 None => rows.push(Row::Note(LOADING)),
@@ -225,7 +250,7 @@ impl Changes {
 
     /// The keyboard is in the commit message.
     pub fn is_typing(&self, window: &Window, cx: &gpui::App) -> bool {
-        let fields = [Some(&self.message), self.branch.as_ref()];
+        let fields = [Some(&self.message), self.branch.as_ref(), self.writing.as_ref().map(|writing| &writing.field)];
         fields.into_iter().flatten().any(|field| gpui::Focusable::focus_handle(field.read(cx), cx).is_focused(window))
     }
 
@@ -272,6 +297,8 @@ impl Workspace {
             diffs: HashMap::new(),
             late: HashSet::new(),
             unfolding: None,
+            comments: Vec::new(),
+            writing: None,
             rows: Rc::default(),
             list: ListState::new(0, ListAlignment::Top, px(400.)),
             room: gpui::Size::default(),
@@ -304,6 +331,8 @@ impl Workspace {
             changes.standing = Standing::default();
             changes.open.clear();
             changes.diffs.clear();
+            changes.writing = None;
+            changes.comments = self.transcript.read(cx).replica.comments.clone();
             changes.rebuild();
         }
         let scope = changes.turn.then_some("turn");
@@ -609,7 +638,9 @@ impl Workspace {
         let summary = standing.is_repo.then(|| self.render_change_summary(theme, window, cx));
         let foot = (standing.is_repo && !pulls).then(|| self.render_change_foot(theme, cx)).flatten();
         let body = if pulls { self.render_pull(theme, cx) } else { body };
-        div().size_full().flex().flex_col().children(summary).child(body).children(foot).into_any_element()
+        let comments = (standing.is_repo && !pulls).then(|| self.render_comment_bar(theme, cx)).flatten();
+        let page = div().size_full().flex().flex_col().children(summary).child(body);
+        page.children(comments).children(foot).into_any_element()
     }
 
     fn render_change_summary(&self, theme: Theme, window: &Window, cx: &Context<Self>) -> AnyElement {
@@ -746,6 +777,8 @@ impl Workspace {
                 div().when(at > 0, |d| d.pt(px(2.))).child(line).into_any_element()
             }
             Row::Note(text) => note(text, &theme).into_any_element(),
+            Row::Comment(at) => self.render_comment(at, &theme, cx),
+            Row::Writing => self.render_writing(&theme, cx),
             Row::Curtain(at) => changes.curtain(at, &theme, cx.global::<Prefs>().code_size()),
             Row::Line(at, line) => {
                 let file = &changes.standing.files[at];
@@ -754,12 +787,27 @@ impl Workspace {
                 let Some(line) = lines.get(line) else { return div().into_any_element() };
                 let language = kind::language(&file.path);
                 let (path, number) = (file.path.clone(), line.line.number);
+                let is_gap = line.line.kind == Kind::Gap;
+                let about = Comment {
+                    path: file.path.clone(),
+                    line: number,
+                    removed: line.line.kind == Kind::Removed,
+                    code: line.line.text.clone(),
+                    ..Comment::default()
+                };
                 let line = render_line(line, &language, &theme, cx.global::<Prefs>().code_size())
                     .id(("line", ix))
+                    .when(!is_gap, |d| d.cursor_pointer().hover(move |s| s.bg(theme.hover)))
                     .on_mouse_down(
                         MouseButton::Left,
                         cx.listener(move |this, event: &gpui::MouseDownEvent, window, cx| {
-                            if event.click_count == 2 {
+                            if is_gap {
+                                return;
+                            }
+                            if event.click_count == 1 {
+                                this.write_comment(about.clone(), window, cx);
+                            } else if event.click_count == 2 {
+                                this.stop_comment(window, cx);
                                 this.open_in_editor(&path, Some(number), window, cx);
                             }
                         }),
@@ -767,6 +815,183 @@ impl Workspace {
                 div().when(is_last, |d| d.pb(px(8.))).child(line).into_any_element()
             }
         }
+    }
+
+    // --- comments ---
+
+    /// The bridge told which there are.
+    pub fn comments_told(&mut self, cx: &mut Context<Self>) {
+        let comments = self.transcript.read(cx).replica.comments.clone();
+        let Some(changes) = &mut self.changes else { return };
+        if changes.comments != comments {
+            changes.comments = comments;
+            changes.rebuild();
+        }
+        cx.notify();
+    }
+
+    fn write_comment(&mut self, about: Comment, window: &mut Window, cx: &mut Context<Self>) {
+        self.keep_comment(cx);
+        let Some(changes) = &mut self.changes else { return };
+        let same = |one: &&Comment| (&one.path, one.line, one.removed) == (&about.path, about.line, about.removed);
+        let text = changes.comments.iter().find(same).map(|one| one.text.clone()).unwrap_or_default();
+        let field = cx.new(|cx| TextInput::new("What should change here?", "", cx));
+        field.update(cx, |field, cx| field.set_text(&text, cx));
+        let typed = cx.subscribe_in(&field, window, |this, _, event, window, cx| match event {
+            InputEvent::Submit => {
+                this.keep_comment(cx);
+                this.focus_main(window, cx);
+            }
+            InputEvent::Cancel => this.stop_comment(window, cx),
+            _ => cx.notify(),
+        });
+        window.focus(&gpui::Focusable::focus_handle(field.read(cx), cx), cx);
+        if let Some(composer) = &self.composer {
+            composer.blur();
+        }
+        crate::mac::take_keyboard(window);
+        changes.writing = Some(Writing { about, field, _typed: typed });
+        changes.rebuild();
+        cx.notify();
+    }
+
+    /// Stops writing; what was there before stays.
+    fn stop_comment(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(changes) = self.changes.as_mut().filter(|changes| changes.writing.is_some()) else { return };
+        changes.writing = None;
+        changes.rebuild();
+        self.focus_main(window, cx);
+        cx.notify();
+    }
+
+    /// What is written is a comment now. Without words, there is none.
+    fn keep_comment(&mut self, cx: &mut Context<Self>) {
+        let Some(changes) = &mut self.changes else { return };
+        let Some(Writing { mut about, field, .. }) = changes.writing.take() else { return };
+        about.text = field.read(cx).text().trim().to_owned();
+        let same = |one: &Comment| (&one.path, one.line, one.removed) == (&about.path, about.line, about.removed);
+        let known = changes.comments.iter().position(same);
+        let is_new = known.map_or(!about.text.is_empty(), |at| changes.comments[at].text != about.text);
+        // It is there at once, not when the bridge says so.
+        match known {
+            Some(at) if about.text.is_empty() => drop(changes.comments.remove(at)),
+            Some(at) => changes.comments[at].text.clone_from(&about.text),
+            None if about.text.is_empty() => {}
+            None => changes.comments.push(about.clone()),
+        }
+        changes.rebuild();
+        if is_new {
+            self.command("comment_set", json!({"comment": about}), cx);
+        }
+        cx.notify();
+    }
+
+    fn send_comments(&mut self, cx: &mut Context<Self>) {
+        self.keep_comment(cx);
+        let waits = self.transcript.read(cx).replica.waits;
+        self.command("comments_send", json!({"whenDone": waits}), cx);
+    }
+
+    fn drop_comments(&mut self, cx: &mut Context<Self>) {
+        let Some(changes) = &mut self.changes else { return };
+        if changes.confirming.as_deref() != Some(COMMENTS) {
+            changes.confirming = Some(COMMENTS.to_owned());
+            return cx.notify();
+        }
+        (changes.confirming, changes.writing) = (None, None);
+        self.command("comments_drop", json!({}), cx);
+    }
+
+    fn render_comment(&self, at: usize, theme: &Theme, cx: &Context<Self>) -> AnyElement {
+        let theme = *theme;
+        let Some(comment) = self.changes.as_ref().and_then(|changes| changes.comments.get(at)).cloned() else {
+            return div().into_any_element();
+        };
+        let (edits, mut goes) = (comment.clone(), comment.clone());
+        goes.text.clear();
+        let remove = ui::icon_button(("comment-gone", at), "close", &theme)
+            .size(px(20.))
+            .tooltip(ui::tip_of("Remove this comment"))
+            .on_click(cx.listener(move |this, _, _, cx| {
+                cx.stop_propagation();
+                this.command("comment_set", json!({"comment": goes}), cx);
+            }));
+        let card = div()
+            .id(("comment", at))
+            .flex()
+            .items_start()
+            .gap(px(8.))
+            .pl(px(10.))
+            .pr(px(4.))
+            .py(px(5.))
+            .cursor_pointer()
+            .glass(Glass::Card, 9., &theme)
+            .text_size(px(13.))
+            .text_color(theme.text)
+            .child(ui::icon("chat", &theme).size(px(13.)).mt(px(3.)).text_color(theme.faint))
+            .child(div().flex_1().min_w_0().line_height(px(19.)).child(comment.text))
+            .child(remove)
+            .on_click(cx.listener(move |this, _, window, cx| this.write_comment(edits.clone(), window, cx)));
+        div().pl(px(44.)).pr(px(12.)).py(px(4.)).child(card).into_any_element()
+    }
+
+    fn render_writing(&self, theme: &Theme, cx: &Context<Self>) -> AnyElement {
+        let Some(writing) = self.changes.as_ref().and_then(|changes| changes.writing.as_ref()) else {
+            return div().into_any_element();
+        };
+        let field = ui::field(&writing.field, theme).flex_1().min_w_0();
+        let add = ui::primary("comment-add", "Comment", theme).on_click(cx.listener(|this, _, window, cx| {
+            this.keep_comment(cx);
+            this.focus_main(window, cx);
+        }));
+        div()
+            .pl(px(44.))
+            .pr(px(12.))
+            .py(px(5.))
+            .flex()
+            .items_center()
+            .gap(px(6.))
+            .text_size(px(13.))
+            .child(field)
+            .child(add)
+            .into_any_element()
+    }
+
+    /// How many wait, and sending them all at once.
+    fn render_comment_bar(&self, theme: Theme, cx: &Context<Self>) -> Option<AnyElement> {
+        let changes = self.changes.as_ref()?;
+        let count = changes.comments.len();
+        if count == 0 {
+            return None;
+        }
+        let says = if count == 1 { "1 comment".to_owned() } else { format!("{count} comments") };
+        let is_sure = changes.confirming.as_deref() == Some(COMMENTS);
+        let bar = div()
+            .flex_none()
+            .mx(px(10.))
+            .mt(px(8.))
+            .h(px(40.))
+            .pl(px(13.))
+            .pr(px(6.))
+            .flex()
+            .items_center()
+            .gap(px(8.))
+            .glass(Glass::Card, 14., &theme)
+            .text_size(px(12.5))
+            .text_color(theme.soft)
+            .child(ui::icon("chat", &theme).size(px(14.)))
+            .child(says)
+            .child(div().flex_1())
+            .child(
+                ui::button("comments-drop", if is_sure { "Click again to discard" } else { "Discard" }, &theme)
+                    .when(is_sure, |d| d.text_color(theme.removed))
+                    .on_click(cx.listener(|this, _, _, cx| this.drop_comments(cx))),
+            )
+            .child(
+                ui::primary("comments-send", "Send to the agent", &theme)
+                    .on_click(cx.listener(|this, _, _, cx| this.send_comments(cx))),
+            );
+        Some(bar.into_any_element())
     }
 
     /// Where the branch stands, and what to do next.
@@ -858,6 +1083,16 @@ impl Workspace {
                 .into_any_element(),
         )
     }
+}
+
+/// Asked to be sure about all comments. No file is called that.
+const COMMENTS: &str = "\0comments";
+
+fn is_about(comment: &Comment, path: &str, line: &Line) -> bool {
+    line.kind != Kind::Gap
+        && comment.path == path
+        && comment.line == line.number
+        && comment.removed == (line.kind == Kind::Removed)
 }
 
 /// A title as the first line of a commit: short, and cut between words.

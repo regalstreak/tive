@@ -53,6 +53,11 @@ private val BLANK = Regex("""\{\{([^{}\n]{1,60})\}\}""")
 /** One to be used again. What is `{{like this}}` in it is asked for. */
 @Immutable
 @Serializable
+data class LineComment(
+    val path: String = "", val line: Int = 0, val removed: Boolean = false, val code: String = "", val text: String = "",
+)
+
+@Serializable
 data class SavedPrompt(val id: String = "", val name: String = "", val text: String = "") {
     val blanks get() = BLANK.findAll(text).map { it.groupValues[1].trim() }.distinct().toList()
 

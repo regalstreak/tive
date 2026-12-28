@@ -96,6 +96,8 @@ pub enum Change {
     Plugin(Value),
     /// The saved prompts.
     Prompts,
+    /// The comments on changed lines that wait to be sent.
+    Comments,
     /// What the user chose for all devices.
     Settings,
     /// The bridge stored the schedule just sent.
@@ -152,6 +154,19 @@ pub struct SessionRow {
     pub made: Vec<String>,
     /// How many that it started work right now. Set by `nested`.
     pub helpers: usize,
+}
+
+/// On a changed line, until it is sent to the agent.
+#[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq)]
+#[serde(default)]
+pub struct LineComment {
+    pub id: String,
+    pub path: String,
+    /// In the new file, or in the old one if `removed`.
+    pub line: u32,
+    pub removed: bool,
+    pub code: String,
+    pub text: String,
 }
 
 /// One to be used again. What is `{{like this}}` in it is asked for.
@@ -911,6 +926,8 @@ pub struct Replica {
     pub pairing: Option<String>,
     pub schedules: Vec<Schedule>,
     pub prompts: Vec<SavedPrompt>,
+    /// On changed lines, of the open chat.
+    pub comments: Vec<LineComment>,
     /// What is said while the agent works waits until it is done, instead of steering it.
     pub waits: bool,
     pub terminals: Vec<Shell>,
@@ -1347,6 +1364,13 @@ impl Replica {
             "prompts" => {
                 self.prompts = parse(&frame["prompts"]);
                 vec![Change::Prompts]
+            }
+            "comments" => {
+                if frame["sid"].as_str() != self.open.as_deref() {
+                    return Vec::new();
+                }
+                self.comments = parse(&frame["comments"]);
+                vec![Change::Comments]
             }
             "schedules" => {
                 self.schedules = parse(&frame["schedules"]);

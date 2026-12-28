@@ -21,6 +21,8 @@ struct ChangesPage: View {
     @State private var late = false
     /// Rather than files, the page about the pull request.
     @State private var pulls = false
+    /// The comment that is being written.
+    @State private var writing: LineComment?
 
     var body: some View {
         let files = pulls ? [] : store.standing?.files ?? []
@@ -54,9 +56,10 @@ struct ChangesPage: View {
                 .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { room = $0 }
                 .onChange(of: wanted.map { store.diffs[$0] != nil }) { _, here in if here == true, let path = wanted { move(path, opens: true); wanted = nil } }.scrollDismissesKeyboard(.immediately)
             }
-            if let standing = store.standing, standing.isRepo, !pulls { Foot(standing: standing) }
+            if !pulls, writing == nil, !store.comments.isEmpty { CommentBar() }
+            if let standing = store.standing, standing.isRepo, !pulls, writing == nil { Foot(standing: standing) }
         }.onAppear(perform: store.refreshChanges)
-        .onChange(of: store.open) { pulls = false; store.forgetPull() }
+        .onChange(of: store.open) { pulls = false; writing = nil; store.forgetPull() }
         .task(id: store.connected) {
             late = false
             try? await Task.sleep(for: .seconds(3.5))
@@ -126,7 +129,24 @@ struct ChangesPage: View {
     @ViewBuilder private func diff(_ file: ChangedFile, most: Int = .max) -> some View {
         if file.binary { note("Not text, so there is nothing to show") } else if let lines = store.diffs[file.path] {
             if lines.isEmpty { note("Only its name or permissions changed") }
-            ForEach(lines.indices.prefix(most), id: \.self) { DiffRow(line: lines[$0]) }
+            ForEach(lines.indices.prefix(most), id: \.self) { line(lines[$0], of: file.path) }
+        }
+    }
+
+    /// A line, and what was said about it.
+    @ViewBuilder private func line(_ line: DiffLine, of path: String) -> some View {
+        if line.kind == "~" { DiffRow(line: line) } else {
+            let about = LineComment(path: path, line: line.number, removed: line.kind == "-", code: line.text, text: "")
+            let known = store.comments.first { $0.id == about.id }
+            DiffRow(line: line).contentShape(Rectangle()).onTapGesture { writing = known ?? about }
+            if writing?.id == about.id {
+                WriteComment(before: known?.text ?? "", onCancel: { writing = nil }) { store.comment(about, $0); writing = nil }
+            } else if let known {
+                HStack(alignment: .top, spacing: 9) {
+                    Icon("chat", 14, .faint).padding(.top, 2)
+                    Text(known.text).type(14.5).frame(maxWidth: .infinity, alignment: .leading)
+                }.padding(.horizontal, 12).padding(.vertical, 9).lit(.card, 13).padding(EdgeInsets(top: 5, leading: 38, bottom: 5, trailing: 8)).tap { writing = known }
+            }
         }
     }
 
@@ -170,6 +190,61 @@ private struct Late<Content: View>: View {
             try? await Task.sleep(for: .seconds(0.3))
             late = true
         }
+    }
+}
+
+/// On a changed line, until it is sent to the agent.
+struct LineComment: Identifiable, Equatable {
+    var path: String, line: Int, removed: Bool, code: String, text: String
+    var id: String { "\(path):\(line):\(removed)" }
+}
+
+extension LineComment {
+    init(_ from: J) { self.init(path: from["path"].str, line: from["line"].int, removed: from["removed"].flag, code: from["code"].str, text: from["text"].str) }
+}
+
+extension Store {
+    /// Without words, the one at that line goes.
+    func comment(_ about: LineComment, _ text: String) {
+        request("comment_set", ["sid": open, "comment": ["path": about.path, "line": about.line, "removed": about.removed, "code": about.code, "text": text] as [String: Any]])
+    }
+}
+
+private struct WriteComment: View {
+    let before: String
+    let onCancel: () -> Void
+    let onKeep: (String) -> Void
+    @State private var text = ""
+    @FocusState private var types: Bool
+
+    var body: some View {
+        VStack(spacing: 6) {
+            Field(value: $text, hint: "What should change here?", bare: true).focused($types)
+            HStack(spacing: 8) {
+                Spacer()
+                Pill("Cancel", height: 34, onTap: onCancel)
+                if !before.isEmpty { Pill("Remove", height: 34) { onKeep("") } }
+                Pill(before.isEmpty ? "Comment" : "Save", primary: true, enabled: !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, height: 34) { onKeep(text) }
+            }
+        }.padding(8).lit(.card, 16).padding(EdgeInsets(top: 6, leading: 12, bottom: 6, trailing: 8)).onAppear { text = before; types = true }
+    }
+}
+
+/// How many wait, and sending them all at once.
+private struct CommentBar: View {
+    @Environment(Store.self) private var store
+    @State private var sure = false
+
+    var body: some View {
+        let count = store.comments.count
+        HStack(spacing: 8) {
+            Text(count == 1 ? "1 comment" : "\(count) comments").type(14, .soft).lineLimit(1).frame(maxWidth: .infinity, alignment: .leading)
+            Pill(sure ? "Tap again" : "Discard", height: 34) {
+                if sure { store.request("comments_drop", ["sid": store.open]) }
+                sure.toggle()
+            }
+            Pill("Send", primary: true, height: 34) { store.request("comments_send", ["sid": store.open, "whenDone": !store.steers]) }
+        }.padding(EdgeInsets(top: 7, leading: 14, bottom: 7, trailing: 7)).lit(.card, 20).padding(.horizontal, 12).padding(.vertical, 4)
     }
 }
 

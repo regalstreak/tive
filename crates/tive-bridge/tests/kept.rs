@@ -49,3 +49,36 @@ fn a_chat_put_away_until_it_is_done_comes_back_then() {
     app.prompt(&sid, "hello", "L1");
     row(&mut app, from, &sid, "it to be back", |row| row["later"].is_null() && row["unread"] == true);
 }
+
+#[test]
+fn comments_on_lines_reach_the_agent_as_one_message() {
+    if !fake() {
+        return;
+    }
+    let mut bridge = Bridge::start();
+    let mut app = bridge.connect();
+    let (sid, _) = app.new_chat(&bridge.project("a"));
+    app.turn(&sid, "first", "C1");
+    let set = |app: &mut support::Client, path: &str, line: u32, text: &str| {
+        let comment = json!({"path": path, "line": line, "removed": false, "code": "let a = 1;", "text": text});
+        app.send(json!({"type": "comment_set", "sid": sid, "comment": comment}));
+    };
+    let from = app.mark();
+    set(&mut app, "b.rs", 3, "why not two?");
+    set(&mut app, "a.rs", 7, "a better name");
+    let has =
+        |count: usize| move |f: &Value| f["type"] == "comments" && f["comments"].as_array().unwrap().len() == count;
+    app.wait(from, "both", has(2));
+    // They are there after a restart, for whoever opens the chat.
+    bridge.restart();
+    let mut app = bridge.connect();
+    app.open(&sid);
+    app.wait(0, "both again", has(2));
+    let from = app.mark();
+    app.send(json!({"type": "comments_send", "sid": sid}));
+    app.wait(from, "none to be left", has(0));
+    app.wait_done(from, &sid);
+    let said = app.messages(&sid).into_iter().rfind(|m| m["role"] == "user").unwrap();
+    let said = said["text"].as_str().unwrap();
+    assert!(said.find("a.rs:7").unwrap() < said.find("b.rs:3").unwrap() && said.contains("why not two?"), "{said}");
+}

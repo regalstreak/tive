@@ -148,6 +148,8 @@ class Store(private val context: Context) {
     /** What is said while the agent works reaches it at once. The same on all devices. */
     var steers by mutableStateOf(true)
     var prompts by mutableStateOf<List<SavedPrompt>>(emptyList())
+    /** On changed lines of the open chat, until they are sent to the agent. */
+    var comments by mutableStateOf<List<LineComment>>(emptyList())
 
     /** A page of the computer that the browser is to open. */
     var wantsPage by mutableStateOf<String?>(null)
@@ -252,6 +254,10 @@ class Store(private val context: Context) {
             }
         }
         "settings" -> ({ steers = update.flag("steers") })
+        "comments" -> {
+            val list = update.read<List<LineComment>>("comments").orEmpty();
+            { comments = list }
+        }
         "prompts" -> {
             val list = update.read<List<SavedPrompt>>("prompts").orEmpty();
             { prompts = list }

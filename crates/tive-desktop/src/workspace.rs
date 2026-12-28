@@ -457,6 +457,7 @@ impl Workspace {
                 Change::BrowserAsk(frame) if self.active == self.home => self.browser_asked(frame, window, cx),
                 Change::Terminals => self.terminals_listed(window, cx),
                 // One just started answers whoever asked for it.
+                Change::Comments => self.comments_told(cx),
                 Change::Terminal(frame) if self.active == self.home || frame["type"] == "terminal_started" => {
                     self.terminal_said(&frame, cx);
                 }

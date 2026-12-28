@@ -93,6 +93,9 @@ Env: `PORT`, `PI_TOKEN` (comma-separated allowlist), `PI_CWD`, `PI_BIN`,
   are in `marks.json` and in the rows of `sessions`, so that devices agree. A chat that is done or needs the user
   while nobody has it open is unread until someone opens it; then its notification goes from other phones. A muted
   one wakes nobody. `later: {until}` (or `{}`: until it is done) takes a chat out of the lists until then.
+- **Comments on changed lines** (`hub/comments.rs`). `comment_set {sid, comment: {path, line, removed, code, text}}` keeps
+  one per line (without `text` it goes), `comments_drop {sid}` all of them, and `comments_send {sid, text?, whenDone?}` tells
+  the agent all at once as one prompt. `comments {sid, comments[]}` goes to all devices, and to whoever opens the chat.
 - **Saved prompts** (`hub/prompts.rs`). `prompts` tells all devices those there are, `prompt_save {prompt: {id?,
   name, text}}` and `prompt_remove {prompt}` change them. The apps ask for what is `{{like this}}`.
 - **Free commands.** `tive help`, `show`, `list` and those about agents are never asked about (`is_ours`).

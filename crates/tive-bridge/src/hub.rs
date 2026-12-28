@@ -3,6 +3,7 @@
 mod api;
 mod back;
 mod blocks;
+mod comments;
 mod events;
 mod kept;
 mod layouts;
@@ -618,6 +619,7 @@ struct State {
     /// The tabs and blocks of every project, which every device follows.
     layouts: layouts::Layouts,
     prompts: prompts::Prompts,
+    comments: comments::Comments,
     settings: settings::Settings,
     /// Pages of projects, for the browser.
     sites: crate::site::Sites,
@@ -736,6 +738,7 @@ pub async fn run(config: Config) -> anyhow::Result<()> {
         shells: crate::shells::Shells::restore(link.clone(), &config.state_dir, &held),
         layouts: layouts::Layouts::load(&config.state_dir),
         prompts: prompts::Prompts::load(config.state_dir.join("prompts.json")),
+        comments: comments::Comments::load(config.state_dir.join("comments.json")),
         settings: settings::Settings::load(config.state_dir.join("settings.json")),
         pages: crate::pages::Pages::new(&config.state_dir, hub.clone()),
         sites: crate::site::Sites::load(&config.state_dir),
@@ -3280,6 +3283,7 @@ impl State {
         };
         if self.api_command(conn, &command)
             || self.prompt_command(conn, &command)
+            || self.comment_command(conn, &command)
             || self.settings_command(conn, &command)
         {
             return;
@@ -3392,6 +3396,7 @@ impl State {
                 let limit = command["limit"].as_u64().map(|l| l as usize);
                 let snapshot = self.snapshot(&sid, limit);
                 self.send(conn, &snapshot);
+                self.send(conn, &self.comments.wire(&sid));
                 if self.trusts(&sid) {
                     self.fetch_chat(&sid);
                     self.count_changes(&sid);
@@ -4033,6 +4038,7 @@ impl State {
                     self.set_viewing(conn, None);
                 }
                 let session = self.sessions.remove(&sid);
+                self.comments.forget(&sid);
                 if session.is_none_or(|s| s.has_file()) {
                     self.hide(&sid);
                 }
