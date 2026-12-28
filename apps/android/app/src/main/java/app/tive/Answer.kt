@@ -77,7 +77,6 @@ object Answering {
 
     fun said(intent: Intent?): Said? {
         val given = asked(intent) ?: return null
-        android.util.Log.i("Tive", "answer asked ${given.sid.take(8)} ${given.value} ${given.dialog?.take(8)}")
         val typed = intent?.let { android.app.RemoteInput.getResultsFromIntent(it) }?.getCharSequence(KEY)
         return given.copy(text = typed?.toString()?.takeIf { it.isNotBlank() } ?: given.text)
     }

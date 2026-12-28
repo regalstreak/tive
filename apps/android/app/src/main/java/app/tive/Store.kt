@@ -230,6 +230,13 @@ class Store(private val context: Context) {
             {
                 blocks = running
                 started = agents
+                // Read on another device.
+                sessions.filter { it.unread }.forEach { before ->
+                    if (list.any { it.sid == before.sid && !it.unread && !it.blocked }) {
+                        unseen.remove(before.sid)
+                        notices.clear(before.sid)
+                    }
+                }
                 sessions = list
                 prefs.giveColors(list.map { it.folder })
                 openFirst()
@@ -533,7 +540,7 @@ class Store(private val context: Context) {
 
     /** A chat that waits for the user, told without the app on screen. */
     private fun waited(row: Session) {
-        if (visible || !prefs.stay) return
+        if (visible || !prefs.stay || row.muted) return
         // The answers it offers can come a moment after it starts to wait.
         val asked = row.dialog?.id.orEmpty()
         if (told[row.sid] == asked) return

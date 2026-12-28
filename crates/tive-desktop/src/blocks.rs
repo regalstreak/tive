@@ -20,6 +20,8 @@ pub enum Block {
     Tool(Tool),
     /// Of a plugin.
     View(String),
+    /// A single terminal, taken out of the tool.
+    Shell(String),
 }
 
 const TOOLS: [(Tool, &str); 5] = [
@@ -38,6 +40,9 @@ impl Block {
         if let Some(view) = id.strip_prefix("view:") {
             return Some(Self::View(view.to_owned()));
         }
+        if let Some(shell) = id.strip_prefix("terminal:") {
+            return Some(Self::Shell(shell.to_owned()));
+        }
         TOOLS.iter().find(|(_, name)| *name == id).map(|(tool, _)| Self::Tool(*tool))
     }
 
@@ -45,6 +50,7 @@ impl Block {
         match self {
             Self::Chat(column) => format!("chat:{column}"),
             Self::View(view) => format!("view:{view}"),
+            Self::Shell(shell) => format!("terminal:{shell}"),
             Self::Tool(tool) => TOOLS.iter().find(|(one, _)| one == tool).map_or("", |(_, name)| name).to_owned(),
         }
     }
@@ -281,14 +287,15 @@ impl Blocks {
     }
 
     fn show(&mut self, id: String, chat: u64, share: f32) {
-        self.layout.zoomed = self.layout.zoomed.take().filter(|zoomed| *zoomed == id);
+        self.layout.keep_zoom(&id);
         if self.layout.has(&id) {
             return self.layout.choose(&id);
         }
-        let is_tool = |id: &String| !matches!(Block::parse(id), Some(Block::Chat(_)) | None);
-        let spot = match self.layout.blocks().into_iter().find(is_tool) {
-            Some(other) => Spot::With(other),
-            None => Spot::Beside(Block::Chat(chat).id(), Side::Right),
+        let is_tool = |id: &String| matches!(Block::parse(id), Some(Block::Tool(_) | Block::View(_)));
+        let here = self.layout.tab().blocks();
+        let spot = match here.iter().find(|id| is_tool(id)) {
+            Some(other) => Spot::With(other.clone()),
+            None => self.beside(chat, Side::Right),
         };
         let is_beside = matches!(spot, Spot::Beside(..));
         if self.layout.place(&id, &spot) && is_beside {
@@ -306,14 +313,37 @@ impl Blocks {
         self.show(id, chat, share);
     }
 
-    /// Shows a tool where it is, else below the chat.
-    pub fn show_below(&mut self, tool: Tool, chat: u64, share: f32) {
-        let id = Block::Tool(tool).id();
-        self.layout.zoomed = self.layout.zoomed.take().filter(|zoomed| *zoomed == id);
+    /// Beside the chat, or whatever is in this tab instead of it.
+    fn beside(&self, chat: u64, side: Side) -> Spot {
+        let (here, chat) = (self.layout.tab().blocks(), Block::Chat(chat).id());
+        match here.iter().find(|id| **id == chat).or(here.first()) {
+            Some(anchor) => Spot::Beside(anchor.clone(), side),
+            None => Spot::Edge(Side::Left),
+        }
+    }
+
+    /// Shows a terminal as a block of its own, beside another one if there is one.
+    pub fn show_shell(&mut self, shell: &str, beside: Option<&str>, side: Side, chat: u64) {
+        let id = Block::Shell(shell.to_owned()).id();
         if self.layout.has(&id) {
             return self.layout.choose(&id);
         }
-        if self.layout.place(&id, &Spot::Beside(Block::Chat(chat).id(), Side::Bottom)) {
+        let spot = match beside.filter(|anchor| self.layout.tab().has(anchor)) {
+            Some(anchor) => Spot::Beside(anchor.to_owned(), side),
+            None => self.beside(chat, side),
+        };
+        self.layout.place(&id, &spot);
+    }
+
+    /// Shows a tool where it is, else below the chat.
+    pub fn show_below(&mut self, tool: Tool, chat: u64, share: f32) {
+        let id = Block::Tool(tool).id();
+        self.layout.keep_zoom(&id);
+        if self.layout.has(&id) {
+            return self.layout.choose(&id);
+        }
+        let spot = self.beside(chat, Side::Bottom);
+        if self.layout.place(&id, &spot) && matches!(spot, Spot::Beside(..)) {
             self.layout.give(&id, share);
         }
     }
@@ -333,7 +363,9 @@ impl Blocks {
     /// From what was kept, or with nothing but the chat.
     pub fn restore(&mut self, kept: Option<Layout>, chat: u64) {
         // Views that are gone go once it is known which there are.
-        let known = |id: &str| matches!(Block::parse(id), Some(Block::Chat(0) | Block::Tool(_) | Block::View(_)));
+        let known = |id: &str| {
+            matches!(Block::parse(id), Some(Block::Chat(0) | Block::Tool(_) | Block::View(_) | Block::Shell(_)))
+        };
         let mut layout = kept.unwrap_or_default().mended(known);
         let id = Block::Chat(chat).id();
         layout.replace("chat:0", &id);
@@ -357,7 +389,8 @@ mod tests {
 
     #[test]
     fn names_lead_back_to_blocks() {
-        for block in [Block::Chat(7), Block::Tool(Tool::Terminal), Block::View("v-1".into())] {
+        for block in [Block::Chat(7), Block::Tool(Tool::Terminal), Block::View("v-1".into()), Block::Shell("t".into())]
+        {
             assert_eq!(Block::parse(&block.id()), Some(block));
         }
         assert_eq!(Block::parse("chat:x"), None);
@@ -374,6 +407,17 @@ mod tests {
         assert!((placed[1].bounds.w / 1400. - 0.4).abs() < 0.01);
         blocks.show_tool(Tool::Files, 3, 0.4);
         assert!(blocks.shows(&Block::Tool(Tool::Files)));
+    }
+
+    #[test]
+    fn in_another_tab_things_come_there() {
+        let mut blocks = blocks();
+        blocks.layout.add_tab("");
+        blocks.show_shell("a", None, Side::Right, 3);
+        blocks.show_shell("b", Some("terminal:a"), Side::Bottom, 3);
+        blocks.show_tool(Tool::Files, 3, 0.4);
+        assert_eq!(blocks.layout.tab().blocks(), ["terminal:a", "files", "terminal:b"]);
+        assert_eq!(blocks.layout.tabs()[0].blocks(), ["chat:3"]);
     }
 
     #[test]

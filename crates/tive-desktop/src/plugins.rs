@@ -60,7 +60,7 @@ impl Workspace {
     }
 
     /// The view that has the keyboard.
-    fn typed_view(&self, window: &Window, cx: &gpui::App) -> Option<String> {
+    pub fn typed_view(&self, window: &Window, cx: &gpui::App) -> Option<String> {
         let has_keys = |shown: &Shown| shown.parts.focus_handle(cx).contains_focused(window, cx);
         self.views.shown.iter().find(|(_, shown)| has_keys(shown)).map(|(id, _)| id.clone())
     }
@@ -234,7 +234,7 @@ impl Workspace {
         let typed = composer.text();
         let before = if typed.is_empty() || typed.ends_with(char::is_whitespace) { "" } else { "\n" };
         composer.insert(&format!("{before}{text}"));
-        self.blocks.layout.zoomed = None;
+        self.blocks.layout.unzoom();
         self.focus_main(window, cx);
         cx.notify();
     }

@@ -83,6 +83,8 @@ pub enum Kind {
     Rename(String),
     /// The same for the tab of a terminal.
     RenameTerminal(String),
+    /// And for one of the project.
+    RenameTab(usize),
 }
 
 pub struct Palette {
@@ -177,6 +179,10 @@ impl Workspace {
                 let sessions = &self.transcript.read(cx).replica.sessions;
                 let title = sessions.iter().find(|s| s.sid == *sid).map(|s| s.title().to_owned());
                 ("Name this chat", title.unwrap_or_default())
+            }
+            Kind::RenameTab(at) => {
+                let tab = self.blocks.layout.tabs().get(*at);
+                ("Name this tab", tab.map(|tab| tab.name.clone()).unwrap_or_default())
             }
             Kind::RenameTerminal(id) => {
                 let shells = &self.transcript.read(cx).replica.terminals;
@@ -434,7 +440,7 @@ impl Workspace {
                 };
                 known.chain([add]).collect()
             }
-            Kind::Rename(_) | Kind::RenameTerminal(_) => Vec::new(),
+            Kind::Rename(_) | Kind::RenameTerminal(_) | Kind::RenameTab(_) => Vec::new(),
         }
     }
 
@@ -462,6 +468,10 @@ impl Workspace {
                 let rename = json!({"type": "set_session_name", "sid": sid, "name": typed});
                 self.request(rename, cx);
             }
+            return self.close_palette(window, cx);
+        }
+        if let Kind::RenameTab(at) = palette.kind {
+            self.rename_tab(at, &typed, cx);
             return self.close_palette(window, cx);
         }
         if let Kind::RenameTerminal(id) = &palette.kind {
@@ -753,7 +763,7 @@ impl Workspace {
         let viewport = window.viewport_size();
         let (width, height) = (f32::from(viewport.width), f32::from(viewport.height));
         let (left, wide, docked) = self.palette_place(&kind, width);
-        let renames = matches!(kind, Kind::Rename(_) | Kind::RenameTerminal(_));
+        let renames = matches!(kind, Kind::Rename(_) | Kind::RenameTerminal(_) | Kind::RenameTab(_));
         let searches = !matches!(kind, Kind::Thinking | Kind::Access);
         let hint = (count == 0 && !renames).then_some("Nothing matches");
         // Never under the composer, which is always on top.

@@ -28,6 +28,7 @@ struct Sidebar: View {
     @State private var filter: Mark?
     @State private var older = false
     @State private var archived = false
+    @State private var later = false
     @State private var unfolded: Set<String> = []
 
     var body: some View {
@@ -108,9 +109,9 @@ struct Sidebar: View {
         case .chat(let session, let away, let snippet):
             ChatRow(session: session, away: away, snippet: snippet) { store.open(session.sid); query = ""; nav.showSidebar(false) }
         case .rest(let name, let count):
-            Text(name == "older" ? older ? "Hide older projects" : "\(count) older projects" : archived ? "Hide archived" : "\(count) archived")
+            Text(name == "later" ? later ? "Hide those for later" : "\(count) for later" : name == "older" ? older ? "Hide older projects" : "\(count) older projects" : archived ? "Hide archived" : "\(count) archived")
                 .type(13, .muted, .medium).padding(12).frame(maxWidth: .infinity, alignment: .leading)
-                .press { if name == "older" { older.toggle() } else { archived.toggle() } }
+                .press { switch name { case "later": later.toggle(); case "older": older.toggle(); default: archived.toggle() } }
         }
     }
 
@@ -141,8 +142,10 @@ struct Sidebar: View {
         func matters(_ session: Session) -> Bool { session.sid == store.open || store.markOf(session) != nil }
         let now = Date.now.timeIntervalSince1970 * 1000
         func recent(_ session: Session) -> Bool { now - session.mtime < recentTime }
-        let away = all.filter { $0.archived && !matters($0) }
-        let here = all.filter { !$0.archived || matters($0) }
+        func isPut(_ session: Session) -> Bool { session.later != nil && session.sid != store.open && !session.blocked }
+        let put = all.filter(isPut), stays = all.filter { !isPut($0) }
+        let away = stays.filter { $0.archived && !matters($0) }
+        let here = stays.filter { !$0.archived || matters($0) }
         var rows: [Row] = [], late: [Row] = [], hidden = 0
         let pinned = here.filter(\.pinned)
         if !pinned.isEmpty { rows.append(.label("Pinned")) }
@@ -170,6 +173,10 @@ struct Sidebar: View {
         }
         if hidden > 0 { rows.append(.rest("older", hidden)) }
         rows += late
+        if !put.isEmpty {
+            rows.append(.rest("later", put.count))
+            if later { rows += put.map { .chat($0, away: true, snippet: nil) } }
+        }
         if !away.isEmpty {
             rows.append(.rest("archived", away.count))
             if archived { rows += away.map { .chat($0, away: true, snippet: nil) } }
@@ -215,9 +222,10 @@ private struct ChatRow: View {
                 }
             }.frame(maxWidth: .infinity, alignment: .leading)
             if session.helpers > 0 { HStack(spacing: 3) { Icon("parallel", 14, .muted); Text("\(session.helpers)").type(12.5, .muted) } }
+            if session.muted { Icon("mute", 14, .faint) }
             if session.worktree != nil { Icon("branch", 14, .faint) }
             if session.agent != "pi" { Icon("agent-" + session.agent, 14, .faint) }
-            if let mark { MarkView(mark: mark) } else { Text(ago(session.mtime)).type(12.5, .faint) }
+            if let mark { MarkView(mark: mark) } else { Text(session.later?.says ?? ago(session.mtime)).type(12.5, .faint) }
         }
         .padding(.horizontal, 14).padding(.vertical, 8).frame(minHeight: 44)
         .background { if isOpen { Pane(lit: .row, corner: 12) } }

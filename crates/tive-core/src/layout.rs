@@ -3,6 +3,10 @@
 //! by side make a tree of splits, whose ends are stacks of one or more behind
 //! tabs. Above it float layers, each with such a tree of its own. Nothing here
 //! knows what a block shows or how it is drawn.
+//!
+//! A project has one or more tabs of its own, each with its own blocks, so that
+//! a server, its logs and its tests can be kept apart without another window.
+//! The bridge keeps them, and every device follows.
 
 use serde::{Deserialize, Serialize};
 
@@ -100,15 +104,78 @@ pub struct Layer {
     pub small: bool,
 }
 
+/// One tab of a project: what is side by side, what floats, and what fills it.
 #[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq)]
 #[serde(default)]
-pub struct Layout {
+pub struct Tab {
+    /// What the user called it; empty means named after what is in it.
+    pub name: String,
     tiled: Option<Node>,
     /// The last one is on top.
     layers: Vec<Layer>,
     /// It has all of the window for now.
-    pub zoomed: Option<String>,
+    pub(crate) zoomed: Option<String>,
     made: u64,
+}
+
+/// The tabs of one project. A layout that was stored before tabs existed loads
+/// as one tab, so nothing the user had is lost.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Layout {
+    tabs: Vec<Tab>,
+    active: usize,
+}
+
+impl Default for Layout {
+    fn default() -> Self {
+        Self { tabs: vec![Tab::default()], active: 0 }
+    }
+}
+
+/// The fields a layout may have been stored with, with or without tabs.
+#[derive(Deserialize)]
+#[serde(default)]
+struct Stored {
+    tabs: Option<Vec<Tab>>,
+    active: usize,
+    tiled: Option<Node>,
+    layers: Vec<Layer>,
+    zoomed: Option<String>,
+    made: u64,
+}
+
+impl Default for Stored {
+    fn default() -> Self {
+        Self { tabs: None, active: 0, tiled: None, layers: Vec::new(), zoomed: None, made: 0 }
+    }
+}
+
+impl<'de> Deserialize<'de> for Layout {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let stored = Stored::deserialize(deserializer)?;
+        let tabs = match stored.tabs {
+            Some(tabs) if !tabs.is_empty() => tabs,
+            _ => vec![Tab {
+                name: String::new(),
+                tiled: stored.tiled,
+                layers: stored.layers,
+                zoomed: stored.zoomed,
+                made: stored.made,
+            }],
+        };
+        let active = stored.active.min(tabs.len() - 1);
+        Ok(Self { tabs, active })
+    }
+}
+
+impl Serialize for Layout {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        use serde::ser::SerializeStruct as _;
+        let mut state = serializer.serialize_struct("Layout", 2)?;
+        state.serialize_field("tabs", &self.tabs)?;
+        state.serialize_field("active", &self.active)?;
+        state.end()
+    }
 }
 
 /// A stack, and where it is now.
@@ -259,7 +326,7 @@ fn share(ratio: f32, whole: f32, across: bool) -> f32 {
     ((whole - GAP).max(0.) * ratio).clamp(least, (whole - GAP - least).max(least))
 }
 
-impl Layout {
+impl Tab {
     pub fn is_empty(&self) -> bool {
         self.tiled.is_none() && self.layers.is_empty()
     }
@@ -279,21 +346,12 @@ impl Layout {
         &self.layers
     }
 
-    pub fn layer_of(&self, block: &str) -> Option<u64> {
-        let holds = |layer: &&Layer| {
-            let mut all = Vec::new();
-            layer.node.blocks(&mut all);
-            all.iter().any(|one| one == block)
-        };
-        self.layers.iter().find(holds).map(|layer| layer.id)
-    }
-
     fn nodes(&mut self) -> impl Iterator<Item = &mut Node> {
         self.tiled.iter_mut().chain(self.layers.iter_mut().map(|layer| &mut layer.node))
     }
 
-    /// Puts a block somewhere, from wherever it was. Says whether it could.
-    pub fn place(&mut self, block: &str, spot: &Spot) -> bool {
+    /// Puts a block somewhere, from wherever it was in this tab. Says whether it could.
+    fn place(&mut self, block: &str, spot: &Spot) -> bool {
         let anchor = match spot {
             Spot::Beside(anchor, _) | Spot::With(anchor) => Some(anchor),
             Spot::Edge(_) | Spot::Float(_) => None,
@@ -343,7 +401,7 @@ impl Layout {
         true
     }
 
-    pub fn remove(&mut self, block: &str) {
+    fn remove(&mut self, block: &str) {
         self.tiled = self.tiled.take().and_then(|node| node.without(block));
         let layers = std::mem::take(&mut self.layers).into_iter();
         self.layers =
@@ -351,58 +409,403 @@ impl Layout {
         self.zoomed.take_if(|zoomed| zoomed == block);
     }
 
+    fn rename(&mut self, from: &str, to: &str) {
+        self.nodes().for_each(|node| node.rename(from, to));
+        self.zoomed.iter_mut().filter(|zoomed| *zoomed == from).for_each(|zoomed| to.clone_into(zoomed));
+    }
+
+    fn layer_of(&self, block: &str) -> Option<u64> {
+        let holds = |layer: &&Layer| {
+            let mut all = Vec::new();
+            layer.node.blocks(&mut all);
+            all.iter().any(|one| one == block)
+        };
+        self.layers.iter().find(holds).map(|layer| layer.id)
+    }
+
+    /// Everything that shows, from the back to the front.
+    fn places(&self, room: Rect) -> (Vec<Placed>, Vec<Edge>) {
+        let (mut placed, mut edges) = (Vec::new(), Vec::new());
+        if let Some(block) = &self.zoomed {
+            return (vec![Placed { bounds: room, blocks: vec![block.clone()], chosen: 0, layer: None }], edges);
+        }
+        if let Some(node) = &self.tiled {
+            node.walk(room, None, &mut Vec::new(), &mut placed, &mut edges);
+        }
+        for layer in self.layers.iter().filter(|layer| !layer.small) {
+            let bounds = in_room(layer.bounds, room);
+            layer.node.walk(bounds, Some(layer.id), &mut Vec::new(), &mut placed, &mut edges);
+        }
+        (placed, edges)
+    }
+
+    fn mend(&mut self, exists: &impl Fn(&str) -> bool) {
+        for block in self.blocks().iter().filter(|block| !exists(block)) {
+            self.remove(block);
+        }
+        fn mend(node: &mut Node) {
+            match node {
+                Node::Stack { blocks, chosen } => *chosen = (*chosen).min(blocks.len().saturating_sub(1)),
+                Node::Split { ratio, first, second, .. } => {
+                    *ratio = if ratio.is_finite() { ratio.clamp(0.02, 0.98) } else { 0.5 };
+                    mend(first);
+                    mend(second);
+                }
+            }
+        }
+        self.nodes().for_each(mend);
+        self.layers.iter_mut().for_each(|layer| layer.bounds = within(layer.bounds));
+        self.made = self.layers.iter().map(|layer| layer.id).fold(self.made, u64::max);
+        self.zoomed = self.zoomed.take().filter(|block| self.has(block));
+    }
+}
+
+impl Layout {
+    // --- tabs ---
+
+    pub fn tabs(&self) -> &[Tab] {
+        &self.tabs
+    }
+
+    /// Which tab is looked at.
+    pub fn active(&self) -> usize {
+        self.active
+    }
+
+    /// The tab that is looked at.
+    pub fn tab(&self) -> &Tab {
+        &self.tabs[self.active]
+    }
+
+    fn tab_mut(&mut self) -> &mut Tab {
+        &mut self.tabs[self.active]
+    }
+
+    /// Looks at one, if there is such a tab.
+    pub fn show_tab(&mut self, at: usize) {
+        if at < self.tabs.len() {
+            self.active = at;
+        }
+    }
+
+    /// Another tab, empty, after the one that is looked at. Says which it is.
+    pub fn add_tab(&mut self, name: &str) -> usize {
+        let at = self.active + 1;
+        self.tabs.insert(at, Tab { name: name.trim().chars().take(60).collect(), ..Tab::default() });
+        self.active = at;
+        at
+    }
+
+    /// Puts a tab away. The last one stays, empty. Says where its blocks went.
+    pub fn close_tab(&mut self, at: usize) -> bool {
+        if at >= self.tabs.len() || self.tabs.len() == 1 {
+            return false;
+        }
+        self.tabs.remove(at);
+        // The same one stays in sight, if it was another.
+        if at < self.active {
+            self.active -= 1;
+        }
+        self.active = self.active.min(self.tabs.len() - 1);
+        true
+    }
+
+    /// Only the tab that a block is in stays.
+    pub fn only_tab_of(&mut self, block: &str) {
+        if let Some(at) = self.tab_of(block) {
+            self.tabs = vec![self.tabs.swap_remove(at)];
+            self.active = 0;
+        }
+    }
+
+    /// Leaves the tab that is looked at, once nothing is in it, for the one before.
+    pub fn leave_empty(&mut self) {
+        if self.tab().is_empty() && self.tabs.len() > 1 {
+            let before = self.active.saturating_sub(1);
+            self.close_tab(self.active);
+            self.active = before.min(self.tabs.len() - 1);
+        }
+    }
+
+    pub fn name_tab(&mut self, at: usize, name: &str) {
+        if let Some(tab) = self.tabs.get_mut(at) {
+            tab.name = name.trim().chars().filter(|c| !c.is_control()).take(60).collect();
+        }
+    }
+
+    /// Moves a tab to another place, as one drags it.
+    pub fn move_tab(&mut self, from: usize, to: usize) {
+        if from >= self.tabs.len() || to >= self.tabs.len() || from == to {
+            return;
+        }
+        let tab = self.tabs.remove(from);
+        self.tabs.insert(to, tab);
+        self.active = to;
+    }
+
+    /// Which tab a block is in.
+    pub fn tab_of(&self, block: &str) -> Option<usize> {
+        self.tabs.iter().position(|tab| tab.has(block))
+    }
+
+    /// Moves a block to another tab, in front.
+    pub fn move_block_to_tab(&mut self, block: &str, at: usize) -> bool {
+        if at >= self.tabs.len() || !self.has(block) {
+            return false;
+        }
+        self.remove_all(block);
+        self.active = at;
+        let tab = &mut self.tabs[at];
+        tab.tiled = Some(match tab.tiled.take() {
+            Some(node) => node.beside(block, Side::Right, 0.5),
+            None => Node::one(block),
+        });
+        self.tidy_tabs();
+        true
+    }
+
+    // --- what is in them ---
+
+    pub fn is_empty(&self) -> bool {
+        self.tabs.iter().all(Tab::is_empty)
+    }
+
+    /// All blocks of all tabs, those side by side first.
+    pub fn blocks(&self) -> Vec<String> {
+        self.tabs.iter().flat_map(Tab::blocks).collect()
+    }
+
+    pub fn has(&self, block: &str) -> bool {
+        self.tabs.iter().any(|tab| tab.has(block))
+    }
+
+    /// The layers of the tab that is looked at.
+    pub fn layers(&self) -> &[Layer] {
+        self.tab().layers()
+    }
+
+    pub fn layer_of(&self, block: &str) -> Option<u64> {
+        self.tab().layer_of(block)
+    }
+
+    /// Puts a block somewhere, from wherever it was, in the tab of what it goes
+    /// beside. Says whether it could.
+    pub fn place(&mut self, block: &str, spot: &Spot) -> bool {
+        let anchor = match spot {
+            Spot::Beside(anchor, _) | Spot::With(anchor) => Some(anchor.as_str()),
+            Spot::Edge(_) | Spot::Float(_) => None,
+        };
+        if let Some(anchor) = anchor {
+            if !self.has(anchor) {
+                return false;
+            }
+            // Beside itself is where it is, unless others are in its stack.
+            if anchor == block {
+                let Spot::Beside(_, side) = spot else { return true };
+                let stack = self.tab_of(block).map(|at| &self.tabs[at]).map(Tab::blocks).unwrap_or_default();
+                let Some(other) = stack.into_iter().find(|one| one != block) else { return true };
+                return self.place(block, &Spot::Beside(other, *side));
+            }
+        }
+        self.remove_all(block);
+        if let Some(at) = anchor.and_then(|anchor| self.tab_of(anchor)) {
+            self.active = at;
+        }
+        let placed = self.tab_mut().place(block, spot);
+        self.tidy_tabs();
+        placed
+    }
+
+    /// Takes a block out of every tab.
+    fn remove_all(&mut self, block: &str) {
+        for tab in &mut self.tabs {
+            tab.remove(block);
+        }
+    }
+
+    /// Drops tabs left empty, keeping the one that is looked at.
+    fn tidy_tabs(&mut self) {
+        if self.tabs.len() <= 1 {
+            return;
+        }
+        let active = self.active;
+        let mut kept = Vec::with_capacity(self.tabs.len());
+        let mut new_active = 0;
+        for (ix, tab) in std::mem::take(&mut self.tabs).into_iter().enumerate() {
+            if tab.is_empty() && ix != active {
+                continue;
+            }
+            if ix == active {
+                new_active = kept.len();
+            }
+            kept.push(tab);
+        }
+        self.tabs = kept;
+        self.active = new_active;
+    }
+
+    pub fn remove(&mut self, block: &str) {
+        self.remove_all(block);
+        self.tidy_tabs();
+        if self.tabs.is_empty() {
+            self.tabs.push(Tab::default());
+            self.active = 0;
+        }
+    }
+
     /// Another block in the place of one, such as the next chat.
     pub fn replace(&mut self, block: &str, by: &str) {
         if self.has(by) || !self.has(block) {
             return;
         }
-        self.nodes().for_each(|node| node.rename(block, by));
-        self.zoomed.iter_mut().filter(|zoomed| *zoomed == block).for_each(|zoomed| by.clone_into(zoomed));
+        for tab in &mut self.tabs {
+            tab.rename(block, by);
+        }
     }
 
-    /// Brings a block to the front of its stack, and its layer above others.
+    /// Two blocks in the same tab change places, and then each keeps the other's
+    /// place in its stack. False if they are not both in the tab looked at.
+    pub fn swap(&mut self, one: &str, other: &str) -> bool {
+        let (Some(a), Some(b)) = (self.tab_of(one), self.tab_of(other)) else { return false };
+        if a != b {
+            return false;
+        }
+        let tab = &mut self.tabs[a];
+        tab.rename(one, "\u{1}tive-swap");
+        tab.rename(other, one);
+        tab.rename("\u{1}tive-swap", other);
+        true
+    }
+
+    /// Brings a block to the front of its stack, and its tab and layer above others.
     pub fn choose(&mut self, block: &str) {
-        for node in self.nodes() {
+        if let Some(at) = self.tab_of(block) {
+            self.active = at;
+        }
+        for node in self.tab_mut().nodes() {
             if let Some(Node::Stack { blocks, chosen }) = node.stack_of(block) {
                 *chosen = blocks.iter().position(|one| one == block).unwrap_or(0);
             }
         }
-        if let Some(layer) = self.layer_of(block) {
+        if let Some(layer) = self.tab().layer_of(block) {
             self.raise(layer);
         }
     }
 
     pub fn raise(&mut self, layer: u64) {
-        if let Some(at) = self.layers.iter().position(|one| one.id == layer) {
-            let mut layer = self.layers.remove(at);
+        let layers = &mut self.tab_mut().layers;
+        if let Some(at) = layers.iter().position(|one| one.id == layer) {
+            let mut layer = layers.remove(at);
             layer.small = false;
-            self.layers.push(layer);
+            layers.push(layer);
         }
     }
 
     pub fn set_small(&mut self, layer: u64, small: bool) {
-        self.layers.iter_mut().filter(|one| one.id == layer).for_each(|one| one.small = small);
+        self.tab_mut().layers.iter_mut().filter(|one| one.id == layer).for_each(|one| one.small = small);
     }
 
     pub fn set_bounds(&mut self, layer: u64, bounds: Rect) {
-        self.layers.iter_mut().filter(|one| one.id == layer).for_each(|one| one.bounds = within(bounds));
+        self.tab_mut().layers.iter_mut().filter(|one| one.id == layer).for_each(|one| one.bounds = within(bounds));
+    }
+
+    /// Whether a block has all of the window for now.
+    pub fn is_zoomed(&self) -> bool {
+        self.tab().zoomed.is_some()
+    }
+
+    pub fn zoomed(&self) -> Option<&str> {
+        self.tab().zoomed.as_deref()
+    }
+
+    /// Drops what fills the window, whatever it is.
+    pub fn unzoom(&mut self) {
+        self.tabs.iter_mut().for_each(|tab| tab.zoomed = None);
+    }
+
+    /// Drops what fills the window unless it is that one.
+    pub fn keep_zoom(&mut self, block: &str) {
+        self.tabs.iter_mut().for_each(|tab| tab.zoomed = tab.zoomed.take().filter(|zoomed| zoomed == block));
     }
 
     pub fn toggle_zoom(&mut self, block: &str) {
-        self.zoomed = if self.zoomed.as_deref() == Some(block) { None } else { Some(block.to_owned()) };
+        if let Some(at) = self.tab_of(block) {
+            self.active = at;
+        }
+        let tab = self.tab_mut();
+        tab.zoomed = if tab.zoomed.as_deref() == Some(block) { None } else { Some(block.to_owned()) };
+    }
+
+    /// Every split in halves, so that those beside each other have the same room.
+    pub fn even(&mut self) {
+        fn count(node: &Node, along: bool) -> f32 {
+            match node {
+                Node::Split { across, first, second, .. } if *across == along => {
+                    count(first, along) + count(second, along)
+                }
+                _ => 1.,
+            }
+        }
+        fn even(node: &mut Node) {
+            if let Node::Split { across, ratio, first, second } = node {
+                let (one, other) = (count(first, *across), count(second, *across));
+                *ratio = one / (one + other);
+                even(first);
+                even(second);
+            }
+        }
+        self.tab_mut().nodes().for_each(even);
+    }
+
+    /// Leaves nothing in the tab that is looked at but one block.
+    pub fn only(&mut self, block: &str) {
+        for other in self.tab().blocks().iter().filter(|other| *other != block) {
+            self.tab_mut().remove(other);
+        }
+    }
+
+    /// The layer of a block goes behind all others.
+    pub fn lower(&mut self, block: &str) {
+        let layer = self.layer_of(block);
+        let layers = &mut self.tab_mut().layers;
+        if let Some(at) = layers.iter().position(|one| Some(one.id) == layer) {
+            let layer = layers.remove(at);
+            layers.insert(0, layer);
+        }
+    }
+
+    /// The block in sight next to one, towards a side.
+    pub fn next_to(&self, block: &str, side: Side, room: Rect) -> Option<String> {
+        let (placed, _) = self.places(room);
+        let from = placed.iter().find(|stack| stack.blocks.iter().any(|one| one == block))?.bounds;
+        let middle = |at: &Rect| (at.x + at.w / 2., at.y + at.h / 2.);
+        let (x, y) = match side {
+            Side::Left => (-1., 0.),
+            Side::Right => (1., 0.),
+            Side::Top => (0., -1.),
+            Side::Bottom => (0., 1.),
+        };
+        let away = placed.iter().filter_map(|stack| {
+            let ((ax, ay), (bx, by)) = (middle(&from), middle(&stack.bounds));
+            let (dx, dy) = (bx - ax, by - ay);
+            let (along, aside) = (dx * x + dy * y, (dx * y).abs() + (dy * x).abs());
+            (along > 1.).then_some((along + aside * 2., stack.shown()))
+        });
+        away.min_by(|a, b| a.0.total_cmp(&b.0)).map(|(_, id)| id.to_owned())
     }
 
     /// How much of what it shares with the block beside it one gets, from 0 to 1.
     pub fn give(&mut self, block: &str, part: f32) {
         let part = part.clamp(0.02, 0.98);
-        let _ = self.nodes().any(|node| node.give(block, part));
+        let _ = self.tab_mut().nodes().any(|node| node.give(block, part));
     }
 
     /// Moves an edge to so far into its split.
     pub fn drag(&mut self, edge: &Edge, to: f32) {
+        let tab = self.tab_mut();
         let tree = match edge.layer {
-            None => self.tiled.as_mut(),
-            Some(id) => self.layers.iter_mut().find(|layer| layer.id == id).map(|layer| &mut layer.node),
+            None => tab.tiled.as_mut(),
+            Some(id) => tab.layers.iter_mut().find(|layer| layer.id == id).map(|layer| &mut layer.node),
         };
         let whole = if edge.across { edge.whole.w } else { edge.whole.h } - GAP;
         if let Some(Node::Split { ratio, .. }) = tree.and_then(|tree| tree.at(&edge.path))
@@ -414,19 +817,7 @@ impl Layout {
 
     /// Everything that shows, from the back to the front, and what can be dragged.
     pub fn places(&self, room: Rect) -> (Vec<Placed>, Vec<Edge>) {
-        let (mut placed, mut edges) = (Vec::new(), Vec::new());
-        if let Some(block) = &self.zoomed {
-            let alone = Placed { bounds: room, blocks: vec![block.clone()], chosen: 0, layer: None };
-            return (vec![alone], edges);
-        }
-        if let Some(node) = &self.tiled {
-            node.walk(room, None, &mut Vec::new(), &mut placed, &mut edges);
-        }
-        for layer in self.layers.iter().filter(|layer| !layer.small) {
-            let bounds = in_room(layer.bounds, room);
-            layer.node.walk(bounds, Some(layer.id), &mut Vec::new(), &mut placed, &mut edges);
-        }
-        (placed, edges)
+        self.tab().places(room)
     }
 
     /// Where a block that is held at a point would go, and the room it would get.
@@ -441,7 +832,10 @@ impl Layout {
             (y - room.y, Side::Top),
             (room.y + room.h - y, Side::Bottom),
         ];
-        let others = self.blocks().iter().any(|block| block != held);
+        if self.tab().is_empty() {
+            return Some((Spot::Edge(Side::Left), room));
+        }
+        let others = self.tab().blocks().iter().any(|block| block != held);
         if let Some((_, side)) = rims.into_iter().find(|(far, _)| *far < RIM && others) {
             return Some((Spot::Edge(side), room.part(side, 0.32)));
         }
@@ -478,23 +872,14 @@ impl Layout {
         if twice {
             return Self::default();
         }
-        for block in self.blocks().iter().filter(|block| !exists(block)) {
-            self.remove(block);
+        for tab in &mut self.tabs {
+            tab.mend(&exists);
         }
-        fn mend(node: &mut Node) {
-            match node {
-                Node::Stack { blocks, chosen } => *chosen = (*chosen).min(blocks.len().saturating_sub(1)),
-                Node::Split { ratio, first, second, .. } => {
-                    *ratio = if ratio.is_finite() { ratio.clamp(0.02, 0.98) } else { 0.5 };
-                    mend(first);
-                    mend(second);
-                }
-            }
+        self.tabs.retain(|tab| !tab.is_empty());
+        if self.tabs.is_empty() {
+            self.tabs.push(Tab::default());
         }
-        self.nodes().for_each(mend);
-        self.layers.iter_mut().for_each(|layer| layer.bounds = within(layer.bounds));
-        self.made = self.layers.iter().map(|layer| layer.id).fold(self.made, u64::max);
-        self.zoomed = self.zoomed.take().filter(|block| self.has(block));
+        self.active = self.active.min(self.tabs.len() - 1);
         self
     }
 }
@@ -540,6 +925,33 @@ mod tests {
 
     fn at<'a>(placed: &'a [Placed], block: &str) -> &'a Placed {
         placed.iter().find(|stack| stack.blocks.iter().any(|one| one == block)).unwrap()
+    }
+
+    #[test]
+    fn hands_and_keys_arrange_the_same() {
+        let mut layout = usual();
+        assert_eq!(layout.next_to("chat", Side::Right, ROOM).as_deref(), Some("board"));
+        assert_eq!(layout.next_to("chat", Side::Left, ROOM).as_deref(), Some("list"));
+        assert_eq!(layout.next_to("chat", Side::Bottom, ROOM).as_deref(), Some("terminal"));
+        assert_eq!(layout.next_to("list", Side::Left, ROOM), None);
+        layout.even();
+        let (placed, _) = layout.places(ROOM);
+        let wide = |block| at(&placed, block).bounds.w;
+        assert!((wide("list") - wide("files")).abs() < 3. && (wide("chat") - wide("files")).abs() < 3.);
+        layout.only("chat");
+        assert_eq!(layout.blocks(), ["chat"]);
+    }
+
+    #[test]
+    fn an_empty_tab_takes_what_is_dropped_and_goes_when_left() {
+        let mut layout = usual();
+        layout.add_tab("");
+        assert_eq!(layout.target("files", 500., 400., ROOM, 36.), Some((Spot::Edge(Side::Left), ROOM)));
+        layout.place("files", &Spot::Edge(Side::Left));
+        assert_eq!((layout.tabs().len(), layout.tab().blocks()), (2, vec!["files".to_owned()]));
+        layout.remove("files");
+        layout.leave_empty();
+        assert_eq!((layout.tabs().len(), layout.active()), (1, 0));
     }
 
     #[test]
@@ -654,7 +1066,7 @@ mod tests {
         let odd = r#"{"tiled":{"split":{"across":true,"ratio":7,"first":{"stack":{"blocks":["a"],"chosen":9}},
             "second":{"stack":{"blocks":["b"],"chosen":0}}}},"zoomed":"c"}"#;
         let odd = read(odd).mended(|_| true);
-        assert_eq!((odd.zoomed.clone(), odd.places(ROOM).0[0].shown()), (None, "a"));
+        assert_eq!((odd.zoomed().map(str::to_owned), odd.places(ROOM).0[0].shown()), (None, "a"));
         let twice = r#"{"tiled":{"stack":{"blocks":["a","a"],"chosen":0}}}"#;
         assert!(read(twice).mended(|_| true).is_empty());
     }
@@ -678,5 +1090,65 @@ mod tests {
         assert_eq!(layout.places(ROOM).0[0].shown(), "other");
         layout.remove("other");
         assert_eq!(layout.places(ROOM).0.len(), 3);
+    }
+
+    #[test]
+    fn a_layout_stored_before_tabs_loads_as_one() {
+        let old = r#"{"tiled":{"stack":{"blocks":["chat","files"],"chosen":1}},"made":2}"#;
+        let layout: Layout = serde_json::from_str(old).unwrap();
+        assert_eq!(layout.tabs().len(), 1);
+        assert_eq!(layout.blocks(), ["chat", "files"]);
+        let (placed, _) = layout.places(ROOM);
+        assert_eq!(at(&placed, "files").shown(), "files");
+    }
+
+    #[test]
+    fn tabs_hold_their_own_blocks_and_a_block_moves_between_them() {
+        let mut layout = usual();
+        layout.add_tab("logs");
+        assert_eq!(layout.blocks().len(), 5, "the other tab is empty");
+        layout.place("logs", &Spot::Edge(Side::Left));
+        layout.place("files", &Spot::With("logs".into()));
+        assert_eq!(layout.tab_of("files"), Some(1));
+        assert_eq!(layout.tab_of("chat"), Some(0));
+        assert_eq!(layout.tabs()[1].blocks(), ["logs", "files"]);
+        layout.show_tab(0);
+        assert_eq!(layout.tabs()[0].blocks().len(), 4);
+        assert!(layout.move_block_to_tab("files", 0));
+        assert_eq!(layout.tab_of("files"), Some(0));
+        assert_eq!(layout.tabs()[1].blocks(), ["logs"]);
+        layout.choose("files");
+        assert_eq!(layout.active(), 0, "choosing it looks at its tab");
+    }
+
+    #[test]
+    fn a_tab_can_be_named_moved_and_closed_and_the_last_stays() {
+        let mut layout = Layout::default();
+        layout.place("chat", &Spot::Edge(Side::Left));
+        layout.add_tab("two");
+        layout.add_tab("three");
+        layout.name_tab(1, "Server");
+        assert_eq!(layout.tabs()[1].name, "Server");
+        layout.move_tab(1, 0);
+        assert_eq!(layout.tabs()[0].name, "Server");
+        assert!(layout.close_tab(0));
+        assert_eq!(layout.tabs().len(), 2);
+        assert_eq!(layout.blocks(), ["chat"]);
+        assert!(layout.close_tab(1));
+        assert_eq!(layout.tabs().len(), 1);
+        assert!(!layout.close_tab(0), "the last tab stays");
+        assert_eq!(layout.blocks(), ["chat"]);
+    }
+
+    #[test]
+    fn blocks_left_in_a_tab_come_back_after_a_restart() {
+        let mut layout = usual();
+        layout.add_tab("logs");
+        layout.place("logs", &Spot::Edge(Side::Top));
+        let stored = serde_json::to_string(&layout).unwrap();
+        let back: Layout = serde_json::from_str(&stored).unwrap();
+        assert_eq!(back, layout);
+        assert_eq!(back.tabs().len(), 2);
+        assert_eq!(back.tab().blocks(), ["logs"]);
     }
 }

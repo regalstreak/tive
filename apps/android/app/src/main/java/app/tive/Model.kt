@@ -29,6 +29,11 @@ data class Session(
     val agent: String = "pi",
     val pinned: Boolean = false,
     val archived: Boolean = false,
+    /** Something was said in it that nobody read, on any device. */
+    val unread: Boolean = false,
+    /** It makes no noise. */
+    val muted: Boolean = false,
+    val later: Later? = null,
     val project: String? = null,
     val worktree: String? = null,
     /** The chat above it in the list, which started it. */
@@ -42,6 +47,11 @@ data class Session(
     val title get() = tidyTitle((name ?: preview ?: "").lineSequence().firstOrNull { it.isNotBlank() } ?: "New chat")
     val isDraft get() = name == null && preview == null
 }
+
+/** Put away until then, in milliseconds, or else until it is done. */
+@Immutable
+@Serializable
+data class Later(val until: Long? = null)
 
 @Immutable
 @Serializable

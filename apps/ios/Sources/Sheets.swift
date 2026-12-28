@@ -358,6 +358,7 @@ private struct ChatMenu: View {
     @Environment(\.dismiss) private var dismiss
     let session: Session
     @State private var renaming = false
+    @State private var choosing = false
     @State private var name = ""
 
     var body: some View {
@@ -371,7 +372,19 @@ private struct ChatMenu: View {
                         dismiss()
                     }
                 }.padding(8)
+            } else if choosing {
+                if session.busy { Option("When it is done", icon: "check") { later(nil) } }
+                ForEach(Later.times(), id: \.0) { time in Option(time.0, Later.says(time.1), icon: "clock") { later(time.1) } }
             } else {
+                let isUnread = store.markOf(session) == .unseen
+                Option(isUnread ? "Mark as read" : "Mark as unread", icon: "mail") {
+                    store.unseen.remove(session.sid)
+                    mark("unread", !isUnread)
+                }
+                if session.later != nil { Option("Bring back now", icon: "undo") { mark("later", false) } } else {
+                    Option("Later", "Out of the list until then", icon: "clock") { choosing = true }
+                }
+                Option(session.muted ? "Unmute" : "Mute", session.muted ? "" : "No notifications from it", icon: session.muted ? "volume" : "mute") { mark("muted", !session.muted) }
                 Option(session.pinned ? "Unpin" : "Pin", icon: "pin") { mark("pinned", !session.pinned) }
                 Option("Rename", icon: "edit") { name = session.title; renaming = true }
                 if session.sid == store.open {
@@ -394,6 +407,11 @@ private struct ChatMenu: View {
 
     private func mark(_ what: String, _ on: Bool) {
         store.request("mark", ["sid": session.sid, what: on])
+        dismiss()
+    }
+
+    private func later(_ until: Date?) {
+        store.request("mark", ["sid": session.sid, "later": until.map { ["until": Int($0.timeIntervalSince1970 * 1000)] } ?? [String: Int]()])
         dismiss()
     }
 }

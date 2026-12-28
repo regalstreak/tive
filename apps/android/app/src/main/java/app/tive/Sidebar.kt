@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
@@ -21,6 +22,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
@@ -55,7 +57,7 @@ enum class Mark { Blocked, Working, Unseen }
 fun Store.markOf(session: Session): Mark? = when {
     session.blocked -> Mark.Blocked
     session.busy -> Mark.Working
-    unseen[session.sid] == true -> Mark.Unseen
+    session.unread || unseen[session.sid] == true -> Mark.Unseen
     else -> null
 }
 
@@ -88,6 +90,7 @@ fun Sidebar(store: Store, nav: Navigator, onOpened: () -> Unit) {
     var filter by remember { mutableStateOf<Mark?>(null) }
     var older by remember { mutableStateOf(false) }
     var archived by remember { mutableStateOf(false) }
+    var later by remember { mutableStateOf(false) }
     val unfolded = remember { mutableStateMapOf<String, Boolean>() }
 
     LaunchedEffect(query) {
@@ -97,7 +100,7 @@ fun Sidebar(store: Store, nav: Navigator, onOpened: () -> Unit) {
         }
     }
     val rows by remember {
-        derivedStateOf { rows(store, query.trim(), filter, older, archived, unfolded) }
+        derivedStateOf { rows(store, query.trim(), filter, older, archived, later, unfolded) }
     }
     // Those that a chat started show in that one.
     val waiting = store.sessions.count { it.by == null && store.markOf(it) == Mark.Blocked }
@@ -129,6 +132,7 @@ fun Sidebar(store: Store, nav: Navigator, onOpened: () -> Unit) {
             }
         }
         val list = rememberLazyListState()
+        list.staysAtTop(rows.firstOrNull()?.key)
         LazyColumn(Modifier.weight(1f).goesUnder(list, colors.frame).padding(horizontal = 8.dp).dismissKeyboardOnScroll(list), list) {
             items(rows, { it.key }) { row ->
                 Box(Modifier.animateItem(placementSpec = glide(), fadeInSpec = glide(), fadeOutSpec = glide())) {
@@ -141,12 +145,19 @@ fun Sidebar(store: Store, nav: Navigator, onOpened: () -> Unit) {
                         is Row.Chat -> ChatRow(store, nav, row) { focus.clearFocus(); store.open(row.session.sid); query = ""; onOpened() }
                         is Row.Rest -> Txt(
                             when {
+                                row.name == "later" -> if (later) "Hide those for later" else "${row.count} for later"
                                 row.name == "older" -> if (older) "Hide older projects" else "${row.count} older projects"
                                 archived -> "Hide archived"
                                 else -> "${row.count} archived"
                             },
                             Modifier.fillMaxWidth()
-                                .press { if (row.name == "older") older = !older else archived = !archived }
+                                .press {
+                                    when (row.name) {
+                                        "later" -> later = !later
+                                        "older" -> older = !older
+                                        else -> archived = !archived
+                                    }
+                                }
                                 .padding(horizontal = 12.dp, vertical = 12.dp),
                             size = 13.sp, color = colors.muted, weight = FontWeight.Medium,
                         )
@@ -188,8 +199,19 @@ fun Sidebar(store: Store, nav: Navigator, onOpened: () -> Unit) {
     }
 }
 
+/** What comes in above the first row is seen, unless someone scrolled away from there. A list would stay with the row it showed. */
+@Composable
+private fun LazyListState.staysAtTop(first: String?) {
+    var isTop by remember { mutableStateOf(true) }
+    LaunchedEffect(this) {
+        snapshotFlow { isScrollInProgress to (firstVisibleItemIndex == 0 && firstVisibleItemScrollOffset == 0) }
+            .collect { (byHand, atTop) -> if (byHand || atTop) isTop = atTop }
+    }
+    LaunchedEffect(first) { if (isTop) scrollToItem(0) }
+}
+
 private fun rows(
-    store: Store, query: String, filter: Mark?, older: Boolean, archived: Boolean, unfolded: Map<String, Boolean>,
+    store: Store, query: String, filter: Mark?, older: Boolean, archived: Boolean, later: Boolean, unfolded: Map<String, Boolean>,
 ): List<Row> {
     val all = store.sessions.filter { it.by == null && (!it.isDraft || it.sid == store.open) }
     if (query.isNotEmpty()) {
@@ -217,7 +239,8 @@ private fun rows(
     }
     if (filter != null) return all.filter { store.markOf(it) == filter }.map { Row.Chat(it, true) }
     fun matters(session: Session) = session.sid == store.open || store.markOf(session) != null
-    val (away, here) = all.partition { it.archived && !matters(it) }
+    val (put, stays) = all.partition { it.later != null && it.sid != store.open && !it.blocked }
+    val (away, here) = stays.partition { it.archived && !matters(it) }
     val (pinned, others) = here.partition { it.pinned }
     val rows = mutableListOf<Row>()
     if (pinned.isNotEmpty()) {
@@ -244,6 +267,10 @@ private fun rows(
     }
     if (hidden > 0) rows += Row.Rest("older", hidden)
     rows += late
+    if (put.isNotEmpty()) {
+        rows += Row.Rest("later", put.size)
+        if (later) rows += put.map { Row.Chat(it, true) }
+    }
     if (away.isNotEmpty()) {
         rows += Row.Rest("archived", away.size)
         if (archived) rows += away.map { Row.Chat(it, true) }
@@ -344,9 +371,10 @@ private fun ChatRow(store: Store, nav: Navigator, row: Row.Chat, onTap: () -> Un
                 Txt("${session.helpers}", size = 12.5.sp, color = colors.muted)
             }
         }
+        if (session.muted) Icon("mute", size = 14.dp, color = colors.faint)
         if (session.worktree != null) Icon("branch", size = 14.dp, color = colors.faint)
         if (session.agent != "pi") Icon("agent-${session.agent}", size = 14.dp, color = colors.faint)
-        if (mark != null) MarkView(mark) else Txt(ago(session.mtime), size = 12.5.sp, color = colors.faint)
+        if (mark != null) MarkView(mark) else Txt(session.later?.let(::comesBack) ?: ago(session.mtime), size = 12.5.sp, color = colors.faint)
     }
 }
 

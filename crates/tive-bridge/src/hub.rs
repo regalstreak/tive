@@ -5,6 +5,7 @@ mod back;
 mod blocks;
 mod events;
 mod kept;
+mod layouts;
 mod notice;
 
 use std::collections::{BTreeSet, HashMap, HashSet};
@@ -612,6 +613,8 @@ struct State {
     link: crate::held::Link,
     shells: crate::shells::Shells,
     pages: crate::pages::Pages,
+    /// The tabs and blocks of every project, which every device follows.
+    layouts: layouts::Layouts,
     /// Pages of projects, for the browser.
     sites: crate::site::Sites,
     plugins: crate::plugins::Plugins,
@@ -629,6 +632,8 @@ struct State {
     events: events::Events,
     /// What was asked with a key, so that asking twice makes one.
     keys: api::Keys,
+    /// It will be looked whether a chat is due that was put away.
+    watches_later: bool,
 }
 
 /// Chats the user put somewhere.
@@ -725,6 +730,7 @@ pub async fn run(config: Config) -> anyhow::Result<()> {
             .unwrap_or_default(),
         schedules: Schedules::load(config.schedules.clone()),
         shells: crate::shells::Shells::restore(link.clone(), &config.state_dir, &held),
+        layouts: layouts::Layouts::load(&config.state_dir),
         pages: crate::pages::Pages::new(&config.state_dir, hub.clone()),
         sites: crate::site::Sites::load(&config.state_dir),
         plugins: crate::plugins::Plugins::load(&config.state_dir, hub.clone()),
@@ -751,7 +757,9 @@ pub async fn run(config: Config) -> anyhow::Result<()> {
         started: Instant::now(),
         events: events::Events::default(),
         keys: api::Keys::default(),
+        watches_later: false,
     };
+    state.watch_later();
     if state.lock.held {
         state.go_on(held);
     }
@@ -865,6 +873,7 @@ impl State {
                 self.connections
                     .insert(id, Connection { sender, viewing: None, local, paged: false, has_browser: false });
                 self.send(id, &self.hello());
+                self.send(id, &self.layouts.wire());
                 self.send(id, &json!({"type": "schedules", "schedules": self.schedules.wire()}));
                 self.send(id, &self.pages.wire());
                 self.send(id, &self.plugins.wire());
@@ -1213,7 +1222,7 @@ impl State {
                 row["dialog"] = session.dialog.clone();
             }
             row["archived"] = self.marks.archived.contains(&sid).into();
-            if let (Some(row), kept) = (row.as_object_mut(), self.kept_of(&sid)) {
+            if let (Some(row), kept) = (row.as_object_mut(), self.marks.kept_of(&sid)) {
                 row.extend(kept.as_object().cloned().unwrap_or_default());
             }
             if let Some(parent) = self.marks.parent(&sid) {
@@ -1283,10 +1292,64 @@ impl State {
             return self.sessions.get(sid).map(|session| session.cwd.clone());
         }
         let cwd = crate::config::real(Path::new(string(command, "cwd")?)).ok().filter(|cwd| cwd.is_dir())?;
-        let known = self.sessions.values().map(|session| &*session.cwd).chain(self.shells.folders());
-        let holding = known.filter(|folder| cwd.starts_with(folder));
+        let known: BTreeSet<_> =
+            self.sessions.values().map(|session| &*session.cwd).chain(self.shells.folders()).collect();
+        // One may be known by a link that leads there, and is called that everywhere.
+        let holding = known.into_iter().filter(|folder| {
+            cwd.starts_with(folder) || crate::config::real(folder).is_ok_and(|real| cwd.starts_with(real))
+        });
         let innermost = holding.max_by_key(|folder| folder.components().count()).map(Path::to_owned);
         Some(innermost.unwrap_or(cwd))
+    }
+
+    /// The folder a layout belongs to: one that an app names, or that of whoever asks.
+    fn layout_folder(&mut self, sid: &str, command: &Value) -> Option<String> {
+        let named = string(command, "folder").filter(|_| sid.is_empty()).map(PathBuf::from);
+        let folder = named.or_else(|| self.project_of(sid, command))?;
+        Some(folder.to_string_lossy().into_owned())
+    }
+
+    /// Reads and writes the layout of a project, and tells every device.
+    fn layout_command(&mut self, conn: u64, sid: &str, command: &Value) {
+        let kind = text_of(command, "type");
+        let id = command["id"].clone();
+        let error = |message: &str| {
+            json!({"type": "error", "cmd": kind, "id": id, "sid": command["sid"],
+                "localId": command["localId"], "message": message})
+        };
+        let Some(folder) = self.layout_folder(sid, command) else {
+            return self.send(conn, &error("no such project"));
+        };
+        match kind {
+            "layout" => {
+                let mut frame = layouts::Layouts::frame(&folder, &self.layouts.get(&folder));
+                frame["id"] = id.clone();
+                self.send(conn, &frame);
+            }
+            "layout_op" => {
+                match self.meant_blocks(&folder, command).and_then(|command| self.layouts.change(&folder, &command)) {
+                    Ok(kept) => {
+                        let mut frame = layouts::Layouts::frame(&folder, &kept);
+                        frame["id"] = id.clone();
+                        frame["names"] = self.block_names(&folder);
+                        frame["blocks"] =
+                            layouts::summary(&kept.layout, tive_core::layout::Rect::new(0., 0., 1200., 800.));
+                        self.broadcast(&frame);
+                    }
+                    Err(why) => self.send(conn, &error(&why)),
+                }
+            }
+            _ => {
+                let rev = command["rev"].as_u64().unwrap_or(0);
+                let layout = serde_json::from_value::<tive_core::layout::Layout>(command["layout"].clone())
+                    .unwrap_or_default()
+                    .mended(|_| true);
+                let kept = self.layouts.set(&folder, rev, layout);
+                let mut frame = layouts::Layouts::frame(&folder, &kept);
+                frame["id"] = id.clone();
+                self.broadcast(&frame);
+            }
+        }
     }
 
     fn toast(&self, sid: &str, text: &str) {
@@ -1350,35 +1413,15 @@ impl State {
         let Some(session) = self.sessions.get_mut(sid) else { return };
         let was_blocked = session.told.0;
         session.told = session.doing();
-        // Copied out, as what is kept of a chat is written down below.
-        let (blocked, activity) = (session.told.0, session.told.1.clone());
-        let speaks = done || blocked && !was_blocked;
-        // Nobody is looking, so it is news wherever the user is.
-        let unheard = speaks && session.viewers.is_empty();
-        if speaks {
+        let (blocked, activity) = session.told.clone();
+        let has_news = done || blocked && !was_blocked;
+        if has_news && !self.marks.muted.contains(sid) {
             let text = if blocked { activity.clone() } else { session.outcome() };
             let title = session.title().unwrap_or("Chat").chars().take(120).collect::<String>();
-            let waking = notice::waking(sid, &title, &text, blocked, &session.dialog);
-            if !self.marks.muted.contains(sid) {
-                self.remote.notify(&waking);
-            }
+            self.remote.notify(&notice::waking(sid, &title, &text, blocked, &session.dialog));
         }
-        let mut unread = false;
-        if unheard && self.marks.unread.insert(sid.to_owned()) {
-            unread = true;
-        }
-        let came_back = done && self.marks.later.get(sid).is_some_and(|later| later.kind == "done");
-        if came_back {
-            self.marks.later.remove(sid);
-            self.marks.unread.insert(sid.to_owned());
-            unread = true;
-        }
-        let is_unread = self.marks.unread.contains(sid);
-        let mut status =
-            json!({"type": "status", "sid": sid, "busy": session.busy, "blocked": blocked, "activity": activity});
-        status["unread"] = is_unread.into();
-        // Written down once the borrow of the chat is over.
-        let speaks_now = unread;
+        let mut status = json!({"type": "status", "sid": sid, "busy": session.busy, "blocked": blocked, "activity": activity,
+                "muted": self.marks.muted.contains(sid)});
         self.about_child(sid, &mut status);
         let Some(session) = self.sessions.get(sid) else { return };
         if done {
@@ -1387,8 +1430,8 @@ impl State {
             status["snippet"] = session.outcome().into();
         }
         self.broadcast(&status);
-        if speaks_now {
-            self.save_marks();
+        if has_news {
+            self.has_news(sid, done);
         }
     }
 
@@ -3216,6 +3259,10 @@ impl State {
         let kind = text_of(&command, "type");
         let id = command["id"].clone();
         let sid = text_of(&command, "sid").to_owned();
+        // The layout is about a project, not a chat, and works with no app open.
+        if matches!(kind, "layouts" | "layout" | "layout_set" | "layout_op") {
+            return self.layout_command(conn, &sid, &command);
+        }
         // What is about a chat that another asks for needs that one.
         let about = text_of(&command, "block").to_owned();
         let about = if !about.is_empty() && self.shells.text(&about, 0).is_none() { about } else { sid.clone() };
@@ -3238,10 +3285,6 @@ impl State {
                 | "set_thinking"
                 | "set_access"
                 | "set_session_name"
-                | "mark_read"
-                | "mark_unread"
-                | "mute"
-                | "later"
                 | "notice_answer"
                 | "history"
                 | "blob"
@@ -3317,9 +3360,6 @@ impl State {
                 return;
             }
         }
-        if self.kept_command(conn, &sid, &command) {
-            return;
-        }
         if self.block_command(conn, &sid, &command) {
             return;
         }
@@ -3328,6 +3368,7 @@ impl State {
         }
         match kind {
             "ping" => self.send(conn, &json!({"type": "pong", "id": id})),
+            "layouts" => self.send(conn, &self.layouts.wire()),
             "open" if sid.is_empty() => self.set_viewing(conn, None),
             "open" => {
                 // Before this client counts as a viewer: the snapshot already has it.
@@ -3336,7 +3377,7 @@ impl State {
                 session.viewers.insert(conn);
                 session.used = Instant::now();
                 // Reading it here is reading it everywhere.
-                self.mark_read(&sid);
+                self.read(&sid);
                 let limit = command["limit"].as_u64().map(|l| l as usize);
                 let snapshot = self.snapshot(&sid, limit);
                 self.send(conn, &snapshot);
@@ -4023,6 +4064,7 @@ impl State {
                     Some(false) => drop(self.marks.archived.remove(&sid)),
                     None => {}
                 }
+                self.mark_kept(&sid, &command);
                 self.save_marks();
             }
             "search" => {

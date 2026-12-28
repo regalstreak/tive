@@ -7,6 +7,7 @@
 //! program can ask of them.
 
 pub mod api;
+mod block;
 mod bridge;
 mod browser;
 mod commands;
@@ -216,6 +217,7 @@ async fn command(mut words: Words, out: &Out) -> anyhow::Result<()> {
         "undo" => commands::undo(Bridge::connect().await?, words, out).await,
         "status" => commands::status(Bridge::connect().await?, words, out).await,
         "logs" => commands::logs(Bridge::connect().await?, words, out).await,
+        "block" => block::run(Bridge::connect().await?, words, out).await,
         "terminal" => terminal::run(Bridge::connect().await?, words, out).await,
         "browser" => browser::run(Bridge::connect().await?, words, out).await,
         "plugin" => plugin::run(Bridge::connect().await?, words, out).await,

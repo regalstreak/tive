@@ -37,6 +37,10 @@ pub enum Change {
     Schedules,
     /// An answer about git: `changes`, `diff`, `pull_request`, or an error.
     Git(Value),
+    /// Every project's layout, as the bridge keeps it: `{folder, rev, layout}`.
+    Layouts,
+    /// One project's layout, changed here or on another device.
+    Layout(Value),
     /// Chats in which `query` was said; more may come unless `complete`.
     Found {
         query: String,
@@ -123,6 +127,12 @@ pub struct SessionRow {
     pub agent: String,
     pub pinned: bool,
     pub archived: bool,
+    /// Something was said in it that nobody read, on any device.
+    pub unread: bool,
+    /// It makes no noise.
+    pub muted: bool,
+    /// Put away until then.
+    pub later: Option<Later>,
     /// The project it belongs to, and its branch, if it works in a copy.
     pub project: Option<String>,
     pub worktree: Option<String>,
@@ -138,6 +148,13 @@ pub struct SessionRow {
     pub made: Vec<String>,
     /// How many that it started work right now. Set by `nested`.
     pub helpers: usize,
+}
+
+/// When a chat comes back that was put away: at a time, in milliseconds, or else once it is done.
+#[derive(Clone, Copy, Debug, Default, Deserialize, Serialize, PartialEq)]
+#[serde(default)]
+pub struct Later {
+    pub until: Option<i64>,
 }
 
 /// A chat in which something was said.
@@ -881,6 +898,10 @@ pub struct Replica {
     pub pairing: Option<String>,
     pub schedules: Vec<Schedule>,
     pub terminals: Vec<Shell>,
+    /// Every project's layout, as the bridge keeps it: `{folder, rev, layout}`.
+    pub layouts: Vec<Value>,
+    /// The bridge keeps layouts, so the app follows it instead of its own settings.
+    pub layouts_known: bool,
     pub pages: Vec<Page>,
     pub plugins: Vec<Plugin>,
     /// Those of ours that are not there yet.
@@ -1304,6 +1325,20 @@ impl Replica {
                 self.terminal_tabs = parse(&frame["tabs"]);
                 vec![Change::Terminals]
             }
+            "layouts" => {
+                self.layouts = parse(&frame["layouts"]);
+                self.layouts_known = true;
+                vec![Change::Layouts]
+            }
+            "layout" => {
+                let folder = frame["folder"].as_str().unwrap_or_default().to_owned();
+                let entry = json!({"folder": folder, "rev": frame["rev"], "layout": frame["layout"]});
+                match self.layouts.iter_mut().find(|one| one["folder"] == json!(folder)) {
+                    Some(known) => *known = entry,
+                    None => self.layouts.push(entry),
+                }
+                vec![Change::Layout(frame)]
+            }
             "terminal_started" | "terminal_output" | "terminal_size" => vec![Change::Terminal(frame)],
             "terminal_closed" => vec![Change::TerminalClosed(parse(&frame["terminal"]), parse(&frame["name"]))],
             "browser_ask" => vec![Change::BrowserAsk(frame)],
@@ -1435,7 +1470,7 @@ impl Replica {
             }
             changes.push(Change::Sessions);
         }
-        if frame["done"] == true {
+        if frame["done"] == true && frame["muted"] != true {
             changes.push(Change::Done { title: parse(&frame["name"]), snippet: parse(&frame["snippet"]), sid });
         }
         changes

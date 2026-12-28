@@ -45,7 +45,10 @@ final class Delegate: NSObject, UIApplicationDelegate, UNUserNotificationCenterD
             if let left, left.timeIntervalSinceNow < -60, store.prefs.lock, canLock() { nav.locked = true }
             release()
             store.wake()
-            if let open = store.open { store.unseen.remove(open) }
+            if let open = store.open {
+                store.unseen.remove(open)
+                if store.sessions.contains(where: { $0.sid == open && $0.unread }) { store.request("mark", ["sid": open, "unread": false]) }
+            }
         case .inactive:
             // The picture that the system takes for its list of apps says as little as the lock does.
             nav.covered = store.prefs.lock

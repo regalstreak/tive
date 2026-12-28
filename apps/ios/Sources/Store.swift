@@ -165,6 +165,11 @@ enum Mark: Int { case blocked, working, unseen }
             return { [self] in
                 if running != blocks { blocks = running }
                 if agents != started { started = agents }
+                // Read on another device.
+                for before in sessions where before.unread && list.contains(where: { $0.sid == before.sid && !$0.unread && !$0.blocked }) {
+                    unseen.remove(before.sid)
+                    Notices.clear(before.sid)
+                }
                 if list != sessions { sessions = list }
                 prefs.giveColors(list.map(\.folder))
                 openFirst()
@@ -357,7 +362,7 @@ enum Mark: Int { case blocked, working, unseen }
 
     /// A chat that waits for the user, told without the app on screen.
     private func waited(_ row: Session) {
-        if visible || !prefs.stay { return }
+        if visible || !prefs.stay || row.muted { return }
         // The answers it offers can come a moment after it starts to wait.
         let asked = row.dialog?.id ?? ""
         if told[row.sid] == asked { return }
@@ -407,7 +412,7 @@ enum Mark: Int { case blocked, working, unseen }
     }
 
     func markOf(_ session: Session) -> Mark? {
-        session.blocked ? .blocked : session.busy ? .working : unseen.contains(session.sid) ? .unseen : nil
+        session.blocked ? .blocked : session.busy ? .working : session.unread || unseen.contains(session.sid) ? .unseen : nil
     }
 
     // MARK: What the user does

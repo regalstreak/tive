@@ -86,6 +86,10 @@ Env: `PORT`, `PI_TOKEN` (comma-separated allowlist), `PI_CWD`, `PI_BIN`,
   below what was typed, after `NOTICE`; `tive_proto::typed` takes it off wherever a chat is read back.
   `tive show FILE` (`file_show`) puts a file into the chat: its output lists it, and apps draw a card
   from that (`ChatMessage::shows`). Phones are notified if nobody looks at the chat.
+- **Read, quiet, later** (`hub/kept.rs`). `mark {sid, unread | muted | later}` beside `pinned` and `archived`; all
+  are in `marks.json` and in the rows of `sessions`, so that devices agree. A chat that is done or needs the user
+  while nobody has it open is unread until someone opens it; then its notification goes from other phones. A muted
+  one wakes nobody. `later: {until}` (or `{}`: until it is done) takes a chat out of the lists until then.
 - **Free commands.** `tive help`, `show`, `list` and those about agents are never asked about (`is_ours`).
 - **Going back** (`hub/back.rs`). `go_back {message, chat?, files?, then?}` takes a chat back to before a prompt,
   in place; `then` is a prompt to send at once, for one that is said in another way. What it was stays as
@@ -555,6 +559,27 @@ with no line around it. On Android a `Pull` says where a sheet is: a finger can 
 time, also on its way out, and once none is on it, it goes where it belongs. Never let the end
 of a gesture be the only thing that does so, as the system takes fingers away without a word.
 What opens is uncovered like a curtain: it stands still and at most a screen of it is drawn.
+
+## 5p. The layout of a project (`hub/layouts.rs` in the bridge, `layout.rs` in the core)
+
+The bridge keeps where blocks are, one layout per project folder, so that two
+windows or two computers show the same and neither can put the other's work away.
+A layout has one or more tabs, each with its own blocks; with a single tab no tab
+bar is shown. It is kept in `layouts.json` of the state folder and written at once,
+atomically. Every change has a number (`rev`) that goes up with it.
+
+- Frames: `layouts {layouts[]}` on connecting and on asking, `layout {folder, rev,
+  layout}` to ask for one, and `layout_set {folder, rev, layout}` to change one. A
+  change built on an old number is answered with the one that holds, and not
+  applied, so an app can build on it again. Every change is told to all as `layout`.
+- Only what a person or an agent did is sent, never the outcome of a small window
+  or the end of a drag in between: the app sends the layout when the change is
+  done, not on every frame of a drag.
+- An older bridge does not know these frames: the app then keeps the layout itself,
+  as before. What the app had in its settings is taken over once.
+- `tive block list|open|move|split|float|fill|focus|swap|resize|close` arranges it from
+  the command line, with `--json`. The change is made in the bridge, so it works whether
+  or not an app is open; an agent arranges only the project it works in.
 
 ## 5l. Blocks (`hub/blocks.rs`, `Block` in the core)
 

@@ -1,5 +1,6 @@
 package app.tive
 
+import kotlinx.serialization.json.JsonPrimitive
 import android.Manifest
 import android.content.Intent
 import android.net.ConnectivityManager
@@ -137,7 +138,12 @@ class MainActivity : ComponentActivity() {
         if (left > 0 && away > 60_000 && store.prefs.lock && canLock(this)) locked = true
         store.visible = true
         store.wake()
-        store.open?.let { store.unseen.remove(it) }
+        store.open?.let { sid ->
+            store.unseen.remove(sid)
+            if (store.sessions.any { it.sid == sid && it.unread }) {
+                store.request("mark", "sid" to JsonPrimitive(sid), "unread" to JsonPrimitive(false))
+            }
+        }
         Keep.stop(this)
     }
 

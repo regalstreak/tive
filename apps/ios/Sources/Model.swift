@@ -9,6 +9,8 @@ struct Computer: Identifiable, Equatable {
 struct Session: Identifiable, Equatable {
     var sid: String, name: String?, preview: String?, mtime: Double, cwd: String?, busy: Bool, blocked: Bool
     var activity: String, agent: String, pinned: Bool, archived: Bool, project: String?, worktree: String?
+    /// Something was said in it that nobody read, on any device; it makes no noise; it is put away until later.
+    var unread: Bool, muted: Bool, later: Later?
     /// The chat above it in the list, which started it.
     var by: String?
     /// How many agents work for it right now.
@@ -27,9 +29,39 @@ struct Session: Identifiable, Equatable {
         cwd = j["cwd"].text; busy = j["busy"].flag; blocked = j["blocked"].flag; activity = j["activity"].str
         agent = j["agent"].text ?? "pi"; pinned = j["pinned"].flag; archived = j["archived"].flag
         project = j["project"].text; worktree = j["worktree"].text; by = j["by"].text; helpers = j["helpers"].int
+        unread = j["unread"].flag; muted = j["muted"].flag; later = Later(j["later"])
         dialog = Dialog(j["dialog"])
         let said = (name ?? preview ?? "").split(whereSeparator: \.isNewline).first { !$0.allSatisfy(\.isWhitespace) }
         title = tidyTitle(said.map(String.init) ?? "New chat")
+    }
+}
+
+/// Put away until then, or else until it is done.
+struct Later: Equatable {
+    var until: Date?
+
+    init?(_ j: J) {
+        guard j.isThere else { return nil }
+        until = j["until"].number.map { Date(timeIntervalSince1970: $0 / 1000) }
+    }
+
+    /// Such as "18:00", "Mon 09:00", or that it waits for its agent.
+    var says: String { until.map(Self.says) ?? "when done" }
+
+    static func says(_ at: Date) -> String {
+        let time = at.formatted(date: .omitted, time: .shortened)
+        return Calendar.current.isDateInToday(at) ? time : at.formatted(.dateTime.weekday(.abbreviated)) + " " + time
+    }
+
+    /// When a chat may come back.
+    static func times(_ now: Date = .now) -> [(String, Date)] {
+        let days = Calendar.current, today = days.startOfDay(for: now)
+        func at(_ hour: Int, _ day: Date) -> Date { days.date(bySettingHour: hour, minute: 0, second: 0, of: day) ?? day }
+        let evening = at(18, today), tomorrow = days.date(byAdding: .day, value: 1, to: today) ?? today
+        let monday = days.nextDate(after: now, matching: DateComponents(hour: 9, weekday: 2), matchingPolicy: .nextTime) ?? tomorrow
+        // Not an evening that is almost here.
+        let tonight = now.addingTimeInterval(3600) < evening ? [("This evening", evening)] : []
+        return [("In an hour", now.addingTimeInterval(3600))] + tonight + [("Tomorrow morning", at(9, tomorrow)), ("Next week", monday)]
     }
 }
 

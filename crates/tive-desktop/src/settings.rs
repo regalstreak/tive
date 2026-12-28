@@ -164,7 +164,7 @@ const TABS: [(SettingsTab, &str, &str); 8] = [
 ];
 
 /// Shortcuts by what they are about.
-const GROUPS: [(&str, &[&str]); 4] = [
+const GROUPS: [(&str, &[&str]); 5] = [
     (
         "Chats",
         &[
@@ -185,6 +185,31 @@ const GROUPS: [(&str, &[&str]); 4] = [
     ),
     ("Message", &["composer", "add", "attach", "voice", "stop"]),
     ("Agent", &["model", "thinking", "access", "folder"]),
+    (
+        "Tabs and blocks",
+        &[
+            "project-tab",
+            "close-project-tab",
+            "next-tab",
+            "previous-tab",
+            "undo-close",
+            "go-up",
+            "go-down",
+            "fill",
+            "float",
+            "send-back",
+            "even",
+            "only",
+            "larger",
+            "smaller",
+            "swap-left",
+            "swap-right",
+            "swap-up",
+            "swap-down",
+            "to-new-tab",
+            "terminal-block",
+        ],
+    ),
     (
         "Window",
         &[

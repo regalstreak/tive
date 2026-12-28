@@ -77,6 +77,40 @@ actions!(
 #[action(namespace = tive, no_json)]
 pub struct OpenChat(pub usize);
 
+/// Goes to the nth tab of the project.
+#[derive(Clone, PartialEq, Debug, serde::Deserialize, gpui::Action)]
+#[action(namespace = tive, no_json)]
+pub struct OpenTab(pub usize);
+
+/// What one can do to the block in use, and to the tabs of the project.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, serde::Deserialize)]
+pub enum BlockAction {
+    AddTab,
+    CloseTab,
+    NextTab,
+    PreviousTab,
+    ToNewTab,
+    UndoClose,
+    Fill,
+    Float,
+    Back,
+    Even,
+    Only,
+    Wider,
+    Narrower,
+    GoUp,
+    GoDown,
+    SwapLeft,
+    SwapRight,
+    SwapUp,
+    SwapDown,
+    ShellBeside,
+}
+
+#[derive(Clone, PartialEq, Debug, serde::Deserialize, gpui::Action)]
+#[action(namespace = tive, no_json)]
+pub struct OnBlock(pub BlockAction);
+
 pub struct Shortcut {
     pub id: &'static str,
     pub label: &'static str,
@@ -87,7 +121,7 @@ pub struct Shortcut {
 }
 
 macro_rules! shortcuts {
-    ($($id:literal, $label:literal, $keys:literal, $slash:expr, $action:ident;)*) => {
+    ($($id:literal, $label:literal, $keys:literal, $slash:expr, $action:expr;)*) => {
         pub const SHORTCUTS: &[Shortcut] = &[$(Shortcut {
             id: $id, label: $label, keys: $keys, slash: $slash, action: || Box::new($action),
         }),*];
@@ -98,15 +132,15 @@ shortcuts! {
     "new-chat", "New chat", "cmd-n", Some("new"), NewChat;
     "new-window", "New window", "cmd-shift-n", None, NewWindow;
     "beside", "New chat beside this one", "cmd-\\", Some("split"), ChatBeside;
-    "chat-right", "Go to the chat at the right", "alt-cmd-right", None, ChatRight;
-    "chat-left", "Go to the chat at the left", "alt-cmd-left", None, ChatLeft;
+    "chat-right", "Go to what is at the right", "alt-cmd-right", None, ChatRight;
+    "chat-left", "Go to what is at the left", "alt-cmd-left", None, ChatLeft;
     "search", "Search chats", "cmd-k", Some("resume"), SearchChats;
     "find", "Find in chat", "cmd-f", Some("find"), FindInChat;
     "waiting", "Next chat that needs you", "cmd-j", Some("next"), NextWaiting;
     "commands", "All commands", "cmd-shift-p", None, CommandPalette;
     "add", "Add files, skills and commands", "cmd-/", None, AddToMessage;
     "model", "Choose model", "cmd-shift-m", Some("model"), ChooseModel;
-    "thinking", "Choose thinking level", "cmd-shift-t", Some("thinking"), ChooseThinking;
+    "thinking", "Choose thinking level", "", Some("thinking"), ChooseThinking;
     "access", "Choose what the agent may do", "cmd-shift-a", Some("access"), ChooseAccess;
     "parallel", "Do what is typed in parallel", "cmd-shift-enter", None, InParallel;
     "folder", "Choose folder", "cmd-o", Some("folder"), ChooseFolder;
@@ -122,6 +156,26 @@ shortcuts! {
     "terminal", "Show terminal", "ctrl-`", Some("terminal"), ToggleTerminal;
     "split-right", "Split terminal to the right", "cmd-d", None, SplitRight;
     "split-down", "Split terminal downwards", "cmd-shift-d", None, SplitDown;
+    "go-up", "Go to what is above", "alt-cmd-up", None, OnBlock(BlockAction::GoUp);
+    "go-down", "Go to what is below", "alt-cmd-down", None, OnBlock(BlockAction::GoDown);
+    "undo-close", "Bring back what was closed", "cmd-shift-t", None, OnBlock(BlockAction::UndoClose);
+    "project-tab", "New tab for this project", "alt-cmd-n", None, OnBlock(BlockAction::AddTab);
+    "close-project-tab", "Close this tab of the project", "", None, OnBlock(BlockAction::CloseTab);
+    "next-tab", "Next tab of the project", "cmd-shift-]", None, OnBlock(BlockAction::NextTab);
+    "previous-tab", "Previous tab of the project", "cmd-shift-[", None, OnBlock(BlockAction::PreviousTab);
+    "to-new-tab", "Move this block to a new tab", "", None, OnBlock(BlockAction::ToNewTab);
+    "terminal-block", "Terminal as a block of its own", "", None, OnBlock(BlockAction::ShellBeside);
+    "fill", "Fill the window with this block", "alt-cmd-enter", None, OnBlock(BlockAction::Fill);
+    "float", "Let this block float, or put it back", "", None, OnBlock(BlockAction::Float);
+    "send-back", "Send this block behind the others", "", None, OnBlock(BlockAction::Back);
+    "even", "Give all blocks the same room", "alt-cmd-=", None, OnBlock(BlockAction::Even);
+    "only", "Close all other blocks of this tab", "", None, OnBlock(BlockAction::Only);
+    "larger", "Make this block larger", "", None, OnBlock(BlockAction::Wider);
+    "smaller", "Make this block smaller", "", None, OnBlock(BlockAction::Narrower);
+    "swap-left", "Swap this block with the one at the left", "", None, OnBlock(BlockAction::SwapLeft);
+    "swap-right", "Swap this block with the one at the right", "", None, OnBlock(BlockAction::SwapRight);
+    "swap-up", "Swap this block with the one above", "", None, OnBlock(BlockAction::SwapUp);
+    "swap-down", "Swap this block with the one below", "", None, OnBlock(BlockAction::SwapDown);
     "voice", "Dictate", "cmd-shift-v", None, Dictate;
     "stop", "Stop the agent", "cmd-.", Some("stop"), Stop;
     "compact", "Compact conversation", "", Some("compact"), CompactChat;
@@ -330,6 +384,10 @@ pub fn apply(cx: &mut App) {
     let numbers: Vec<_> =
         numbers.into_iter().enumerate().map(|(ix, keys)| bind(keys, OpenChat(ix), None, cx)).collect();
     cx.bind_keys(numbers);
+    // Option types letters on a Mac, and Ctrl is taken elsewhere.
+    let held = if cfg!(mac) { "ctrl" } else { "alt" };
+    let tabs: Vec<_> = (0..9).map(|ix| bind(&format!("{held}-{}", ix + 1), OpenTab(ix), None, cx)).collect();
+    cx.bind_keys(tabs);
     #[cfg(mac)]
     cx.bind_keys([KeyBinding::new("cmd-h", Hide, None), KeyBinding::new("cmd-m", Minimize, None)]);
     crate::input::bind_keys(cx);

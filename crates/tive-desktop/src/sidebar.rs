@@ -65,6 +65,10 @@ pub enum Row {
     Archived {
         hidden: usize,
     },
+    /// Chats that come back later; hides them again if there are none.
+    Later {
+        hidden: usize,
+    },
     /// Projects nothing happened in lately; hides them again if there are none.
     Older {
         hidden: usize,
@@ -79,6 +83,7 @@ impl Row {
             Row::Chat(s, _) | Row::Found(s, ..) => s.sid.clone().into(),
             Row::Label(label) => format!("label {label}").into(),
             Row::Archived { .. } => "archived".into(),
+            Row::Later { .. } => "later".into(),
             Row::Older { .. } => "older".into(),
         }
     }
@@ -91,7 +96,7 @@ impl Row {
 
     fn height(&self) -> f32 {
         match self {
-            Row::Project { .. } | Row::Older { .. } | Row::Archived { .. } => 40.,
+            Row::Project { .. } | Row::Older { .. } | Row::Archived { .. } | Row::Later { .. } => 40.,
             Row::Label(_) => 34.,
             row if row.has_detail() => 48.,
             _ => 30.,
@@ -104,6 +109,25 @@ impl Row {
             _ => None,
         }
     }
+}
+
+/// When a chat that is put away may come back: what is said, and the time in milliseconds.
+fn later_times(now: chrono::DateTime<Local>) -> Vec<(&'static str, i64)> {
+    use chrono::{Datelike as _, Days, TimeDelta};
+    let at = |days: u64, hour: u32| {
+        let day = now.date_naive().checked_add_days(Days::new(days))?.and_hms_opt(hour, 0, 0)?;
+        day.and_local_timezone(Local).earliest()
+    };
+    let monday = 7 - u64::from(now.weekday().num_days_from_monday());
+    let soon = now + TimeDelta::hours(1);
+    let all = [
+        ("Later: in an hour", Some(soon)),
+        // Not one that is almost here.
+        ("Later: this evening", at(0, 18).filter(|evening| soon < *evening)),
+        ("Later: tomorrow morning", at(1, 9)),
+        ("Later: next week", at(monday, 9)),
+    ];
+    all.into_iter().filter_map(|(label, at)| Some((label, at?.timestamp_millis()))).collect()
 }
 
 /// The rows of the last frame, so that this one can show what changed.
@@ -257,6 +281,9 @@ impl Workspace {
             let chats = sessions.filter(|s| self.mark_of(s) == Some(filter));
             return chats.map(|s| Row::Found(s.clone(), Some(filter), None)).collect();
         }
+        let (later, sessions): (Vec<_>, Vec<_>) =
+            sessions.partition(|s| s.later.is_some() && !is_open(s) && !s.blocked);
+        let sessions = sessions.into_iter();
         let (put_away, sessions): (Vec<_>, Vec<_>) =
             sessions.partition(|s| s.archived && !is_open(s) && self.mark_of(s).is_none());
         let (pinned, sessions): (Vec<_>, Vec<_>) = sessions.into_iter().partition(|s| s.pinned);
@@ -317,6 +344,12 @@ impl Workspace {
         if older > 0 && !self.show_older {
             rows.push(Row::Older { hidden: older });
         }
+        if !later.is_empty() {
+            rows.push(Row::Later { hidden: if self.show_later { 0 } else { later.len() } });
+            if self.show_later {
+                rows.extend(later.into_iter().map(|s| Row::Found(s.clone(), None, None)));
+            }
+        }
         if !put_away.is_empty() {
             let hidden = if self.show_archived { 0 } else { put_away.len() };
             rows.push(Row::Archived { hidden });
@@ -331,7 +364,7 @@ impl Workspace {
         match () {
             () if session.blocked => Some(Mark::Blocked),
             () if session.busy => Some(Mark::Working),
-            () => self.unseen.contains(&session.sid).then_some(Mark::Unseen),
+            () => (session.unread || self.unseen.contains(&session.sid)).then_some(Mark::Unseen),
         }
     }
 
@@ -755,6 +788,16 @@ impl Workspace {
                 });
                 div().pt(px(12.)).child(head).into_any_element()
             }
+            Row::Later { hidden } => {
+                let label = if hidden == 0 { "Hide those for later".into() } else { format!("{hidden} for later") };
+                let head = heading(line).child(label).when(live, |d| {
+                    d.on_click(cx.listener(|this, _, _, cx| {
+                        this.show_later = !this.show_later;
+                        cx.notify();
+                    }))
+                });
+                div().pt(px(12.)).child(head).into_any_element()
+            }
             Row::Older { hidden } => {
                 let label = match hidden {
                     0 => "Hide older projects".to_owned(),
@@ -930,12 +973,26 @@ impl Workspace {
         let [rename, copy, put_away, pin] = [(); 4].map(|()| menu.sid.clone());
         let row = self.transcript.read(cx).replica.sessions.iter().find(|s| s.sid == menu.sid);
         let (pinned, archived) = row.map(|s| (s.pinned, s.archived)).unwrap_or_default();
+        let is_unread = row.is_some_and(|s| self.mark_of(s) == Some(Mark::Unseen));
+        let (is_muted, is_later) = row.map(|s| (s.muted, s.later.is_some())).unwrap_or_default();
+        let is_busy = row.is_some_and(|s| s.busy);
+        let mut kept = vec![
+            (if is_unread { "Mark as read" } else { "Mark as unread" }, json!({"unread": !is_unread})),
+            (if is_muted { "Unmute" } else { "Mute" }, json!({"muted": !is_muted})),
+        ];
+        if is_later {
+            kept.push(("Bring back now", json!({"later": false})));
+        } else {
+            kept.extend(is_busy.then(|| ("Later: when it is done", json!({"later": {}}))));
+            let times = later_times(Local::now()).into_iter();
+            kept.extend(times.map(|(label, until)| (label, json!({"later": {"until": until}}))));
+        }
         let in_copy = row.is_some_and(|s| s.worktree.is_some()).then(|| menu.sid.clone());
         let is_pi = row.is_none_or(|s| matches!(&*s.agent, "" | "pi"));
         let (window_sid, beside) = (menu.sid.clone(), menu.sid.clone());
         let window_computer = self.computer.clone();
         // Keep it on screen, however low or far right the chat was clicked.
-        let items = 5 + usize::from(is_pi) + usize::from(in_copy.is_some());
+        let items = 5 + kept.len() + usize::from(is_pi) + usize::from(in_copy.is_some());
         let (height, width) = (items as f32 * 30. + 8., 236.);
         let size = window.viewport_size();
         let left = f32::from(menu.at.x).min(f32::from(size.width) - width - 8.).max(8.);
@@ -991,6 +1048,17 @@ impl Workspace {
                             cx.notify();
                         },
                     ))
+                }))
+                .children(kept.into_iter().map(|(label, fields)| {
+                    let sid = menu.sid.clone();
+                    item(label, label).on_click(cx.listener(move |this, _, _, cx| {
+                        this.row_menu = None;
+                        this.unseen.remove(&sid);
+                        let mut mark = fields.clone();
+                        (mark["type"], mark["sid"]) = ("mark".into(), sid.clone().into());
+                        this.request(mark, cx);
+                        cx.notify();
+                    }))
                 }))
                 .child(item("archive", if archived { "Unarchive" } else { "Archive" }).on_click(cx.listener(
                     move |this, _, window, cx| {

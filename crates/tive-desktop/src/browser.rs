@@ -626,7 +626,7 @@ impl Workspace {
                 if let Some(composer) = &this.composer {
                     composer.insert(&format!("{address} "));
                 }
-                this.blocks.layout.zoomed = None;
+                this.blocks.layout.unzoom();
                 this.focus_main(window, cx);
             })
             .ok();

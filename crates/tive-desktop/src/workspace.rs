@@ -46,7 +46,7 @@ use crate::theme::{COLUMN, Theme};
 use crate::transcript::Transcript;
 use crate::ui::{self, Reachable as _};
 use crate::welcome::Progress;
-use tive_core::layout::Rect;
+use tive_core::layout::{Rect, Side};
 
 pub const HEADER: f32 = 52.;
 /// What the buttons of the window take at the left, on a Mac.
@@ -88,6 +88,7 @@ enum ToastAct {
     Copy(String),
     /// Brings back a closed terminal.
     Reopen(String),
+    UndoClose,
 }
 
 pub struct Workspace {
@@ -132,6 +133,10 @@ pub struct Workspace {
     pub last_tool: Tool,
     /// What was beside the chats until the panel was closed.
     pub put_away: Option<tive_core::layout::Layout>,
+    /// The layout of the bridge that is followed.
+    pub followed: crate::tabs::Followed,
+    /// What was closed lately, the last one at the end.
+    pub closed: Vec<crate::tabs::Closed>,
     /// The corner of the page in the window.
     pub page_at: (f32, f32),
     pub changes: Option<Changes>,
@@ -154,6 +159,7 @@ pub struct Workspace {
     /// Only chats that work, or only those that wait.
     pub filter: Option<Mark>,
     pub show_archived: bool,
+    pub show_later: bool,
     /// Chats in which the search was said, and what was searched.
     pub heard: (String, Vec<Found>),
     pub find: Option<Find>,
@@ -290,6 +296,8 @@ impl Workspace {
             blocks: Blocks::default(),
             last_tool: Tool::Changes,
             put_away: None,
+            followed: crate::tabs::Followed::default(),
+            closed: Vec::new(),
             page_at: (0., 0.),
             changes: None,
             files: None,
@@ -305,6 +313,7 @@ impl Workspace {
             recording: None,
             filter: None,
             show_archived: false,
+            show_later: false,
             heard: Default::default(),
             find: None,
             unfolded: HashSet::new(),
@@ -439,6 +448,8 @@ impl Workspace {
                 Change::Transcribed(frame) => self.voice_written(&frame, window, cx),
                 Change::Listing(frame) => self.folders_listed(&frame, window, cx),
                 Change::Pages if self.active == self.home => self.pages_listed(cx),
+                Change::Layouts if self.active == self.home => self.layouts_listed(window, cx),
+                Change::Layout(frame) if self.active == self.home => self.layout_said(&frame, window, cx),
                 Change::Page(frame) if self.active == self.home => self.page_said(&frame, window, cx),
                 Change::BrowserAsk(frame) if self.active == self.home => self.browser_asked(frame, window, cx),
                 Change::Terminals => self.terminals_listed(window, cx),
@@ -472,6 +483,7 @@ impl Workspace {
             }
             window.focus(&gpui::Focusable::focus_handle(field.read(cx), cx), cx);
         }
+        self.sync_layout(window, cx);
         self.flush(cx);
     }
 
@@ -571,6 +583,10 @@ impl Workspace {
         self.show_toast_with(format!("Closed {name}"), Some(ToastAct::Reopen(id)), cx);
     }
 
+    pub fn show_toast_undo(&mut self, text: String, cx: &mut Context<Self>) {
+        self.show_toast_with(text, Some(ToastAct::UndoClose), cx);
+    }
+
     fn show_toast_with(&mut self, text: String, act: Option<ToastAct>, cx: &mut Context<Self>) {
         self.toasts += 1;
         let id = self.toasts;
@@ -618,6 +634,11 @@ impl Workspace {
         self.page = Page::Chat;
         self.recording = None;
         self.unseen.remove(sid);
+        // It may be in another tab. After a start, the one that was looked at stays.
+        let chat = Block::Chat(self.active).id();
+        if self.transcript.read(cx).replica.open.is_some() && !self.blocks.layout.tab().has(&chat) {
+            self.blocks.layout.choose(&chat);
+        }
         if self.look_at_chat(sid, window, cx) {
             return self.clear_search(cx);
         }
@@ -637,6 +658,7 @@ impl Workspace {
         self.flush(cx);
         self.clear_search(cx);
         self.reveal_open(cx);
+        self.sync_layout(window, cx);
         self.focus_main(window, cx);
     }
 
@@ -1286,14 +1308,17 @@ impl Workspace {
         }
     }
 
-    fn is_in_browser(&self, window: &Window, cx: &Context<Self>) -> bool {
+    pub fn is_in_browser(&self, window: &Window, cx: &Context<Self>) -> bool {
         self.shows_tool(Tool::Browser) && self.browser.as_ref().is_some_and(|browser| browser.is_typing(window, cx))
     }
 
     /// Of the tool that has the keyboard, or else of the one in sight.
     fn new_tab(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let has_terminal = self.shows_tool(Tool::Terminal);
-        if self.page == Page::Chat && (self.has_terminal_focus(window, cx) || has_terminal) {
+        if let Some(shell) = self.shell_in_use(window, cx) {
+            // Behind the same tab strip.
+            self.new_shell(Some(Block::Shell(shell).id()), None, cx);
+        } else if self.page == Page::Chat && (self.has_terminal_focus(window, cx) || has_terminal) {
             self.new_terminal(cx);
         } else {
             self.new_page(window, cx);
@@ -1303,7 +1328,7 @@ impl Workspace {
     /// Closes the tab that has the keyboard, if one has.
     fn close_tab(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
         if self.has_terminal_focus(window, cx) {
-            self.end_this_terminal(cx);
+            self.end_this_terminal(window, cx);
         } else if self.is_in_browser(window, cx) {
             self.close_this_page(window, cx);
         } else if self.is_in_view(window, cx) {
@@ -1339,8 +1364,16 @@ impl Workspace {
                 this.show_palette(Kind::Computers, window, cx);
             }))
             .on_action(cx.listener(|this, _: &ChatBeside, window, cx| this.open_beside(None, window, cx)))
-            .on_action(cx.listener(|this, _: &ChatRight, window, cx| this.step_column(1, window, cx)))
-            .on_action(cx.listener(|this, _: &ChatLeft, window, cx| this.step_column(-1, window, cx)))
+            .on_action(cx.listener(|this, _: &ChatRight, window, cx| {
+                if !this.go_beside(Side::Right, window, cx) {
+                    this.step_column(1, window, cx);
+                }
+            }))
+            .on_action(cx.listener(|this, _: &ChatLeft, window, cx| {
+                if !this.go_beside(Side::Left, window, cx) {
+                    this.step_column(-1, window, cx);
+                }
+            }))
             .on_action(cx.listener(|this, _: &CloseWindow, window, cx| {
                 if this.close_tab(window, cx) || this.page == Page::Chat && this.close_column(this.active, window, cx) {
                     return;
@@ -1352,8 +1385,8 @@ impl Workspace {
                     cx.hide();
                 }
             }))
-            .on_action(cx.listener(|this, _: &SplitRight, _, cx| this.split_terminal(false, cx)))
-            .on_action(cx.listener(|this, _: &SplitDown, _, cx| this.split_terminal(true, cx)))
+            .on_action(cx.listener(|this, _: &SplitRight, window, cx| this.split_terminal(false, window, cx)))
+            .on_action(cx.listener(|this, _: &SplitDown, window, cx| this.split_terminal(true, window, cx)))
             .on_action(cx.listener(|this, _: &NewTab, window, cx| this.new_tab(window, cx)))
             .on_action(cx.listener(|this, _: &ToggleTerminal, window, cx| this.toggle_terminal(window, cx)))
             .on_action(cx.listener(|this, _: &FindInChat, window, cx| this.show_find(window, cx)))
@@ -1406,6 +1439,22 @@ impl Workspace {
                     this.open(&sid, window, cx);
                 }
             }))
+            .on_action(cx.listener(|this, OpenTab(ix): &OpenTab, window, cx| this.show_tab(*ix, window, cx)))
+            .on_action(
+                cx.listener(|this, OnBlock(action): &OnBlock, window, cx| this.act_on_block(*action, window, cx)),
+            )
+            .on_action(cx.listener(|this, _: &FocusLeft, window, cx| {
+                this.go_beside(Side::Left, window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &FocusRight, window, cx| {
+                this.go_beside(Side::Right, window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &FocusUp, window, cx| {
+                this.go_beside(Side::Top, window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &FocusDown, window, cx| {
+                this.go_beside(Side::Bottom, window, cx);
+            }))
             .on_action(cx.listener(|this, _: &ToggleSidebar, window, cx| {
                 if this.page == Page::Settings {
                     return this.show_page(Page::Settings, window, cx);
@@ -1450,7 +1499,8 @@ impl Render for Workspace {
         let room = f32::from(viewport.width) - page_left - GAP - 1.;
         self.mind_voice(window, cx);
         let is_chat = self.page == Page::Chat;
-        let whole = Rect::new(0., 0., room, f32::from(viewport.height) - card_top - GAP - 2.);
+        let bar = self.bar();
+        let whole = Rect::new(0., bar, room, f32::from(viewport.height) - card_top - GAP - 2. - bar);
         self.page_at = (page_left, card_top + 1.);
         let drawn = self.blocks.arrange(whole, window, cx);
         // The chat looked at, unless something else has its place.
@@ -1611,7 +1661,7 @@ impl Render for Workspace {
                 .children(act.map(|act| {
                     let label = if matches!(act, ToastAct::Copy(_)) { "Copy" } else { "Undo" };
                     div().mt_2().child(ui::button("toast-act", label, &theme).on_click(cx.listener(
-                        move |this, _, _, cx| {
+                        move |this, _, window, cx| {
                             cx.stop_propagation();
                             this.toast = None;
                             this.toast_act = None;
@@ -1620,9 +1670,8 @@ impl Render for Workspace {
                                     cx.write_to_clipboard(gpui::ClipboardItem::new_string(text.clone()));
                                     this.show_toast("Copied".into(), cx);
                                 }
-                                ToastAct::Reopen(id) => {
-                                    this.request(serde_json::json!({"type": "terminal_reopen", "terminal": id}), cx);
-                                }
+                                ToastAct::Reopen(id) => this.undo_close(Some(id), window, cx),
+                                ToastAct::UndoClose => this.undo_close(None, window, cx),
                             }
                             cx.notify();
                         },
@@ -1661,7 +1710,7 @@ impl Render for Workspace {
         });
         // Of the chats at the top, the one at the right has the button of the panel.
         let chats = drawn.iter().filter(|one| one.stack.shown().starts_with("chat:") && one.stack.layer.is_none());
-        let last = chats.filter(|one| one.stack.bounds.y == 0.).max_by(|a, b| a.now.x.total_cmp(&b.now.x));
+        let last = chats.filter(|one| one.stack.bounds.y == bar).max_by(|a, b| a.now.x.total_cmp(&b.now.x));
         let last = last.map(|one| one.stack.shown().to_owned());
         let is_corner = |one: &Drawn| one.stack.layer.is_none() && one.stack.bounds.x == 0. && one.stack.bounds.y == 0.;
         let is_first = !is_chat || at.is_some_and(is_corner);
@@ -1714,6 +1763,10 @@ impl Render for Workspace {
                     let body = self.render_tool(tool, one.stack.bounds.w, theme, window, cx);
                     Some(div().flex_1().min_h_0().relative().overflow_hidden().child(body).into_any_element())
                 }
+                Some(Block::Shell(shell)) => {
+                    let body = div().flex_1().min_h_0().relative().overflow_hidden();
+                    Some(body.children(self.shell_of(&shell)).into_any_element())
+                }
                 Some(Block::View(view)) => {
                     let body = self.render_view(&view, one.stack.bounds.w, theme, cx);
                     Some(div().flex_1().min_h_0().relative().overflow_hidden().child(body).into_any_element())
@@ -1735,6 +1788,13 @@ impl Render for Workspace {
         }
         let below = edges.take().into_iter().flatten();
         stacks.extend(below.enumerate().map(|(ix, edge)| div().id(("below", ix)).child(edge)));
+        if is_chat && drawn.is_empty() {
+            stacks.push(placed(whole).id("empty").child(self.render_empty_tab(theme, cx)));
+        }
+        if bar > 0. {
+            let at = Rect::new(0., 0., room, bar);
+            stacks.push(placed(at).id("tabs-of-project").child(self.render_tabs(beside_buttons, theme, cx)));
+        }
         let frame = if is_chat { self.render_frame(&drawn, theme, cx) } else { Vec::new() };
         let main = div()
             .absolute()

@@ -826,7 +826,6 @@ fn png(image: &NSImage) -> Option<Vec<u8>> {
 
 #[cfg(test)]
 mod tests {
-    use crate::files::place_for;
 
     #[test]
     fn downloads_stay_in_their_folder() {

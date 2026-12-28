@@ -27,6 +27,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.launch
+import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 
 /** What an agent may do: id, name, and what it means. */
@@ -323,6 +324,7 @@ private fun ChatMenu(
     store: Store, session: Session, onFind: () -> Unit, close: () -> Unit,
 ) = Column(Modifier.padding(horizontal = 8.dp)) {
     var renaming by remember { mutableStateOf<String?>(null) }
+    var choosing by remember { mutableStateOf(false) }
     val copy = rememberCopy()
     val sid = "sid" to JsonPrimitive(session.sid)
     fun mark(what: String, on: Boolean) {
@@ -340,6 +342,25 @@ private fun ChatMenu(
             }
         }
         return@Column
+    }
+    if (choosing) {
+        fun until(time: Long?) {
+            store.request("mark", sid, "later" to JsonObject(if (time == null) emptyMap() else mapOf("until" to JsonPrimitive(time))))
+            close()
+        }
+        if (session.busy) Option("When it is done", icon = "check") { until(null) }
+        laterTimes().forEach { (name, time) -> Option(name, comesBack(Later(time)), "clock") { until(time) } }
+        return@Column
+    }
+    val isUnread = session.unread || store.unseen[session.sid] == true
+    Option(if (isUnread) "Mark as read" else "Mark as unread", icon = "mail") {
+        if (isUnread) store.unseen.remove(session.sid)
+        mark("unread", !isUnread)
+    }
+    if (session.later != null) Option("Bring back now", icon = "undo") { mark("later", false) }
+    else Option("Later", "Out of the list until then", "clock") { choosing = true }
+    Option(if (session.muted) "Unmute" else "Mute", if (session.muted) "" else "No notifications from it", if (session.muted) "volume" else "mute") {
+        mark("muted", !session.muted)
     }
     Option(if (session.pinned) "Unpin" else "Pin", icon = "pin") { mark("pinned", !session.pinned) }
     Option("Rename", icon = "edit") { renaming = session.title }
