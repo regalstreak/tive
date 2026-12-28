@@ -38,12 +38,13 @@ pub const COMMANDS: &[Command] = &[
         group: "Other agents",
         about: "Has another agent do a part of the task; the user sees it work in this chat.",
         usage: &["agent [--agent ID] [--name NAME] [--copy] [--fresh] [--key KEY] [--wait [--seconds N]] -- TASK..."],
-        example: "tive agent --name Fix the login --copy --wait -- fix the failing test in auth.rs",
+        example: "tive agent --name \"Fix the login\" --copy --wait -- fix the failing test in auth.rs",
         more: &[
             "It knows what was said in this chat, and has the pictures of the last message, unless --fresh.",
             "--copy gives it a copy of the project on a branch of its own: use that if both of you change files.",
             "--agent pi, claude, codex, opencode, ...; the same as you unless given.",
-            "--wait prints its last words and the pictures it made once it is done; the same if it is not given.",
+            "--wait prints its last words and the pictures it made once it is done. If that takes long, you are told",
+            "later: go on, or end your turn. The same if you do not wait.",
         ],
         actions: &[],
     },
@@ -136,7 +137,15 @@ pub const COMMANDS: &[Command] = &[
         tool: "terminal",
         group: "Terminals",
         about: "The terminals of this project: start, type, read, wait, close.",
-        usage: &[],
+        usage: &[
+            "terminal list                                     those of this project",
+            "terminal new [--beside ID [--down]] [--key KEY]   starts one; --beside splits that one's room",
+            "terminal send ID TEXT...                          types a line and presses return (--no-enter: only types)",
+            "terminal key ID KEY                               enter, tab, escape, up, down, left, right, backspace, ctrl-c, ...",
+            "terminal read ID [--lines N | --all]              the last lines (100); --format text|ansi|html, --unwrap, --trim",
+            "terminal wait ID TEXT [--seconds N]               until TEXT shows up (30)",
+            "terminal close ID                                 ends what runs in it",
+        ],
         example: "tive terminal new",
         more: &["ID is the start of an id, or the name of a terminal."],
         actions: &["list", "new", "send", "key", "read", "wait", "close"],
@@ -145,7 +154,18 @@ pub const COMMANDS: &[Command] = &[
         tool: "browser",
         group: "The browser",
         about: "The browser the user sees: open pages, read them, click and type.",
-        usage: &[],
+        usage: &[
+            "browser open ADDRESS|FILE               in a new tab, or in --tab N: localhost:3000, example.com, docs/index.html",
+            "browser tabs",
+            "browser read [--find TEXT]              the text, and what can be used as [number] kind name",
+            "browser click NUMBER",
+            "browser type NUMBER TEXT... [--enter]",
+            "browser key KEY                         Enter, Escape, ArrowDown, ...",
+            "browser scroll up|down|top|bottom",
+            "browser picture [FILE]                  saves what is in sight as PNG; prints where",
+            "browser eval SCRIPT                     what a line of JavaScript says",
+            "browser back | reload | close",
+        ],
         example: "tive browser open localhost:3000",
         more: &[
             "It acts on the tab in front, or on --tab N.",
@@ -159,9 +179,18 @@ pub const COMMANDS: &[Command] = &[
         tool: "plugin",
         group: "Plugins",
         about: "The plugins of the user: what they can do, and showing one.",
-        usage: &[],
+        usage: &[
+            "plugin list                             which there are, and what they can do",
+            r#"plugin call NAME METHOD [JSON]          as in: call board add '{"title": "Fix the login"}'"#,
+            "plugin open NAME [VIEW] [JSON]          shows a view of it to the user; prints its id",
+            "plugin look NAME|ID                     what a view shows, in words",
+            "plugin guide                            how to write one. Read it before you do",
+            "plugin new NAME [--python] [--project]  makes a first one to go on from; prints where",
+            "plugin log NAME [--all]                 what it printed since it last changed, and what is wrong with it",
+            "plugin restart NAME",
+        ],
         example: "tive plugin list",
-        more: &["Read `tive plugin guide` before making one."],
+        more: &[],
         actions: &["list", "call", "open", "look", "log", "new", "restart", "guide"],
     },
     Command {
@@ -330,9 +359,6 @@ fn body(command: &Command) -> String {
         said += &format!("  tive {}\n", command.tool);
     }
     said += &format!("      {}\n", command.about);
-    if !command.actions.is_empty() {
-        said += &format!("      It goes on with: {}\n", command.actions.join(", "));
-    }
     for line in command.more {
         said += &format!("      {line}\n");
     }
@@ -345,14 +371,9 @@ pub fn one(command: &Command) -> String {
     format!("\n{}\n{}", command.group, body(command))
 }
 
-/// The help of one command, with its actions and one of them as an example.
+/// The same by its name.
 pub fn on(tool: &str) -> String {
-    let Some(command) = find(tool) else { return all() };
-    let mut said = one(command);
-    if let Some(first) = command.actions.first() {
-        said += &format!("\n  As in: tive {tool} {first}\n");
-    }
-    said
+    find(tool).map_or_else(all, one)
 }
 
 /// How many letters are wrong, missing, too many or swapped with the next.
@@ -426,4 +447,19 @@ pub fn no_such(tool: &str, action: &str) -> anyhow::Error {
     )
     .with_next(more)
     .into()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn each_action_says_how_it_is_written() {
+        for command in COMMANDS {
+            let usage = command.usage.join(" ");
+            assert!(!command.usage.is_empty(), "{}", command.tool);
+            let missing = command.actions.iter().find(|action| !usage.split(' ').any(|word| word == **action));
+            assert_eq!(missing, None, "{}", command.tool);
+        }
+    }
 }
