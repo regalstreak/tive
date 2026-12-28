@@ -25,6 +25,8 @@ enum Mark: Int { case blocked, working, unseen }
     /// Open ones of the project; nil while they are asked for.
     var issues: [Issue]?
     private(set) var issuesProblem: String?
+    /// Nil until it was asked for.
+    private(set) var kit: Kit?
     private(set) var updates: [Update] = []
     private(set) var plans: [Plan] = []
     /// What all chats cost in the last 30 days, in dollars.
@@ -203,6 +205,12 @@ enum Mark: Int { case blocked, working, unseen }
         case "updates":
             let list = u["updates"].list.map { Update(agent: $0["agent"].str, state: $0["state"].str, says: $0["says"].str) }
             return { [self] in updates = list }
+        case "kit":
+            let next = Kit(u["kit"])
+            return { [self] in
+                kit = next
+                if !next.failed.isEmpty { toast = next.failed.map { failed in "\(agents.first { $0.id == failed.agent }?.name ?? failed.agent): \(failed.why)" }.joined(separator: "\n") }
+            }
         case "usage":
             let list = u["plans"].list.map { plan in
                 let names = ["Week", "5 hours", "Month"].map { ($0, plan["paces"][$0].text) }

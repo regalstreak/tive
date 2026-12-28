@@ -151,6 +151,8 @@ class Store(private val context: Context) {
     /** Open ones of the project; null while they are asked for. */
     var issues by mutableStateOf<List<Issue>?>(null)
     var issuesProblem by mutableStateOf<String?>(null)
+    /** Null until it was asked for. */
+    var kit by mutableStateOf<Kit?>(null)
     var updates by mutableStateOf<List<Update>>(emptyList())
     var plans by mutableStateOf<List<Plan>>(emptyList())
     /** What all chats cost in the last 30 days, in dollars. */
@@ -269,6 +271,13 @@ class Store(private val context: Context) {
         "updates" -> {
             val list = update.read<List<Update>>("updates").orEmpty();
             { updates = list }
+        }
+        "kit" -> {
+            val next = update.read<Kit>("kit");
+            {
+                kit = next
+                next?.failed?.let { failed -> toast = failed.entries.joinToString("\n") { (agent, why) -> "${agents.firstOrNull { it.id == agent }?.name ?: agent}: $why" } }
+            }
         }
         "usage" -> {
             val list = update.read<List<Plan>>("plans").orEmpty()

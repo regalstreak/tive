@@ -18,7 +18,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
 @Composable
-private fun Heading(text: String) {
+fun Heading(text: String) {
     val edge = Modifier.padding(start = 6.dp, top = 24.dp, bottom = 9.dp).semantics { heading() }
     Txt(text, edge, size = 14.sp, color = colors.muted, weight = FontWeight.Medium)
 }
@@ -44,7 +44,7 @@ private fun Line(
     end()
 }
 
-private val INSET = 65.dp
+val INSET = 65.dp
 
 @Composable
 fun SettingsPage(store: Store, nav: Navigator, askToNotify: () -> Unit, onBack: () -> Unit) = Column(Modifier.fillMaxSize()) {
@@ -78,6 +78,8 @@ fun SettingsPage(store: Store, nav: Navigator, askToNotify: () -> Unit, onBack: 
                 } else Line("Not connected", "Your agents show up here once it is")
             }
         }
+
+        KitSettings(store, nav)
 
         Heading("Dictation")
         Card(Modifier.fillMaxWidth()) {

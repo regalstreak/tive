@@ -102,6 +102,10 @@ pub struct Workspace {
     pub columns_made: u64,
     pub page: Page,
     pub palette: Option<Palette>,
+    pub new_server: Option<crate::kit::NewServer>,
+    /// A server that only one agent has, which a click removed almost.
+    pub sure_server: Option<String>,
+    pub all_skills: bool,
     /// The agents that get the same task.
     pub comparing: Vec<String>,
     /// Those of the project on GitHub, or why they are not known. None while it is asked.
@@ -285,6 +289,9 @@ impl Workspace {
             palette: None,
             issues: None,
             comparing: Vec::new(),
+            new_server: None,
+            sure_server: None,
+            all_skills: false,
             slash: None,
             row_menu: None,
             settings_tab: SettingsTab::default(),
@@ -464,6 +471,7 @@ impl Workspace {
                 Change::Terminals => self.terminals_listed(window, cx),
                 // One just started answers whoever asked for it.
                 Change::Comments => self.comments_told(cx),
+                Change::Kit => self.kit_told(cx),
                 Change::Issues(issues, problem) => self.issues_listed(issues, problem, cx),
                 Change::Terminal(frame) if self.active == self.home || frame["type"] == "terminal_started" => {
                     self.terminal_said(&frame, cx);

@@ -1,0 +1,423 @@
+//! The MCP servers and skills of all agents, in one place. Each agent keeps its
+//! own, in a file of its own. Claude Code and Codex change theirs by their own
+//! commands; the others have plain JSON, which is only written if it could be
+//! read whole, with a copy of what it was beside it. Keys and headers of a
+//! server never leave this file: apps see its name and where it is.
+
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+
+use serde_json::{Map, Value, json};
+
+type Outcome<T> = Result<T, String>;
+
+/// Where an agent keeps its servers, from the home folder, and what they are called there.
+struct Place {
+    agent: &'static str,
+    file: &'static str,
+    key: &'static str,
+}
+
+const PLACES: &[Place] = &[
+    Place { agent: "claude", file: ".claude.json", key: "mcpServers" },
+    Place { agent: "codex", file: ".codex/config.toml", key: "mcp_servers" },
+    Place { agent: "pi", file: ".pi/agent/mcp.json", key: "mcpServers" },
+    Place { agent: "opencode", file: ".config/opencode/opencode.json", key: "mcp" },
+    Place { agent: "opencode", file: ".config/opencode/opencode.jsonc", key: "mcp" },
+    Place { agent: "cursor", file: ".cursor/mcp.json", key: "mcpServers" },
+    Place { agent: "gemini", file: ".gemini/settings.json", key: "mcpServers" },
+    Place { agent: "antigravity", file: ".gemini/config/mcp_config.json", key: "mcpServers" },
+    Place { agent: "copilot", file: ".copilot/mcp-config.json", key: "mcpServers" },
+];
+
+/// And its skills: a folder each, with a `SKILL.md`. Those in the shared one are for several agents.
+const SKILLS: &[(&str, &str)] = &[
+    ("claude", ".claude/skills"),
+    ("codex", ".codex/skills"),
+    ("pi", ".pi/agent/skills"),
+    ("opencode", ".config/opencode/skills"),
+    ("", ".agents/skills"),
+];
+
+/// A server, the same whichever agent it is for.
+#[derive(Clone, Debug, Default, PartialEq)]
+struct Server {
+    /// One of these two.
+    url: Option<String>,
+    command: Vec<String>,
+    env: BTreeMap<String, String>,
+    headers: BTreeMap<String, String>,
+}
+
+fn words(value: &Value) -> BTreeMap<String, String> {
+    let all = value.as_object().into_iter().flatten();
+    all.filter_map(|(key, value)| Some((key.clone(), value.as_str()?.to_owned()))).collect()
+}
+
+fn list(value: &Value) -> Vec<String> {
+    value.as_array().into_iter().flatten().filter_map(Value::as_str).map(str::to_owned).collect()
+}
+
+impl Server {
+    fn read(value: &Value) -> Self {
+        let url = ["url", "httpUrl", "serverUrl"].iter().find_map(|key| value[*key].as_str());
+        let mut command = match &value["command"] {
+            Value::String(one) => vec![one.clone()],
+            many => list(many),
+        };
+        command.extend(list(&value["args"]));
+        let env = if value["env"].is_object() { &value["env"] } else { &value["environment"] };
+        let headers = if value["headers"].is_object() { &value["headers"] } else { &value["http_headers"] };
+        Self { url: url.map(str::to_owned), command, env: words(env), headers: words(headers) }
+    }
+
+    /// As the JSON file of an agent has it.
+    fn write(&self, agent: &str) -> Value {
+        let mut made = Map::new();
+        let is_open = agent == "opencode";
+        match &self.url {
+            Some(url) => {
+                let (key, kind) = match agent {
+                    "opencode" => ("url", Some("remote")),
+                    "gemini" => ("httpUrl", None),
+                    "antigravity" => ("serverUrl", None),
+                    "copilot" => ("url", Some("http")),
+                    _ => ("url", None),
+                };
+                kind.map(|kind| made.insert("type".into(), kind.into()));
+                made.insert(key.into(), url.as_str().into());
+            }
+            None if is_open => {
+                made.insert("type".into(), "local".into());
+                made.insert("command".into(), json!(self.command));
+            }
+            None => {
+                if agent == "copilot" {
+                    made.insert("type".into(), "local".into());
+                }
+                made.insert("command".into(), json!(self.command.first()));
+                made.insert("args".into(), json!(self.command.get(1..).unwrap_or_default()));
+            }
+        }
+        if agent == "copilot" {
+            made.insert("tools".into(), json!(["*"]));
+        }
+        if !self.env.is_empty() {
+            made.insert(if is_open { "environment" } else { "env" }.into(), json!(self.env));
+        }
+        if !self.headers.is_empty() {
+            made.insert("headers".into(), json!(self.headers));
+        }
+        Value::Object(made)
+    }
+
+    /// Where it is, without what may be secret in it.
+    fn says(&self) -> String {
+        match &self.url {
+            Some(url) => {
+                let bare = url.split(['?', '#']).next().unwrap_or(url);
+                // A name and password before the host.
+                match bare.split_once("://") {
+                    Some((scheme, rest)) => {
+                        let (host, path) = rest.split_once('/').map_or((rest, None), |(host, path)| (host, Some(path)));
+                        let host = host.rsplit('@').next().unwrap_or(host);
+                        path.map_or(format!("{scheme}://{host}"), |path| format!("{scheme}://{host}/{path}"))
+                    }
+                    None => bare.to_owned(),
+                }
+            }
+            // What follows may be a key.
+            None => {
+                self.command.iter().take(2).filter(|word| !word.starts_with('-')).cloned().collect::<Vec<_>>().join(" ")
+            }
+        }
+    }
+}
+
+/// What a file holds. None if it is not there.
+fn read(path: &Path) -> Outcome<Option<Value>> {
+    let Ok(raw) = std::fs::read_to_string(path) else { return Ok(None) };
+    let is_toml = path.extension().is_some_and(|end| end == "toml");
+    if is_toml {
+        return toml::from_str::<Value>(&raw).map(Some).map_err(|error| error.message().to_owned());
+    }
+    if raw.trim().is_empty() {
+        return Ok(Some(json!({})));
+    }
+    serde_json::from_str(&raw).map(Some).map_err(|_| "it has comments or mistakes, so Tive leaves it alone".into())
+}
+
+fn servers_in(home: &Path, place: &Place) -> Outcome<BTreeMap<String, Server>> {
+    let held = read(&home.join(place.file))?.unwrap_or_default();
+    let all = held[place.key].as_object().into_iter().flatten();
+    Ok(all.map(|(name, value)| (name.clone(), Server::read(value))).collect())
+}
+
+fn places(agent: &str) -> impl Iterator<Item = &'static Place> {
+    PLACES.iter().filter(move |place| place.agent == agent)
+}
+
+/// The file of an agent that is there, or else the one it would make.
+fn place_of(home: &Path, agent: &str) -> Outcome<&'static Place> {
+    let there = places(agent).find(|place| home.join(place.file).exists());
+    there.or_else(|| places(agent).next()).ok_or_else(|| "Tive does not know where that agent keeps its servers".into())
+}
+
+/// The name of a server, which may end up in a command.
+fn checked(name: &str) -> Outcome<&str> {
+    let is_fine = !name.is_empty()
+        && name.len() <= 64
+        && !name.starts_with('-')
+        && name.chars().all(|c| c.is_ascii_alphanumeric() || "-_".contains(c));
+    if is_fine { Ok(name) } else { Err("a name is made of letters, digits, - and _".into()) }
+}
+
+fn run(home: &Path, program: &Path, args: &[String]) -> Outcome<()> {
+    let ended = Command::new(program)
+        .args(args)
+        .env("HOME", home)
+        .current_dir(home)
+        .stdin(Stdio::null())
+        .output()
+        .map_err(|error| error.to_string())?;
+    if ended.status.success() {
+        return Ok(());
+    }
+    let said = String::from_utf8_lossy(&ended.stderr).trim().to_owned();
+    Err(said
+        .lines()
+        .last()
+        .filter(|line| !line.is_empty())
+        .unwrap_or("it did not work, and does not say why")
+        .to_owned())
+}
+
+/// Changes the servers in the JSON of an agent. What it was before is kept beside it.
+fn edit(path: &Path, key: &str, change: impl FnOnce(&mut Map<String, Value>)) -> Outcome<()> {
+    let mut held = read(path)?.unwrap_or_else(|| json!({}));
+    let all = held.as_object_mut().ok_or("its file is not what it should be")?;
+    let servers = all.entry(key).or_insert_with(|| json!({}));
+    change(servers.as_object_mut().ok_or("its file is not what it should be")?);
+    // A link to where someone keeps their settings stays a link.
+    let path = path.canonicalize().unwrap_or_else(|_| path.to_owned());
+    if path.exists() {
+        let mut beside = path.clone().into_os_string();
+        beside.push(".before-tive");
+        std::fs::copy(&path, beside).map_err(|error| error.to_string())?;
+    } else if let Some(folder) = path.parent() {
+        std::fs::create_dir_all(folder).map_err(|error| error.to_string())?;
+    }
+    let body = serde_json::to_vec_pretty(&held).map_err(|error| error.to_string())?;
+    crate::config::write_private(&path, &body).map_err(|error| error.to_string())
+}
+
+fn add(home: &Path, agent: &str, program: Option<&Path>, name: &str, server: &Server) -> Outcome<()> {
+    let place = place_of(home, agent)?;
+    if servers_in(home, place)?.contains_key(name) {
+        return Err(format!("it has a server called {name} already"));
+    }
+    let of = |words: &[&str]| words.iter().map(|word| (*word).to_owned()).collect::<Vec<_>>();
+    match agent {
+        "claude" => {
+            let program = program.ok_or("it is not installed")?;
+            let mut made = server.write(agent);
+            made["type"] = if server.url.is_some() { "http" } else { "stdio" }.into();
+            let mut args = of(&["mcp", "add-json", "--scope", "user", name]);
+            args.push(made.to_string());
+            run(home, program, &args)
+        }
+        "codex" => {
+            let program = program.ok_or("it is not installed")?;
+            if !server.headers.is_empty() {
+                return Err("Codex takes no headers here; add it to its config.toml".into());
+            }
+            let mut args = of(&["mcp", "add", name]);
+            match &server.url {
+                Some(url) => args.extend(["--url".to_owned(), url.clone()]),
+                None => {
+                    args.extend(
+                        server.env.iter().flat_map(|(key, value)| ["--env".to_owned(), format!("{key}={value}")]),
+                    );
+                    args.push("--".into());
+                    args.extend(server.command.iter().cloned());
+                }
+            }
+            run(home, program, &args)
+        }
+        _ => edit(&home.join(place.file), place.key, |all| drop(all.insert(name.to_owned(), server.write(agent)))),
+    }
+}
+
+fn remove(home: &Path, agent: &str, program: Option<&Path>, name: &str) -> Outcome<()> {
+    let place = place_of(home, agent)?;
+    if matches!(agent, "claude" | "codex") {
+        let program = program.ok_or("it is not installed")?;
+        let mut args: Vec<_> = ["mcp", "remove", name].map(str::to_owned).to_vec();
+        if agent == "claude" {
+            args.extend(["--scope".to_owned(), "user".to_owned()]);
+        }
+        return run(home, program, &args);
+    }
+    edit(&home.join(place.file), place.key, |all| drop(all.remove(name)))
+}
+
+fn skills(home: &Path) -> Vec<Value> {
+    let mut all: BTreeMap<String, (String, Vec<&str>)> = BTreeMap::new();
+    for (agent, folder) in SKILLS {
+        for entry in std::fs::read_dir(home.join(folder)).into_iter().flatten().flatten() {
+            let Ok(text) = std::fs::read_to_string(entry.path().join("SKILL.md")) else { continue };
+            let name = entry.file_name().to_string_lossy().into_owned();
+            let about = text.lines().find_map(|line| line.strip_prefix("description:")).unwrap_or_default();
+            let about = about.trim().trim_matches(['"', '\'', '>', '|']).trim().chars().take(200).collect();
+            let known = all.entry(name).or_insert_with(|| (about, Vec::new()));
+            known.1.push(agent);
+        }
+    }
+    let shown = all.into_iter().map(|(name, (about, agents))| {
+        let shared = agents.contains(&"");
+        let agents: Vec<_> = agents.into_iter().filter(|agent| !agent.is_empty()).collect();
+        json!({"name": name, "about": about, "agents": agents, "shared": shared})
+    });
+    shown.collect()
+}
+
+/// Everything, for the apps. `agents` are those installed here.
+pub fn wire(home: &Path, agents: &[&str]) -> Value {
+    let mut all: BTreeMap<String, (String, Vec<&str>)> = BTreeMap::new();
+    let mut problems = Map::new();
+    let mut can = Vec::new();
+    for agent in agents {
+        let Ok(place) = place_of(home, agent) else { continue };
+        match servers_in(home, place) {
+            Ok(servers) => {
+                can.push(*agent);
+                for (name, server) in servers {
+                    all.entry(name).or_insert_with(|| (server.says(), Vec::new())).1.push(agent);
+                }
+            }
+            Err(why) => drop(problems.insert((*agent).to_owned(), format!("~/{}: {why}", place.file).into())),
+        }
+    }
+    let servers = all.into_iter().map(|(name, (says, agents))| json!({"name": name, "says": says, "agents": agents}));
+    json!({"type": "kit", "servers": servers.collect::<Vec<_>>(), "skills": skills(home), "can": can, "problems": problems})
+}
+
+/// Gives a server to agents or takes it from them, so that exactly `agents` have it. `at` is where a
+/// new one is: an address, or a command. One that another agent has is given as it has it.
+/// Says for each agent for which it did not work why.
+pub fn set(
+    home: &Path,
+    programs: &BTreeMap<String, PathBuf>,
+    name: &str,
+    at: Option<&str>,
+    agents: &[String],
+) -> Outcome<Map<String, Value>> {
+    let name = checked(name)?;
+    let mut has = BTreeMap::new();
+    for agent in programs.keys() {
+        let known = place_of(home, agent).and_then(|place| servers_in(home, place)).unwrap_or_default();
+        if let Some(server) = known.get(name) {
+            has.insert(agent.clone(), server.clone());
+        }
+    }
+    let server = match at.map(str::trim).filter(|at| !at.is_empty()) {
+        Some(url) if url.starts_with("http://") || url.starts_with("https://") => {
+            Server { url: Some(url.to_owned()), ..Server::default() }
+        }
+        Some(command) => {
+            let command = shlex::split(command).ok_or("a quote in that command does not end")?;
+            Server { command, ..Server::default() }
+        }
+        None => has.values().next().cloned().unwrap_or_default(),
+    };
+    let mut failed = Map::new();
+    for (agent, program) in programs {
+        let result = match (agents.contains(agent), has.contains_key(agent)) {
+            (true, false) if server == Server::default() => {
+                return Err("say where it is: an address or a command".into());
+            }
+            (true, false) => add(home, agent, Some(program), name, &server),
+            (false, true) => remove(home, agent, Some(program), name),
+            _ => Ok(()),
+        };
+        if let Err(why) = result {
+            failed.insert(agent.clone(), why.into());
+        }
+    }
+    Ok(failed)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn home() -> PathBuf {
+        let home = std::env::temp_dir().join(format!("tive-kit-{}", uuid::Uuid::new_v4().simple()));
+        std::fs::create_dir_all(home.join(".pi/agent")).unwrap();
+        home
+    }
+
+    fn programs(agents: &[&str]) -> BTreeMap<String, PathBuf> {
+        agents.iter().map(|agent| ((*agent).to_owned(), PathBuf::from("/nowhere"))).collect()
+    }
+
+    #[test]
+    fn a_server_goes_from_one_agent_to_others_with_its_keys_and_back_out() {
+        let home = home();
+        let pi = home.join(".pi/agent/mcp.json");
+        let before = r#"{"other": 1, "mcpServers": {"notes": {"url": "https://me:pw@n.dev/mcp?key=s3cret", "headers": {"X-Key": "s3cret"}}}}"#;
+        std::fs::write(&pi, before).unwrap();
+        let agents = programs(&["pi", "cursor", "opencode", "gemini"]);
+        let wanted = ["pi", "cursor", "opencode"].map(str::to_owned);
+        assert!(set(&home, &agents, "notes", None, &wanted).unwrap().is_empty());
+        let read = |file: &str| read(&home.join(file)).unwrap().unwrap();
+        assert_eq!(read(".cursor/mcp.json")["mcpServers"]["notes"]["headers"]["X-Key"], "s3cret");
+        let open = read(".config/opencode/opencode.json")["mcp"]["notes"].clone();
+        assert_eq!((&open["type"], &open["headers"]["X-Key"]), (&json!("remote"), &json!("s3cret")));
+        // Apps hear where it is, and no secrets.
+        let wire = wire(&home, &["pi", "cursor", "opencode", "gemini"]);
+        assert_eq!(wire["servers"][0]["says"], "https://n.dev/mcp");
+        assert_eq!(wire["servers"][0]["agents"], json!(["pi", "cursor", "opencode"]));
+        assert!(!wire.to_string().contains("s3cret") && !wire.to_string().contains("pw@"));
+        assert!(set(&home, &agents, "notes", None, &["cursor".into()]).unwrap().is_empty());
+        let left = read(".pi/agent/mcp.json");
+        assert_eq!((&left["other"], left["mcpServers"].as_object().unwrap().len()), (&json!(1), 0));
+        assert_eq!(std::fs::read_to_string(home.join(".pi/agent/mcp.json.before-tive")).unwrap(), before);
+        std::fs::remove_dir_all(home).unwrap();
+    }
+
+    #[test]
+    fn a_new_one_is_an_address_or_a_command_and_what_cannot_be_read_is_left_alone() {
+        let home = home();
+        let commented = "{ // mine\n \"mcpServers\": {} }";
+        std::fs::write(home.join(".pi/agent/mcp.json"), commented).unwrap();
+        let agents = programs(&["pi", "cursor"]);
+        let failed = set(&home, &agents, "files", Some("npx -y 'a b' /tmp"), &["pi".into(), "cursor".into()]).unwrap();
+        assert!(failed["pi"].as_str().unwrap().contains("leaves it alone") && !failed.contains_key("cursor"));
+        assert_eq!(std::fs::read_to_string(home.join(".pi/agent/mcp.json")).unwrap(), commented);
+        let made = read(&home.join(".cursor/mcp.json")).unwrap().unwrap()["mcpServers"]["files"].clone();
+        assert_eq!(made, json!({"command": "npx", "args": ["-y", "a b", "/tmp"]}));
+        assert!(set(&home, &agents, "--scope", Some("https://a.dev"), &["cursor".into()]).is_err());
+        assert!(set(&home, &agents, "new", None, &["cursor".into()]).is_err());
+        assert!(wire(&home, &["pi"])["problems"]["pi"].is_string());
+        std::fs::remove_dir_all(home).unwrap();
+    }
+
+    #[test]
+    fn skills_are_listed_once_with_who_has_them() {
+        let home = home();
+        for folder in [".claude/skills/review", ".codex/skills/review", ".agents/skills/plan"] {
+            std::fs::create_dir_all(home.join(folder)).unwrap();
+            std::fs::write(home.join(folder).join("SKILL.md"), "---\nname: x\ndescription: Looks at code\n---\n")
+                .unwrap();
+        }
+        let all = skills(&home);
+        assert_eq!(
+            all[1],
+            json!({"name": "review", "about": "Looks at code", "agents": ["claude", "codex"], "shared": false})
+        );
+        assert_eq!((&all[0]["name"], &all[0]["shared"]), (&json!("plan"), &json!(true)));
+        std::fs::remove_dir_all(home).unwrap();
+    }
+}

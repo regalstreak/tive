@@ -148,6 +148,19 @@ data class Going(val message: String = "", val files: Int = 0, val says: String 
 data class ShownFile(val path: String = "", val size: Long = 0)
 
 /** How much of a plan is used, from 0 to 1, and when that starts over. */
+/** The MCP servers and skills of all agents. `can` are those whose servers can be changed. */
+@Serializable
+data class Kit(
+    val servers: List<ToolServer> = emptyList(), val skills: List<Skill> = emptyList(), val can: List<String> = emptyList(),
+    val problems: Map<String, String> = emptyMap(), val failed: Map<String, String>? = null,
+)
+
+@Serializable
+data class ToolServer(val name: String = "", val says: String = "", val agents: List<String> = emptyList())
+
+@Serializable
+data class Skill(val name: String = "", val about: String = "", val agents: List<String> = emptyList(), val shared: Boolean = false)
+
 /** The last update of an agent: `running`, `updated`, `current`, `failed` or `by hand`, and that as a sentence. */
 @Serializable
 data class Update(val agent: String = "", val name: String = "", val state: String = "", val says: String = "")

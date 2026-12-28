@@ -17,6 +17,7 @@ mod frame;
 mod glass;
 mod input;
 mod keys;
+mod kit;
 #[cfg_attr(not(mac), path = "portable.rs")]
 mod mac;
 mod mic;

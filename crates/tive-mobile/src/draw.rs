@@ -36,6 +36,7 @@ pub fn changes(replica: &Replica, live: Option<&Live>, changes: Vec<Change>, out
             Change::Issues(issues, problem) => json!({"t": "issues", "issues": issues, "problem": problem}),
             Change::Usage => usage(replica),
             Change::Updates => updates(replica),
+            Change::Kit => json!({"t": "kit", "kit": replica.kit}),
             Change::Comments => json!({"t": "comments", "comments": replica.comments}),
             Change::Settings => settings(replica),
             Change::ScheduleSaved => json!({"t": "schedule_saved"}),

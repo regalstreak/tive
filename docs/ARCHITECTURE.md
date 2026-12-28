@@ -111,6 +111,9 @@ Env: `PORT`, `PI_TOKEN` (comma-separated allowlist), `PI_CWD`, `PI_BIN`,
   day, to all devices and to `tive usage`; `--left N` fails once less than that is left. `Limit::pace` says whether it lasts.
 - **Updating agents** (`hub/updates.rs`). `agents_update {agents?}` runs the update command of each, side by side, and compares
   its `--version` before and after; `agents_update {updates[]}` tells all devices how it goes. Running chats keep their version.
+- **MCP servers and skills** (`kit.rs`, `hub/kit.rs`). `kit` lists those of all agents, `kit_set {name, at?, agents[]}` gives a server
+  to exactly these. Claude Code and Codex are changed by their own commands, the others in their JSON, with what it was before in
+  `*.before-tive` beside it; a file with comments is left alone. Keys and headers go from agent to agent, never to an app.
 - **Saved prompts** (`hub/prompts.rs`). `prompts` tells all devices those there are, `prompt_save {prompt: {id?,
   name, text}}` and `prompt_remove {prompt}` change them. The apps ask for what is `{{like this}}`.
 - **Free commands.** `tive help`, `show`, `list` and those about agents are never asked about (`is_ours`).

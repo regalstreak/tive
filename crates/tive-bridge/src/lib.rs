@@ -22,6 +22,7 @@ mod git;
 mod held;
 mod holder;
 mod hub;
+mod kit;
 mod live;
 mod lock;
 mod mcp;

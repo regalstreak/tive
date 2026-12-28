@@ -23,6 +23,8 @@ notify = "8"
 percent-encoding = "2"
 serde.workspace = true
 serde_json.workspace = true
+shlex = "2"
+toml = { version = "1", default-features = false, features = ["parse", "serde", "std"] }
 sha1 = "0.10"
 sha2 = "0.10"
 tar = { version = "0.4", default-features = false }

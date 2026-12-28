@@ -260,6 +260,9 @@ impl Workspace {
                 .when(!chosen, |d| d.hover(move |s| s.bg(theme.hover)))
                 .on_click(cx.listener(move |this, _, _, cx| {
                     this.settings_tab = tab;
+                    if tab == SettingsTab::Agents {
+                        this.ask_kit(cx);
+                    }
                     this.new_agent = None;
                     this.recording = None;
                     if tab == SettingsTab::Dictation {
@@ -626,18 +629,18 @@ impl Workspace {
                 }
             }))
             .child(ui::card(rows, &theme))
-            .child(div().h(px(14.)))
-            .child(ui::card([browses], &theme))
             .child(
                 div()
                     .mt(px(14.))
                     .flex()
                     .items_center()
-                    .gap_4()
-                    .child(div().flex_1().text_size(px(12.)).text_color(theme.faint).child(match others.is_empty() {
-                        true => String::new(),
-                        false => format!("Also works with {}, once installed", others.join(" and ")),
-                    }))
+                    .gap_2()
+                    .child(div().flex_1().min_w_0().text_size(px(12.)).text_color(theme.faint).child(
+                        match others.is_empty() {
+                            true => String::new(),
+                            false => format!("Also works with {}, once installed", others.join(" and ")),
+                        },
+                    ))
                     .child(
                         ui::button("add-agent", "Add an agent", &theme)
                             .on_click(cx.listener(|this, _, window, cx| this.add_agents(window, cx))),
@@ -653,6 +656,9 @@ impl Workspace {
                         },
                     ))),
             )
+            .child(div().h(px(14.)))
+            .child(ui::card([browses], &theme))
+            .children(self.render_kit(theme, cx))
     }
 
     pub fn stop_pairing(&mut self, cx: &mut Context<Self>) {

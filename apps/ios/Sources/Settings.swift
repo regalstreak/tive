@@ -1,6 +1,6 @@
 import SwiftUI
 
-private struct Heading: View {
+struct Heading: View {
     let text: String
 
     var body: some View {
@@ -8,7 +8,7 @@ private struct Heading: View {
     }
 }
 
-private struct Line<End: View>: View {
+struct Line<End: View>: View {
     let title: String
     var detail = "", icon: String?, dim = false, onTap: (() -> Void)?
     @ViewBuilder let end: End
@@ -71,6 +71,7 @@ struct SettingsPage: View {
                         }
                         if store.agents.isEmpty { Line(title: "Not connected", detail: "Your agents show up here once it is") {} }
                     }
+                    KitSettings()
                     Heading(text: "Dictation")
                     Card {
                         let speech = store.speech, model = speech?.models.first { $0.id == speech?.model }

@@ -102,6 +102,8 @@ pub enum Change {
     Usage,
     /// How the updates of agents go.
     Updates,
+    /// Which MCP servers and skills the agents have.
+    Kit,
     /// Open issues of the project, or why that is not known.
     Issues(Vec<Issue>, Option<String>),
     /// What the user chose for all devices.
@@ -495,6 +497,39 @@ pub struct Limit {
     pub used: f32,
     /// When it starts over, in milliseconds.
     pub resets_at: Option<i64>,
+}
+
+/// The MCP servers and skills of all agents.
+#[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq)]
+#[serde(default)]
+pub struct Kit {
+    pub servers: Vec<ToolServer>,
+    pub skills: Vec<Skill>,
+    /// Agents whose servers can be changed.
+    pub can: Vec<String>,
+    /// Why those of others cannot, by agent.
+    pub problems: std::collections::BTreeMap<String, String>,
+    /// For which agents the last change did not work, and why.
+    pub failed: Option<std::collections::BTreeMap<String, String>>,
+}
+
+#[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq)]
+#[serde(default)]
+pub struct ToolServer {
+    pub name: String,
+    /// Where it is, without its keys.
+    pub says: String,
+    pub agents: Vec<String>,
+}
+
+#[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq)]
+#[serde(default)]
+pub struct Skill {
+    pub name: String,
+    pub about: String,
+    pub agents: Vec<String>,
+    /// In the folder that several agents read.
+    pub shared: bool,
 }
 
 /// The last update of an agent.
@@ -1022,6 +1057,8 @@ pub struct Replica {
     /// What is left for each agent, and what all chats cost in the last 30 days, in dollars.
     pub plans: Vec<Plan>,
     pub updates: Vec<Update>,
+    /// None until it was asked for.
+    pub kit: Option<Kit>,
     pub month: f64,
     /// What is said while the agent works waits until it is done, instead of steering it.
     pub waits: bool,
@@ -1492,6 +1529,10 @@ impl Replica {
                 self.month = frame["cost"]["month"]["all"].as_f64().unwrap_or(0.);
                 self.know_limits();
                 vec![Change::Usage]
+            }
+            "kit" => {
+                self.kit = Some(parse(&frame));
+                vec![Change::Kit]
             }
             "agents_update" => {
                 self.updates = parse(&frame["updates"]);

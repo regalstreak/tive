@@ -15,6 +15,8 @@ struct Sheets: ViewModifier {
                 switch sheet {
                 case .models: Models().presentationDetents([.fraction(0.86)])
                 case .sending: Sending().modifier(Fitted())
+                case .server(let name): ServerSheet(known: name).presentationDetents([.medium, .large])
+                case .skills: SkillsSheet().presentationDetents([.medium, .large])
                 case .compare: Compare().modifier(Fitted())
                 case .issues: IssuesSheet().presentationDetents([.medium, .large])
                 case .prompts(let fresh): PromptsSheet(fresh: fresh).presentationDetents([.medium, .large])

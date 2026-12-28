@@ -7,6 +7,7 @@ mod comments;
 mod compare;
 mod events;
 mod kept;
+mod kit;
 mod layouts;
 mod notice;
 mod prompts;
@@ -3332,6 +3333,7 @@ impl State {
             || self.watch_command(conn, &command)
             || self.compare_command(conn, &command)
             || self.update_command(conn, &command)
+            || self.kit_command(conn, &command)
             || self.settings_command(conn, &command)
         {
             return;
