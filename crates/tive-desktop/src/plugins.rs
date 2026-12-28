@@ -60,7 +60,7 @@ impl Workspace {
     }
 
     /// The view that has the keyboard.
-    fn typed_view(&self, window: &Window, cx: &gpui::App) -> Option<String> {
+    pub fn typed_view(&self, window: &Window, cx: &gpui::App) -> Option<String> {
         let has_keys = |shown: &Shown| shown.parts.focus_handle(cx).contains_focused(window, cx);
         self.views.shown.iter().find(|(_, shown)| has_keys(shown)).map(|(id, _)| id.clone())
     }

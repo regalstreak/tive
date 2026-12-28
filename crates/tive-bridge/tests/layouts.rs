@@ -83,7 +83,7 @@ fn an_op_arranges_the_project_and_listing_changes_nothing() {
     // A split, a float and a tab, as an agent does them.
     let more = app.mark();
     app.send(json!({"type": "layout_op", "folder": folder, "id": "op3", "op": "split",
-        "block": "terminal:t1", "anchor": "files", "side": "bottom"}));
+        "block": "changes", "anchor": "files", "side": "bottom"}));
     app.wait(more, "the split", is_layout(&folder, 2));
     let more = app.mark();
     app.send(json!({"type": "layout_op", "folder": folder, "id": "op4", "op": "tab_new", "name": "logs"}));

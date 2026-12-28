@@ -176,7 +176,7 @@ impl State {
     }
 
     /// Everything of one project, as `tive list` shows it.
-    fn blocks_of(&self, folder: &Path) -> Vec<Value> {
+    pub(super) fn blocks_of(&self, folder: &Path) -> Vec<Value> {
         let mut all: Vec<Value> = Vec::new();
         let sessions = self.sessions.iter().filter(|(_, session)| session.cwd.starts_with(folder));
         for (sid, session) in sessions {

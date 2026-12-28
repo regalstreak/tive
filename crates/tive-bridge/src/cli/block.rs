@@ -2,7 +2,7 @@
 //! The change is made in the bridge, so it works whether or not an app is open,
 //! and every device follows. An agent may only arrange the project it works in.
 
-use anyhow::{Context as _, bail, ensure};
+use anyhow::{Context as _, ensure};
 use serde_json::{Value, json};
 
 use super::bridge::Bridge;
@@ -108,23 +108,27 @@ async fn answer(bridge: &mut Bridge, fields: Value, out: &Out) -> anyhow::Result
         out.value(&frame["blocks"]);
         return Ok(());
     }
-    let blocks = &frame["blocks"];
-    let tabs = blocks["tabs"].as_array().cloned().unwrap_or_default();
-    for (ix, tab) in tabs.iter().enumerate() {
-        let name = tab["name"].as_str().unwrap_or_default();
-        let what = tab["blocks"].as_array().into_iter().flatten().filter_map(Value::as_str);
-        let what: Vec<_> = what.collect();
-        out.line(format!(
-            "{ix}: {}{}",
-            if name.is_empty() { String::new() } else { format!("{name}: ") },
-            what.join(", ")
-        ));
-    }
-    if let Some(stacks) = blocks["stacks"].as_array() {
-        for stack in stacks.iter().filter(|stack| stack["layer"].is_number()) {
-            out.line(format!("floating: {}", stack["shown"].as_str().unwrap_or_default()));
+    let (blocks, names) = (&frame["blocks"], &frame["names"]);
+    // As it can be typed again, and what it is called.
+    let said = |id: &Value| {
+        let id = id.as_str().unwrap_or_default();
+        let name = names[id].as_str().unwrap_or_default();
+        match id.split_once(':') {
+            Some(("chat", _)) => "chat".to_owned(),
+            Some((_, rest)) => format!("{} {name}", super::out::short(rest)).trim().to_owned(),
+            None => id.to_owned(),
         }
+    };
+    let empty = Vec::new();
+    for (ix, tab) in blocks["tabs"].as_array().unwrap_or(&empty).iter().enumerate() {
+        let mark = if blocks["active"] == ix { "*" } else { " " };
+        let name = tab["name"].as_str().filter(|name| !name.is_empty()).map(|name| format!("{name}: "));
+        let all: Vec<_> = tab["blocks"].as_array().unwrap_or(&empty).iter().map(said).collect();
+        let all = if all.is_empty() { "(empty)".into() } else { all.join(", ") };
+        out.line(format!("{mark} {ix}  {}{all}", name.unwrap_or_default()));
     }
+    let floats = blocks["stacks"].as_array().unwrap_or(&empty).iter().filter(|stack| stack["layer"].is_number());
+    floats.for_each(|stack| out.line(format!("floating: {}", said(&stack["shown"]))));
     Ok(())
 }
 

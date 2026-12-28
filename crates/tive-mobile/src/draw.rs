@@ -65,7 +65,7 @@ pub fn changes(replica: &Replica, live: Option<&Live>, changes: Vec<Change>, out
             Change::Page(frame) => json!({"t": "page", "page": frame["page"], "data": frame["data"],
                 "width": frame["width"], "height": frame["height"]}),
             // Handled before, as it has more to it than the replica knows.
-            Change::Terminal(_) | Change::BrowserAsk(_) => continue,
+            Change::Terminal(_) | Change::BrowserAsk(_) | Change::Layouts | Change::Layout(_) => continue,
             Change::Plugins => plugins(replica),
             Change::Views => views(replica),
             // Only the last of several changes to one view counts.

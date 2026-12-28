@@ -502,8 +502,29 @@ impl Layout {
             return false;
         }
         self.tabs.remove(at);
+        // The same one stays in sight, if it was another.
+        if at < self.active {
+            self.active -= 1;
+        }
         self.active = self.active.min(self.tabs.len() - 1);
         true
+    }
+
+    /// Only the tab that a block is in stays.
+    pub fn only_tab_of(&mut self, block: &str) {
+        if let Some(at) = self.tab_of(block) {
+            self.tabs = vec![self.tabs.swap_remove(at)];
+            self.active = 0;
+        }
+    }
+
+    /// Leaves the tab that is looked at, once nothing is in it, for the one before.
+    pub fn leave_empty(&mut self) {
+        if self.tab().is_empty() && self.tabs.len() > 1 {
+            let before = self.active.saturating_sub(1);
+            self.close_tab(self.active);
+            self.active = before.min(self.tabs.len() - 1);
+        }
     }
 
     pub fn name_tab(&mut self, at: usize, name: &str) {
@@ -704,7 +725,7 @@ impl Layout {
 
     /// Drops what fills the window unless it is that one.
     pub fn keep_zoom(&mut self, block: &str) {
-        self.tabs.iter_mut().for_each(|tab| tab.zoomed = tab.zoomed.take().filter(|zoomed| zoomed != block));
+        self.tabs.iter_mut().for_each(|tab| tab.zoomed = tab.zoomed.take().filter(|zoomed| zoomed == block));
     }
 
     pub fn toggle_zoom(&mut self, block: &str) {
@@ -713,6 +734,64 @@ impl Layout {
         }
         let tab = self.tab_mut();
         tab.zoomed = if tab.zoomed.as_deref() == Some(block) { None } else { Some(block.to_owned()) };
+    }
+
+    /// Every split in halves, so that those beside each other have the same room.
+    pub fn even(&mut self) {
+        fn count(node: &Node, along: bool) -> f32 {
+            match node {
+                Node::Split { across, first, second, .. } if *across == along => {
+                    count(first, along) + count(second, along)
+                }
+                _ => 1.,
+            }
+        }
+        fn even(node: &mut Node) {
+            if let Node::Split { across, ratio, first, second } = node {
+                let (one, other) = (count(first, *across), count(second, *across));
+                *ratio = one / (one + other);
+                even(first);
+                even(second);
+            }
+        }
+        self.tab_mut().nodes().for_each(even);
+    }
+
+    /// Leaves nothing in the tab that is looked at but one block.
+    pub fn only(&mut self, block: &str) {
+        for other in self.tab().blocks().iter().filter(|other| *other != block) {
+            self.tab_mut().remove(other);
+        }
+    }
+
+    /// The layer of a block goes behind all others.
+    pub fn lower(&mut self, block: &str) {
+        let layer = self.layer_of(block);
+        let layers = &mut self.tab_mut().layers;
+        if let Some(at) = layers.iter().position(|one| Some(one.id) == layer) {
+            let layer = layers.remove(at);
+            layers.insert(0, layer);
+        }
+    }
+
+    /// The block in sight next to one, towards a side.
+    pub fn next_to(&self, block: &str, side: Side, room: Rect) -> Option<String> {
+        let (placed, _) = self.places(room);
+        let from = placed.iter().find(|stack| stack.blocks.iter().any(|one| one == block))?.bounds;
+        let middle = |at: &Rect| (at.x + at.w / 2., at.y + at.h / 2.);
+        let (x, y) = match side {
+            Side::Left => (-1., 0.),
+            Side::Right => (1., 0.),
+            Side::Top => (0., -1.),
+            Side::Bottom => (0., 1.),
+        };
+        let away = placed.iter().filter_map(|stack| {
+            let ((ax, ay), (bx, by)) = (middle(&from), middle(&stack.bounds));
+            let (dx, dy) = (bx - ax, by - ay);
+            let (along, aside) = (dx * x + dy * y, (dx * y).abs() + (dy * x).abs());
+            (along > 1.).then_some((along + aside * 2., stack.shown()))
+        });
+        away.min_by(|a, b| a.0.total_cmp(&b.0)).map(|(_, id)| id.to_owned())
     }
 
     /// How much of what it shares with the block beside it one gets, from 0 to 1.
@@ -753,7 +832,10 @@ impl Layout {
             (y - room.y, Side::Top),
             (room.y + room.h - y, Side::Bottom),
         ];
-        let others = self.blocks().iter().any(|block| block != held);
+        if self.tab().is_empty() {
+            return Some((Spot::Edge(Side::Left), room));
+        }
+        let others = self.tab().blocks().iter().any(|block| block != held);
         if let Some((_, side)) = rims.into_iter().find(|(far, _)| *far < RIM && others) {
             return Some((Spot::Edge(side), room.part(side, 0.32)));
         }
@@ -843,6 +925,33 @@ mod tests {
 
     fn at<'a>(placed: &'a [Placed], block: &str) -> &'a Placed {
         placed.iter().find(|stack| stack.blocks.iter().any(|one| one == block)).unwrap()
+    }
+
+    #[test]
+    fn hands_and_keys_arrange_the_same() {
+        let mut layout = usual();
+        assert_eq!(layout.next_to("chat", Side::Right, ROOM).as_deref(), Some("board"));
+        assert_eq!(layout.next_to("chat", Side::Left, ROOM).as_deref(), Some("list"));
+        assert_eq!(layout.next_to("chat", Side::Bottom, ROOM).as_deref(), Some("terminal"));
+        assert_eq!(layout.next_to("list", Side::Left, ROOM), None);
+        layout.even();
+        let (placed, _) = layout.places(ROOM);
+        let wide = |block| at(&placed, block).bounds.w;
+        assert!((wide("list") - wide("files")).abs() < 3. && (wide("chat") - wide("files")).abs() < 3.);
+        layout.only("chat");
+        assert_eq!(layout.blocks(), ["chat"]);
+    }
+
+    #[test]
+    fn an_empty_tab_takes_what_is_dropped_and_goes_when_left() {
+        let mut layout = usual();
+        layout.add_tab("");
+        assert_eq!(layout.target("files", 500., 400., ROOM, 36.), Some((Spot::Edge(Side::Left), ROOM)));
+        layout.place("files", &Spot::Edge(Side::Left));
+        assert_eq!((layout.tabs().len(), layout.tab().blocks()), (2, vec!["files".to_owned()]));
+        layout.remove("files");
+        layout.leave_empty();
+        assert_eq!((layout.tabs().len(), layout.active()), (1, 0));
     }
 
     #[test]

@@ -1270,20 +1270,21 @@ impl State {
             return self.sessions.get(sid).map(|session| session.cwd.clone());
         }
         let cwd = crate::config::real(Path::new(string(command, "cwd")?)).ok().filter(|cwd| cwd.is_dir())?;
-        let known = self.sessions.values().map(|session| &*session.cwd).chain(self.shells.folders());
-        let holding = known.filter(|folder| cwd.starts_with(folder));
+        let known: BTreeSet<_> =
+            self.sessions.values().map(|session| &*session.cwd).chain(self.shells.folders()).collect();
+        // One may be known by a link that leads there, and is called that everywhere.
+        let holding = known.into_iter().filter(|folder| {
+            cwd.starts_with(folder) || crate::config::real(folder).is_ok_and(|real| cwd.starts_with(real))
+        });
         let innermost = holding.max_by_key(|folder| folder.components().count()).map(Path::to_owned);
         Some(innermost.unwrap_or(cwd))
     }
 
-    /// The folder a layout belongs to: that of the chat, or one named outright.
-    fn folder_of(&mut self, sid: &str, command: &Value) -> Option<String> {
-        if !sid.is_empty() && self.ensure_session(sid) {
-            return self.sessions.get(sid).map(|session| session.cwd.to_string_lossy().into_owned());
-        }
-        let raw = string(command, "folder").or_else(|| string(command, "cwd"))?;
-        let path = crate::config::real(Path::new(raw)).ok()?;
-        Some(path.to_string_lossy().into_owned())
+    /// The folder a layout belongs to: one that an app names, or that of whoever asks.
+    fn layout_folder(&mut self, sid: &str, command: &Value) -> Option<String> {
+        let named = string(command, "folder").filter(|_| sid.is_empty()).map(PathBuf::from);
+        let folder = named.or_else(|| self.project_of(sid, command))?;
+        Some(folder.to_string_lossy().into_owned())
     }
 
     /// Reads and writes the layout of a project, and tells every device.
@@ -1294,7 +1295,7 @@ impl State {
             json!({"type": "error", "cmd": kind, "id": id, "sid": command["sid"],
                 "localId": command["localId"], "message": message})
         };
-        let Some(folder) = self.folder_of(sid, command) else {
+        let Some(folder) = self.layout_folder(sid, command) else {
             return self.send(conn, &error("no such project"));
         };
         match kind {
@@ -1303,15 +1304,19 @@ impl State {
                 frame["id"] = id.clone();
                 self.send(conn, &frame);
             }
-            "layout_op" => match self.layouts.change(&folder, command) {
-                Ok(kept) => {
-                    let mut frame = layouts::Layouts::frame(&folder, &kept);
-                    frame["id"] = id.clone();
-                    frame["blocks"] = layouts::summary(&kept.layout, tive_core::layout::Rect::new(0., 0., 1200., 800.));
-                    self.broadcast(&frame);
+            "layout_op" => {
+                match self.meant_blocks(&folder, command).and_then(|command| self.layouts.change(&folder, &command)) {
+                    Ok(kept) => {
+                        let mut frame = layouts::Layouts::frame(&folder, &kept);
+                        frame["id"] = id.clone();
+                        frame["names"] = self.block_names(&folder);
+                        frame["blocks"] =
+                            layouts::summary(&kept.layout, tive_core::layout::Rect::new(0., 0., 1200., 800.));
+                        self.broadcast(&frame);
+                    }
+                    Err(why) => self.send(conn, &error(&why)),
                 }
-                Err(why) => self.send(conn, &error(&why)),
-            },
+            }
             _ => {
                 let rev = command["rev"].as_u64().unwrap_or(0);
                 let layout = serde_json::from_value::<tive_core::layout::Layout>(command["layout"].clone())

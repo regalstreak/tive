@@ -119,9 +119,12 @@ impl Workspace {
     pub fn hide_tool(&mut self, tool: Tool, window: &mut Window, cx: &mut Context<Self>) {
         let id = Block::Tool(tool).id();
         let stack = self.blocks.stack_of(&id);
+        let before = self.blocks.kept(self.active);
         for block in stack.iter().filter(|block| !matches!(Block::parse(block), Some(Block::Chat(_)))) {
             self.blocks.layout.remove(block);
         }
+        self.blocks.layout.leave_empty();
+        self.remember_closed(before, None);
         self.tools_shown(window, cx);
         self.focus_main(window, cx);
         self.keep_layout(cx);
@@ -137,15 +140,20 @@ impl Workspace {
     }
 
     fn has_tools(&self) -> bool {
-        self.blocks.layout.blocks().iter().any(|id| !matches!(Block::parse(id), Some(Block::Chat(_))))
+        self.blocks.layout.tab().blocks().iter().any(|id| !matches!(Block::parse(id), Some(Block::Chat(_))))
     }
 
     /// Leaves only the chats, or brings back what was beside them.
     pub fn toggle_panel(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.page = Page::Chat;
+        // Elsewhere there may be no chat that would be left.
+        let chat = Block::Chat(self.active).id();
+        if !self.blocks.layout.tab().has(&chat) {
+            return self.choose_block(&chat, window, cx);
+        }
         if self.has_tools() {
             self.put_away = Some(self.blocks.kept(self.active));
-            for id in self.blocks.layout.blocks() {
+            for id in self.blocks.layout.tab().blocks() {
                 if !matches!(Block::parse(&id), Some(Block::Chat(_))) {
                     self.blocks.layout.remove(&id);
                 }
@@ -197,6 +205,7 @@ impl Workspace {
         match Block::parse(id) {
             Some(Block::Tool(tool)) => self.tool_shown(tool, window, cx),
             Some(Block::Chat(column)) => self.look_at(column, window, cx),
+            Some(Block::Shell(shell)) => self.focus_shell(shell),
             _ => {}
         }
         self.keep_layout(cx);
@@ -211,7 +220,13 @@ impl Workspace {
         if let Some(Block::View(view)) = Block::parse(id) {
             return self.close_view(&view, window, cx);
         }
+        if let Some(Block::Shell(shell)) = Block::parse(id) {
+            return self.end_terminal(&shell, cx);
+        }
+        let before = self.blocks.kept(self.active);
         self.blocks.layout.remove(id);
+        self.blocks.layout.leave_empty();
+        self.remember_closed(before, None);
         self.tools_shown(window, cx);
         self.focus_main(window, cx);
         self.keep_layout(cx);
@@ -229,6 +244,11 @@ impl Workspace {
             Some(Block::View(id)) => {
                 let Some(view) = self.view(&id, cx) else { return ("Closed".into(), "puzzle") };
                 (view.title, ui::known_icon(&view.icon))
+            }
+            Some(Block::Shell(id)) => {
+                let shells = &self.transcript.read(cx).replica.terminals;
+                let shell = shells.iter().find(|shell| shell.id == id);
+                (shell.map_or_else(|| "Terminal".into(), tive_core::replica::Shell::title), "terminal")
             }
             None => (String::new(), "puzzle"),
         }
@@ -320,6 +340,7 @@ impl Workspace {
             .tooltip(ui::tip_of(if is_full { "Back beside the others" } else { "Fill the window" }))
             .on_click(cx.listener(move |this, _, _, cx| {
                 this.blocks.layout.toggle_zoom(&zooms);
+                this.keep_layout(cx);
                 cx.notify();
             }));
         let close =
@@ -364,13 +385,15 @@ impl Workspace {
         .into_any_element()
     }
 
-    fn toggle_float(&mut self, id: &str, cx: &mut Context<Self>) {
+    pub fn toggle_float(&mut self, id: &str, cx: &mut Context<Self>) {
         let layout = &mut self.blocks.layout;
         if layout.layer_of(id).is_none() {
             let step = 0.03 * layout.layers().len() as f32;
             layout.place(id, &Spot::Float(Rect::new(0.28 + step, 0.14 + step, 0.46, 0.62)));
         } else {
-            layout.place(id, &Spot::Beside(Block::Chat(self.active).id(), Side::Right));
+            let below = layout.tab().blocks().into_iter().find(|one| one != id && layout.layer_of(one).is_none());
+            let spot = below.map_or(Spot::Edge(Side::Left), |below| Spot::Beside(below, Side::Right));
+            layout.place(id, &spot);
         }
         self.keep_layout(cx);
         cx.notify();

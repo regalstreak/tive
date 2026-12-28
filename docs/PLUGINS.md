@@ -28,7 +28,7 @@ methods agents can call. There they are drawn like a terminal, and only on a Mac
 
 ## Blocks on the desktop
 
-Everything on the page is a block with a place of its own: a chat (`chat:<column>`), a tool (`files`, `changes`,
+Everything on the page is a block with a place of its own: a chat (`chat:<column>`), a single terminal (`terminal:<id>`), a tool (`files`, `changes`,
 `browser`, `terminal`, `plugins`, which lists what there is to open), and every view of a plugin (`view:<id>`).
 
 - `tive-core/src/layout.rs` knows only names and places: a project has one or more tabs, each a tree of splits whose
@@ -43,7 +43,13 @@ Everything on the page is a block with a place of its own: a chat (`chat:<column
   change when a person or an agent is done, never on every frame of a drag. An older bridge has no such frames, and then
   the app keeps the layout in its settings as before; what was there is taken over once, the first time a new bridge is met.
 
-Not there yet: the list of chats as a block, a canvas, agents that arrange blocks, and phones.
+- `tabs.rs` follows that layout, draws the tabs of the project, and has all that is done by key or by name
+  (`BlockAction`): beside dragging, there is always such a way. It counts ahead what it sent, so that its own older
+  changes coming back do not undo newer ones. With chats of several projects side by side, nothing is taken over.
+- A terminal dragged out of its tool is a block of its own, and the tool lists only the others. Closing one, a tool or
+  a tab can be undone (`Closed`).
+
+Not there yet: single web pages and the list of chats as blocks, a canvas, and phones.
 
 ## Pieces
 

@@ -34,6 +34,7 @@ mod schedules;
 mod service;
 mod settings;
 mod sidebar;
+mod tabs;
 mod terminal;
 mod theme;
 mod transcript;

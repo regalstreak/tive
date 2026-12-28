@@ -85,6 +85,48 @@ impl Layouts {
     }
 }
 
+/// Those that every project has.
+const TOOLS: [&str; 5] = ["changes", "files", "browser", "terminal", "plugins"];
+
+impl super::State {
+    /// What a layout calls the terminals and views of a project, and their names.
+    pub(super) fn block_names(&self, folder: &str) -> Value {
+        let all = self.blocks_of(Path::new(folder)).into_iter().filter_map(|block| {
+            let kind = block["kind"].as_str().filter(|kind| matches!(*kind, "terminal" | "view"))?;
+            Some((format!("{kind}:{}", block["id"].as_str()?), block["title"].clone()))
+        });
+        Value::Object(all.chain([("chat:0".to_owned(), "Chat".into())]).collect())
+    }
+
+    /// A command with the blocks it names, by the start of an id or by a name, as a layout calls them.
+    pub(super) fn meant_blocks(&self, folder: &str, command: &Value) -> Result<Value, String> {
+        let (names, mut meant) = (self.block_names(folder), command.clone());
+        for key in ["block", "anchor", "other"] {
+            let Some(word) = command[key].as_str() else { continue };
+            if TOOLS.contains(&word) {
+                continue;
+            }
+            let start = word.split_once(':').map_or(word, |(_, id)| id);
+            let known = names.as_object().into_iter().flatten().filter(|(id, name)| {
+                let is_named = name.as_str().is_some_and(|name| name.eq_ignore_ascii_case(word));
+                is_named || **id == word || (!start.is_empty() && id.split(':').nth(1).unwrap_or("").starts_with(start))
+            });
+            let known: Vec<_> = known.map(|(id, _)| id.clone()).collect();
+            meant[key] = match &known[..] {
+                [one] => one.clone().into(),
+                [] => {
+                    return Err(format!(
+                        "there is no block “{word}” here; there is chat, {}, or see: tive list",
+                        TOOLS.join(", ")
+                    ));
+                }
+                _ => return Err(format!("several fit “{word}”: {}", known.join(", "))),
+            };
+        }
+        Ok(meant)
+    }
+}
+
 /// A block, where it is, and what shows.
 fn describe(layout: &Layout, room: Rect) -> Value {
     let tab = layout.active();
@@ -129,8 +171,12 @@ fn spot_of(layout: &Layout, command: &Value) -> Result<Spot, String> {
         "float" => Ok(Spot::Float(bounds_of(command))),
         "with" => anchor.map(Spot::With).ok_or_else(|| "say which block it goes with".into()),
         _ => {
-            let anchor = anchor.or_else(|| layout.blocks().into_iter().next());
-            Ok(Spot::Beside(anchor.ok_or_else(|| "there is nothing to put it beside".to_owned())?, side_of(command)?))
+            // In this tab, or as the first one in it.
+            let block = command["block"].as_str().unwrap_or_default();
+            let anchor = anchor.or_else(|| layout.tab().blocks().into_iter().find(|one| one != block));
+            Ok(anchor.map_or(Spot::Edge(side_of(command)?), |anchor| {
+                Spot::Beside(anchor, side_of(command).unwrap_or(Side::Right))
+            }))
         }
     }
 }
@@ -146,7 +192,7 @@ fn apply(layout: &mut Layout, command: &Value) -> Result<(), String> {
             let id = asked()?;
             let spot = spot_of(layout, command)?;
             if !layout.place(&id, &spot) {
-                return Err("it does not fit there".into());
+                return Err("what it is to go beside is nowhere in the layout; see: tive block list".into());
             }
         }
         "split" | "beside" => {
@@ -156,7 +202,7 @@ fn apply(layout: &mut Layout, command: &Value) -> Result<(), String> {
             let anchor = anchor.or_else(|| layout.blocks().into_iter().find(|one| *one != id));
             let anchor = anchor.ok_or_else(|| "there is nothing to split".to_owned())?;
             if !layout.place(&id, &Spot::Beside(anchor, side)) {
-                return Err("it does not fit there".into());
+                return Err("what is to be split is nowhere in the layout; see: tive block list".into());
             }
         }
         "float" => {
@@ -195,6 +241,7 @@ fn apply(layout: &mut Layout, command: &Value) -> Result<(), String> {
                 return Err("nothing here is that block".into());
             }
             layout.remove(&id);
+            layout.leave_empty();
         }
         "tab_new" => {
             layout.add_tab(command["name"].as_str().unwrap_or_default());
