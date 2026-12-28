@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use tive_core::layout::Layout;
+use tive_core::layout::{Layout, Rect, Side, Spot};
 
 /// The layout of a project, and how often it changed.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -70,6 +70,160 @@ impl Layouts {
             crate::log!("could not save the layouts: {error}");
         }
     }
+
+    /// A change that an agent asked for, applied in the bridge so that it works
+    /// whether or not an app is open. What comes back is what now holds. Listing
+    /// changes nothing and does not go up in number.
+    pub fn change(&mut self, folder: &str, command: &Value) -> Result<Kept, String> {
+        let current = self.get(folder);
+        if command["op"].as_str() == Some("list") {
+            return Ok(current);
+        }
+        let mut layout = current.layout;
+        apply(&mut layout, command)?;
+        Ok(self.set(folder, current.rev, layout))
+    }
+}
+
+/// A block, where it is, and what shows.
+fn describe(layout: &Layout, room: Rect) -> Value {
+    let tab = layout.active();
+    let (placed, _) = layout.places(room);
+    let all: Vec<_> = placed
+        .iter()
+        .map(|stack| {
+            json!({"blocks": stack.blocks.clone(), "shown": stack.shown(), "layer": stack.layer,
+                "bounds": [stack.bounds.x, stack.bounds.y, stack.bounds.w, stack.bounds.h]})
+        })
+        .collect();
+    let tabs: Vec<_> = layout
+        .tabs()
+        .iter()
+        .enumerate()
+        .map(|(ix, tab)| json!({"at": ix, "name": tab.name, "blocks": tab.blocks()}))
+        .collect();
+    json!({"active": tab, "tabs": tabs, "stacks": all, "zoomed": layout.zoomed()})
+}
+
+fn side_of(command: &Value) -> Result<Side, String> {
+    match command["side"].as_str().unwrap_or("right") {
+        "left" => Ok(Side::Left),
+        "right" => Ok(Side::Right),
+        "top" => Ok(Side::Top),
+        "bottom" => Ok(Side::Bottom),
+        other => Err(format!("there is no side “{other}”; left, right, top or bottom")),
+    }
+}
+
+fn bounds_of(command: &Value) -> Rect {
+    let at = |ix: usize, usual: f64| {
+        command["bounds"].as_array().and_then(|bounds| bounds.get(ix)).and_then(Value::as_f64).unwrap_or(usual)
+    };
+    Rect::new(at(0, 0.28) as f32, at(1, 0.14) as f32, at(2, 0.46) as f32, at(3, 0.62) as f32)
+}
+
+fn spot_of(layout: &Layout, command: &Value) -> Result<Spot, String> {
+    let anchor = command["anchor"].as_str().map(str::to_owned);
+    match command["at"].as_str().unwrap_or("beside") {
+        "edge" => Ok(Spot::Edge(side_of(command)?)),
+        "float" => Ok(Spot::Float(bounds_of(command))),
+        "with" => anchor.map(Spot::With).ok_or_else(|| "say which block it goes with".into()),
+        _ => {
+            let anchor = anchor.or_else(|| layout.blocks().into_iter().next());
+            Ok(Spot::Beside(anchor.ok_or_else(|| "there is nothing to put it beside".to_owned())?, side_of(command)?))
+        }
+    }
+}
+
+/// What one `layout_op` does to a project's layout.
+fn apply(layout: &mut Layout, command: &Value) -> Result<(), String> {
+    let op = command["op"].as_str().unwrap_or_default();
+    let block = command["block"].as_str().unwrap_or_default().to_owned();
+    let asked = || (!block.is_empty()).then_some(block.clone()).ok_or_else(|| "say which block".to_owned());
+    match op {
+        "list" => {}
+        "open" | "move" => {
+            let id = asked()?;
+            let spot = spot_of(layout, command)?;
+            if !layout.place(&id, &spot) {
+                return Err("it does not fit there".into());
+            }
+        }
+        "split" | "beside" => {
+            let id = asked()?;
+            let side = side_of(command)?;
+            let anchor = command["anchor"].as_str().map(str::to_owned);
+            let anchor = anchor.or_else(|| layout.blocks().into_iter().find(|one| *one != id));
+            let anchor = anchor.ok_or_else(|| "there is nothing to split".to_owned())?;
+            if !layout.place(&id, &Spot::Beside(anchor, side)) {
+                return Err("it does not fit there".into());
+            }
+        }
+        "float" => {
+            let id = asked()?;
+            let _ = layout.place(&id, &Spot::Float(bounds_of(command)));
+        }
+        "fill" | "zoom" => {
+            let id = asked()?;
+            if !layout.has(&id) {
+                return Err("nothing here is that block".into());
+            }
+            layout.toggle_zoom(&id);
+        }
+        "focus" => {
+            let id = asked()?;
+            if !layout.has(&id) {
+                return Err("nothing here is that block".into());
+            }
+            layout.choose(&id);
+        }
+        "swap" => {
+            let id = asked()?;
+            let other = command["other"].as_str().unwrap_or_default();
+            if !layout.swap(&id, other) {
+                return Err("those two are not in the same tab".into());
+            }
+        }
+        "resize" => {
+            let id = asked()?;
+            let part = command["part"].as_f64().unwrap_or(0.5) as f32;
+            layout.give(&id, part);
+        }
+        "close" => {
+            let id = asked()?;
+            if !layout.has(&id) {
+                return Err("nothing here is that block".into());
+            }
+            layout.remove(&id);
+        }
+        "tab_new" => {
+            layout.add_tab(command["name"].as_str().unwrap_or_default());
+        }
+        "tab_close" => {
+            layout.close_tab(command["at"].as_u64().unwrap_or(0) as usize);
+        }
+        "tab_show" => layout.show_tab(command["at"].as_u64().unwrap_or(0) as usize),
+        "tab_name" => {
+            layout.name_tab(command["at"].as_u64().unwrap_or(0) as usize, command["name"].as_str().unwrap_or_default());
+        }
+        "tab_move" => {
+            let at = command["at"].as_u64().unwrap_or(0) as usize;
+            layout.move_tab(command["from"].as_u64().unwrap_or(0) as usize, at);
+        }
+        "move_to_tab" => {
+            let id = asked()?;
+            if !layout.move_block_to_tab(&id, command["at"].as_u64().unwrap_or(0) as usize) {
+                return Err("there is no such tab or block".into());
+            }
+        }
+        other => return Err(format!("no idea what “{other}” means")),
+    }
+    Ok(())
+}
+
+/// What an app shows of a project's layout, for `tive block list`.
+pub fn summary(layout: &Layout, room: Rect) -> Value {
+    describe(layout, room)
 }
 
 #[cfg(test)]

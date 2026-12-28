@@ -64,6 +64,39 @@ fn the_layout_is_written_down_at_once_and_comes_back_after_a_restart() {
 }
 
 #[test]
+fn an_op_arranges_the_project_and_listing_changes_nothing() {
+    let bridge = Bridge::start();
+    let folder = folder(&bridge);
+    let mut app = bridge.connect();
+    let start = app.mark();
+    app.send(json!({"type": "layout_op", "folder": folder, "id": "op1", "op": "open",
+        "block": "files", "at": "edge", "side": "right"}));
+    let kept = app.wait(start, "the layout", is_layout(&folder, 1));
+    assert_eq!(kept["blocks"]["tabs"][0]["blocks"], json!(["files"]));
+
+    // Listing shows what there is and does not go up in number.
+    let list = app.mark();
+    app.send(json!({"type": "layout_op", "folder": folder, "id": "op2", "op": "list"}));
+    let listed = app.wait(list, "the list", is_layout(&folder, 1));
+    assert_eq!(listed["blocks"]["stacks"][0]["shown"], "files");
+
+    // A split, a float and a tab, as an agent does them.
+    let more = app.mark();
+    app.send(json!({"type": "layout_op", "folder": folder, "id": "op3", "op": "split",
+        "block": "terminal:t1", "anchor": "files", "side": "bottom"}));
+    app.wait(more, "the split", is_layout(&folder, 2));
+    let more = app.mark();
+    app.send(json!({"type": "layout_op", "folder": folder, "id": "op4", "op": "tab_new", "name": "logs"}));
+    app.wait(more, "the new tab", is_layout(&folder, 3));
+
+    // Something unknown says so, and does not change the layout.
+    let bad = app.mark();
+    app.send(json!({"type": "layout_op", "folder": folder, "id": "op5", "op": "nonsense"}));
+    let error = app.wait(bad, "an error", |f| f["type"] == "error" && f["cmd"] == "layout_op");
+    assert!(error["message"].as_str().unwrap().contains("nonsense"));
+}
+
+#[test]
 fn a_project_that_was_never_arranged_has_an_empty_layout() {
     let bridge = Bridge::start();
     let mut app: Client = bridge.connect();

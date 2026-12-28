@@ -528,6 +528,9 @@ atomically. Every change has a number (`rev`) that goes up with it.
   done, not on every frame of a drag.
 - An older bridge does not know these frames: the app then keeps the layout itself,
   as before. What the app had in its settings is taken over once.
+- `tive block list|open|move|split|float|fill|focus|swap|resize|close` arranges it from
+  the command line, with `--json`. The change is made in the bridge, so it works whether
+  or not an app is open; an agent arranges only the project it works in.
 
 ## 5l. Blocks (`hub/blocks.rs`, `Block` in the core)
 

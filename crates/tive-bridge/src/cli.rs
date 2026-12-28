@@ -19,6 +19,7 @@ pub const GUIDE: &str = "You run inside Tive, an app that shows the user this ch
 browser. The shell command `tive` lets you use both, where the user can watch. Use `tive run -- COMMAND` for what keeps \
 running, such as development servers, and for what the user may want to follow, instead of running it in the background; \
 use `tive browser` to open pages, read them, click and type, for example to check your work; \
+use `tive block` to arrange the tabs and blocks of the project where the user sees them; \
 use `tive plugin` for the plugins of the user, whose methods you can call, and to make one if they want \
 a small app of their own beside the chat: a board, a dashboard, a viewer for some kind of file (read `tive plugin guide` \
 first); use `tive show FILE` to give the user a file, such as a report or a picture, which they can open, save and share on \
@@ -58,6 +59,20 @@ Other agents, for a part of the task or what you cannot do; the user sees each a
 
 Files for the user, who may be on a phone
   tive show FILE...                        in this chat, to open, save and share; instead of saying where it is
+
+Layout of this project: tabs and blocks (ID as in `tive list`)
+  tive block list [--json]                 what there is, and where
+  tive block open BLOCK [--edge SIDE | --beside BLOCK [--side SIDE] | --with BLOCK | --float]
+  tive block move BLOCK ...                the same, for one that is already there
+  tive block split BLOCK [--anchor BLOCK] [--side SIDE]
+  tive block float BLOCK                   above the others, in fractions of the window
+  tive block fill BLOCK                    all of the window, or back beside the others
+  tive block focus BLOCK                   its tab and stack in front
+  tive block swap BLOCK OTHER              the two change places
+  tive block resize BLOCK PART             how much of its split it gets, 0.1 to 0.9
+  tive block close BLOCK
+  tive block tab new|show|close|name|move|move-block ...   the tabs of this project
+      an agent arranges only the project it works in; SIDE is left, right, top or bottom
 
 Anything that was started, agent or command (ID is the start of an id)
   tive list                                what there is, and how it stands
@@ -105,8 +120,10 @@ Numbers are only good until the page changes: read it again after that.
 Help for one: tive help browser";
 
 /// All that can follow `tive`, for people and agents.
-const TOOLS: [&str; 13] =
-    ["run", "agent", "show", "list", "read", "wait", "tell", "close", "terminal", "open", "plugin", "browser", "help"];
+const TOOLS: [&str; 14] = [
+    "run", "agent", "show", "list", "read", "wait", "tell", "close", "terminal", "open", "plugin", "browser", "block",
+    "help",
+];
 
 /// What is said elsewhere for what we call something else.
 const ELSEWHERE: [(&str, &str); 24] = [
@@ -244,7 +261,7 @@ pub fn is_wanted() -> bool {
     name.is_some_and(|name| name.file_stem().is_some_and(|name| name == "tive")) || std::env::args_os().len() > 1
 }
 
-struct Bridge {
+pub(crate) struct Bridge {
     socket: WebSocketStream<TcpStream>,
     /// What every request says about where it comes from.
     project: Value,
@@ -252,7 +269,7 @@ struct Bridge {
 }
 
 impl Bridge {
-    async fn connect() -> anyhow::Result<Self> {
+    pub(crate) async fn connect() -> anyhow::Result<Self> {
         let home = std::env::home_dir().unwrap_or_default();
         let state = std::env::var_os("TIVE_HOME").map_or_else(|| home.join(".tivecode"), PathBuf::from);
         let config = std::fs::read(state.join("config.json")).context("Tive is not set up on this computer")?;
@@ -274,7 +291,7 @@ impl Bridge {
     }
 
     /// Sends a command and waits for the answer to it.
-    async fn ask(&mut self, kind: &str, fields: Value) -> anyhow::Result<Value> {
+    pub(crate) async fn ask(&mut self, kind: &str, fields: Value) -> anyhow::Result<Value> {
         self.asked += 1;
         let id = format!("cli-{}", self.asked);
         let mut command = self.project.clone();
@@ -432,7 +449,7 @@ fn key(name: &str) -> anyhow::Result<String> {
     .into())
 }
 
-fn short(id: &str) -> &str {
+pub(crate) fn short(id: &str) -> &str {
     id.get(..8).unwrap_or(id)
 }
 
@@ -478,10 +495,13 @@ pub async fn run() -> anyhow::Result<()> {
         return Err(no_such("", &tool));
     }
     // A plain `help` can also be a file or what an agent is told.
-    let has_actions = matches!(&*tool, "terminal" | "browser" | "plugin");
+    let has_actions = matches!(&*tool, "terminal" | "browser" | "plugin" | "block");
     if words.0.get(1).is_some_and(|word| asks(word) && (has_actions || word != "help")) {
         println!("{}", help_on(&tool));
         return Ok(());
+    }
+    if tool == "block" {
+        return crate::layout_cli::run(Bridge::connect().await?, words.0.into_iter().skip(1).collect()).await;
     }
     if tool == "list" {
         return list(Bridge::connect().await?).await;

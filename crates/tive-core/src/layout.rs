@@ -642,6 +642,20 @@ impl Layout {
         }
     }
 
+    /// Two blocks in the same tab change places, and then each keeps the other's
+    /// place in its stack. False if they are not both in the tab looked at.
+    pub fn swap(&mut self, one: &str, other: &str) -> bool {
+        let (Some(a), Some(b)) = (self.tab_of(one), self.tab_of(other)) else { return false };
+        if a != b {
+            return false;
+        }
+        let tab = &mut self.tabs[a];
+        tab.rename(one, "\u{1}tive-swap");
+        tab.rename(other, one);
+        tab.rename("\u{1}tive-swap", other);
+        true
+    }
+
     /// Brings a block to the front of its stack, and its tab and layer above others.
     pub fn choose(&mut self, block: &str) {
         if let Some(at) = self.tab_of(block) {

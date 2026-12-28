@@ -21,6 +21,7 @@ mod git;
 mod held;
 mod holder;
 mod hub;
+mod layout_cli;
 mod live;
 mod lock;
 mod mcp;

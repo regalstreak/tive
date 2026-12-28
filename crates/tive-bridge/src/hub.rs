@@ -1279,14 +1279,29 @@ impl State {
             return self.send(conn, &error("no such project"));
         };
         match kind {
-            "layout" => self.send(conn, &layouts::Layouts::frame(&folder, &self.layouts.get(&folder))),
+            "layout" => {
+                let mut frame = layouts::Layouts::frame(&folder, &self.layouts.get(&folder));
+                frame["id"] = id.clone();
+                self.send(conn, &frame);
+            }
+            "layout_op" => match self.layouts.change(&folder, command) {
+                Ok(kept) => {
+                    let mut frame = layouts::Layouts::frame(&folder, &kept);
+                    frame["id"] = id.clone();
+                    frame["blocks"] = layouts::summary(&kept.layout, tive_core::layout::Rect::new(0., 0., 1200., 800.));
+                    self.broadcast(&frame);
+                }
+                Err(why) => self.send(conn, &error(&why)),
+            },
             _ => {
                 let rev = command["rev"].as_u64().unwrap_or(0);
                 let layout = serde_json::from_value::<tive_core::layout::Layout>(command["layout"].clone())
                     .unwrap_or_default()
                     .mended(|_| true);
                 let kept = self.layouts.set(&folder, rev, layout);
-                self.broadcast(&layouts::Layouts::frame(&folder, &kept));
+                let mut frame = layouts::Layouts::frame(&folder, &kept);
+                frame["id"] = id.clone();
+                self.broadcast(&frame);
             }
         }
     }
@@ -3194,6 +3209,10 @@ impl State {
         let kind = text_of(&command, "type");
         let id = command["id"].clone();
         let sid = text_of(&command, "sid").to_owned();
+        // The layout is about a project, not a chat, and works with no app open.
+        if matches!(kind, "layouts" | "layout" | "layout_set" | "layout_op") {
+            return self.layout_command(conn, &sid, &command);
+        }
         // What is about a chat that another asks for needs that one.
         let about = text_of(&command, "block").to_owned();
         let about = if !about.is_empty() && self.shells.text(&about, 0).is_none() { about } else { sid.clone() };
@@ -3297,7 +3316,6 @@ impl State {
         match kind {
             "ping" => self.send(conn, &json!({"type": "pong", "id": id})),
             "layouts" => self.send(conn, &self.layouts.wire()),
-            "layout" | "layout_set" => self.layout_command(conn, &sid, &command),
             "open" if sid.is_empty() => self.set_viewing(conn, None),
             "open" => {
                 // Before this client counts as a viewer: the snapshot already has it.
