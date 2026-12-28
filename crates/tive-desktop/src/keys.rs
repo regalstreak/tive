@@ -55,6 +55,7 @@ actions!(
         ChooseFolder,
         ShowIssues,
         CopyMode,
+        GoAnywhere,
         LargerText,
         SmallerText,
         UsualText,
@@ -143,6 +144,7 @@ shortcuts! {
     "search", "Search chats", "cmd-k", Some("resume"), SearchChats;
     "find", "Find in chat", "cmd-f", Some("find"), FindInChat;
     "waiting", "Next chat that needs you", "cmd-j", Some("next"), NextWaiting;
+    "anywhere", "Go to anything", "cmd-p", Some("go"), GoAnywhere;
     "commands", "All commands", "cmd-shift-p", None, CommandPalette;
     "add", "Add files, skills and commands", "cmd-/", None, AddToMessage;
     "model", "Choose model", "cmd-shift-m", Some("model"), ChooseModel;
@@ -297,7 +299,7 @@ impl Shortcut {
             "computer" => "laptop",
             "attach" => "clip",
             "access" => "shield",
-            "find" => "search",
+            "find" | "anywhere" => "search",
             "waiting" => "question",
             "voice" => "mic",
             "changes" => "changes",

@@ -60,6 +60,11 @@ pub enum Choice {
     ImportLook,
     /// None is the usual one.
     Font(Option<String>),
+    Chat(String),
+    /// One in the layout, in whichever tab.
+    Block(String),
+    Tab(usize),
+    File(String),
     /// A view of a plugin.
     View(String, String),
     /// A command of a plugin.
@@ -79,6 +84,8 @@ pub struct Item {
 #[derive(Clone, PartialEq)]
 pub enum Kind {
     Commands,
+    /// Chats, blocks, tabs, files and commands.
+    Anywhere,
     /// Whatever can go into a message.
     Add,
     Models,
@@ -187,6 +194,7 @@ impl Workspace {
         }
         let (placeholder, text) = match &kind {
             Kind::Commands => ("Search commands", String::new()),
+            Kind::Anywhere => ("Go to a chat, block, file or command", String::new()),
             Kind::Add => ("Search files, skills and commands", String::new()),
             Kind::Models | Kind::ScheduleModel => ("Search models", String::new()),
             Kind::Thinking => ("Thinking level", String::new()),
@@ -291,6 +299,53 @@ impl Workspace {
         let replica = &self.transcript.read(cx).replica;
         let prefs = cx.global::<Prefs>();
         match kind {
+            Kind::Anywhere => {
+                let item = |label: String, detail: String, icon: &'static str, choice| Item {
+                    label,
+                    detail,
+                    icon: Some(icon),
+                    current: false,
+                    choice,
+                };
+                let layout = &self.blocks.layout;
+                let several = layout.tabs().len() > 1;
+                let mut all = Vec::new();
+                for (at, tab) in layout.tabs().iter().enumerate() {
+                    let of = if several { self.tab_name(at, cx) } else { "Open here".to_owned() };
+                    if several && at != layout.active() {
+                        all.push(item(of.clone(), "Tab".into(), "panel", Choice::Tab(at)));
+                    }
+                    let blocks = tab.blocks().into_iter().map(|id| {
+                        let (name, icon) = self.name_of(&id, cx);
+                        item(name, of.clone(), icon, Choice::Block(id))
+                    });
+                    all.extend(blocks);
+                }
+                let chats = replica.sessions.iter().filter(|row| !row.archived && row.by.is_none());
+                let mut chats: Vec<_> = chats.filter(|row| Some(&row.sid) != replica.open.as_ref()).collect();
+                // What needs the user is what they look for most.
+                chats.sort_by(|a, b| {
+                    (b.blocked, b.unread).cmp(&(a.blocked, a.unread)).then(b.mtime.total_cmp(&a.mtime))
+                });
+                all.extend(chats.into_iter().take(300).map(|row| {
+                    let folder = row.project.as_deref().or(row.cwd.as_deref()).unwrap_or_default();
+                    let how = match () {
+                        () if row.blocked => "needs you",
+                        () if row.busy => "working",
+                        () if row.unread => "unread",
+                        () => "",
+                    };
+                    let detail = [folder_name(folder), how].into_iter().filter(|part| !part.is_empty());
+                    let detail = detail.collect::<Vec<_>>().join(" · ");
+                    item(tidy_title(row.title()), detail, "chat", Choice::Chat(row.sid.clone()))
+                }));
+                all.extend(self.found_files.iter().map(|path| {
+                    let (folder, name) = path.rsplit_once('/').unwrap_or(("", path));
+                    item(name.to_owned(), folder.to_owned(), "file", Choice::File(path.clone()))
+                }));
+                all.extend(self.palette_items(&Kind::Commands, agent, cx));
+                all
+            }
             Kind::Commands => {
                 let own = SHORTCUTS.iter().filter(|s| s.id != "commands").map(|s| Item {
                     label: s.label.into(),
@@ -577,9 +632,31 @@ impl Workspace {
         }
     }
 
+    /// Files are looked up as one types; the answer comes a moment later.
+    pub fn files_for_palette(&mut self, query: &str, files: &[String], cx: &mut Context<Self>) {
+        let Some(palette) = self.palette.as_ref().filter(|palette| palette.kind == Kind::Anywhere) else { return };
+        if palette.input.read(cx).text().trim() != query {
+            return;
+        }
+        self.found_files = files.iter().filter(|path| !path.ends_with('/')).take(40).cloned().collect();
+        let agent = palette.agent.clone();
+        let items = self.palette_items(&Kind::Anywhere, &agent, cx);
+        if let Some(palette) = &mut self.palette {
+            let chosen = palette.selected;
+            palette.items = items;
+            palette.shown = search(query, palette.items.iter().map(|i| (i.label.as_str(), i.detail.as_str())));
+            palette.selected = chosen.min(palette.shown.len().saturating_sub(1));
+        }
+        cx.notify();
+    }
+
     fn filter_palette(&mut self, cx: &mut Context<Self>) {
         let Some(palette) = &mut self.palette else { return };
         let query = palette.input.read(cx).text().to_owned();
+        if palette.kind == Kind::Anywhere && query.trim().len() > 1 {
+            self.command("files", json!({"query": query.trim()}), cx);
+        }
+        let Some(palette) = &mut self.palette else { return };
         palette.shown = search(&query, palette.items.iter().map(|i| (i.label.as_str(), i.detail.as_str())));
         palette.selected = 0;
         palette.scroll.scroll_to_item(0, ScrollStrategy::Top);
@@ -705,6 +782,14 @@ impl Workspace {
                 self.request(json!({"type": "look_use", "name": name, "dark": dark}), cx);
             }
             Choice::ImportLook => self.import_look(window, cx),
+            Choice::Chat(sid) => self.open(&sid, window, cx),
+            Choice::Block(id) => {
+                self.page = Page::Chat;
+                self.go_to_block(&id, window, cx);
+                self.tools_shown(window, cx);
+            }
+            Choice::Tab(at) => self.show_tab(at, window, cx),
+            Choice::File(path) => self.open_path(&path, window, cx),
             Choice::Font(name) => Prefs::change(cx, |prefs| prefs.terminal_font = name.unwrap_or_default()),
             Choice::Computer(id) => self.look_at_computer(id, window, cx),
             Choice::AddComputer => self.add_computer(window, cx),

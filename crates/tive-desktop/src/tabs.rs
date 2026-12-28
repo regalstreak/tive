@@ -166,7 +166,7 @@ impl Workspace {
 
     // --- tabs ---
 
-    fn tab_name(&self, at: usize, cx: &gpui::App) -> String {
+    pub fn tab_name(&self, at: usize, cx: &gpui::App) -> String {
         let Some(tab) = self.blocks.layout.tabs().get(at) else { return String::new() };
         if !tab.name.is_empty() {
             return tab.name.clone();
@@ -415,7 +415,7 @@ impl Workspace {
         if here.contains(&id) { id } else { here.first().cloned().unwrap_or(id) }
     }
 
-    fn go_to_block(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
+    pub fn go_to_block(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
         self.choose_block(id, window, cx);
         match Block::parse(id) {
             Some(Block::Shell(_) | Block::Page(_) | Block::Tool(Tool::Terminal)) => {}

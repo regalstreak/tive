@@ -217,6 +217,7 @@ const GROUPS: [(&str, &[&str]); 5] = [
     (
         "Window",
         &[
+            "anywhere",
             "commands",
             "sidebar",
             "panel",

@@ -106,6 +106,8 @@ pub struct Workspace {
     /// A server that only one agent has, which a click removed almost.
     pub sure_server: Option<String>,
     pub all_skills: bool,
+    /// Files that were found for what is typed into “go to anything”.
+    pub found_files: Vec<String>,
     /// The agents that get the same task.
     pub comparing: Vec<String>,
     /// Those of the project on GitHub, or why they are not known. None while it is asked.
@@ -289,6 +291,7 @@ impl Workspace {
             palette: None,
             issues: None,
             comparing: Vec::new(),
+            found_files: Vec::new(),
             new_server: None,
             sure_server: None,
             all_skills: false,
@@ -453,6 +456,7 @@ impl Workspace {
                 Change::Inserted { at: 0, .. } if self.find.is_some() => self.show_match(cx),
                 Change::Files { query, files } => {
                     self.files_found(&query, &files, cx);
+                    self.files_for_palette(&query, &files, cx);
                     self.show_files(&query, files, cx);
                 }
                 Change::File(frame) => self.file_answered(&frame, window, cx),
@@ -1451,6 +1455,10 @@ impl Workspace {
             .on_action(|_: &LargerText, _, cx| Prefs::change(cx, |prefs| prefs.larger_terminal(Some(1.))))
             .on_action(|_: &SmallerText, _, cx| Prefs::change(cx, |prefs| prefs.larger_terminal(Some(-1.))))
             .on_action(|_: &UsualText, _, cx| Prefs::change(cx, |prefs| prefs.larger_terminal(None)))
+            .on_action(cx.listener(|this, _: &GoAnywhere, window, cx| {
+                this.found_files.clear();
+                this.show_palette(Kind::Anywhere, window, cx);
+            }))
             .on_action(cx.listener(|this, _: &CompareAgents, window, cx| this.choose_compared(window, cx)))
             .on_action(cx.listener(|this, _: &ShowIssues, window, cx| this.show_issues(window, cx)))
             .on_action(cx.listener(|this, _: &ChooseFolder, window, cx| this.show_palette(Kind::Folders, window, cx)))
