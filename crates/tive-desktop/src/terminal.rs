@@ -384,6 +384,11 @@ impl Terminal {
             cx.stop_propagation();
             return cx.notify();
         }
+        if key.command && !key.alt && matches!(&*key.name, "up" | "down") && !self.engine.is_full_screen() {
+            self.engine.go_to_command(key.name == "up");
+            cx.stop_propagation();
+            return cx.notify();
+        }
         let page = match (&*key.name, key.shift, key.command) {
             ("pageup", true, false) | ("pageup", false, true) => Some(Scroll::PageUp),
             ("pagedown", true, false) | ("pagedown", false, true) => Some(Scroll::PageDown),

@@ -5,8 +5,9 @@ use std::ops::Range;
 use std::sync::{Arc, Mutex};
 
 use alacritty_terminal::event::{Event, EventListener};
-use alacritty_terminal::grid::Dimensions;
-use alacritty_terminal::term::cell::Flags;
+use alacritty_terminal::grid::{Dimensions, Scroll};
+use alacritty_terminal::index::{Column, Line};
+use alacritty_terminal::term::cell::{Flags, Hyperlink};
 use alacritty_terminal::term::{Config, Term, TermMode};
 use alacritty_terminal::vte::ansi::{Color, CursorShape, NamedColor, Processor};
 use base64::Engine as _;
@@ -14,6 +15,10 @@ use base64::prelude::BASE64_STANDARD;
 use serde_json::{Value, json};
 
 use crate::copy_mode::CopyMode;
+
+/// What a shell prints before the output of a command, and what marks the line of that command.
+const OUTPUT: &[u8] = b"\x1b]133;C";
+const COMMAND: &str = "tive-command";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Size {
@@ -108,7 +113,7 @@ impl Terminal {
             *self = Self::new(self.size);
         }
         let bytes = BASE64_STANDARD.decode(frame["data"].as_str()?).ok()?;
-        self.parser.advance(&mut self.term, &bytes);
+        self.advance(&bytes);
         let copied = self.copied.0.lock().ok()?.take();
         // From before this app looked, and so done with.
         copied.filter(|_| frame["old"] != true)
@@ -116,6 +121,44 @@ impl Terminal {
 
     pub fn size(&self) -> Size {
         self.size
+    }
+
+    /// Shells say where the output of a command begins (`OSC 133;C`). The line above is
+    /// the command, and is marked in the grid itself, so that it is found however the
+    /// lines move or fold later.
+    fn advance(&mut self, bytes: &[u8]) {
+        let mut rest = bytes;
+        while let Some(at) = rest.windows(OUTPUT.len()).position(|part| part == OUTPUT) {
+            let (before, after) = rest.split_at(at + OUTPUT.len());
+            self.parser.advance(&mut self.term, before);
+            let above = self.term.grid().cursor.point.line - 1i32;
+            if !self.is_full_screen() && above >= self.term.topmost_line() {
+                let mark = Hyperlink::new(Some(COMMAND), COMMAND.to_owned());
+                self.term.grid_mut()[above][Column(0)].set_hyperlink(Some(mark));
+            }
+            rest = after;
+        }
+        self.parser.advance(&mut self.term, rest);
+    }
+
+    /// Brings the command before the first line in sight to the top, or the next one. False if there is none.
+    pub fn go_to_command(&mut self, back: bool) -> bool {
+        let top = -(self.term.grid().display_offset() as i32);
+        let is_command =
+            |line: &i32| self.term.grid()[Line(*line)][Column(0)].hyperlink().is_some_and(|link| link.id() == COMMAND);
+        let (first, last) = (self.term.topmost_line().0, self.term.bottommost_line().0);
+        let found = match back {
+            true => (first..top).rev().find(is_command),
+            false => (top + 1..=last).find(is_command),
+        };
+        let to = match found {
+            Some(line) => line,
+            None if back => return false,
+            // After the last one comes the prompt.
+            None => 0,
+        };
+        self.term.scroll_display(Scroll::Delta(top - to));
+        true
     }
 
     pub fn resize(&mut self, size: Size) {
@@ -327,6 +370,40 @@ mod tests {
         assert_eq!(plain(Key { command: true, ..key("backspace") }), [0x15]);
         assert_eq!(Key { command: true, ..key("k") }.bytes(false), None);
         assert_eq!(key("up").bytes(true).unwrap(), b"\x1bOA");
+    }
+
+    #[test]
+    fn commands_are_found_again_also_after_a_resize() {
+        let mut terminal = Terminal::new(Size { columns: 30, lines: 5 });
+        let one = |n: usize| {
+            let lines: String = (0..9).map(|line| format!("output {n} {line} and more\r\n")).collect();
+            format!("\x1b]133;A\x07$ command {n}\r\n\x1b]133;C\x07{lines}")
+        };
+        let all: String = (1..=3).map(one).collect();
+        terminal.output(&json!({"data": BASE64_STANDARD.encode(format!("{all}$ "))}));
+        let top = |terminal: &Terminal| {
+            terminal
+                .screen()
+                .runs
+                .iter()
+                .filter(|run| run.line == 0)
+                .map(|run| run.text.clone())
+                .collect::<Vec<_>>()
+                .join(" ")
+        };
+        assert!(terminal.go_to_command(true));
+        assert!(top(&terminal).contains("command 3"), "{}", top(&terminal));
+        assert!(terminal.go_to_command(true) && terminal.go_to_command(true) && !terminal.go_to_command(true));
+        assert!(top(&terminal).contains("command 1"));
+        terminal.go_to_command(false);
+        assert!(top(&terminal).contains("command 2"));
+        terminal.resize(Size { columns: 14, lines: 5 });
+        terminal.term.scroll_display(Scroll::Bottom);
+        terminal.go_to_command(true);
+        assert!(top(&terminal).contains("command 3"), "{}", top(&terminal));
+        terminal.go_to_command(false);
+        terminal.go_to_command(false);
+        assert_eq!(terminal.term.grid().display_offset(), 0);
     }
 
     #[test]

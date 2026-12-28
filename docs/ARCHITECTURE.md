@@ -382,6 +382,8 @@ with the bridge, and are the same on every device. The bridge keeps the last
 - **Colors** (`look.rs` in the core, `hub/looks.rs`). `looks` lists the well-known ones, those Ghostty has here and those brought with
   `look_import {name, text}` (Ghostty, iTerm or VS Code). `look_use {name | null, dark}` takes one for all devices, told in
   `settings`. `Look::made_readable` puts colors right that cannot be read on their background. Without one, each app has its own.
+- **From command to command.** Where a shell says that output begins (`OSC 133;C`, as fish does by itself), the core marks the line
+  above in the grid, so the mark moves and folds with it. `go_to_command` scrolls there: ⌘↑ and ⌘↓.
 - **Copy mode** (`copy_mode.rs` in the core): going through a terminal by keyboard as in vi, to select, search and copy.
   It uses the vi cursor of the engine; `copy_mode_key` takes every key while it is on, and `copy_mode_says` is the line at the foot.
 - **Undo close.** `terminal_close` with `undo` (what the apps send) takes a terminal out of sight
