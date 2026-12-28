@@ -570,6 +570,22 @@ fn latest_meta(app: &mut Client, sid: &str) -> Value {
     metas.last().expect("the chat said how it is")["meta"].clone()
 }
 
+/// Waits until the chat has these versions and prompts, however slow the computer is.
+#[track_caller]
+fn comes_to(app: &mut Client, sid: &str, versions: &Value, prompts: &[&str]) {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
+    loop {
+        let metas = app.frames.iter().filter(|f| f["sid"] == *sid && f["meta"].is_object());
+        let has = metas.last().map(|f| f["meta"]["versions"].clone()).unwrap_or_default();
+        let shown: Vec<_> = texts(app, sid).into_iter().step_by(2).collect();
+        if has == *versions && shown == prompts {
+            return;
+        }
+        assert!(std::time::Instant::now() < deadline, "{has} and {shown:?}, not {versions} and {prompts:?}");
+        app.listen(std::time::Duration::from_millis(50));
+    }
+}
+
 #[test]
 fn going_back_undoes_the_agents_files_but_not_the_users_and_can_be_taken_back() {
     let bridge = Bridge::start_with_acp(&[]);
@@ -637,23 +653,19 @@ fn a_prompt_said_in_another_way_leads_to_what_came_of_the_first() {
     // This agent cannot take on its memory, and so is told.
     let answer = ask(&mut app, &sid, "other two");
     assert!(answer.contains("small: one") && answer.ends_with("other two"), "{answer}");
-    let shown = |app: &Client| texts(app, &sid).into_iter().step_by(2).collect::<Vec<_>>();
-    assert_eq!(shown(&app), ["one", "other two"]);
     let other = id_of(&app, &sid, "other two");
-    assert_eq!(latest_meta(&mut app, &sid)["versions"], json!({&other: [2, 2]}));
+    comes_to(&mut app, &sid, &json!({&other: [2, 2]}), &["one", "other two"]);
 
     app.send(json!({"type": "version", "sid": sid, "message": other, "to": 1}));
-    assert_eq!(latest_meta(&mut app, &sid)["versions"], json!({&two: [1, 2]}));
-    assert_eq!(shown(&app), ["one", "two", "three"]);
+    comes_to(&mut app, &sid, &json!({&two: [1, 2]}), &["one", "two", "three"]);
 
     // They are kept.
     bridge.restart();
     let mut app = bridge.connect();
     app.open(&sid);
-    assert_eq!(latest_meta(&mut app, &sid)["versions"], json!({&two: [1, 2]}));
+    comes_to(&mut app, &sid, &json!({&two: [1, 2]}), &["one", "two", "three"]);
     app.send(json!({"type": "version", "sid": sid, "message": two, "to": 2}));
-    app.listen(std::time::Duration::from_millis(400));
-    assert_eq!(texts(&app, &sid).into_iter().step_by(2).collect::<Vec<_>>(), ["one", "other two"]);
+    comes_to(&mut app, &sid, &json!({&other: [2, 2]}), &["one", "other two"]);
 }
 
 #[test]
