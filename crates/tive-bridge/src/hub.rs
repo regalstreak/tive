@@ -2,6 +2,7 @@
 
 mod back;
 mod blocks;
+mod kept;
 mod notice;
 
 use std::collections::{BTreeSet, HashMap, HashSet};
@@ -111,6 +112,8 @@ pub enum Msg {
         transcript: Option<Transcript>,
     },
     FilesChanged,
+    /// Something that was put away until later is due back.
+    Later,
     Scan,
     Scanned(Index),
     #[cfg(unix)]
@@ -636,6 +639,12 @@ struct Marks {
     left: HashSet<String>,
     /// What chats of pi may do, which has no limits of its own. Not in here: all.
     limits: HashMap<String, String>,
+    /// Chats that said something while nobody was looking.
+    unread: HashSet<String>,
+    /// Chats that tell nothing, also when they need the user.
+    muted: HashSet<String>,
+    /// Chats put away until later, by when they come back.
+    later: HashMap<String, kept::Later>,
 }
 
 /// Where the output of a task goes that has no file of its own.
@@ -930,6 +939,7 @@ impl State {
                     self.probed(agent);
                 }
             }
+            Msg::Later => self.later_due(),
             Msg::Loaded { sid, transcript } => self.loaded(&sid, transcript),
             Msg::FilesChanged => self.schedule_scan(),
             Msg::Scan => {
@@ -1184,6 +1194,9 @@ impl State {
                 row["dialog"] = session.dialog.clone();
             }
             row["archived"] = self.marks.archived.contains(&sid).into();
+            if let (Some(row), kept) = (row.as_object_mut(), self.kept_of(&sid)) {
+                row.extend(kept.as_object().cloned().unwrap_or_default());
+            }
             if let Some(parent) = self.marks.parent(&sid) {
                 row["by"] = parent.into();
                 self.about_child(&sid, row);
@@ -1318,15 +1331,35 @@ impl State {
         let Some(session) = self.sessions.get_mut(sid) else { return };
         let was_blocked = session.told.0;
         session.told = session.doing();
-        let (blocked, activity) = &session.told;
-        if done || *blocked && !was_blocked {
-            let text = if *blocked { activity.clone() } else { session.outcome() };
+        // Copied out, as what is kept of a chat is written down below.
+        let (blocked, activity) = (session.told.0, session.told.1.clone());
+        let speaks = done || blocked && !was_blocked;
+        // Nobody is looking, so it is news wherever the user is.
+        let unheard = speaks && session.viewers.is_empty();
+        if speaks {
+            let text = if blocked { activity.clone() } else { session.outcome() };
             let title = session.title().unwrap_or("Chat").chars().take(120).collect::<String>();
-            let waking = notice::waking(sid, &title, &text, *blocked, &session.dialog);
-            self.remote.notify(&waking);
+            let waking = notice::waking(sid, &title, &text, blocked, &session.dialog);
+            if !self.marks.muted.contains(sid) {
+                self.remote.notify(&waking);
+            }
         }
+        let mut unread = false;
+        if unheard && self.marks.unread.insert(sid.to_owned()) {
+            unread = true;
+        }
+        let came_back = done && self.marks.later.get(sid).is_some_and(|later| later.kind == "done");
+        if came_back {
+            self.marks.later.remove(sid);
+            self.marks.unread.insert(sid.to_owned());
+            unread = true;
+        }
+        let is_unread = self.marks.unread.contains(sid);
         let mut status =
             json!({"type": "status", "sid": sid, "busy": session.busy, "blocked": blocked, "activity": activity});
+        status["unread"] = is_unread.into();
+        // Written down once the borrow of the chat is over.
+        let speaks_now = unread;
         self.about_child(sid, &mut status);
         let Some(session) = self.sessions.get(sid) else { return };
         if done {
@@ -1335,6 +1368,9 @@ impl State {
             status["snippet"] = session.outcome().into();
         }
         self.broadcast(&status);
+        if speaks_now {
+            self.save_marks();
+        }
     }
 
     fn schedule_scan(&mut self) {
@@ -3180,6 +3216,10 @@ impl State {
                 | "set_thinking"
                 | "set_access"
                 | "set_session_name"
+                | "mark_read"
+                | "mark_unread"
+                | "mute"
+                | "later"
                 | "notice_answer"
                 | "history"
                 | "blob"
@@ -3256,6 +3296,9 @@ impl State {
                 return;
             }
         }
+        if self.kept_command(conn, &sid, &command) {
+            return;
+        }
         if self.block_command(conn, &sid, &command) {
             return;
         }
@@ -3271,6 +3314,8 @@ impl State {
                 let Some(session) = self.sessions.get_mut(&sid) else { return };
                 session.viewers.insert(conn);
                 session.used = Instant::now();
+                // Reading it here is reading it everywhere.
+                self.mark_read(&sid);
                 let limit = command["limit"].as_u64().map(|l| l as usize);
                 let snapshot = self.snapshot(&sid, limit);
                 self.send(conn, &snapshot);
