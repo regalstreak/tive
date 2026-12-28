@@ -205,7 +205,7 @@ fn by_system(path: &Path, side: u32) -> Option<Vec<u8>> {
 }
 
 /// What part of something a `Range` asks for. `Err` if there is no such part.
-fn range(asked: Option<&str>, size: u64) -> std::result::Result<Option<(u64, u64)>, ()> {
+pub fn range(asked: Option<&str>, size: u64) -> std::result::Result<Option<(u64, u64)>, ()> {
     let Some(asked) = asked.and_then(|asked| asked.trim().strip_prefix("bytes=")) else { return Ok(None) };
     // Several at once are not worth it: then all of it is right as well.
     let Some((from, to)) = asked.split_once('-').filter(|_| !asked.contains(',')) else { return Ok(None) };

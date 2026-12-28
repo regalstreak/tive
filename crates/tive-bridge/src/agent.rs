@@ -55,6 +55,10 @@ fn environment(own: &[(&'static str, String)], state: &Path) -> serde_json::Map<
     env.extend(own.iter().map(|(name, value)| ((*name).to_owned(), value.clone().into())));
     env.insert("PATH".into(), crate::cli::path(state).into());
     env.insert("TIVE_HOME".into(), json!(state));
+    // For programs that would rather go by this than call `open`.
+    if let Some(name) = crate::opener::NAME {
+        env.insert("BROWSER".into(), json!(crate::cli::folder(state).join(name)));
+    }
     env
 }
 
@@ -115,6 +119,7 @@ impl Child {
             .envs(spawn.env.clone())
             .env("PATH", crate::cli::path(spawn.state))
             .env("TIVE_HOME", spawn.state)
+            .envs(crate::opener::NAME.map(|name| ("BROWSER", crate::cli::folder(spawn.state).join(name))))
             // The token of the bridge is not for them to see.
             .env_remove("PI_TOKEN")
             .env_remove("TIVECODE_LIVE_TOKEN")

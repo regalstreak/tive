@@ -2,6 +2,9 @@ use tive_bridge::{cli, config::Config};
 
 #[tokio::main(worker_threads = 2)]
 async fn main() -> anyhow::Result<()> {
+    if tive_bridge::opener::is_wanted() {
+        std::process::exit(tive_bridge::opener::run().await);
+    }
     let mut args = std::env::args_os().skip(1);
     if args.next().is_some_and(|word| word == "hold")
         && let Some(state) = args.next()

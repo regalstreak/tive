@@ -597,6 +597,8 @@ struct State {
     link: crate::held::Link,
     shells: crate::shells::Shells,
     pages: crate::pages::Pages,
+    /// Pages of projects, for the browser.
+    sites: crate::site::Sites,
     plugins: crate::plugins::Plugins,
     remote: Remote,
     speech: crate::speech::Speech,
@@ -697,6 +699,7 @@ pub async fn run(config: Config) -> anyhow::Result<()> {
         schedules: Schedules::load(config.schedules.clone()),
         shells: crate::shells::Shells::restore(link.clone(), &config.state_dir, &held),
         pages: crate::pages::Pages::new(&config.state_dir, hub.clone()),
+        sites: crate::site::Sites::load(&config.state_dir),
         plugins: crate::plugins::Plugins::load(&config.state_dir, hub.clone()),
         link,
         config: config.clone(),
@@ -3544,6 +3547,21 @@ impl State {
             "project" => {
                 let folder = self.project_of(&sid, &command);
                 self.send(conn, &json!({"type": "project", "id": id, "folder": folder}));
+            }
+            // Where the browser finds a page of a project, which it does not get as a file.
+            "page_file" => {
+                let project = self
+                    .project_of(&sid, &command)
+                    .filter(|_| self.connections.get(&conn).is_some_and(|connection| connection.local));
+                let found = match project {
+                    Some(project) => self.sites.address(&project, Path::new(text_of(&command, "path"))),
+                    None => Err(anyhow::anyhow!("only on the computer itself, in a project")),
+                };
+                let answer = match found {
+                    Ok(address) => json!({"type": "page_file", "id": id, "address": address}),
+                    Err(why) => json!({"type": "error", "cmd": "page_file", "id": id, "message": format!("{why:#}")}),
+                };
+                self.send(conn, &answer);
             }
             // An app that has a browser, and lets agents use it or not.
             "browser_host" => {

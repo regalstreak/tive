@@ -307,7 +307,7 @@ impl Shells {
             let over = self.all.iter().find(|(_, shell)| over(shell)).map(|(id, _)| id.clone());
             over.into_iter().for_each(|id| self.ended(&id));
         }
-        self.run(&id, &with_shell(line), folder, command)?;
+        self.run(&id, &with_shell(line, &self.state), folder, command)?;
         self.rename(&id, command["name"].as_str().unwrap_or(line));
         let by = (!by.is_empty()).then(|| by.to_owned());
         let job = Job { command: line.into(), by, again: command["again"] == true, has_ended: false, code: None };
@@ -458,7 +458,9 @@ impl Shells {
             match job {
                 None => shells.launch(id, &shell(), folder, size(one)),
                 Some(job) if job.has_ended => {}
-                Some(job) if job.again => shells.launch(id, &with_shell(&job.command), folder, size(one)),
+                Some(job) if job.again => {
+                    shells.launch(id, &with_shell(&job.command, &shells.state), folder, size(one))
+                }
                 // Twice could do harm.
                 Some(_) => drop(shells.exited(id, None)),
             }
@@ -625,9 +627,20 @@ fn shell() -> Vec<String> {
 }
 
 /// A command with all that the user's own shell sets up.
-fn with_shell(line: &str) -> Vec<String> {
+///
+/// That puts the folders of the system first, so ours goes before them again: what the
+/// command opens is to land in Tive (see `opener.rs`).
+fn with_shell(line: &str, state: &Path) -> Vec<String> {
     let mut words = shell();
-    words.extend([if cfg!(windows) { "-Command" } else { "-c" }.to_owned(), line.to_owned()]);
+    let folder = crate::cli::folder(state).to_string_lossy().into_owned();
+    let program = Path::new(&words[0]).file_name().map(|name| name.to_string_lossy().into_owned());
+    // All of these understand it the same way.
+    let is_known = ["sh", "bash", "zsh", "fish", "dash", "ksh"].map(Some).contains(&program.as_deref());
+    let line = match crate::opener::NAME.filter(|_| is_known && !folder.contains(['\'', ':'])) {
+        Some(name) => format!("export PATH='{folder}':\"$PATH\" BROWSER='{folder}/{name}'\n{line}"),
+        None => line.to_owned(),
+    };
+    words.extend([if cfg!(windows) { "-Command" } else { "-c" }.to_owned(), line]);
     words
 }
 

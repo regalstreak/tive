@@ -360,6 +360,18 @@ shell command, it falls under whatever the agent has to ask for before it runs o
   It stays when it has ended, with `job {command, by, again, has_ended, code}` in
   `terminals`; `--wait` ends as the command did. After a reboot only those with `--again`
   start again: anything else could do harm a second time.
+- **`open` leads here too** (`opener.rs`). An agent should not have to remember Tive, so beside `tive`
+  lies an `open` (`xdg-open` on Linux; nothing yet on Windows), which is the same program: web
+  addresses go to the browser, files beside the chat, pages of the project to the browser as pages.
+  With options (`open -a Safari`), for folders, installers and other schemes, or without a bridge, it
+  is the one of the system. `BROWSER` says the same to programs that go by that. It is first on the
+  `PATH` of agents and of `tive run`, whose login shell would put the system's first; terminals that
+  the user types in are left as they are. A program that asks macOS directly still gets past it.
+- **Pages of the project** (`site.rs`): the browser takes no `file://`. `page_file` gives a page an
+  address on a port of its project, with a secret that becomes a cookie. Nothing outside the project
+  and nothing hidden is given, except from a hidden folder that a page was opened from.
+  `sites.json` remembers ports, so that tabs load after a restart.
+- **A wrong command** fails and says which was meant (`meant`); `tive help browser` is only about that.
 - **Pictures pasted into a terminal** go as `terminal_picture`; the bridge keeps them for a week
   in `pasted/` of its state folder and pastes the path, which agents take for the picture.
 - **Terminals** are the bridge's: `terminal_text`, `terminal_type`, `project`.
