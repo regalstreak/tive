@@ -145,6 +145,12 @@ struct Usage: Equatable {
 struct Totals: Equatable { let files: Int, additions: Int, deletions: Int }
 
 /// How much of a plan is used, from 0 to 1, and when that starts over.
+/// What is left of the plan of an agent, and by limit whether that lasts.
+struct Plan: Equatable, Identifiable {
+    let agent: String, name: String, left: String?, paces: [String: String]
+    var id: String { agent }
+}
+
 struct Limit: Equatable {
     let name: String, used: Double, resetsAt: Double?
 

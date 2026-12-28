@@ -315,13 +315,18 @@ private fun UsageSheet(store: Store, close: () -> Unit) {
                     val full = if (limit.used > 0.8f) colors.working else colors.accent
                     Box(Modifier.fillMaxWidth(limit.used.coerceIn(0.015f, 1f)).fillMaxHeight().clip(CircleShape).background(full))
                 }
-                limit.startsOver?.let { Txt(it, size = 13.sp, color = colors.faint) }
+                val pace = store.plans.firstOrNull { it.agent == store.meta.agent }?.paces?.get(limit.name)
+                limit.startsOver?.let { Txt(listOfNotNull(it, pace).joinToString(", "), size = 13.sp, color = colors.faint) }
             }
         }
         if (store.meta.limits.isEmpty()) {
             val agent = store.agents.firstOrNull { it.id == store.meta.agent }?.name ?: "The agent"
             Txt("$agent does not say how much is left", color = colors.muted)
         }
+        store.plans.filter { it.agent != store.meta.agent }.forEach { plan ->
+            plan.left?.let { Row { Txt(plan.name, color = colors.muted); Gap(); Txt(it) } }
+        }
+        if (store.month > 0) Row { Txt("All chats, 30 days", color = colors.muted); Gap(); Txt("$%.2f".format(store.month)) }
         Pill("Compact", Modifier.fillMaxWidth(), enabled = !store.meta.busy) { store.command("compact"); close() }
         Txt("Sums the conversation up to make room", size = 13.sp, color = colors.faint)
     }

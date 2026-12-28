@@ -151,6 +151,9 @@ class Store(private val context: Context) {
     /** Open ones of the project; null while they are asked for. */
     var issues by mutableStateOf<List<Issue>?>(null)
     var issuesProblem by mutableStateOf<String?>(null)
+    var plans by mutableStateOf<List<Plan>>(emptyList())
+    /** What all chats cost in the last 30 days, in dollars. */
+    var month by mutableStateOf(0.0)
     /** On changed lines of the open chat, until they are sent to the agent. */
     var comments by mutableStateOf<List<LineComment>>(emptyList())
 
@@ -261,6 +264,11 @@ class Store(private val context: Context) {
             val list = update.read<List<Issue>>("issues").orEmpty()
             val problem = update.text("problem");
             { issues = list; issuesProblem = problem }
+        }
+        "usage" -> {
+            val list = update.read<List<Plan>>("plans").orEmpty()
+            val cost = update.read<Double>("month") ?: 0.0;
+            { plans = list; month = cost }
         }
         "comments" -> {
             val list = update.read<List<LineComment>>("comments").orEmpty();

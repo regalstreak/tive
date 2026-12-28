@@ -645,6 +645,10 @@ impl Workspace {
                 }))
         });
         let limits: Vec<_> = limits.collect();
+        let own = replica.current_agent().map_or("", |agent| &agent.id);
+        let others = replica.plans.iter().filter(|plan| plan.agent != own);
+        let others: Vec<_> = others.filter_map(|plan| Some(line_of(&plan.name, plan.left(now)?, &theme))).collect();
+        let month = (replica.month > 0.).then(|| line_of("All chats, 30 days", dollars(replica.month), &theme));
         let agent = replica.current_agent().map_or("the agent", |agent| &agent.name).to_owned();
         Some(
             div()
@@ -676,6 +680,9 @@ impl Workspace {
                     d.child(div().text_color(theme.muted).child(format!("{agent} does not say how much is left")))
                 })
                 .children(limits)
+                .when(!others.is_empty() || month.is_some(), |d| {
+                    d.child(div().h(px(1.)).bg(theme.hairline)).children(others).children(month)
+                })
                 .child(
                     ui::button("compact", "Compact", &theme)
                         .mt(px(2.))

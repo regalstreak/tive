@@ -107,6 +107,8 @@ Env: `PORT`, `PI_TOKEN` (comma-separated allowlist), `PI_CWD`, `PI_BIN`,
   starts each like `start_beside` in a copy of its own, as one `group`; their rows carry `group` and `changes`.
   `compare_keep {sid, block}` commits what is left in all copies, merges that one, and removes the copies. What the others
   did stays on their branches, named in `compare_kept`.
+- **Usage** (`hub/usage.rs`, `usage.json`). `usage` tells what each agent last said about its plan, and what all chats cost by
+  day, to all devices and to `tive usage`; `--left N` fails once less than that is left. `Limit::pace` says whether it lasts.
 - **Saved prompts** (`hub/prompts.rs`). `prompts` tells all devices those there are, `prompt_save {prompt: {id?,
   name, text}}` and `prompt_remove {prompt}` change them. The apps ask for what is `{{like this}}`.
 - **Free commands.** `tive help`, `show`, `list` and those about agents are never asked about (`is_ours`).

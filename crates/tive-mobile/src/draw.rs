@@ -12,7 +12,7 @@ use tive_proto::{ChatMessage, Role};
 pub fn everything(replica: &Replica, live: Option<&Live>) -> Vec<Value> {
     // The open chat first, or none would seem to be open.
     let mut all = vec![status(replica), reset(replica, live), meta(replica), sessions(replica), schedules(replica)];
-    all.extend([plugins(replica), views(replica), prompts(replica), settings(replica)]);
+    all.extend([plugins(replica), views(replica), prompts(replica), settings(replica), usage(replica)]);
     all.extend(replica.seen.keys().filter_map(|id| view(replica, id)));
     all
 }
@@ -27,6 +27,7 @@ pub fn changes(replica: &Replica, live: Option<&Live>, changes: Vec<Change>, out
             Change::Schedules => schedules(replica),
             Change::Prompts => prompts(replica),
             Change::Issues(issues, problem) => json!({"t": "issues", "issues": issues, "problem": problem}),
+            Change::Usage => usage(replica),
             Change::Comments => json!({"t": "comments", "comments": replica.comments}),
             Change::Settings => settings(replica),
             Change::ScheduleSaved => json!({"t": "schedule_saved"}),
@@ -163,11 +164,21 @@ fn terminals(replica: &Replica) -> Value {
     json!({"t": "terminals", "terminals": replica.terminals, "blocks": replica.blocks()})
 }
 
+fn usage(replica: &Replica) -> Value {
+    let now =
+        std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |now| now.as_millis() as i64);
+    let plans = replica.plans.iter().map(|plan| {
+        let paces = plan.limits.iter().filter_map(|limit| Some((limit.name.clone(), limit.pace(now)?.into())));
+        json!({"agent": plan.agent, "name": plan.name, "left": plan.left(now), "paces": Value::Object(paces.collect())})
+    });
+    json!({"t": "usage", "plans": plans.collect::<Vec<_>>(), "month": replica.month})
+}
+
 fn meta(replica: &Replica) -> Value {
     let parent = replica.parent().map(|row| json!({"sid": row.sid, "title": row.title()}));
     json!({"t": "meta", "open": replica.open, "creating": replica.is_creating(), "loading": replica.is_loading(),
         "meta": replica.meta, "blocks": replica.blocks(), "started": replica.started(), "parent": parent,
-        "watchesPull": replica.meta.watches_pull, "undone": replica.meta.undone.map(|undone| undone.says()), "going": replica.going.as_ref().map(|going| json!({
+        "undone": replica.meta.undone.map(|undone| undone.says()), "going": replica.going.as_ref().map(|going| json!({
             "message": going.message, "files": going.files.len(), "says": going.says(), "stays": going.stays()}))})
 }
 

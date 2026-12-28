@@ -379,10 +379,13 @@ private struct UsageSheet: View {
                 VStack(alignment: .leading, spacing: 7) {
                     line(limit.name, "\(Int(limit.used * 100))% used")
                     bar(limit.used)
-                    if let when = limit.startsOver { Text(when).type(13, .faint) }
+                    let pace = store.plans.first { $0.agent == store.agent?.id }?.paces[limit.name]
+                    if let when = limit.startsOver { Text([when, pace].compactMap { $0 }.joined(separator: ", ")).type(13, .faint) }
                 }
             }
             if store.meta.limits.isEmpty { Text("\(store.agent?.name ?? "The agent") does not say how much is left").type(15, .muted) }
+            ForEach(store.plans.filter { $0.agent != store.agent?.id }) { plan in if let left = plan.left { line(plan.name, left) } }
+            if store.month > 0 { line("All chats, 30 days", String(format: "$%.2f", store.month)) }
             Pill("Compact", wide: true, enabled: !store.meta.busy) { store.command("compact"); dismiss() }
             Text("Sums the conversation up to make room").type(13, .faint)
         }.padding(.horizontal, 22)

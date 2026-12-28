@@ -25,6 +25,9 @@ enum Mark: Int { case blocked, working, unseen }
     /// Open ones of the project; nil while they are asked for.
     var issues: [Issue]?
     private(set) var issuesProblem: String?
+    private(set) var plans: [Plan] = []
+    /// What all chats cost in the last 30 days, in dollars.
+    private(set) var month = 0.0
     /// On changed lines of the open chat, until they are sent to the agent.
     private(set) var comments: [LineComment] = []
     /// What is said while the agent works reaches it at once. The same on all devices.
@@ -196,6 +199,13 @@ enum Mark: Int { case blocked, working, unseen }
         case "issues":
             let list = u["issues"].list.map(Issue.init), problem = u["problem"].text
             return { [self] in (issues, issuesProblem) = (list, problem) }
+        case "usage":
+            let list = u["plans"].list.map { plan in
+                let names = ["Week", "5 hours", "Month"].map { ($0, plan["paces"][$0].text) }
+                return Plan(agent: plan["agent"].str, name: plan["name"].str, left: plan["left"].text, paces: Dictionary(uniqueKeysWithValues: names.compactMap { name, pace in pace.map { (name, $0) } }))
+            }
+            let cost = u["month"].number ?? 0
+            return { [self] in (plans, month) = (list, cost) }
         case "comments":
             let list = u["comments"].list.map(LineComment.init)
             return { [self] in comments = list }

@@ -119,6 +119,11 @@ impl State {
                     "folder": folder,
                     "owner": self.config.owner, "port": self.config.port, "held": self.lock.held})
             }
+            "usage" => {
+                let mut wire = self.used.wire();
+                wire["id"] = id.clone();
+                wire
+            }
             "logs" => {
                 let lines = command["lines"].as_u64().unwrap_or(40).min(2000) as usize;
                 json!({"type": "logs", "id": id, "lines": crate::logged(lines)})

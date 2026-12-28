@@ -25,6 +25,18 @@ Answers: version, uptime in seconds, clients, chats, working, terminals, pages, 
 tive api status '{}'
 ```
 
+## `usage`
+
+How much of its plan each agent has used, as it last said, and what the chats cost.
+
+Takes nothing.
+
+Answers: plans: agent, name, at, limits (name, used from 0 to 1, resetsAt); cost: today, week and month in dollars.
+
+```bash
+tive api usage '{}'
+```
+
 ## `logs`
 
 What the bridge itself wrote down, latest last.

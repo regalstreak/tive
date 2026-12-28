@@ -98,6 +98,8 @@ pub enum Change {
     Prompts,
     /// The comments on changed lines that wait to be sent.
     Comments,
+    /// What is left of the plans, or what the chats cost.
+    Usage,
     /// Open issues of the project, or why that is not known.
     Issues(Vec<Issue>, Option<String>),
     /// What the user chose for all devices.
@@ -493,7 +495,48 @@ pub struct Limit {
     pub resets_at: Option<i64>,
 }
 
+/// The plan of an agent, as it last said.
+#[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq)]
+#[serde(default)]
+pub struct Plan {
+    pub agent: String,
+    pub name: String,
+    pub limits: Vec<Limit>,
+}
+
+impl Plan {
+    /// "62% left", of what is closest to its end.
+    pub fn left(&self, now: i64) -> Option<String> {
+        let most = self.limits.iter().map(|limit| limit.now(now)).max_by(f32::total_cmp)?;
+        Some(format!("{}% left", ((1. - most) * 100.).round().max(0.)))
+    }
+}
+
 impl Limit {
+    /// How much is used by now: nothing again, once it started over.
+    pub fn now(&self, now: i64) -> f32 {
+        if self.resets_at.is_some_and(|at| at <= now) { 0. } else { self.used }
+    }
+
+    /// How much of its time has passed, if its name says how long it is.
+    fn passed(&self, now: i64) -> Option<f32> {
+        let name = self.name.to_lowercase();
+        let hours = match () {
+            () if name.contains("5 hours") || name.contains("5h") => 5.,
+            () if name.contains("week") => 7. * 24.,
+            () if name.contains("month") => 30. * 24.,
+            () => return None,
+        };
+        let left = (self.resets_at? - now) as f64 / 3_600_000.;
+        (0. ..=hours).contains(&left).then(|| (1. - left / hours) as f32)
+    }
+
+    /// Whether it lasts until it starts over, if it goes on like this. Early on, nobody can tell.
+    pub fn pace(&self, now: i64) -> Option<&'static str> {
+        let passed = self.passed(now).filter(|passed| *passed > 0.1 && self.used > 0.05)?;
+        Some(if self.used / passed > 1.05 { "will not last" } else { "will last" })
+    }
+
     /// "starts over in 3 days"
     pub fn starts_over(&self, now: i64) -> Option<String> {
         let minutes = (self.resets_at? - now).max(0) / 60_000;
@@ -502,7 +545,8 @@ impl Limit {
             60..2_880 => ((minutes + 30) / 60, "hour"),
             _ => ((minutes + 720) / 1_440, "day"),
         };
-        Some(format!("starts over in {count} {unit}{}", if count == 1 { "" } else { "s" }))
+        let pace = self.pace(now).map(|pace| format!(", {pace}")).unwrap_or_default();
+        Some(format!("starts over in {count} {unit}{}{pace}", if count == 1 { "" } else { "s" }))
     }
 }
 
@@ -961,6 +1005,9 @@ pub struct Replica {
     pub prompts: Vec<SavedPrompt>,
     /// On changed lines, of the open chat.
     pub comments: Vec<LineComment>,
+    /// What is left for each agent, and what all chats cost in the last 30 days, in dollars.
+    pub plans: Vec<Plan>,
+    pub month: f64,
     /// What is said while the agent works waits until it is done, instead of steering it.
     pub waits: bool,
     pub terminals: Vec<Shell>,
@@ -1416,6 +1463,11 @@ impl Replica {
                 self.prompts = parse(&frame["prompts"]);
                 vec![Change::Prompts]
             }
+            "usage" => {
+                self.plans = parse(&frame["plans"]);
+                self.month = frame["cost"]["month"]["all"].as_f64().unwrap_or(0.);
+                vec![Change::Usage]
+            }
             "comments" => {
                 if frame["sid"].as_str() != self.open.as_deref() {
                     return Vec::new();
@@ -1708,6 +1760,17 @@ fn parse<T: for<'de> Deserialize<'de> + Default>(value: &Value) -> T {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_plan_says_whether_it_lasts() {
+        let hour = 3_600_000;
+        let limit = |used: f32, left: i64| Limit { name: "5 hours".into(), used, resets_at: Some(left * hour) };
+        assert_eq!((limit(0.9, 2).pace(0), limit(0.5, 2).pace(0)), (Some("will not last"), Some("will last")));
+        assert_eq!(limit(0.04, 1).pace(0), None);
+        assert_eq!(limit(0.9, 2).now(3 * hour), 0., "it started over since");
+        let plan = Plan { limits: vec![limit(0.9, 2), limit(0.2, 2)], ..Plan::default() };
+        assert_eq!(plan.left(0).as_deref(), Some("10% left"));
+    }
+
     use super::*;
 
     fn message(id: &str, text: &str) -> Value {

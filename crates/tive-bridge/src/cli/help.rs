@@ -243,6 +243,18 @@ pub const COMMANDS: &[Command] = &[
         actions: &[],
     },
     Command {
+        tool: "usage",
+        group: "This computer",
+        about: "How much of its plan each agent has left, whether that lasts, and what the chats cost.",
+        usage: &["usage [--agent ID] [--left PERCENT] [--json]"],
+        example: "tive usage --agent claude --left 30",
+        more: &[
+            "--left PERCENT fails with exit code 1 once less than that is left: to stop long work in time.",
+            "It is as the agent last said, which it does while it works.",
+        ],
+        actions: &[],
+    },
+    Command {
         tool: "logs",
         group: "This computer",
         about: "What the bridge itself wrote down, latest last.",

@@ -11,6 +11,7 @@ mod layouts;
 mod notice;
 mod prompts;
 mod settings;
+mod usage;
 mod watching;
 
 use std::collections::{BTreeSet, HashMap, HashSet};
@@ -632,6 +633,8 @@ struct State {
     layouts: layouts::Layouts,
     prompts: prompts::Prompts,
     comments: comments::Comments,
+    /// What agents used of their plans, and what chats cost.
+    used: usage::Usage,
     settings: settings::Settings,
     /// Pages of projects, for the browser.
     sites: crate::site::Sites,
@@ -754,6 +757,7 @@ pub async fn run(config: Config) -> anyhow::Result<()> {
         layouts: layouts::Layouts::load(&config.state_dir),
         prompts: prompts::Prompts::load(config.state_dir.join("prompts.json")),
         comments: comments::Comments::load(config.state_dir.join("comments.json")),
+        used: usage::Usage::load(config.state_dir.join("usage.json")),
         settings: settings::Settings::load(config.state_dir.join("settings.json")),
         pages: crate::pages::Pages::new(&config.state_dir, hub.clone()),
         sites: crate::site::Sites::load(&config.state_dir),
@@ -902,6 +906,7 @@ impl State {
                 self.send(id, &self.layouts.wire());
                 self.send(id, &self.prompts.wire());
                 self.send(id, &self.settings.wire());
+                self.send(id, &self.used.wire());
                 self.send(id, &json!({"type": "schedules", "schedules": self.schedules.wire()}));
                 self.send(id, &self.pages.wire());
                 self.send(id, &self.plugins.wire());
@@ -1062,6 +1067,7 @@ impl State {
             Msg::WentBack { conn, command, files } => self.files_went_back(conn, command, files),
             Msg::Limits { agent, list } => {
                 self.plans.insert(agent, (Instant::now(), list.clone()));
+                self.limits_said(agent, &list);
                 let chats = self.sessions.iter_mut().filter(|(_, session)| session.kind.id == agent);
                 let chats: Vec<_> = chats.map(|(sid, session)| (sid.clone(), session.limits = list.clone())).collect();
                 chats.iter().for_each(|(sid, ())| self.emit_meta(sid));
@@ -2458,9 +2464,14 @@ impl State {
                 }
                 let Some(session) = self.sessions.get_mut(sid) else { return };
                 session.limits = event["list"].as_array().cloned().unwrap_or_default();
+                let (agent, limits) = (session.kind.id, session.limits.clone());
+                self.limits_said(agent, &limits);
                 return self.emit_meta(sid);
             }
             "usage" => {
+                if let Some(cost) = event["cost"].as_f64() {
+                    self.used.cost(session.kind.id, session.usage["cost"].as_f64(), cost);
+                }
                 // Agents tell the parts at different times.
                 for key in ["used", "size", "cost"].into_iter().filter(|key| !event[*key].is_null()) {
                     session.usage[key] = event[key].clone();
@@ -2705,6 +2716,9 @@ impl State {
             "get_session_stats" if ok => {
                 let context = &data["contextUsage"];
                 let used = context["tokens"].as_u64().filter(|used| *used > 0);
+                if let Some(cost) = data["cost"].as_f64().filter(|_| session.usage["cost"].is_number()) {
+                    self.used.cost(session.kind.id, session.usage["cost"].as_f64(), cost);
+                }
                 session.usage = json!({"used": used, "size": context["contextWindow"], "cost": data["cost"]});
                 self.emit_meta(sid);
             }

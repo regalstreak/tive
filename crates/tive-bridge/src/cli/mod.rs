@@ -216,6 +216,7 @@ async fn command(mut words: Words, out: &Out) -> anyhow::Result<()> {
         }
         "undo" => commands::undo(Bridge::connect().await?, words, out).await,
         "status" => commands::status(Bridge::connect().await?, words, out).await,
+        "usage" => commands::usage(Bridge::connect().await?, words, out).await,
         "logs" => commands::logs(Bridge::connect().await?, words, out).await,
         "block" => block::run(Bridge::connect().await?, words, out).await,
         "terminal" => terminal::run(Bridge::connect().await?, words, out).await,

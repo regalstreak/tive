@@ -41,6 +41,14 @@ pub const METHODS: &[Method] = &[
         asks: false,
     },
     Method {
+        name: "usage",
+        about: "How much of its plan each agent has used, as it last said, and what the chats cost.",
+        params: &[],
+        answer: "plans: agent, name, at, limits (name, used from 0 to 1, resetsAt); cost: today, week and month in dollars",
+        example: "{}",
+        asks: false,
+    },
+    Method {
         name: "logs",
         about: "What the bridge itself wrote down, latest last.",
         params: &[("lines", "how many, 40 unless given")],

@@ -408,6 +408,48 @@ fn up(seconds: u64) -> String {
     }
 }
 
+/// `tive usage`: what is left of the plans, and what chats cost.
+pub async fn usage(mut bridge: Bridge, mut words: Words, out: &Out) -> anyhow::Result<()> {
+    let agent = words.option("--agent")?;
+    let least = words.number("--left")?;
+    words.nothing_left("usage")?;
+    let said = bridge.ask("usage", json!({})).await?;
+    out.value(&said);
+    let now = chrono::Utc::now().timestamp_millis();
+    let plans: Vec<tive_core::replica::Plan> = serde_json::from_value(said["plans"].clone()).unwrap_or_default();
+    let plans: Vec<_> = plans.into_iter().filter(|plan| agent.as_ref().is_none_or(|id| *id == plan.agent)).collect();
+    if plans.is_empty() {
+        out.line("no agent said yet how much is left; they do while they work");
+    }
+    let left = |limit: &tive_core::replica::Limit| ((1. - limit.now(now)) * 100.).round().max(0.) as u64;
+    let rows = plans.iter().flat_map(|plan| {
+        plan.limits.iter().map(move |limit| {
+            let when = limit.starts_over(now).unwrap_or_default();
+            vec![
+                Cell::new(plan.name.clone()),
+                Cell::dim(limit.name.clone()),
+                Cell::new(format!("{}% left", left(limit))),
+                Cell::dim(when),
+            ]
+        })
+    });
+    out.table(&rows.collect::<Vec<_>>(), 3);
+    let cost = |span: &str| said["cost"][span]["all"].as_f64().unwrap_or(0.);
+    if cost("month") > 0. {
+        out.line(&format!(
+            "cost: ${:.2} today, ${:.2} in 7 days, ${:.2} in 30 days",
+            cost("today"),
+            cost("week"),
+            cost("month")
+        ));
+    }
+    let lowest = plans.iter().flat_map(|plan| &plan.limits).map(left).min();
+    if let Some((least, lowest)) = least.zip(lowest).filter(|(least, lowest)| lowest < &(*least as u64)) {
+        anyhow::bail!("only {lowest}% is left, less than {least}%");
+    }
+    Ok(())
+}
+
 /// `tive logs`: what the bridge itself wrote down.
 pub async fn logs(mut bridge: Bridge, mut words: Words, out: &Out) -> anyhow::Result<()> {
     let lines = words.number("--lines")?.unwrap_or(40);
