@@ -452,7 +452,8 @@ pub fn find_program(name: &str) -> Option<PathBuf> {
     let npm = std::env::var_os("APPDATA").map(|data| PathBuf::from(data).join("npm"));
     let mut places = std::env::split_paths(&path).chain(usual).chain(system).chain(npm);
     // On Windows, npm puts a script for other shells beside the one that runs.
-    let endings: &[&str] = if cfg!(windows) { &[".exe", ".cmd"] } else { &[""] };
+    let is_whole = !cfg!(windows) || [".exe", ".cmd"].iter().any(|ending| name.to_lowercase().ends_with(ending));
+    let endings: &[&str] = if is_whole { &[""] } else { &[".exe", ".cmd"] };
     places.find_map(|place| {
         endings.iter().map(|ending| place.join(format!("{name}{ending}"))).find(|file| file.is_file())
     })

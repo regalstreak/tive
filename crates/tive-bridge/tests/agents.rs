@@ -578,6 +578,8 @@ fn going_back_undoes_the_agents_files_but_not_the_users_and_can_be_taken_back() 
         assert!(std::process::Command::new("git").arg("-C").arg(&project).args(args).output().unwrap().status.success())
     };
     git(&["init", "-q"]);
+    // On Windows, git would give every file it brings back the line ends of there.
+    git(&["config", "core.autocrlf", "false"]);
     std::fs::write(project.join("mine.txt"), "mine\n").unwrap();
     git(&["add", "-A"]);
     git(&["-c", "user.name=a", "-c", "user.email=a@b", "commit", "-qm", "one"]);
@@ -747,7 +749,9 @@ fn an_agent_is_added_by_its_command_or_from_the_registry_and_removed() {
             write!(stream, "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).ok();
         }
     });
-    let path = format!("{folder}:{}", std::env::var("PATH").unwrap());
+    let path = std::env::var_os("PATH").unwrap();
+    let path = std::env::join_paths([folder.into()].into_iter().chain(std::env::split_paths(&path))).unwrap();
+    let path = path.into_string().unwrap();
     let mut bridge = Bridge::start_with(vec![("TIVE_ACP_REGISTRY".into(), address), ("PATH".into(), path)]);
     let mut app = bridge.connect();
 
