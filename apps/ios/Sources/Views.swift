@@ -12,7 +12,7 @@ struct ViewsPage: View {
                 TabStrip(all: views, chosen: chosen?.id, name: \.title, closing: "Close this view", onChoose: { store.chooseView($0.id) }, onClose: { view in
                     let at = views.firstIndex(of: view) ?? 0
                     store.chooseView((at + 1 < views.count ? views[at + 1] : at > 0 ? views[at - 1] : nil)?.id)
-                    store.request("view_close", ["view": view.id])
+                    store.closeView(view.id, view.title)
                 }, onNew: { store.chooseView(nil) }).padding(.bottom, 4)
             }
             Group { if let chosen { One(view: chosen).id(chosen.id) } else { Launcher() } }.transition(.opacity).frame(maxWidth: .infinity, maxHeight: .infinity)

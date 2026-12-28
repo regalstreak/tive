@@ -3771,7 +3771,7 @@ impl State {
             }
             "plugins" | "views" | "plugin_set" | "plugin_restart" | "plugin_remove" | "plugin_get" | "plugin_new"
             | "plugin_log" | "plugin_gallery" | "plugin_call" | "opener_set" | "view_open" | "open_file"
-            | "view_look" | "view_leave" | "view_close" | "view_text" | "view_event" | "view_rows" => {
+            | "view_look" | "view_leave" | "view_close" | "view_reopen" | "view_text" | "view_event" | "view_rows" => {
                 let folder = self.project_of(&sid, &command);
                 let is_trusted = folder.as_ref().is_some_and(|folder| self.is_trusted(folder));
                 let folder = folder.map(|folder| folder.to_string_lossy().into_owned());

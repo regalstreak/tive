@@ -139,6 +139,8 @@ struct Waits {
 struct State {
     plugins: BTreeMap<String, Plugin>,
     views: BTreeMap<String, View>,
+    /// Closed a moment ago, the last one at the end.
+    closed: Vec<(Instant, String, View)>,
     settings: Settings,
     projects: BTreeSet<PathBuf>,
     waiting: HashMap<u64, Waits>,
@@ -1144,13 +1146,41 @@ impl Plugins {
 
     fn close(&self, id: &str) -> bool {
         let mut state = self.lock();
-        let Some(view) = state.views.remove(id) else { return false };
+        let Some(mut view) = state.views.remove(id) else { return false };
         state.say(&view.plugin, &json!({"jsonrpc": "2.0", "method": "close", "params": {"view": id}}));
+        // As after a restart: the program hears of it anew if it comes back.
+        view.lookers.clear();
+        (view.opened, view.next) = (None, None);
+        state.closed.retain(|(at, ..)| at.elapsed() < crate::shells::UNDO);
+        state.closed.push((Instant::now(), id.to_owned(), view));
         let views = state.views_wire();
         drop(state);
         self.tell_all(views);
         self.save_views();
         true
+    }
+
+    /// Brings one back that was closed within the last minute.
+    pub fn reopen(&self, id: &str) -> bool {
+        let mut state = self.lock();
+        state.closed.retain(|(at, ..)| at.elapsed() < crate::shells::UNDO);
+        let Some(at) = state.closed.iter().position(|(_, closed, _)| closed == id) else { return false };
+        let (_, id, mut view) = state.closed.remove(at);
+        view.used = Instant::now();
+        state.views.insert(id, view);
+        let views = state.views_wire();
+        drop(state);
+        self.tell_all(views);
+        self.save_views();
+        true
+    }
+
+    /// The last one of a project that can come back, and its name.
+    pub fn last_closed(&self, folder: &Path) -> Option<(String, String)> {
+        let state = self.lock();
+        let mut fresh = state.closed.iter().rev().filter(|(at, ..)| at.elapsed() < crate::shells::UNDO);
+        let last = fresh.find(|(.., view)| Path::new(&view.folder) == folder);
+        last.map(|(_, id, view)| (id.clone(), view.title.clone()))
     }
 
     /// What it shows, in words.
@@ -1395,6 +1425,9 @@ impl Plugins {
             "view_close" => {
                 self.close(&view);
                 Ok(Value::Null)
+            }
+            "view_reopen" => {
+                self.reopen(&view).then_some(Value::Null).ok_or_else(|| "it was closed too long ago".into())
             }
             "view_text" => {
                 let text = self.outline(&view).ok_or("it was closed")?;

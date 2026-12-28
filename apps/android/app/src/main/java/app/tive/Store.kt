@@ -819,6 +819,13 @@ class Store(private val context: Context) {
     private val place get() = meta.cwd ?: defaultCwd
     val view get() = if (place in chosenView) ownViews.firstOrNull { it.id == chosenView[place] } else ownViews.lastOrNull()
 
+    /** Closes a view of a plugin; for a minute it can come back. */
+    fun closeView(id: String, title: String) {
+        request("view_close", "view" to JsonPrimitive(id))
+        toast = "Closed ${plain(title, 60)}"
+        undo = Undo(toast.orEmpty()) { request("view_reopen", "view" to JsonPrimitive(id)); chooseView(id) }
+    }
+
     fun chooseView(id: String?) {
         chosenView[place] = id
     }

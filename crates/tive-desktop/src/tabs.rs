@@ -357,6 +357,11 @@ impl Workspace {
         if let Some(page) = &closed.page {
             self.reopen_page(page, cx);
         }
+        for id in closed.before.blocks() {
+            if let Some(Block::View(view)) = Block::parse(&id).filter(|_| !closed.after.has(&id)) {
+                self.request(json!({"type": "view_reopen", "view": view}), cx);
+            }
+        }
         self.page = Page::Chat;
         // Only what is missing, if it was arranged differently since.
         if self.blocks.kept(self.active) == closed.after {

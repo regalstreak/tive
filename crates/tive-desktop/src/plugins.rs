@@ -254,7 +254,10 @@ impl Workspace {
 
     pub fn close_view(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
         self.request(json!({"type": "view_close", "view": id}), cx);
+        let before = self.blocks.kept(self.active);
         self.blocks.layout.remove(&Block::View(id.to_owned()).id());
+        self.blocks.layout.leave_empty();
+        self.remember_closed(before, None);
         self.keep_layout(cx);
         self.tools_shown(window, cx);
         self.focus_main(window, cx);

@@ -168,13 +168,17 @@ impl State {
         refusal(&id, "rename", Code::NotFound, "there is no such chat or terminal to name")
     }
 
-    /// Brings back the last terminal of this project that was closed, while that
-    /// still runs: a minute, and no longer.
+    /// Brings back the last terminal of this project that was closed, or else the last
+    /// view of a plugin, for a minute and no longer.
     fn undone(&mut self, sid: &str, command: &Value) -> Value {
         let id = command["id"].clone();
         let folder = self.project_of(sid, command);
         let closed = folder.as_ref().and_then(|folder| self.shells.last_closed(folder));
         let Some((terminal, name)) = closed.filter(|(terminal, _)| self.shells.reopen(terminal)) else {
+            let view = folder.as_ref().and_then(|folder| self.plugins.last_closed(folder));
+            if let Some((view, name)) = view.filter(|(view, _)| self.plugins.reopen(view)) {
+                return json!({"type": "undone", "id": id, "view": view, "name": name});
+            }
             return refusal(&id, "undo", Code::NotFound, "nothing was closed here in the last minute");
         };
         self.terminals_changed();

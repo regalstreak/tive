@@ -618,6 +618,14 @@ enum Mark: Int { case blocked, working, unseen }
         return ownViews.first { $0.id == chosen }
     }
 
+    /// Closes a view of a plugin; for a minute it can come back.
+    func closeView(_ id: String, _ title: String) {
+        request("view_close", ["view": id])
+        let text = "Closed \(plain(title, 60))"
+        toast = text
+        undo = (text, { [weak self] in self?.request("view_reopen", ["view": id]); self?.chooseView(id) })
+    }
+
     func chooseView(_ id: String?) { chosenView.updateValue(id, forKey: place) }
 
     func showView(_ id: String) {

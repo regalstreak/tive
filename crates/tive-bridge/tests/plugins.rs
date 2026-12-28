@@ -234,6 +234,13 @@ fn a_plugin_is_written_allowed_used_and_changed_while_it_shows() {
     let mark = app.mark();
     app.send(json!({"type": "view_close", "view": view}));
     app.wait(mark, "it closed", |frame| frame["type"] == "views" && frame["views"] == json!([]));
+
+    // It was closed by mistake: it is back, with what it had counted.
+    let mark = app.mark();
+    app.send(json!({"type": "view_reopen", "view": view}));
+    app.wait(mark, "it to be back", |frame| frame["type"] == "views" && frame["views"][0]["id"] == view);
+    let mut seen = Seen::look(&mut app, &view);
+    seen.until(&mut app, "all of it once more", |tree| says(tree, "Again 6"));
 }
 
 #[test]

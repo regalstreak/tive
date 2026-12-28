@@ -28,7 +28,7 @@ fun ViewsPage(store: Store, nav: Navigator) {
             onClose = { view ->
                 val at = views.indexOf(view)
                 store.chooseView((views.getOrNull(at + 1) ?: views.getOrNull(at - 1))?.id)
-                store.request("view_close", "view" to JsonPrimitive(view.id))
+                store.closeView(view.id, view.title)
             },
             onNew = { store.chooseView(null) }, Modifier.padding(bottom = 4.dp),
         )
