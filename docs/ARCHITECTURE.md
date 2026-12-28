@@ -123,6 +123,9 @@ Env: `PORT`, `PI_TOKEN` (comma-separated allowlist), `PI_CWD`, `PI_BIN`,
 - **Notices**: `settings` says for all devices whether to tell that an agent needs the user (`tellsNeeds`) and that one is done
   (`tellsDone`), and the `quiet` in minutes after midnight. The bridge wakes phones by it (`tell_phones`), the desktop shows its
   own by it, and counts the chats that wait on its icon in the Dock.
+- **Keys in a file** (`key_file.rs` on the desktop): `~/.tivecode/keys.conf`, a line for each, several keys in a row, `in terminal`, or
+  `none`. Read again when it changes; mistakes are told with their line under Shortcuts. After the first of several keys, what
+  can follow is shown. It goes before what is set in the app. The message box on a Mac is a view of the system and takes its own keys first.
 - **Saved prompts** (`hub/prompts.rs`). `prompts` tells all devices those there are, `prompt_save {prompt: {id?,
   name, text}}` and `prompt_remove {prompt}` change them. The apps ask for what is `{{like this}}`.
 - **Free commands.** `tive help`, `show`, `list` and those about agents are never asked about (`is_ours`).

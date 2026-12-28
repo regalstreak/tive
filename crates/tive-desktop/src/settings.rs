@@ -922,6 +922,22 @@ impl Workspace {
         let prefs = cx.global::<Prefs>().clone();
         let mut page = ui::page("Shortcuts", &theme)
             .child(div().mt(px(-8.)).text_color(theme.muted).child("Click one, then press the new keys."));
+        let file = cx.try_global::<crate::key_file::KeyFile>().cloned().unwrap_or_default();
+        let detail = match (file.lines.len(), file.problems.is_empty()) {
+            (_, false) => file.problems.join("\n"),
+            (0, _) => {
+                "For several keys in a row, as in tmux, and to take your keys along. Used as soon as it is saved".into()
+            }
+            (1, _) => "1 is set there, and goes before those here".into(),
+            (count, _) => format!("{count} are set there, and go before those here"),
+        };
+        let row = ui::setting(
+            "Keys in a file",
+            Some(detail),
+            ui::button("key-file", "Edit", &theme).on_click(cx.listener(|this, _, _, cx| this.edit_key_file(cx))),
+            &theme,
+        );
+        page = page.child(div().h(px(14.))).child(ui::card([row.into_any_element()], &theme));
         for (title, ids) in GROUPS {
             let shortcuts = ids.iter().filter_map(|id| keys::find(id));
             let rows: Vec<_> = shortcuts.map(|shortcut| self.render_shortcut(shortcut, &prefs, theme, cx)).collect();

@@ -226,7 +226,7 @@ fn here(keys: &str) -> String {
 }
 
 /// `⇧⌘K` on a Mac, `Ctrl+Shift+K` elsewhere.
-fn printed(keystroke: &Keystroke) -> String {
+pub fn printed(keystroke: &Keystroke) -> String {
     if cfg!(mac) {
         return keystroke.display(HERE).to_string();
     }
@@ -441,6 +441,7 @@ pub fn apply(cx: &mut App) {
             KeyBinding::new("ctrl-shift-v", Paste, Some("Terminal")),
         ]);
     }
+    crate::key_file::bind(cx);
     cx.set_menus([
         Menu::new("Tive").items([
             MenuItem::action("Settings…", OpenSettings),

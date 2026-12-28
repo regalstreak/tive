@@ -16,6 +16,7 @@ mod find;
 mod frame;
 mod glass;
 mod input;
+mod key_file;
 mod keys;
 mod kit;
 #[cfg_attr(not(mac), path = "portable.rs")]
@@ -194,6 +195,7 @@ fn main() {
         let computers = computers::Computers::load();
         let computer = computers.current();
         cx.set_global(computers);
+        key_file::follow(cx);
         keys::apply(cx);
         #[cfg(mac)]
         mac::text_views_go_first();

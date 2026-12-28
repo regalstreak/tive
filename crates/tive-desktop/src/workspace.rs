@@ -247,6 +247,8 @@ impl Workspace {
         let transcript = cx.new(Transcript::new);
         let this_view = cx.entity();
         cx.observe_window_appearance(window, |_, _, cx| cx.notify()).detach();
+        // What can follow the first of several keys.
+        cx.observe_pending_input(window, |_, _, cx| cx.notify()).detach();
         cx.observe_window_activation(window, |this, window, cx| {
             if window.is_window_active() {
                 this.wake_connections();
@@ -1904,7 +1906,8 @@ impl Render for Workspace {
             .overflow_hidden()
             .children(stacks)
             .children(frame)
-            .children(self.render_lost(theme, cx));
+            .children(self.render_lost(theme, cx))
+            .children(self.render_key_hints(theme, window, cx));
         let glass = self.sidebar_glass.clone().map(|glass| div().absolute().inset_0().child(glass));
         let root = div()
             .size_full()
