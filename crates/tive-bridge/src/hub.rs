@@ -12,6 +12,7 @@ mod layouts;
 mod looks;
 mod notice;
 mod prompts;
+mod report;
 mod scratch;
 mod settings;
 mod updates;

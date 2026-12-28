@@ -203,6 +203,9 @@ enum Mark: Int { case blocked, working, unseen }
         case "settings":
             let now = u["steers"].flag, dark = Look(u["lookDark"]), light = Look(u["lookLight"])
             return { [self] in (steers, lookDark, lookLight) = (now, dark, light) }
+        case "report":
+            let text = u["text"].str
+            return { [self] in UIPasteboard.general.string = text; toast = "Copied. Read it before you send it to someone" }
         case "looks":
             let list = u["looks"].list.compactMap(Look.init)
             return { [self] in looks = list }

@@ -474,6 +474,10 @@ impl Workspace {
                 Change::Kit => self.kit_told(cx),
                 Change::Settings => self.looks_told(cx),
                 Change::Looks => self.looks_listed(cx),
+                Change::Report(text) => {
+                    cx.write_to_clipboard(gpui::ClipboardItem::new_string(text));
+                    self.show_toast("Copied. Read it before you send it to someone".into(), cx);
+                }
                 Change::Issues(issues, problem) => self.issues_listed(issues, problem, cx),
                 Change::Terminal(frame) if self.active == self.home || frame["type"] == "terminal_started" => {
                     self.terminal_said(&frame, cx);

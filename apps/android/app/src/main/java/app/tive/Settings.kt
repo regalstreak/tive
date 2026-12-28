@@ -159,6 +159,16 @@ fun SettingsPage(store: Store, nav: Navigator, askToNotify: () -> Unit, onBack: 
         val context = androidx.compose.ui.platform.LocalContext.current
         val number = remember { context.packageManager.getPackageInfo(context.packageName, 0).versionName }
         val version = "Tive $number. Connects straight to your computer when it can, and is always encrypted."
+        val clipboard = androidx.compose.ui.platform.LocalClipboardManager.current
+        LaunchedEffect(store.report) {
+            val text = store.report ?: return@LaunchedEffect
+            clipboard.setText(androidx.compose.ui.text.AnnotatedString(text))
+            store.toast = "Copied. Read it before you send it to someone"
+            store.report = null
+        }
+        Card(Modifier.fillMaxWidth().padding(top = 18.dp)) {
+            Line("Something is wrong?", "Copy a report: no keys, and nothing from your chats", onTap = { store.request("report") })
+        }
         Txt(version, Modifier.padding(horizontal = 6.dp, vertical = 18.dp), size = 13.sp, color = colors.faint)
     }
 }

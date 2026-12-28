@@ -243,6 +243,15 @@ pub const COMMANDS: &[Command] = &[
         actions: &[],
     },
     Command {
+        tool: "report",
+        group: "This computer",
+        about: "What helps to find out what is wrong with Tive, as text to send to someone.",
+        usage: &["report [--json]"],
+        example: "tive report",
+        more: &["Without keys, your name, and anything that was said in a chat. Read it before you send it."],
+        actions: &[],
+    },
+    Command {
         tool: "usage",
         group: "This computer",
         about: "How much of its plan each agent has left, whether that lasts, and what the chats cost.",

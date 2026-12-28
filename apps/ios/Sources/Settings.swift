@@ -116,6 +116,7 @@ struct SettingsPage: View {
                         Rule(inset: 16)
                         Line(title: "Terminal in the light", detail: store.lookLight?.name ?? "The usual colours", onTap: { nav.sheet = .looks(false) }) { Icon("right", 15, .faint) }
                     }
+                    Card { Line(title: "Something is wrong?", detail: "Copy a report: no keys, and nothing from your chats", onTap: { store.request("report") }) {} }.padding(.top, 18)
                     let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? ""
                     Text("Tive \(version). Connects straight to your computer when it can, and is always encrypted.").type(13, .faint).padding(.horizontal, 6).padding(.vertical, 18)
                 }.padding(.horizontal, 16).padding(.bottom, 24).column()

@@ -153,6 +153,8 @@ pub enum SettingsTab {
     About,
 }
 
+const NETWORK: &str = "https://github.com/regalstreak/tive/blob/plugins/docs/NETWORK.md";
+
 const TABS: [(SettingsTab, &str, &str); 9] = [
     (SettingsTab::General, "General", "settings"),
     (SettingsTab::Agents, "Agents", "spark"),
@@ -331,7 +333,7 @@ impl Workspace {
             SettingsTab::Devices => self.render_devices(theme, cx),
             SettingsTab::Shortcuts => self.render_shortcuts(theme, cx),
             SettingsTab::Bridge => self.render_bridge(theme, cx),
-            SettingsTab::About => self.render_about(theme),
+            SettingsTab::About => self.render_about(theme, cx),
         };
         div().id("settings-page").size_full().overflow_y_scroll().child(page)
     }
@@ -973,7 +975,7 @@ impl Workspace {
         cx.refresh_windows();
     }
 
-    fn render_about(&self, theme: Theme) -> gpui::Div {
+    fn render_about(&self, theme: Theme, cx: &Context<Self>) -> gpui::Div {
         let head = div()
             .pt_4()
             .pb_6()
@@ -994,7 +996,24 @@ impl Workspace {
                         .on_click(move |_, _, cx| cx.open_url(&address)),
                 )
             }));
-        ui::column(&theme).child(head)
+        let rows = [
+            ui::setting(
+                "Something is wrong",
+                Some("Copies what helps to find out: versions, what runs, and the end of the log. No keys, and nothing from your chats".into()),
+                ui::button("copy-report", "Copy a report", &theme)
+                    .on_click(cx.listener(|this, _, _, cx| this.request(json!({"type": "report"}), cx))),
+                &theme,
+            )
+            .into_any_element(),
+            ui::setting(
+                "What Tive talks to",
+                Some("Every address, why, and how to turn it off. Nothing about what you do is counted or sent".into()),
+                ui::button("network", "Read", &theme).on_click(|_, _, cx| cx.open_url(NETWORK)),
+                &theme,
+            )
+            .into_any_element(),
+        ];
+        ui::column(&theme).child(head).child(ui::card(rows, &theme))
     }
 
     fn render_shortcut(

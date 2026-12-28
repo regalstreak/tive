@@ -408,6 +408,15 @@ fn up(seconds: u64) -> String {
     }
 }
 
+/// `tive report`: what helps to find out what is wrong.
+pub async fn report(mut bridge: Bridge, words: Words, out: &Out) -> anyhow::Result<()> {
+    words.nothing_left("report")?;
+    let said = bridge.ask("report", json!({})).await?;
+    out.value(&said);
+    out.line(said["text"].as_str().unwrap_or_default());
+    Ok(())
+}
+
 /// `tive usage`: what is left of the plans, and what chats cost.
 pub async fn usage(mut bridge: Bridge, mut words: Words, out: &Out) -> anyhow::Result<()> {
     let agent = words.option("--agent")?;

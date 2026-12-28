@@ -119,6 +119,7 @@ impl State {
                     "folder": folder,
                     "owner": self.config.owner, "port": self.config.port, "held": self.lock.held})
             }
+            "report" => self.report_frame(&id),
             "usage" => {
                 let mut wire = self.used.wire();
                 wire["id"] = id.clone();

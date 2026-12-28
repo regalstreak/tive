@@ -117,6 +117,9 @@ Env: `PORT`, `PI_TOKEN` (comma-separated allowlist), `PI_CWD`, `PI_BIN`,
 - **Chats without a project** (`hub/scratch.rs`). The folder `scratch:` in `new` and `set_cwd` makes an empty one of its own under
   `~/.tivecode/scratch`. `move_chat {sid, cwd}` goes on in a project: a new chat that is told what was said, and the old one is
   put away. Only these chats can move, as an agent is bound to the folder it began in.
+- **A report** (`hub/report.rs`): versions, what runs and the end of the log, as text to send to someone, for `tive report` and
+  the settings of all apps. Keys, the name of the user and what projects are called are taken out.
+- **Addresses**: `docs/NETWORK.md` has all that Tive talks to. `tests/network.rs` fails if one in the code is not there.
 - **Saved prompts** (`hub/prompts.rs`). `prompts` tells all devices those there are, `prompt_save {prompt: {id?,
   name, text}}` and `prompt_remove {prompt}` change them. The apps ask for what is `{{like this}}`.
 - **Free commands.** `tive help`, `show`, `list` and those about agents are never asked about (`is_ours`).

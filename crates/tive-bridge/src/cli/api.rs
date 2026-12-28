@@ -41,6 +41,14 @@ pub const METHODS: &[Method] = &[
         asks: false,
     },
     Method {
+        name: "report",
+        about: "What helps to find out what is wrong: versions, what runs, and the end of the log, without anything private.",
+        params: &[],
+        answer: "text",
+        example: "{}",
+        asks: false,
+    },
+    Method {
         name: "usage",
         about: "How much of its plan each agent has used, as it last said, and what the chats cost.",
         params: &[],

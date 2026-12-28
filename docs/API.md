@@ -25,6 +25,18 @@ Answers: version, uptime in seconds, clients, chats, working, terminals, pages, 
 tive api status '{}'
 ```
 
+## `report`
+
+What helps to find out what is wrong: versions, what runs, and the end of the log, without anything private.
+
+Takes nothing.
+
+Answers: text.
+
+```bash
+tive api report '{}'
+```
+
 ## `usage`
 
 How much of its plan each agent has used, as it last said, and what the chats cost.

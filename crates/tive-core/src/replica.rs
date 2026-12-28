@@ -105,6 +105,8 @@ pub enum Change {
     Updates,
     /// Which colors there are for terminals.
     Looks,
+    /// What helps to find out what is wrong, as text.
+    Report(String),
     /// Which MCP servers and skills the agents have.
     Kit,
     /// Open issues of the project, or why that is not known.
@@ -1574,6 +1576,7 @@ impl Replica {
                 self.kit = Some(parse(&frame));
                 vec![Change::Kit]
             }
+            "report" => vec![Change::Report(parse(&frame["text"]))],
             "looks" => {
                 self.looks = Some(parse(&frame["looks"]));
                 vec![Change::Looks]

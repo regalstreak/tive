@@ -146,6 +146,8 @@ class Store(private val context: Context) {
     var matches by mutableStateOf<Pair<String, List<Int>>>("" to emptyList())
 
     /** What is said while the agent works reaches it at once. The same on all devices. */
+    /** What helps to find out what is wrong, to be copied once it is here. */
+    var report by mutableStateOf<String?>(null)
     var steers by mutableStateOf(true)
     /** The colors of terminals in the dark and in the light, if not the usual ones; and all there are, once asked for. */
     var lookDark by mutableStateOf<TerminalLook?>(null)
@@ -269,6 +271,10 @@ class Store(private val context: Context) {
         "settings" -> {
             val (now, dark, light) = Triple(update.flag("steers"), update.read<TerminalLook>("lookDark"), update.read<TerminalLook>("lookLight"));
             { steers = now; lookDark = dark; lookLight = light }
+        }
+        "report" -> {
+            val text = update.text("text").orEmpty();
+            { report = text }
         }
         "looks" -> {
             val list = update.read<List<TerminalLook>>("looks").orEmpty();
