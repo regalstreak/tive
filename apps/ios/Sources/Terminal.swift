@@ -220,7 +220,7 @@ struct TerminalPage: View {
     private func close(_ one: Shell) {
         let own = store.ownShells, at = own.firstIndex(of: one) ?? 0
         if let next = own.indices.contains(at + 1) ? own[at + 1] : at > 0 ? own[at - 1] : nil { store.chosenShell[one.folder] = next.id }
-        store.request("terminal_close", ["terminal": one.id])
+        store.request("terminal_close", ["terminal": one.id, "undo": true])
     }
 
     private func key(_ name: String, _ text: String? = nil, hold: Bool? = nil, shift: Bool = false, alt: Bool = false) {

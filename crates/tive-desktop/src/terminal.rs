@@ -757,7 +757,7 @@ impl Workspace {
                 self.choose_terminal(folder, next, cx);
             }
         }
-        self.request(json!({"type": "terminal_close", "terminal": id}), cx);
+        self.request(json!({"type": "terminal_close", "terminal": id, "undo": true}), cx);
     }
 
     pub fn end_this_terminal(&mut self, cx: &mut Context<Self>) {

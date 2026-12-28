@@ -275,7 +275,7 @@ fun TerminalPage(store: Store, nav: Navigator) = Column(Modifier.fillMaxSize()) 
                 val own = store.ownShells
                 val at = own.indexOf(one)
                 (own.getOrNull(at + 1) ?: own.getOrNull(at - 1))?.let { store.chosenShell[it.folder] = it.id }
-                store.request("terminal_close", "terminal" to JsonPrimitive(one.id))
+                store.request("terminal_close", "terminal" to JsonPrimitive(one.id), "undo" to JsonPrimitive(true))
             },
             { store.command("terminal_new") }, Modifier.weight(1f),
         )

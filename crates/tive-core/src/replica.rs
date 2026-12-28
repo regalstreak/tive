@@ -69,6 +69,8 @@ pub enum Change {
     WentBack(String),
     /// `terminal_started`, `terminal_output` or `terminal_size`.
     Terminal(Value),
+    /// This device closed a terminal, by id and name. `terminal_reopen` brings it back.
+    TerminalClosed(String, String),
     /// What serves something on the machine of the bridge.
     Servers(Value),
     /// What can write down what is said, or how it stands with that.
@@ -1303,6 +1305,7 @@ impl Replica {
                 vec![Change::Terminals]
             }
             "terminal_started" | "terminal_output" | "terminal_size" => vec![Change::Terminal(frame)],
+            "terminal_closed" => vec![Change::TerminalClosed(parse(&frame["terminal"]), parse(&frame["name"]))],
             "browser_ask" => vec![Change::BrowserAsk(frame)],
             "pages" => {
                 self.pages = parse(&frame["pages"]);

@@ -82,6 +82,14 @@ pub struct Attachment {
     preview: Option<Arc<Image>>,
 }
 
+/// What a button on a toast does.
+#[derive(Clone)]
+enum ToastAct {
+    Copy(String),
+    /// Brings back a closed terminal.
+    Reopen(String),
+}
+
 pub struct Workspace {
     pub transcript: Entity<Transcript>,
     /// The chats on screen, from left to right.
@@ -169,8 +177,8 @@ pub struct Workspace {
     pub drafts: HashMap<String, String>,
     saving_draft: Option<gpui::Task<()>>,
     toast: Option<(u64, String)>,
-    /// What a Copy button on that toast would put on the clipboard.
-    toast_copy: Option<String>,
+    /// What a button on that toast does.
+    toast_act: Option<ToastAct>,
     toasts: u64,
     pub focus: FocusHandle,
     pub composer: Option<mac::Composer>,
@@ -313,7 +321,7 @@ impl Workspace {
             drafts: prefs::load_drafts(),
             saving_draft: None,
             toast: None,
-            toast_copy: None,
+            toast_act: None,
             toasts: 0,
             focus,
             composer,
@@ -395,6 +403,7 @@ impl Workspace {
         for change in changes {
             match change {
                 Change::Toast(text) => self.show_toast(text, cx),
+                Change::TerminalClosed(id, name) => self.show_closed(id, &name, cx),
                 // What was asked there can be asked in another way.
                 Change::Views => self.views_listed(cx),
                 Change::Registry(listed, problem) => self.show_registry(listed, problem, cx),
@@ -554,21 +563,26 @@ impl Workspace {
 
     /// A toast that offers the text a program in the terminal asked to copy.
     pub fn show_toast_copy(&mut self, text: String, copy: String, cx: &mut Context<Self>) {
-        self.show_toast_with(text, Some(copy), cx);
+        self.show_toast_with(text, Some(ToastAct::Copy(copy)), cx);
     }
 
-    fn show_toast_with(&mut self, text: String, copy: Option<String>, cx: &mut Context<Self>) {
+    /// A terminal was closed, and can come back.
+    pub fn show_closed(&mut self, id: String, name: &str, cx: &mut Context<Self>) {
+        self.show_toast_with(format!("Closed {name}"), Some(ToastAct::Reopen(id)), cx);
+    }
+
+    fn show_toast_with(&mut self, text: String, act: Option<ToastAct>, cx: &mut Context<Self>) {
         self.toasts += 1;
         let id = self.toasts;
         // Long ones take longer to read.
-        let seconds = 4 + text.len() as u64 / 40;
+        let seconds = 4 + text.len() as u64 / 40 + if act.is_some() { 4 } else { 0 };
         self.toast = Some((id, text));
-        self.toast_copy = copy;
+        self.toast_act = act;
         cx.spawn(async move |this, cx| {
             cx.background_executor().timer(Duration::from_secs(seconds.min(20))).await;
             this.update(cx, |this, cx| {
                 if this.toast.take_if(|(shown, _)| *shown == id).is_some() {
-                    this.toast_copy = None;
+                    this.toast_act = None;
                 }
                 cx.notify();
             })
@@ -1570,7 +1584,7 @@ impl Render for Workspace {
             Page::Schedules => self.render_schedules(theme, cx).into_any_element(),
         };
         let toast = self.toast.as_ref().map(|(_, text)| {
-            let copy = self.toast_copy.clone();
+            let act = self.toast_act.clone();
             let toast = div()
                 .id("toast")
                 .absolute()
@@ -1589,18 +1603,27 @@ impl Render for Workspace {
                 .cursor_pointer()
                 .on_click(cx.listener(|this, _, _, cx| {
                     this.toast = None;
-                    this.toast_copy = None;
+                    this.toast_act = None;
                     cx.notify();
                 }))
                 .child(text.clone())
-                .children(copy.map(|copy| {
-                    div().mt_2().child(ui::button("toast-copy", "Copy", &theme).on_click(cx.listener(
+                .children(act.map(|act| {
+                    let label = if matches!(act, ToastAct::Copy(_)) { "Copy" } else { "Undo" };
+                    div().mt_2().child(ui::button("toast-act", label, &theme).on_click(cx.listener(
                         move |this, _, _, cx| {
-                            cx.write_to_clipboard(gpui::ClipboardItem::new_string(copy.clone()));
                             cx.stop_propagation();
                             this.toast = None;
-                            this.toast_copy = None;
-                            this.show_toast("Copied".into(), cx);
+                            this.toast_act = None;
+                            match &act {
+                                ToastAct::Copy(text) => {
+                                    cx.write_to_clipboard(gpui::ClipboardItem::new_string(text.clone()));
+                                    this.show_toast("Copied".into(), cx);
+                                }
+                                ToastAct::Reopen(id) => {
+                                    this.request(serde_json::json!({"type": "terminal_reopen", "terminal": id}), cx);
+                                }
+                            }
+                            cx.notify();
                         },
                     )))
                 }));

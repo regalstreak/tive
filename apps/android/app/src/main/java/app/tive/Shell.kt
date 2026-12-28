@@ -364,7 +364,7 @@ private fun Toast(store: Store) {
         if (text != null) {
             shown = text
             at.animateTo(1f, glide())
-            delay(3000L + text.length * 25L)
+            delay(3000L + text.length * 25L + if (store.undo?.text == text) 4000L else 0L)
             store.toast = null
         } else {
             at.animateTo(0f, glide())
@@ -373,7 +373,20 @@ private fun Toast(store: Store) {
     if (at.value == 0f) return
     Raised(at.value, { store.toast = null }) {
         // A live region, so that a toast is read out as it appears.
-        Txt(shown, Modifier.padding(horizontal = 16.dp, vertical = 11.dp).semantics { liveRegion = LiveRegionMode.Polite }, size = 14.sp, lines = 8)
+        val undo = store.undo?.takeIf { it.text == shown }
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Txt(
+                shown, Modifier.weight(1f, fill = false).padding(horizontal = 16.dp, vertical = 11.dp).semantics { liveRegion = LiveRegionMode.Polite },
+                size = 14.sp, lines = 8,
+            )
+            if (undo != null) {
+                Pill("Undo", height = 38.dp, modifier = Modifier.padding(end = 8.dp, top = 6.dp, bottom = 6.dp)) {
+                    store.undo = null
+                    store.toast = null
+                    undo.act()
+                }
+            }
+        }
     }
 }
 

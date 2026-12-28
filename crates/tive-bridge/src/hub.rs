@@ -93,6 +93,8 @@ pub enum Msg {
     Holding(crate::held::Link, Vec<Value>),
     /// What a terminal followed is over, and how.
     FollowedEnded(String, String),
+    /// The time to bring back a closed terminal is over.
+    ClosedOver,
     Agent {
         sid: String,
         run: u64,
@@ -862,6 +864,7 @@ impl State {
                 }
                 self.terminals_changed();
             }
+            Msg::ClosedOver => self.shells.end_closed(),
             Msg::FollowedEnded(id, how) => {
                 let frames = self.shells.finish(&id, &how);
                 self.send_all(frames);
@@ -3647,7 +3650,8 @@ impl State {
                 });
             }
             "terminal_view" | "terminal_leave" | "terminal_got" | "terminal_input" | "terminal_resize"
-            | "terminal_close" | "terminal_split" | "terminal_rename" | "terminal_text" | "terminal_type" => {
+            | "terminal_close" | "terminal_reopen" | "terminal_split" | "terminal_rename" | "terminal_text"
+            | "terminal_type" => {
                 let terminal = text_of(&command, "terminal");
                 let mut frames = Vec::new();
                 match kind {
@@ -3680,6 +3684,28 @@ impl State {
                             return self.send(conn, &error("there is no such terminal"));
                         }
                         return self.send(conn, &json!({"type": "typed", "id": id}));
+                    }
+                    "terminal_reopen" => {
+                        if !self.shells.reopen(terminal) {
+                            return self.send(conn, &error("that terminal has ended"));
+                        }
+                        self.terminals_changed();
+                        return self.send(conn, &json!({"type": "terminal_started", "id": id, "terminal": terminal}));
+                    }
+                    // Someone closed it by hand, and may not have meant to. What an agent
+                    // follows there is ended by the agent, and does not come back.
+                    "terminal_close"
+                        if command["undo"] == true
+                            && !self.sessions.values().any(|s| s.tasks.values().any(|shown| shown == terminal)) =>
+                    {
+                        let Some(name) = self.shells.put_away(terminal) else { return };
+                        self.terminals_changed();
+                        self.send(conn, &json!({"type": "terminal_closed", "terminal": terminal, "name": name}));
+                        let hub = self.hub.clone();
+                        tokio::spawn(async move {
+                            tokio::time::sleep(crate::shells::UNDO).await;
+                            hub.send(Msg::ClosedOver);
+                        });
                     }
                     _ => {
                         // The agent hears of it, and ends what is shown there.

@@ -153,6 +153,7 @@ impl Workspace {
                 Change::Page(frame) if id == self.home => self.page_said(&frame, window, cx),
                 Change::BrowserAsk(frame) if id == self.home => self.browser_asked(frame, window, cx),
                 Change::Toast(text) => self.show_toast(text, cx),
+                Change::TerminalClosed(id, name) => self.show_closed(id, &name, cx),
                 _ => {}
             }
         }

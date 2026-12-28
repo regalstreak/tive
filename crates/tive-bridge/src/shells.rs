@@ -7,6 +7,7 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::{Duration, Instant};
 
 use alacritty_terminal::event::{Event, EventListener};
 use alacritty_terminal::grid::Dimensions;
@@ -28,6 +29,8 @@ const PIECE: usize = 64 * 1024;
 /// here, where it is bounded, and not on the way to a slow phone.
 const AHEAD: u32 = 6;
 const MOST: usize = 24;
+/// How long one that was closed goes on, for who did not mean to.
+pub const UNDO: Duration = Duration::from_secs(60);
 /// Lines an agent can read back.
 const HISTORY: usize = 2000;
 
@@ -122,6 +125,7 @@ struct Job {
 pub type Outgoing = Vec<(u64, Value)>;
 
 /// How the terminals of one tab share its room.
+#[derive(Clone)]
 enum Pane {
     Shell(String),
     Split { id: usize, column: bool, ratio: f64, parts: Box<[Pane; 2]> },
@@ -147,6 +151,13 @@ impl Pane {
                 Pane::Split { id: own, column: way, ratio, parts }
             }
             other => other,
+        }
+    }
+
+    fn shells(&self) -> Vec<&str> {
+        match self {
+            Pane::Shell(id) => vec![id],
+            Pane::Split { parts, .. } => parts.iter().flat_map(Pane::shells).collect(),
         }
     }
 
@@ -206,6 +217,14 @@ impl Pane {
     }
 }
 
+/// A terminal that was closed and still runs, seen by nobody.
+struct Closed {
+    /// The tab it was in, as it was, and which one that was.
+    tab: Pane,
+    at: usize,
+    until: Instant,
+}
+
 pub struct Shells {
     link: Link,
     state: PathBuf,
@@ -213,6 +232,7 @@ pub struct Shells {
     /// In the order they were opened.
     tabs: Vec<Pane>,
     splits: usize,
+    closed: HashMap<String, Closed>,
 }
 
 fn size(command: &Value) -> Size {
@@ -247,7 +267,7 @@ impl Shell {
 
 impl Shells {
     pub fn wire(&self) -> Value {
-        let mut shells: Vec<_> = self.all.iter().collect();
+        let mut shells: Vec<_> = self.all.iter().filter(|(id, _)| !self.closed.contains_key(*id)).collect();
         shells.sort_by_key(|(_, shell)| (&shell.folder, shell.number));
         let shells = shells
             .into_iter()
@@ -297,6 +317,10 @@ impl Shells {
 
     /// A shell for the user, or a command.
     pub fn start(&mut self, folder: &Path, command: &Value, by: &str) -> anyhow::Result<String> {
+        if self.all.len() >= MOST {
+            // What was closed is not in the way of anything.
+            self.closed.keys().cloned().collect::<Vec<_>>().iter().for_each(|id| self.ended(id));
+        }
         let id = uuid::Uuid::new_v4().to_string();
         let Some(line) = command["run"].as_str().filter(|line| !line.trim().is_empty()) else {
             return self.run(&id, &shell(), folder, command);
@@ -429,7 +453,14 @@ impl Shells {
     /// What there was before this bridge: still running in the holder, or ended
     /// with the computer. Those start again where they were, below what they said.
     pub fn restore(link: Link, state: &Path, held: &[Value]) -> Self {
-        let mut shells = Self { link, state: state.to_owned(), all: HashMap::new(), tabs: Vec::new(), splits: 0 };
+        let mut shells = Self {
+            link,
+            state: state.to_owned(),
+            all: HashMap::new(),
+            tabs: Vec::new(),
+            splits: 0,
+            closed: HashMap::new(),
+        };
         let saved: Value =
             std::fs::read(shells.file()).ok().and_then(|raw| serde_json::from_slice(&raw).ok()).unwrap_or_default();
         for one in saved["terminals"].as_array().into_iter().flatten() {
@@ -497,7 +528,8 @@ impl Shells {
     /// Writes down what they said, for after a restart of the computer.
     pub fn save_output(&mut self) {
         let folder = self.folder();
-        for (id, shell) in self.all.iter_mut().filter(|(_, shell)| shell.is_new) {
+        let closed = &self.closed;
+        for (id, shell) in self.all.iter_mut().filter(|(id, shell)| shell.is_new && !closed.contains_key(*id)) {
             shell.is_new = false;
             crate::config::private_folder(&folder).ok();
             let from = shell.kept.len().saturating_sub(KEPT);
@@ -607,6 +639,42 @@ impl Shells {
         false
     }
 
+    /// Out of sight, but it goes on until `end_closed`. Returns what it is called.
+    pub fn put_away(&mut self, id: &str) -> Option<String> {
+        let at = self.tabs.iter().position(|tab| tab.has(id))?;
+        let shell = self.all.get_mut(id)?;
+        shell.viewers.clear();
+        // What it said is not to be found by a bridge that no longer knows of it.
+        shell.is_new = true;
+        std::fs::remove_file(self.state.join("terminals").join(id)).ok();
+        let name = shell.name.clone().unwrap_or_else(|| match shell.number {
+            1 => "Terminal".into(),
+            number => format!("Terminal {number}"),
+        });
+        let tab = self.tabs.remove(at);
+        self.closed.insert(id.to_owned(), Closed { tab: tab.clone(), at, until: Instant::now() + UNDO });
+        self.tabs.splice(at..at, tab.without(id));
+        Some(name)
+    }
+
+    /// Back where it was, or in a tab of its own if that has changed since.
+    pub fn reopen(&mut self, id: &str) -> bool {
+        let Some(Closed { tab, at, .. }) = self.closed.remove(id) else { return false };
+        let beside: Vec<_> = tab.shells().into_iter().filter(|shell| *shell != id).map(str::to_owned).collect();
+        match self.tabs.iter().position(|tab| !beside.is_empty() && tab.shells() == beside) {
+            Some(now) => self.tabs[now] = tab,
+            None => self.tabs.insert(at.min(self.tabs.len()), Pane::Shell(id.to_owned())),
+        }
+        true
+    }
+
+    /// Ends what was closed long enough ago.
+    pub fn end_closed(&mut self) {
+        let over = self.closed.iter().filter(|(_, closed)| closed.until <= Instant::now());
+        let over: Vec<_> = over.map(|(id, _)| id.clone()).collect();
+        over.iter().for_each(|id| self.ended(id));
+    }
+
     pub fn ids(&self) -> Vec<String> {
         self.all.keys().cloned().collect()
     }
@@ -615,6 +683,7 @@ impl Shells {
         self.link.say(json!({"type": "kill", "id": id}));
         std::fs::remove_file(self.folder().join(id)).ok();
         self.all.remove(id);
+        self.closed.remove(id);
         self.tabs = std::mem::take(&mut self.tabs).into_iter().filter_map(|tab| tab.without(id)).collect();
     }
 }
@@ -651,7 +720,7 @@ fn shell() -> Vec<String> {
 
 #[cfg(test)]
 mod tests {
-    use super::Pane;
+    use super::{Instant, Link, Pane, Shells};
     use serde_json::json;
 
     #[test]
@@ -667,5 +736,34 @@ mod tests {
         let tab = tab.without("b").unwrap().without("a").unwrap();
         assert_eq!(tab.wire(), json!({"terminal": "c"}));
         assert!(tab.without("c").is_none());
+    }
+
+    #[test]
+    fn what_was_closed_comes_back_where_it_was() {
+        let state = std::env::temp_dir().join(format!("tive-shells-{}", uuid::Uuid::new_v4()));
+        let mut shells = Shells::restore(Link::none(), &state, &[]);
+        let mut start = |beside: &str| {
+            shells.run(&uuid::Uuid::new_v4().to_string(), &["sh".to_owned()], &state, &json!({"beside": beside}))
+        };
+        let (a, b, c) = (start("").unwrap(), start("").unwrap(), start("").unwrap());
+        let d = start(&b).unwrap();
+        let before = shells.wire();
+        for id in [&a, &b, &c, &d] {
+            assert!(shells.put_away(id).is_some());
+            assert!(!shells.wire().to_string().contains(&**id), "nobody sees it");
+            assert!(shells.reopen(id) && !shells.reopen(id));
+            assert_eq!(shells.wire(), before);
+        }
+        // Both of one tab: the second finds what it was beside, the first finds nothing.
+        assert!(shells.put_away(&b).is_some() && shells.put_away(&d).is_some());
+        assert!(shells.reopen(&d) && shells.reopen(&b));
+        assert_eq!(shells.wire()["tabs"], before["tabs"]);
+        // It is not ended too early, and then for good.
+        shells.put_away(&a);
+        shells.end_closed();
+        assert!(shells.all.contains_key(&a));
+        shells.closed.get_mut(&a).unwrap().until = Instant::now();
+        shells.end_closed();
+        assert!(!shells.all.contains_key(&a) && !shells.reopen(&a));
     }
 }

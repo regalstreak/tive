@@ -200,6 +200,41 @@ fn a_command_gets_a_terminal_that_says_how_it_ended() {
 }
 
 #[test]
+fn a_terminal_closed_by_hand_comes_back_still_running() {
+    let bridge = Bridge::start();
+    let project = bridge.project("undo");
+    let mut app = bridge.connect();
+    let (sid, _) = app.new_chat(&project);
+    let from = app.mark();
+    app.send(json!({"type": "terminal_new", "sid": sid}));
+    let id = text(&app.wait_type(from, "terminal_started"), "terminal").to_owned();
+    view(&mut app, &id);
+    run(&mut app, &id, "KEPT=still-$((40+2)); echo set$((40+2))");
+    read_until(&mut app, &id, from, "set42");
+
+    let close = |app: &mut Client, undo: bool| {
+        let from = app.mark();
+        app.send(json!({"type": "terminal_close", "terminal": id, "undo": undo}));
+        app.wait(from, "it to be gone", |f| f["type"] == "terminals" && f["terminals"] == json!([]));
+        from
+    };
+    let from = close(&mut app, true);
+    assert_eq!(app.wait_type(from, "terminal_closed")["name"], "Terminal");
+    let from = app.mark();
+    app.send(json!({"type": "terminal_reopen", "terminal": id}));
+    assert_eq!(app.wait_type(from, "terminal_started")["terminal"], *id);
+    view(&mut app, &id);
+    run(&mut app, &id, "echo $KEPT");
+    read_until(&mut app, &id, from, "still-42");
+
+    // As `tive close` does it, which is for good.
+    close(&mut app, false);
+    let from = app.mark();
+    app.send(json!({"type": "terminal_reopen", "terminal": id, "id": 3}));
+    app.wait(from, "that it has ended", |f| f["type"] == "error" && f["id"] == 3);
+}
+
+#[test]
 fn a_picture_is_pasted_as_the_path_of_a_file() {
     let bridge = Bridge::start();
     let project = bridge.project("picture");

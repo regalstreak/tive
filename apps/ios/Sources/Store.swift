@@ -37,6 +37,8 @@ enum Mark: Int { case blocked, working, unseen }
     /// How often a notification led to a chat, which is then what should be on screen.
     private(set) var called = 0
     var toast: String?
+    /// What can be undone, for as long as `toast` still says it.
+    var undo: (text: String, act: () -> Void)?
     /// Nil until the computer was asked.
     private(set) var speech: Speech?
     @ObservationIgnored private(set) lazy var voice = Voice(self)
@@ -212,6 +214,12 @@ enum Mark: Int { case blocked, working, unseen }
             let started = u["blocks"].list.map(Started.init)
             let list = u["terminals"].list.map(Shell.init)
             return { [self] in (shells, blocks) = (list, started) }
+        case "terminal_closed":
+            let id = u["terminal"].str, text = "Closed \(plain(u["name"].str, 60))"
+            return { [self] in
+                toast = text
+                undo = (text, { [weak self] in self?.request("terminal_reopen", ["terminal": id]) })
+            }
         case "terminal_started": return { [self] in if let cwd = meta.cwd { chosenShell[cwd] = u["terminal"].str } }
         case "pages":
             let started = u["blocks"].list.map(Started.init), list = u["pages"].list.map(LivePage.init)

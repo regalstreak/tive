@@ -79,6 +79,9 @@ class Store(private val context: Context) {
     var called by mutableIntStateOf(0)
     var toast by mutableStateOf<String?>(null)
 
+    /** What can be undone, for as long as `toast` still says it. */
+    var undo by mutableStateOf<Undo?>(null)
+
     /** Null until the computer was asked. */
     var speech by mutableStateOf<Speech?>(null)
     val voice = Voice(context, this)
@@ -307,6 +310,13 @@ class Store(private val context: Context) {
             {
                 shells = list
                 blocks = started
+            }
+        }
+        "terminal_closed" -> {
+            val (id, name) = update.text("terminal").orEmpty() to update.text("name").orEmpty();
+            {
+                toast = "Closed ${plain(name, 60)}"
+                undo = Undo(toast.orEmpty()) { request("terminal_reopen", "terminal" to JsonPrimitive(id)) }
             }
         }
         "terminal_started" -> ({ meta.cwd?.let { chosenShell[it] = update.text("terminal").orEmpty() } })

@@ -428,3 +428,6 @@ fun ago(mtime: Double): String {
         else -> "${minutes / 10080}w"
     }
 }
+
+/** Offered with the toast that says `text`. */
+class Undo(val text: String, val act: () -> Unit)

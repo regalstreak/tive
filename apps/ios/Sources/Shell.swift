@@ -244,11 +244,15 @@ private struct Raised: View {
     var body: some View {
         VStack(spacing: 8) {
             if let text = store.toast {
-                Text(text).type(14).lineLimit(8).padding(.horizontal, 16).padding(.vertical, 11).modifier(Floating())
+                let undo = store.undo.flatMap { $0.text == text ? $0.act : nil }
+                HStack(spacing: 0) {
+                    Text(text).type(14).lineLimit(8).padding(.horizontal, 16).padding(.vertical, 11)
+                    if let undo { Pill("Undo", height: 38) { store.undo = nil; store.toast = nil; undo() }.padding(.trailing, 8).padding(.vertical, 6) }
+                }.modifier(Floating())
                     .onTapGesture { store.toast = nil }
                     .task(id: text) {
                         UIAccessibility.post(notification: .announcement, argument: text)
-                        try? await Task.sleep(for: .milliseconds(3000 + text.count * 25))
+                        try? await Task.sleep(for: .milliseconds(3000 + text.count * 25 + (undo == nil ? 0 : 4000)))
                         if !Task.isCancelled { store.toast = nil }
                     }
             }

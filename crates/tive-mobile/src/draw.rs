@@ -60,6 +60,7 @@ pub fn changes(replica: &Replica, live: Option<&Live>, changes: Vec<Change>, out
             }
             Change::Matches { query, at } => json!({"t": "matches", "query": query, "at": at}),
             Change::Terminals => terminals(replica),
+            Change::TerminalClosed(id, name) => json!({"t": "terminal_closed", "terminal": id, "name": name}),
             Change::Pages => pages(replica),
             Change::Page(frame) => json!({"t": "page", "page": frame["page"], "data": frame["data"],
                 "width": frame["width"], "height": frame["height"]}),
