@@ -1109,6 +1109,11 @@ impl State {
                         // It was started in the project.
                         self.kill(&sid);
                     }
+                    // One of several that do the same would get in the way of the user and the others.
+                    Err(error) if self.marks.children.get(&sid).is_some_and(|child| child.group.is_some()) => {
+                        self.not_compared(&sid, &error);
+                        return std::ops::ControlFlow::Continue(());
+                    }
                     Err(error) => self.toast(&sid, &format!("Working in the project itself: {error}")),
                 }
                 self.client_prompt(conn, &sid, &prompt);

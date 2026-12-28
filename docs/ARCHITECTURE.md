@@ -104,7 +104,8 @@ Env: `PORT`, `PI_TOKEN` (comma-separated allowlist), `PI_CWD`, `PI_BIN`,
 - **Issues** (`pulls::issues`). `issues {sid}` answers with the open ones of the repository, each with a `task`: the words an
   app puts into the message box. They are never sent by themselves, as anyone can write an issue.
 - **The same task to several agents** (`hub/compare.rs`). `compare {sid, text, attachments?, agents: [{agent, model?, wants?}]}`
-  starts each like `start_beside` in a copy of its own, as one `group`; their rows carry `group` and `changes`.
+  starts each like `start_beside` in a copy of its own, as one `group`; their rows carry `group` and `changes`. One that gets no
+  copy does not start, as it would work in the project itself.
   `compare_keep {sid, block}` commits what is left in all copies, merges that one, and removes the copies. What the others
   did stays on their branches, named in `compare_kept`.
 - **Usage** (`hub/usage.rs`, `usage.json`). `usage` tells what each agent last said about its plan, and what all chats cost by
@@ -126,6 +127,8 @@ Env: `PORT`, `PI_TOKEN` (comma-separated allowlist), `PI_CWD`, `PI_BIN`,
 - **Keys in a file** (`key_file.rs` on the desktop): `~/.tivecode/keys.conf`, a line for each, several keys in a row, `in terminal`, or
   `none`. Read again when it changes; mistakes are told with their line under Shortcuts. After the first of several keys, what
   can follow is shown. It goes before what is set in the app. The message box on a Mac is a view of the system and takes its own keys first.
+- **The quick window** (`quick.rs` on the Mac): a small window over any app, by a key that the system listens for
+  (`RegisterEventHotKey`), so no permission is needed. Off until a key is chosen under Shortcuts.
 - **Saved prompts** (`hub/prompts.rs`). `prompts` tells all devices those there are, `prompt_save {prompt: {id?,
   name, text}}` and `prompt_remove {prompt}` change them. The apps ask for what is `{{like this}}`.
 - **Free commands.** `tive help`, `show`, `list` and those about agents are never asked about (`is_ours`).

@@ -149,6 +149,15 @@ pub fn press_keys(workspace: Entity<Workspace>, window: &Window, cx: &mut App) {
                         }
                     }
                     // How the pages stand that are blocks of their own.
+                    // The quick window, as its key would do it, and how many windows there are then.
+                    _ if step == "quick" => {
+                        cx.update(|_, cx| crate::quick::toggle(cx)).ok();
+                        cx.background_executor().timer(Duration::from_millis(1500)).await;
+                        cx.update(|_, cx| {
+                            eprintln!("windows {}, key: {:?}", cx.windows().len(), crate::quick::listen(cx))
+                        })
+                        .ok();
+                    }
                     _ if step == "pages" => {
                         workspace.update(cx, |w, _| eprintln!("pages {}", w.describe_pages()));
                     }

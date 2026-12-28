@@ -79,6 +79,9 @@ fn clone_folder(_: &Path, _: &Path) {}
 /// Makes a copy of the project at its last commit, under `folder`. This can
 /// take a while, so it is no method: the bridge goes on meanwhile.
 pub fn create(folder: &Path, project: &Path) -> Result<(PathBuf, Worktree), String> {
+    // Git refuses to make two at the same moment, and two could choose the same name.
+    static ONE: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let _one = ONE.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     let repo = Repo::find(project).ok_or("only a git repository can be copied to work in")?;
     let title = repo.root().file_name().unwrap_or_default().to_string_lossy().into_owned();
     std::fs::create_dir_all(folder.join(&title)).map_err(|error| error.to_string())?;
@@ -168,6 +171,21 @@ mod tests {
     fn git(folder: &Path, args: &[&str]) {
         let identity = ["-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false"];
         assert!(Command::new("git").arg("-C").arg(folder).args(identity).args(args).status().unwrap().success());
+    }
+
+    #[test]
+    fn many_copies_are_made_at_once() {
+        let root = std::env::temp_dir().join(format!("tive-trees-{}", uuid::Uuid::new_v4()));
+        let project = root.join("shop");
+        std::fs::create_dir_all(&project).unwrap();
+        git(&project, &["init", "-q", "-b", "main"]);
+        git(&project, &["commit", "-qm", "first", "--allow-empty"]);
+        let made: Vec<_> = std::thread::scope(|scope| {
+            let all: Vec<_> = (0..12).map(|_| scope.spawn(|| create(&root.join("copies"), &project))).collect();
+            all.into_iter().map(|one| one.join().unwrap().unwrap().0).collect()
+        });
+        assert_eq!(made.iter().collect::<std::collections::BTreeSet<_>>().len(), 12);
+        std::fs::remove_dir_all(root).unwrap();
     }
 
     #[test]

@@ -69,6 +69,22 @@ impl State {
         if started.is_empty() { Err("none of them could start".into()) } else { Ok(started) }
     }
 
+    /// One of them got no copy to work in, so it does nothing at all.
+    pub(super) fn not_compared(&mut self, sid: &str, why: &str) {
+        self.kill(sid);
+        let parent = self.marks.children.get_mut(sid).map(|child| {
+            child.closed = true;
+            child.by.clone()
+        });
+        self.marks.archived.insert(sid.to_owned());
+        self.save_marks();
+        let name = self.sessions.get(sid).map_or("An agent", |session| session.kind.name);
+        crate::log!("{name} got no copy to work in: {why}");
+        if let Some(parent) = parent {
+            self.toast(&parent, &format!("{name} did not start, as it got no copy of the project: {why}"));
+        }
+    }
+
     /// `compare_keep {sid, block}`: the work of that one goes into the project.
     fn keep(&mut self, conn: u64, sid: &str, command: &Value) -> Result<(), String> {
         let block = text_of(command, "block").to_owned();

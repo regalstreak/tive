@@ -972,6 +972,14 @@ impl Workspace {
     /// While a shortcut is being changed, the next keys pressed become it.
     fn record(&mut self, keystroke: &gpui::Keystroke, cx: &mut Context<Self>) {
         let Some(id) = self.recording else { return };
+        if id == crate::settings::QUICK_KEY && keystroke.key != "escape" {
+            cx.stop_propagation();
+            match crate::quick::assign(keystroke, cx) {
+                Ok(()) => self.recording = None,
+                Err(why) => self.show_toast(why, cx),
+            }
+            return cx.notify();
+        }
         cx.stop_propagation();
         if keystroke.key == "escape" {
             self.recording = None;

@@ -32,6 +32,7 @@ mod plugins;
 mod prefs;
 mod projects;
 mod pulls;
+mod quick;
 mod schedules;
 mod service;
 mod settings;
@@ -115,6 +116,17 @@ fn bench(workspace: Entity<Workspace>, window: &mut Window) {
 
 /// Another window, with its own connection and its own open chat.
 pub fn open_window(wanted: Option<String>, computer: Option<String>, cx: &mut App) {
+    open_window_as(wanted, computer, None, cx, |_, _| {});
+}
+
+/// The same somewhere else and of another kind, and tells which one it is.
+pub fn open_window_as(
+    wanted: Option<String>,
+    computer: Option<String>,
+    place: Option<(Bounds<gpui::Pixels>, gpui::WindowKind)>,
+    cx: &mut App,
+    opened: impl FnOnce(gpui::WindowHandle<Workspace>, &mut App) + 'static,
+) {
     let benching = std::env::var_os("TIVE_BENCH").is_some();
     // For tests, which must not take the keyboard from whoever is typing.
     let background = benching || std::env::var_os("TIVE_BACKGROUND").is_some();
@@ -126,9 +138,12 @@ pub fn open_window(wanted: Option<String>, computer: Option<String>, cx: &mut Ap
         // Out of reach of the mouse of whoever is working.
         bounds.origin.x -= px(6000.);
     }
+    let is_quick = place.is_some();
+    let (bounds, kind) = place.unwrap_or((bounds, gpui::WindowKind::Normal));
     let options = WindowOptions {
         window_bounds: Some(WindowBounds::Windowed(bounds)),
-        window_min_size: Some(size(px(720.), px(480.))),
+        window_min_size: Some(size(px(if is_quick { 480. } else { 720. }), px(if is_quick { 320. } else { 480. }))),
+        kind,
         // Seen through on a Mac, where the sidebar is glass.
         window_background: match cfg!(mac) {
             true => WindowBackgroundAppearance::Transparent,
@@ -168,8 +183,9 @@ pub fn open_window(wanted: Option<String>, computer: Option<String>, cx: &mut Ap
         }
         workspace
     });
-    cx.spawn(async move |cx| {
-        if let Err(error) = opening.await {
+    cx.spawn(async move |cx| match opening.await {
+        Ok(handle) => cx.update(|cx| opened(handle, cx)),
+        Err(error) => {
             eprintln!("could not open a window: {error:#}");
             cx.update(|cx| cx.quit());
         }
@@ -196,6 +212,9 @@ fn main() {
         let computer = computers.current();
         cx.set_global(computers);
         key_file::follow(cx);
+        if let Err(why) = quick::listen(cx) {
+            eprintln!("no key for the quick window: {why}");
+        }
         keys::apply(cx);
         #[cfg(mac)]
         mac::text_views_go_first();

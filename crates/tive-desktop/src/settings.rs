@@ -153,6 +153,8 @@ pub enum SettingsTab {
     About,
 }
 
+/// The key of the quick window, while a new one is recorded.
+pub const QUICK_KEY: &str = "quick window";
 const NETWORK: &str = "https://github.com/regalstreak/tive/blob/plugins/docs/NETWORK.md";
 
 const TABS: [(SettingsTab, &str, &str); 9] = [
@@ -939,7 +941,40 @@ impl Workspace {
             ui::button("key-file", "Edit", &theme).on_click(cx.listener(|this, _, _, cx| this.edit_key_file(cx))),
             &theme,
         );
-        page = page.child(div().h(px(14.))).child(ui::card([row.into_any_element()], &theme));
+        let quick = crate::quick::IS_THERE.then(|| {
+            let recording = self.recording == Some(QUICK_KEY);
+            let label = match () {
+                () if recording => "Press keys…".to_owned(),
+                () if prefs.quick_key.is_empty() => "None".to_owned(),
+                () => gpui::Keystroke::parse_with_os(&prefs.quick_key, keys::HERE)
+                    .map_or_else(|_| prefs.quick_key.clone(), |keystroke| keys::printed(&keystroke)),
+            };
+            let control = div()
+                .flex()
+                .items_center()
+                .gap_2()
+                .when(!prefs.quick_key.is_empty() && !recording, |d| {
+                    d.child(ui::button("quick-off", "Off", &theme).on_click(cx.listener(|_, _, _, cx| {
+                        crate::quick::clear(cx);
+                        cx.notify();
+                    })))
+                })
+                .child(ui::button("quick-key", label, &theme).min_w(px(72.)).justify_center().on_click(cx.listener(
+                    |this, _, _, cx| {
+                        this.recording = if this.recording == Some(QUICK_KEY) { None } else { Some(QUICK_KEY) };
+                        cx.notify();
+                    },
+                )));
+            ui::setting(
+                "Quick window",
+                Some("One key brings a small Tive over any app, and puts it away again. Such as ⌥Space".into()),
+                control,
+                &theme,
+            )
+            .into_any_element()
+        });
+        let rows: Vec<_> = [Some(row.into_any_element()), quick].into_iter().flatten().collect();
+        page = page.child(div().h(px(14.))).child(ui::card(rows, &theme));
         for (title, ids) in GROUPS {
             let shortcuts = ids.iter().filter_map(|id| keys::find(id));
             let rows: Vec<_> = shortcuts.map(|shortcut| self.render_shortcut(shortcut, &prefs, theme, cx)).collect();
