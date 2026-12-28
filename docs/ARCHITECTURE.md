@@ -384,6 +384,8 @@ with the bridge, and are the same on every device. The bridge keeps the last
   `settings`. `Look::made_readable` puts colors right that cannot be read on their background. Without one, each app has its own.
 - **From command to command.** Where a shell says that output begins (`OSC 133;C`, as fish does by itself), the core marks the line
   above in the grid, so the mark moves and folds with it. `go_to_command` scrolls there: ⌘↑ and ⌘↓.
+- **Where a shell is** (`at` in `terminals`, from `OSC 7`), if that is not where it began. The tab is called so, and a terminal opened
+  beside it begins there. A folder of another computer, over ssh, is not taken for one here.
 - **Copy mode** (`copy_mode.rs` in the core): going through a terminal by keyboard as in vi, to select, search and copy.
   It uses the vi cursor of the engine; `copy_mode_key` takes every key while it is on, and `copy_mode_says` is the line at the foot.
 - **Undo close.** `terminal_close` with `undo` (what the apps send) takes a terminal out of sight

@@ -970,6 +970,8 @@ pub struct Shell {
     pub called: Option<String>,
     /// It rang, and nobody typed there since.
     pub rang: bool,
+    /// Where its shell is, if that is not where it began.
+    pub at: Option<String>,
 }
 
 /// A command with a terminal of its own.
@@ -1007,6 +1009,10 @@ impl Shell {
         match &self.name {
             Some(name) => name.clone(),
             None if self.called.is_some() => self.called.clone().unwrap_or_default(),
+            None if self.at.is_some() => {
+                let at = self.at.as_deref().unwrap_or_default().trim_end_matches('/');
+                at.rsplit('/').next().unwrap_or(at).to_owned()
+            }
             None if self.number < 2 => "Terminal".into(),
             None => format!("Terminal {}", self.number),
         }

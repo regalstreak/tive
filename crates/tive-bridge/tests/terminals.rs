@@ -300,3 +300,28 @@ fn a_tab_is_called_what_its_program_says_and_shows_that_it_rang() {
         f["type"] == "terminals" && f["terminals"][0]["title"].is_null() && f["terminals"][0]["rang"] == false
     });
 }
+
+#[test]
+fn a_shell_says_where_it_is_and_one_beside_it_begins_there() {
+    let bridge = Bridge::start();
+    let project = bridge.project("where").canonicalize().unwrap();
+    std::fs::create_dir_all(project.join("deep")).unwrap();
+    let mut app = bridge.connect();
+    let (sid, _) = app.new_chat(&project);
+    let from = app.mark();
+    app.send(json!({"type": "terminal_new", "sid": sid}));
+    let first = text(&app.wait_type(from, "terminal_started"), "terminal").to_owned();
+    // Fish says it by itself; for others the line does.
+    let deep = project.join("deep");
+    run(&mut app, &first, &format!("cd deep; printf '\\033]7;file://localhost{}\\007'", deep.display()));
+    app.wait(from, "where it is", |f| {
+        f["type"] == "terminals" && f["terminals"][0]["at"].as_str().is_some_and(|at| at.ends_with("/deep"))
+    });
+    let from = app.mark();
+    app.send(json!({"type": "terminal_new", "sid": sid, "beside": first}));
+    let second = text(&app.wait_type(from, "terminal_started"), "terminal").to_owned();
+    view(&mut app, &second);
+    let from = app.mark();
+    run(&mut app, &second, "echo at=(pwd) at=$PWD");
+    assert!(read_until(&mut app, &second, from, "/where/deep").contains("/where/deep"));
+}

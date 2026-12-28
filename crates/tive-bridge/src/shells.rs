@@ -45,12 +45,39 @@ struct Answers {
     told: Arc<Mutex<Told>>,
 }
 
+/// The same folder, whatever links lead there.
+fn same(one: &Path, other: &Path) -> bool {
+    let real = |path: &Path| crate::config::real(&path).unwrap_or_else(|_| path.to_owned());
+    one == other || real(one) == real(other)
+}
+
 /// What a program says about itself.
 #[derive(Clone, Debug, Default, PartialEq)]
 struct Told {
     title: Option<String>,
+    /// Where its shell is now, if it says so.
+    folder: Option<PathBuf>,
     /// It rang, and nobody typed there since.
     rang: bool,
+}
+
+/// The last folder that a shell said it is in: `OSC 7 ; file://computer/path`, ended by BEL or ST.
+/// Only one of this computer: over ssh it is a folder there.
+fn folder_in(bytes: &[u8]) -> Option<PathBuf> {
+    const START: &[u8] = b"\x1b]7;file://";
+    let at = bytes.windows(START.len()).rposition(|part| part == START)? + START.len();
+    let end = bytes[at..].iter().position(|byte| matches!(byte, 7 | 0x1b))?;
+    let said = std::str::from_utf8(&bytes[at..at + end]).ok()?;
+    let (host, path) = said.split_at(said.find('/')?);
+    let own = gethostname::gethostname().to_string_lossy().to_lowercase();
+    let host = host.to_lowercase();
+    let short = |name: &str| name.split('.').next().unwrap_or_default().to_owned();
+    if !host.is_empty() && host != "localhost" && short(&host) != short(&own) {
+        return None;
+    }
+    let path = percent_encoding::percent_decode_str(path).decode_utf8().ok()?;
+    let path = PathBuf::from(path.as_ref());
+    path.is_dir().then_some(path)
 }
 
 /// What a tab can say of a title. That of a prompt is mostly `me@computer:~/folder`,
@@ -300,7 +327,8 @@ impl Shells {
         shells.sort_by_key(|(_, shell)| (&shell.folder, shell.number));
         let shells = shells.into_iter().map(|(id, shell)| {
             json!({"id": id, "folder": shell.folder, "number": shell.number, "name": shell.name, "job": shell.job,
-                "title": shell.said.title, "rang": shell.said.rang})
+                "title": shell.said.title, "rang": shell.said.rang,
+                "at": shell.said.folder.as_ref().filter(|at| !same(at, &shell.folder))})
         });
         let tabs: Vec<_> = self.tabs.iter().map(Pane::wire).collect();
         json!({"type": "terminals", "terminals": shells.collect::<Vec<_>>(), "tabs": tabs})
@@ -439,12 +467,14 @@ impl Shells {
     fn run(&mut self, id: &str, words: &[String], folder: &Path, command: &Value) -> anyhow::Result<String> {
         anyhow::ensure!(self.all.len() < MOST, "{MOST} terminals are open; close one first");
         let size = size(command);
-        self.launch(id, words, folder, size);
+        // Beside another one, it begins where that is now.
+        let beside = command["beside"].as_str().unwrap_or_default();
+        let at = self.folder_of(beside).filter(|_| !command["run"].is_string());
+        self.launch(id, words, at.as_deref().unwrap_or(folder), size);
         let taken: Vec<_> = self.all.values().filter(|s| s.folder == folder).map(|s| s.number).collect();
         let number = (1..).find(|n| !taken.contains(n)).unwrap_or(1);
         self.add(id, folder, number, None, size, 0);
         let id = id.to_owned();
-        let beside = command["beside"].as_str().unwrap_or_default();
         match self.tabs.iter().position(|tab| tab.has(beside)) {
             Some(at) => {
                 self.splits += 1;
@@ -648,6 +678,9 @@ impl Shells {
         let Some(shell) = self.all.get_mut(id) else { return out };
         shell.is_new = true;
         shell.parser.advance(&mut shell.term, bytes);
+        if let Some(folder) = folder_in(bytes) {
+            shell.told.lock().unwrap_or_else(PoisonError::into_inner).folder = Some(folder);
+        }
         shell.kept.extend_from_slice(bytes);
         // Now and then rather than with every byte.
         if shell.kept.len() > KEPT * 2 {
@@ -661,6 +694,12 @@ impl Shells {
             shell.next(id, conn, &mut out);
         }
         out
+    }
+
+    /// Where the shell of one is now.
+    pub fn folder_of(&self, id: &str) -> Option<PathBuf> {
+        let shell = self.all.get(id)?;
+        shell.told.lock().unwrap_or_else(PoisonError::into_inner).folder.clone().filter(|folder| folder.is_dir())
     }
 
     /// Whether a program calls itself something else now, or rang. The apps are to be told then.
@@ -790,8 +829,26 @@ fn shell() -> Vec<String> {
 
 #[cfg(test)]
 mod tests {
-    use super::{Instant, Link, Pane, Shells, worth};
+    use super::{Instant, Link, Pane, Shells, folder_in, worth};
     use serde_json::json;
+
+    #[test]
+    fn the_folder_of_a_shell_is_taken_from_what_it_says() {
+        let here =
+            std::env::temp_dir().canonicalize().unwrap().join(format!("tive at {}", uuid::Uuid::new_v4().simple()));
+        std::fs::create_dir_all(&here).unwrap();
+        let said = |host: &str, end: &str| {
+            format!("a\u{1b}]7;file://{host}{}{end}b", here.to_string_lossy().replace(' ', "%20")).into_bytes()
+        };
+        #[cfg(unix)]
+        {
+            assert_eq!(folder_in(&said("", "\u{7}")), Some(here.clone()));
+            assert_eq!(folder_in(&said("localhost", "\u{1b}\\")), Some(here.clone()));
+        }
+        assert_eq!(folder_in(&said("other-computer", "\u{7}")), None);
+        assert_eq!(folder_in(b"\x1b]7;file:///no/such/folder\x07"), None);
+        std::fs::remove_dir_all(here).unwrap();
+    }
 
     #[test]
     fn only_titles_that_say_something_are_shown() {
