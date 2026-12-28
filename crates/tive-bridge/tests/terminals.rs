@@ -304,8 +304,8 @@ fn a_tab_is_called_what_its_program_says_and_shows_that_it_rang() {
 #[test]
 fn a_shell_says_where_it_is_and_one_beside_it_begins_there() {
     let bridge = Bridge::start();
+    std::fs::create_dir_all(bridge.project("where").join("deep")).unwrap();
     let project = bridge.project("where").canonicalize().unwrap();
-    std::fs::create_dir_all(project.join("deep")).unwrap();
     let mut app = bridge.connect();
     let (sid, _) = app.new_chat(&project);
     let from = app.mark();
@@ -322,6 +322,6 @@ fn a_shell_says_where_it_is_and_one_beside_it_begins_there() {
     let second = text(&app.wait_type(from, "terminal_started"), "terminal").to_owned();
     view(&mut app, &second);
     let from = app.mark();
-    run(&mut app, &second, "echo at=(pwd) at=$PWD");
+    run(&mut app, &second, "echo at=$PWD");
     assert!(read_until(&mut app, &second, from, "/where/deep").contains("/where/deep"));
 }
