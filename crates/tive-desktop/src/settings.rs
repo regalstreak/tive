@@ -225,6 +225,7 @@ const GROUPS: [(&str, &[&str]); 5] = [
             "terminal-panel",
             "split-right",
             "split-down",
+            "copy-mode",
             "schedules",
             "settings",
             "computer",

@@ -21,6 +21,7 @@ use tive_core::replica::Pane;
 use tive_core::terminal::{self, Cursor, Ink, Key, Screen, Size};
 
 use crate::blocks::Block;
+use crate::glass::{Glass, Material as _};
 use crate::keys::{Copy, FocusDown, FocusLeft, FocusRight, FocusUp, Paste};
 use crate::motion::{Glide, between};
 use crate::palette::Kind;
@@ -324,6 +325,30 @@ impl Terminal {
             control: held.control,
             command: held.platform,
         };
+        if self.engine.is_in_copy_mode() {
+            // The app keeps its own shortcuts.
+            if key.command {
+                return;
+            }
+            if let tive_core::copy_mode::Did::Copied(text) = self.engine.copy_mode_key(&key) {
+                cx.write_to_clipboard(ClipboardItem::new_string(text));
+                cx.emit(Say(json!({"type": "copied"})));
+            }
+            cx.stop_propagation();
+            return cx.notify();
+        }
+        let page = match (&*key.name, key.shift, key.command) {
+            ("pageup", true, false) | ("pageup", false, true) => Some(Scroll::PageUp),
+            ("pagedown", true, false) | ("pagedown", false, true) => Some(Scroll::PageDown),
+            ("home", _, true) => Some(Scroll::Top),
+            ("end", _, true) => Some(Scroll::Bottom),
+            _ => None,
+        };
+        if let Some(page) = page.filter(|_| !self.engine.is_full_screen()) {
+            self.engine.term.scroll_display(page);
+            cx.stop_propagation();
+            return cx.notify();
+        }
         if let Some(bytes) = self.engine.key(&key) {
             // Whoever types has it in their size.
             if self.room.is_some_and(|room| room != self.engine.size()) {
@@ -360,6 +385,27 @@ impl Render for Terminal {
             .on_key_down(cx.listener(|this, event, _, cx| this.key_down(event, cx)))
             .on_action(cx.listener(|this, _: &Copy, _, cx| this.copy(cx)))
             .on_action(cx.listener(|this, _: &Paste, _, cx| this.paste(cx)))
+            .on_action(cx.listener(|this, _: &crate::keys::SelectAll, _, cx| {
+                this.engine.select_all();
+                cx.notify();
+            }))
+            .on_action(cx.listener(|this, _: &crate::keys::CopyMode, _, cx| {
+                this.engine.toggle_copy_mode();
+                cx.notify();
+            }))
+            .relative()
+            .children(self.engine.is_in_copy_mode().then(|| {
+                div()
+                    .absolute()
+                    .right(px(10.))
+                    .bottom(px(8.))
+                    .px(px(10.))
+                    .py(px(4.))
+                    .glass(Glass::Menu, 9., &theme)
+                    .text_size(px(12.))
+                    .text_color(theme.soft)
+                    .child(self.engine.copy_mode_says())
+            }))
             .on_mouse_down(MouseButton::Left, cx.listener(Self::mouse_down))
             .on_mouse_move(cx.listener(|this, event, _, cx| this.mouse_move(event, cx)))
             .on_mouse_up(MouseButton::Left, cx.listener(|this, _, _, _| this.selecting = false))

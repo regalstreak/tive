@@ -54,6 +54,7 @@ actions!(
         ChooseAccess,
         ChooseFolder,
         ShowIssues,
+        CopyMode,
         CompareAgents,
         ChooseComputer,
         InParallel,
@@ -147,6 +148,7 @@ shortcuts! {
     "parallel", "Do what is typed in parallel", "cmd-shift-enter", None, InParallel;
     "folder", "Choose folder", "cmd-o", Some("folder"), ChooseFolder;
     "compare", "Give what is typed to several agents", "", Some("compare"), CompareAgents;
+    "copy-mode", "Select in the terminal by keyboard", "cmd-shift-c", None, CopyMode;
     "issues", "Work on an issue", "", Some("issues"), ShowIssues;
     "attach", "Attach files", "cmd-u", None, AttachFiles;
     "computer", "Switch computer", "", Some("computer"), ChooseComputer;

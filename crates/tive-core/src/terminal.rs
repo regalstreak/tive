@@ -13,6 +13,8 @@ use base64::Engine as _;
 use base64::prelude::BASE64_STANDARD;
 use serde_json::{Value, json};
 
+use crate::copy_mode::CopyMode;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Size {
     pub columns: usize,
@@ -90,12 +92,14 @@ pub struct Terminal {
     parser: Processor,
     copied: Copied,
     size: Size,
+    pub(crate) copy_mode: CopyMode,
 }
 
 impl Terminal {
     pub fn new(size: Size) -> Self {
         let copied = Copied::default();
-        Self { term: Term::new(Config::default(), &size, copied.clone()), parser: Processor::new(), copied, size }
+        let term = Term::new(Config::default(), &size, copied.clone());
+        Self { term, parser: Processor::new(), copied, size, copy_mode: CopyMode::default() }
     }
 
     /// Takes a `terminal_output`. Returns what a program put on the clipboard.
