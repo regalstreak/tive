@@ -147,6 +147,10 @@ class Store(private val context: Context) {
 
     /** What is said while the agent works reaches it at once. The same on all devices. */
     var steers by mutableStateOf(true)
+    /** The colors of terminals in the dark and in the light, if not the usual ones; and all there are, once asked for. */
+    var lookDark by mutableStateOf<TerminalLook?>(null)
+    var lookLight by mutableStateOf<TerminalLook?>(null)
+    var looks by mutableStateOf<List<TerminalLook>?>(null)
     var prompts by mutableStateOf<List<SavedPrompt>>(emptyList())
     /** Open ones of the project; null while they are asked for. */
     var issues by mutableStateOf<List<Issue>?>(null)
@@ -262,7 +266,14 @@ class Store(private val context: Context) {
                 list.filter { it.blocked }.forEach(::waited)
             }
         }
-        "settings" -> ({ steers = update.flag("steers") })
+        "settings" -> {
+            val (now, dark, light) = Triple(update.flag("steers"), update.read<TerminalLook>("lookDark"), update.read<TerminalLook>("lookLight"));
+            { steers = now; lookDark = dark; lookLight = light }
+        }
+        "looks" -> {
+            val list = update.read<List<TerminalLook>>("looks").orEmpty();
+            { looks = list }
+        }
         "issues" -> {
             val list = update.read<List<Issue>>("issues").orEmpty()
             val problem = update.text("problem");

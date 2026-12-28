@@ -76,6 +76,8 @@ sealed interface Sheet {
     /** An MCP server, by name: which agents have it. Null for a new one. */
     data class Server(val name: String?) : Sheet
     data object Skills : Sheet
+    /** Colors of terminals, for the dark or for the light. */
+    data class Looks(val dark: Boolean) : Sheet
     data object Add : Sheet
     data object Folders : Sheet
     data object Usage : Sheet

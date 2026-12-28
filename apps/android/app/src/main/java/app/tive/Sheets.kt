@@ -58,6 +58,7 @@ fun Sheets(store: Store, nav: Navigator, pickers: Pickers, sheet: Sheet) {
         Sheet.Compare -> CompareSheet(store, close)
         is Sheet.Server -> ServerSheet(store, sheet.name, close)
         Sheet.Skills -> SkillsSheet(store)
+        is Sheet.Looks -> LooksSheet(store, sheet.dark, close)
         is Sheet.Prompts -> PromptsSheet(store, sheet.fresh, close)
         Sheet.Add -> Add(store, nav, pickers, close)
         Sheet.Folders -> Folders(store, close)

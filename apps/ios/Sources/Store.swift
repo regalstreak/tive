@@ -35,6 +35,10 @@ enum Mark: Int { case blocked, working, unseen }
     private(set) var comments: [LineComment] = []
     /// What is said while the agent works reaches it at once. The same on all devices.
     var steers = true
+    /// The colors of terminals in the dark and in the light, if not the usual ones; and all there are, once asked for.
+    private(set) var lookDark: Look?
+    private(set) var lookLight: Look?
+    private(set) var looks: [Look]?
 
     private(set) var open: String?
     private(set) var loading = false
@@ -197,8 +201,11 @@ enum Mark: Int { case blocked, working, unseen }
                 }
             }
         case "settings":
-            let now = u["steers"].flag
-            return { [self] in steers = now }
+            let now = u["steers"].flag, dark = Look(u["lookDark"]), light = Look(u["lookLight"])
+            return { [self] in (steers, lookDark, lookLight) = (now, dark, light) }
+        case "looks":
+            let list = u["looks"].list.compactMap(Look.init)
+            return { [self] in looks = list }
         case "issues":
             let list = u["issues"].list.map(Issue.init), problem = u["problem"].text
             return { [self] in (issues, issuesProblem) = (list, problem) }

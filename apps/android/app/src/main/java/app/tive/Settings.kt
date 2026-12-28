@@ -150,6 +150,10 @@ fun SettingsPage(store: Store, nav: Navigator, askToNotify: () -> Unit, onBack: 
                         store.prefs.appearance = looks[it]
                     }
                 }
+                Rule(16.dp)
+                Line("Terminal in the dark", store.lookDark?.name ?: "The usual colours", onTap = { nav.sheet = Sheet.Looks(true) }) { Icon("right", size = 15.dp, color = colors.faint) }
+                Rule(16.dp)
+                Line("Terminal in the light", store.lookLight?.name ?: "The usual colours", onTap = { nav.sheet = Sheet.Looks(false) }) { Icon("right", size = 15.dp, color = colors.faint) }
             }
         }
         val context = androidx.compose.ui.platform.LocalContext.current

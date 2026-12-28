@@ -9,6 +9,7 @@ mod events;
 mod kept;
 mod kit;
 mod layouts;
+mod looks;
 mod notice;
 mod prompts;
 mod scratch;
@@ -127,6 +128,11 @@ pub enum Msg {
     /// Something that was put away until later is due back.
     Later,
     LookAtPulls,
+    /// Terminals have these colors from now on.
+    Look {
+        dark: bool,
+        look: Option<Box<tive_core::look::Look>>,
+    },
     /// Programs in terminals call themselves something else.
     Titles,
     /// An agent was updated, or not.
@@ -1014,6 +1020,7 @@ impl State {
             }
             Msg::Later => self.later_due(),
             Msg::LookAtPulls => self.look_at_pulls(),
+            Msg::Look { dark, look } => self.use_look(dark, look.map(|look| *look)),
             Msg::Titles => {
                 self.titles_wait = false;
                 self.shells.take_titles();
@@ -3355,6 +3362,7 @@ impl State {
             || self.compare_command(conn, &command)
             || self.update_command(conn, &command)
             || self.kit_command(conn, &command)
+            || self.look_command(conn, &command)
             || self.scratch_command(conn, &command)
             || self.settings_command(conn, &command)
         {

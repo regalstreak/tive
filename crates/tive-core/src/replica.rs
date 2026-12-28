@@ -12,6 +12,7 @@ use serde_json::{Value, json};
 use tive_proto::{ChatMessage, Role};
 
 use crate::client::Event;
+use crate::look::Look;
 use crate::parts::{OpenView, Plugin, Seen};
 
 pub const PAGE: usize = 80;
@@ -102,6 +103,8 @@ pub enum Change {
     Usage,
     /// How the updates of agents go.
     Updates,
+    /// Which colors there are for terminals.
+    Looks,
     /// Which MCP servers and skills the agents have.
     Kit,
     /// Open issues of the project, or why that is not known.
@@ -1071,6 +1074,11 @@ pub struct Replica {
     pub month: f64,
     /// What is said while the agent works waits until it is done, instead of steering it.
     pub waits: bool,
+    /// The colors of terminals in the dark and in the light, if not the usual ones.
+    pub look_dark: Option<Look>,
+    pub look_light: Option<Look>,
+    /// Those there are. None until they were asked for.
+    pub looks: Option<Vec<Look>>,
     pub terminals: Vec<Shell>,
     /// Every project's layout, as the bridge keeps it: `{folder, rev, layout}`.
     pub layouts: Vec<Value>,
@@ -1542,6 +1550,8 @@ impl Replica {
             "status" => self.status(&frame),
             "settings" => {
                 self.waits = frame["steers"] == false;
+                let look = |key: &str| parse::<Option<Look>>(&frame[key]).filter(|look| look.ansi.len() == 16);
+                (self.look_dark, self.look_light) = (look("lookDark"), look("lookLight"));
                 vec![Change::Settings]
             }
             "prompts" => {
@@ -1557,6 +1567,16 @@ impl Replica {
             "kit" => {
                 self.kit = Some(parse(&frame));
                 vec![Change::Kit]
+            }
+            "looks" => {
+                self.looks = Some(parse(&frame["looks"]));
+                vec![Change::Looks]
+            }
+            "look_imported" => {
+                let (name, when) =
+                    (parse::<String>(&frame["name"]), if frame["dark"] == true { "dark" } else { "light" });
+                self.request(json!({"type": "looks"}));
+                vec![Change::Toast(format!("{name} is used in the {when} now"))]
             }
             "agents_update" => {
                 self.updates = parse(&frame["updates"]);

@@ -111,6 +111,10 @@ struct SettingsPage: View {
                         Rule(inset: 16)
                         let looks = ["system", "light", "dark"]
                         Line(title: "Appearance") { Choices(names: ["Auto", "Light", "Dark"], chosen: looks.firstIndex(of: prefs.appearance) ?? 0) { prefs.appearance = looks[$0] } }
+                        Rule(inset: 16)
+                        Line(title: "Terminal in the dark", detail: store.lookDark?.name ?? "The usual colours", onTap: { nav.sheet = .looks(true) }) { Icon("right", 15, .faint) }
+                        Rule(inset: 16)
+                        Line(title: "Terminal in the light", detail: store.lookLight?.name ?? "The usual colours", onTap: { nav.sheet = .looks(false) }) { Icon("right", 15, .faint) }
                     }
                     let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? ""
                     Text("Tive \(version). Connects straight to your computer when it can, and is always encrypted.").type(13, .faint).padding(.horizontal, 6).padding(.vertical, 18)

@@ -11,6 +11,8 @@ private let lightInks: [UInt32] = [
 
 /// Draws the screen the core keeps, and takes what a keyboard types letter by letter.
 final class TerminalView: UIView, UIKeyInput, UITextInputTraits {
+    /// Colors that the user chose, instead of ours.
+    var look: Look? { didSet { if look != oldValue { setNeedsDisplay() } } }
     var screen: Screen? { didSet { setNeedsDisplay(); accessibilityValue = screen.map(spoken) } }
     var onSize: (Int, Int) -> Void = { _, _ in }
     var onKey: (_ name: String, _ text: String?, _ held: UIKeyModifierFlags) -> Void = { _, _, _ in }
@@ -103,9 +105,9 @@ final class TerminalView: UIView, UIKeyInput, UITextInputTraits {
 
     private func color(_ number: Int) -> UIColor {
         switch number {
-        case -1: UIColor(.ink).resolvedColor(with: traitCollection)
-        case -2: UIColor(.canvas).resolvedColor(with: traitCollection)
-        case 0..<16: UIColor(Color((traitCollection.userInterfaceStyle == .light ? lightInks : darkInks)[number]))
+        case -1: look.map { UIColor(Color($0.foreground)) } ?? UIColor(.ink).resolvedColor(with: traitCollection)
+        case -2: look.map { UIColor(Color($0.background)) } ?? UIColor(.canvas).resolvedColor(with: traitCollection)
+        case 0..<16: look.map { UIColor(Color($0.ansi[number])) } ?? UIColor(Color((traitCollection.userInterfaceStyle == .light ? lightInks : darkInks)[number]))
         default: UIColor(Color(UInt32(number & 0xFFFFFF)))
         }
     }
@@ -175,7 +177,7 @@ final class TerminalView: UIView, UIKeyInput, UITextInputTraits {
 extension TerminalView: UIGestureRecognizerDelegate {}
 
 private struct TerminalScreen: UIViewRepresentable {
-    let screen: Screen?, onMade: (TerminalView) -> Void, change: (TerminalView) -> Void
+    let screen: Screen?, look: Look?, onMade: (TerminalView) -> Void, change: (TerminalView) -> Void
 
     func makeUIView(context: Context) -> TerminalView {
         let view = TerminalView()
@@ -183,11 +185,13 @@ private struct TerminalScreen: UIViewRepresentable {
         return view
     }
 
-    func updateUIView(_ view: TerminalView, context: Context) { change(view); view.screen = screen }
+    func updateUIView(_ view: TerminalView, context: Context) { change(view); view.look = look; view.screen = screen }
 }
 
 struct TerminalPage: View {
     @Environment(Store.self) private var store
+    @Environment(\.colorScheme) private var scheme
+    private var look: Look? { scheme == .dark ? store.lookDark : store.lookLight }
     @Environment(Navigator.self) private var nav
     @State private var asked: String?
     @State private var control = false
@@ -204,7 +208,7 @@ struct TerminalPage: View {
             }.padding(.trailing, 8)
             VStack(spacing: 0) {
             ZStack {
-                TerminalScreen(screen: store.screen?.terminal == shell?.id ? store.screen : nil, onMade: { view = $0 }) { view in
+                TerminalScreen(screen: store.screen?.terminal == shell?.id ? store.screen : nil, look: look, onMade: { view = $0 }) { view in
                     view.onSize = { columns, lines in DispatchQueue.main.async { room = [columns, lines] } }
                     view.onKey = { name, text, held in key(name, text, hold: control || held.contains(.control), shift: held.contains(.shift), alt: held.contains(.alternate)) }
                     view.onText = { store.terminal("key", ["key": "", "text": $0]) }
@@ -232,7 +236,7 @@ struct TerminalPage: View {
             // Beside the keys, which scroll, so that it is always there.
             RoundButton("chat", "Add to message", lit: .quiet) { store.draft.quote("From the terminal:", "", store.terminalText()); nav.leave() }.padding(.trailing, 6)
             }
-            }.background(Color.canvas.ignoresSafeArea(edges: .bottom))
+            }.background((look.map { Color($0.background) } ?? .canvas).ignoresSafeArea(edges: .bottom))
         }
         // The first terminal of a project starts when someone looks for it.
         .onChange(of: [shell?.id, store.open, "\(store.connected)"], initial: true) {

@@ -355,6 +355,11 @@ impl Workspace {
     }
 
     fn render_general(&self, theme: Theme, cx: &Context<Self>) -> gpui::Div {
+        let replica = &self.transcript.read(cx).replica;
+        let name = |look: &Option<tive_core::look::Look>, usual: &str| {
+            look.as_ref().map_or_else(|| usual.to_owned(), |look| look.name.clone())
+        };
+        let look_names = (name(&replica.look_dark, "Dark: Tive"), name(&replica.look_light, "Light: Tive"));
         let prefs = cx.global::<Prefs>().clone();
         let appearance = [("System", Appearance::System), ("Dark", Appearance::Dark), ("Light", Appearance::Light)];
         let sizes = [("Small", 13.), ("Default", 14.), ("Large", 16.)];
@@ -371,6 +376,17 @@ impl Workspace {
                 "Text size",
                 None,
                 choices("size", &sizes, prefs.text_size, theme, |v, p| p.text_size = v),
+                &theme,
+            )
+            .into_any_element(),
+            ui::setting(
+                "Terminal colours",
+                Some("In the dark and in the light, on all your devices".into()),
+                div().flex().gap(px(6.)).children([true, false].map(|dark| {
+                    let used = if dark { &look_names.0 } else { &look_names.1 };
+                    ui::button(if dark { "look-dark" } else { "look-light" }, used.clone(), &theme)
+                        .on_click(cx.listener(move |this, _, window, cx| this.show_looks(dark, window, cx)))
+                })),
                 &theme,
             )
             .into_any_element(),

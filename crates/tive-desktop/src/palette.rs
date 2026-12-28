@@ -55,6 +55,9 @@ pub enum Choice {
     /// To be one of those that do the same.
     Compare(String),
     StartCompare,
+    /// None is the usual one.
+    Look(Option<String>),
+    ImportLook,
     /// A view of a plugin.
     View(String, String),
     /// A command of a plugin.
@@ -89,6 +92,8 @@ pub enum Kind {
     Issues,
     /// Agents to give the same task to.
     Compare,
+    /// Colors of terminals, for the dark or the light.
+    Looks(bool),
     /// Text for a chat's new name.
     Rename(String),
     /// The same for the tab of a terminal.
@@ -187,6 +192,7 @@ impl Workspace {
             Kind::Computers => ("Switch computer", String::new()),
             Kind::Issues => ("Search issues", String::new()),
             Kind::Compare => ("Which agents do it?", String::new()),
+            Kind::Looks(dark) => (if *dark { "Search dark themes" } else { "Search light themes" }, String::new()),
             Kind::Rename(sid) => {
                 let sessions = &self.transcript.read(cx).replica.sessions;
                 let title = sessions.iter().find(|s| s.sid == *sid).map(|s| s.title().to_owned());
@@ -475,6 +481,32 @@ impl Workspace {
                 };
                 known.chain([add]).collect()
             }
+            Kind::Looks(dark) => {
+                let used = if *dark { &replica.look_dark } else { &replica.look_light };
+                let item = |label: &str, detail: &str, icon, current, choice| Item {
+                    label: label.to_owned(),
+                    detail: detail.to_owned(),
+                    icon,
+                    current,
+                    choice,
+                };
+                let own = [
+                    item("Tive", "The usual one", Some("terminal"), used.is_none(), Choice::Look(None)),
+                    item(
+                        "Bring one…",
+                        "A file of Ghostty, iTerm or VS Code",
+                        Some("folder-open"),
+                        false,
+                        Choice::ImportLook,
+                    ),
+                ];
+                let all = replica.looks.iter().flatten().filter(|look| look.is_dark() == *dark);
+                let all = all.map(|look| {
+                    let current = used.as_ref().is_some_and(|used| used.name == look.name);
+                    item(&look.name, "", Some("circle"), current, Choice::Look(Some(look.name.clone())))
+                });
+                own.into_iter().chain(all).collect()
+            }
             Kind::Compare => {
                 let chosen = &self.comparing;
                 let start = (chosen.len() > 1).then(|| Item {
@@ -632,9 +664,53 @@ impl Workspace {
             Choice::Into(path) => self.list_folders(&path, cx),
             Choice::Compare(_) => {}
             Choice::StartCompare => self.start_compare(cx),
+            Choice::Look(name) => {
+                let dark = matches!(kind, Kind::Looks(true));
+                self.request(json!({"type": "look_use", "name": name, "dark": dark}), cx);
+            }
+            Choice::ImportLook => self.import_look(window, cx),
             Choice::Computer(id) => self.look_at_computer(id, window, cx),
             Choice::AddComputer => self.add_computer(window, cx),
         }
+    }
+
+    pub fn show_looks(&mut self, dark: bool, window: &mut Window, cx: &mut Context<Self>) {
+        self.request(json!({"type": "looks"}), cx);
+        self.show_palette(Kind::Looks(dark), window, cx);
+    }
+
+    pub fn looks_listed(&mut self, cx: &mut Context<Self>) {
+        let Some(kind) = self.palette.as_ref().map(|p| p.kind.clone()).filter(|kind| matches!(kind, Kind::Looks(_)))
+        else {
+            return;
+        };
+        let items = self.palette_items(&kind, "", cx);
+        if let Some(palette) = &mut self.palette {
+            palette.items = items;
+        }
+        self.filter_palette(cx);
+        if let Some(palette) = &mut self.palette {
+            palette.selected = palette.shown.iter().position(|ix| palette.items[*ix].current).unwrap_or(0);
+            palette.scroll.scroll_to_item(palette.selected, ScrollStrategy::Center);
+        }
+    }
+
+    /// From a file of this computer.
+    fn import_look(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let options =
+            gpui::PathPromptOptions { files: true, directories: false, multiple: false, prompt: Some("Use".into()) };
+        let chosen = cx.prompt_for_paths(options);
+        cx.spawn_in(window, async move |this, cx| {
+            let Ok(Ok(Some(paths))) = chosen.await else { return };
+            let Some(path) = paths.into_iter().next() else { return };
+            let name = path.file_name().unwrap_or_default().to_string_lossy().into_owned();
+            let text = std::fs::read_to_string(&path).unwrap_or_default();
+            this.update(cx, |this, cx| {
+                this.request(json!({"type": "look_import", "name": name, "text": text}), cx);
+            })
+            .ok();
+        })
+        .detach();
     }
 
     /// Asks which agents are to do what is typed, each for itself.
@@ -860,7 +936,29 @@ impl Workspace {
                             Choice::Folder(path) => Some(this.project_icon(path, 18., &theme, cx)),
                             _ => None,
                         };
-                        let icon = item.icon.filter(|_| project.is_none()).map(|name| {
+                        // Its own colors say more than its name.
+                        let swatch = match &item.choice {
+                            Choice::Look(Some(name)) => {
+                                let looks = &this.transcript.read(cx).replica.looks;
+                                looks.iter().flatten().find(|look| look.name == *name).map(|look| {
+                                    let dot = |color: u32| div().size(px(8.)).rounded_full().bg(gpui::rgb(color));
+                                    div()
+                                        .flex_none()
+                                        .h(px(20.))
+                                        .px(px(6.))
+                                        .flex()
+                                        .items_center()
+                                        .gap(px(3.))
+                                        .rounded(px(6.))
+                                        .border_1()
+                                        .border_color(theme.hairline)
+                                        .bg(gpui::rgb(look.background))
+                                        .children([1, 2, 3, 4, 5, 6].map(|ix| dot(look.ansi[ix])))
+                                })
+                            }
+                            _ => None,
+                        };
+                        let icon = item.icon.filter(|_| project.is_none() && swatch.is_none()).map(|name| {
                             let tint = if name == "spark" { theme.accent } else { theme.muted };
                             ui::icon(name, &theme).size(px(14.)).text_color(tint)
                         });
@@ -890,6 +988,7 @@ impl Workspace {
                                         this.accept_palette(window, cx);
                                     }))
                                     .children(project)
+                                    .children(swatch)
                                     .children(icon)
                                     .map(|d| match beside {
                                         // What it does reads on from its name.

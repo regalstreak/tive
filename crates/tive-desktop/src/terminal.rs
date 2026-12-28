@@ -17,6 +17,7 @@ use gpui::{
 };
 use serde_json::{Value, json};
 use tive_core::layout::{Side, Spot};
+use tive_core::look::Look;
 use tive_core::replica::Pane;
 use tive_core::terminal::{self, Cursor, Ink, Key, Screen, Size};
 
@@ -383,6 +384,7 @@ impl Render for Terminal {
             .px(px(PADDING * zoom))
             .pb(px(PADDING * zoom))
             .key_context("Terminal")
+            .children(Looks::of(&theme, cx).map(|look| div().absolute().inset_0().bg(rgb(look.background))))
             .track_focus(&self.focus)
             .on_key_down(cx.listener(|this, event, _, cx| this.key_down(event, cx)))
             .on_action(cx.listener(|this, _: &Copy, _, cx| this.copy(cx)))
@@ -441,11 +443,12 @@ fn draw(
     window: &mut Window,
     cx: &mut App,
 ) {
+    let look = Looks::of(theme, cx).cloned();
     let (cell, height, text_size) = (cell * zoom, px(line(text) * zoom), px(text * zoom));
     let at = |line: usize, column: usize| bounds.origin + point(cell * column as f32, height * line as f32);
     for (line, columns, ink) in &screen.fills {
         let area = size(cell * columns.len() as f32, height);
-        window.paint_quad(fill(Bounds::new(at(*line, columns.start), area), paint(*ink, theme)));
+        window.paint_quad(fill(Bounds::new(at(*line, columns.start), area), paint(*ink, theme, look.as_ref())));
     }
     let cursor = screen.cursor.map(|(line, column, shape)| {
         let corner = at(line, column);
@@ -457,7 +460,10 @@ fn draw(
     });
     if let Some(cursor) = cursor {
         // Hollow would be usual without focus, but a shade is quieter.
-        window.paint_quad(fill(cursor, if focused { theme.accent } else { theme.text.opacity(0.25) }));
+        window.paint_quad(fill(cursor, {
+            let own = look.as_ref().map_or(theme.accent, |look| rgb(look.cursor).into());
+            if focused { own } else { theme.text.opacity(0.25) }
+        }));
     }
     for run in &screen.runs {
         let mut face = font(MONO);
@@ -467,7 +473,7 @@ fn draw(
         if run.italic {
             face.style = FontStyle::Italic;
         }
-        let color = paint(run.ink, theme).opacity(if run.dim { 0.6 } else { 1. });
+        let color = paint(run.ink, theme, look.as_ref()).opacity(if run.dim { 0.6 } else { 1. });
         let style = TextRun {
             len: run.text.len(),
             font: face,
@@ -482,7 +488,33 @@ fn draw(
     }
 }
 
-fn paint(ink: Ink, theme: &Theme) -> Hsla {
+/// The colors that the user chose for terminals, made readable. The same for all windows.
+#[derive(Default)]
+pub struct Looks {
+    dark: Option<Look>,
+    light: Option<Look>,
+}
+
+impl gpui::Global for Looks {}
+
+impl Looks {
+    fn of<'a>(theme: &Theme, cx: &'a App) -> Option<&'a Look> {
+        let looks = cx.try_global::<Self>()?;
+        if theme.dark { looks.dark.as_ref() } else { looks.light.as_ref() }
+    }
+}
+
+fn paint(ink: Ink, theme: &Theme, look: Option<&Look>) -> Hsla {
+    if let Some(look) = look {
+        let color = match ink {
+            Ink::Text => look.foreground,
+            Ink::Canvas => look.background,
+            Ink::Selection => look.selection,
+            Ink::Named(index) => look.ansi[usize::from(index & 15)],
+            Ink::Rgb(color) => color,
+        };
+        return rgb(color).into();
+    }
     // The same in `Terminal.kt`.
     const DARK: [u32; 16] = [
         0x3a3a3f, 0xff7b7b, 0x5fd38d, 0xf2c55c, 0x6ea8ff, 0xc792ea, 0x5ccfe6, 0xd0d0d6, 0x6b6b73, 0xff9a9a, 0x86e3aa,
@@ -552,6 +584,16 @@ impl Terminals {
 }
 
 impl Workspace {
+    /// The settings were told; terminals may look different now.
+    pub fn looks_told(&mut self, cx: &mut Context<Self>) {
+        let replica = &self.transcript.read(cx).replica;
+        let ready = |look: &Option<Look>| look.as_ref().map(Look::made_readable);
+        let looks = Looks { dark: ready(&replica.look_dark), light: ready(&replica.look_light) };
+        cx.set_global(looks);
+        self.terminals.all.values().for_each(|terminal| terminal.update(cx, |_, cx| cx.notify()));
+        cx.notify();
+    }
+
     /// Whether any is open, in any project, or it is not known yet.
     pub fn has_terminals(&self, cx: &Context<Self>) -> bool {
         !self.terminals.listed || !self.transcript.read(cx).replica.terminals.is_empty()

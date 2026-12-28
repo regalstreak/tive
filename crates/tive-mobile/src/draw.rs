@@ -36,6 +36,7 @@ pub fn changes(replica: &Replica, live: Option<&Live>, changes: Vec<Change>, out
             Change::Issues(issues, problem) => json!({"t": "issues", "issues": issues, "problem": problem}),
             Change::Usage => usage(replica),
             Change::Updates => updates(replica),
+            Change::Looks => json!({"t": "looks", "looks": replica.looks}),
             Change::Kit => json!({"t": "kit", "kit": replica.kit}),
             Change::Comments => json!({"t": "comments", "comments": replica.comments}),
             Change::Settings => settings(replica),
@@ -158,7 +159,9 @@ fn dressed(part: &Value) -> Value {
 }
 
 fn settings(replica: &Replica) -> Value {
-    json!({"t": "settings", "steers": !replica.waits})
+    let look = |look: &Option<tive_core::look::Look>| look.as_ref().map(tive_core::look::Look::made_readable);
+    json!({"t": "settings", "steers": !replica.waits, "lookDark": look(&replica.look_dark),
+        "lookLight": look(&replica.look_light)})
 }
 
 fn prompts(replica: &Replica) -> Value {

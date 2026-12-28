@@ -161,6 +161,17 @@ data class ToolServer(val name: String = "", val says: String = "", val agents: 
 @Serializable
 data class Skill(val name: String = "", val about: String = "", val agents: List<String> = emptyList(), val shared: Boolean = false)
 
+/** The colors of terminals. */
+@Immutable
+@Serializable
+data class TerminalLook(
+    val name: String = "", val background: Int = 0, val foreground: Int = 0, val cursor: Int = 0, val selection: Int = 0,
+    val ansi: List<Int> = emptyList(),
+) {
+    /** As good as the core needs to know it. */
+    val isDark get() = (background shr 16 and 255) * 299 + (background shr 8 and 255) * 587 + (background and 255) * 114 < 118_000
+}
+
 /** The last update of an agent: `running`, `updated`, `current`, `failed` or `by hand`, and that as a sentence. */
 @Serializable
 data class Update(val agent: String = "", val name: String = "", val state: String = "", val says: String = "")

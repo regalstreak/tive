@@ -71,6 +71,7 @@ fun linkIn(text: String, at: Int): String? {
 private class TerminalView(context: Context) : View(context) {
     var screen: Screen? = null
     var dark = true
+    var look: TerminalLook? = null
     var ink = 0
     var paper = 0
     var accent = 0
@@ -194,7 +195,7 @@ private class TerminalView(context: Context) : View(context) {
     private fun color(number: Int) = when {
         number == -1 -> ink
         number == -2 -> paper
-        number < 16 -> (if (dark) DARK else LIGHT)[number].toInt()
+        number < 16 -> look?.ansi?.getOrNull(number)?.or(0xff shl 24) ?: (if (dark) DARK else LIGHT)[number].toInt()
         else -> number or (0xff shl 24)
     }
 
@@ -357,7 +358,9 @@ fun TerminalPage(store: Store, nav: Navigator) = Column(Modifier.fillMaxSize()) 
             { store.command("terminal_new") }, Modifier.weight(1f),
         )
     }
-    Column(Modifier.weight(1f).background(colors.canvas).navigationBarsPadding().imePadding()) {
+    val look = if (colors.dark) store.lookDark else store.lookLight
+    val back = look?.let { Color(it.background or (0xff shl 24)) } ?: colors.canvas
+    Column(Modifier.weight(1f).background(back).navigationBarsPadding().imePadding()) {
 
     val theme = colors
     val screen = store.screen?.takeIf { it.terminal == shell?.id }
@@ -375,9 +378,10 @@ fun TerminalPage(store: Store, nav: Navigator) = Column(Modifier.fillMaxSize()) 
     fun TerminalView.show(screen: Screen?) {
         this.screen = screen
         dark = theme.dark
-        ink = theme.text.toArgb()
-        paper = theme.canvas.toArgb()
-        accent = theme.accent.toArgb()
+        this.look = look
+        ink = look?.foreground?.or(0xff shl 24) ?: theme.text.toArgb()
+        paper = look?.background?.or(0xff shl 24) ?: theme.canvas.toArgb()
+        accent = look?.cursor?.or(0xff shl 24) ?: theme.accent.toArgb()
         invalidate()
     }
     // One view for all of them, so that the keyboard stays. The one before is a picture that fades.
