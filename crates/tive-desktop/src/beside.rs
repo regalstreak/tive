@@ -294,7 +294,7 @@ impl Workspace {
         let mut column = Self::new_column(id, transcript, connected, window, cx);
         column.typed = sid.as_ref().and_then(|sid| self.drafts.get(sid)).cloned().unwrap_or_default();
         let spot = spot.unwrap_or_else(|| Spot::Beside(Block::Chat(self.active).id(), Side::Right));
-        self.blocks.layout.zoomed = None;
+        self.blocks.layout.unzoom();
         self.blocks.layout.place(&Block::Chat(id).id(), &spot);
         let at = self.columns.iter().position(|column| column.id == self.active).map_or(0, |at| at + 1);
         self.columns.insert(at, column);

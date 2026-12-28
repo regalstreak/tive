@@ -7,6 +7,7 @@ default-run = "tive-bridge"
 
 [dependencies]
 tive-proto.workspace = true
+tive-core.workspace = true
 anyhow.workspace = true
 base64 = "0.22"
 calamine = { version = "0.30", features = ["dates"] }

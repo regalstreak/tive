@@ -234,7 +234,7 @@ impl Workspace {
         let typed = composer.text();
         let before = if typed.is_empty() || typed.ends_with(char::is_whitespace) { "" } else { "\n" };
         composer.insert(&format!("{before}{text}"));
-        self.blocks.layout.zoomed = None;
+        self.blocks.layout.unzoom();
         self.focus_main(window, cx);
         cx.notify();
     }

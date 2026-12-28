@@ -2,6 +2,7 @@
 
 mod back;
 mod blocks;
+mod layouts;
 
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -604,6 +605,8 @@ struct State {
     link: crate::held::Link,
     shells: crate::shells::Shells,
     pages: crate::pages::Pages,
+    /// The tabs and blocks of every project, which every device follows.
+    layouts: layouts::Layouts,
     /// Pages of projects, for the browser.
     sites: crate::site::Sites,
     plugins: crate::plugins::Plugins,
@@ -705,6 +708,7 @@ pub async fn run(config: Config) -> anyhow::Result<()> {
             .unwrap_or_default(),
         schedules: Schedules::load(config.schedules.clone()),
         shells: crate::shells::Shells::restore(link.clone(), &config.state_dir, &held),
+        layouts: layouts::Layouts::load(&config.state_dir),
         pages: crate::pages::Pages::new(&config.state_dir, hub.clone()),
         sites: crate::site::Sites::load(&config.state_dir),
         plugins: crate::plugins::Plugins::load(&config.state_dir, hub.clone()),
@@ -842,6 +846,7 @@ impl State {
                 self.connections
                     .insert(id, Connection { sender, viewing: None, local, paged: false, has_browser: false });
                 self.send(id, &self.hello());
+                self.send(id, &self.layouts.wire());
                 self.send(id, &json!({"type": "schedules", "schedules": self.schedules.wire()}));
                 self.send(id, &self.pages.wire());
                 self.send(id, &self.plugins.wire());
@@ -1250,6 +1255,40 @@ impl State {
         let holding = known.filter(|folder| cwd.starts_with(folder));
         let innermost = holding.max_by_key(|folder| folder.components().count()).map(Path::to_owned);
         Some(innermost.unwrap_or(cwd))
+    }
+
+    /// The folder a layout belongs to: that of the chat, or one named outright.
+    fn folder_of(&mut self, sid: &str, command: &Value) -> Option<String> {
+        if !sid.is_empty() && self.ensure_session(sid) {
+            return self.sessions.get(sid).map(|session| session.cwd.to_string_lossy().into_owned());
+        }
+        let raw = string(command, "folder").or_else(|| string(command, "cwd"))?;
+        let path = crate::config::real(Path::new(raw)).ok()?;
+        Some(path.to_string_lossy().into_owned())
+    }
+
+    /// Reads and writes the layout of a project, and tells every device.
+    fn layout_command(&mut self, conn: u64, sid: &str, command: &Value) {
+        let kind = text_of(command, "type");
+        let id = command["id"].clone();
+        let error = |message: &str| {
+            json!({"type": "error", "cmd": kind, "id": id, "sid": command["sid"],
+                "localId": command["localId"], "message": message})
+        };
+        let Some(folder) = self.folder_of(sid, command) else {
+            return self.send(conn, &error("no such project"));
+        };
+        match kind {
+            "layout" => self.send(conn, &layouts::Layouts::frame(&folder, &self.layouts.get(&folder))),
+            _ => {
+                let rev = command["rev"].as_u64().unwrap_or(0);
+                let layout = serde_json::from_value::<tive_core::layout::Layout>(command["layout"].clone())
+                    .unwrap_or_default()
+                    .mended(|_| true);
+                let kept = self.layouts.set(&folder, rev, layout);
+                self.broadcast(&layouts::Layouts::frame(&folder, &kept));
+            }
+        }
     }
 
     fn toast(&self, sid: &str, text: &str) {
@@ -3257,6 +3296,8 @@ impl State {
         }
         match kind {
             "ping" => self.send(conn, &json!({"type": "pong", "id": id})),
+            "layouts" => self.send(conn, &self.layouts.wire()),
+            "layout" | "layout_set" => self.layout_command(conn, &sid, &command),
             "open" if sid.is_empty() => self.set_viewing(conn, None),
             "open" => {
                 // Before this client counts as a viewer: the snapshot already has it.

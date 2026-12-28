@@ -308,7 +308,7 @@ impl Workspace {
                 }))
         });
         let tabs: Vec<_> = tabs.collect();
-        let is_full = self.blocks.layout.zoomed.is_some();
+        let is_full = self.blocks.layout.is_zoomed();
         let is_roomy = stack.bounds.w >= 300.;
         let (zooms, floats, closes) = (shown.clone(), shown.clone(), shown);
         let layer = stack.layer;

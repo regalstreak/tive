@@ -31,8 +31,9 @@ methods agents can call. There they are drawn like a terminal, and only on a Mac
 Everything on the page is a block with a place of its own: a chat (`chat:<column>`), a tool (`files`, `changes`,
 `browser`, `terminal`, `plugins`, which lists what there is to open), and every view of a plugin (`view:<id>`).
 
-- `tive-core/src/layout.rs` knows only names and places: a tree of splits whose ends are stacks (tabs), and layers that
-  float above, each with such a tree. `target` says where a held block would go, `mended` repairs what was stored.
+- `tive-core/src/layout.rs` knows only names and places: a project has one or more tabs, each a tree of splits whose
+  ends are stacks (tabs of blocks), and layers that float above, each with such a tree. `target` says where a held block
+  would go, `mended` repairs what was stored, and a layout stored before tabs existed loads as one tab.
 - `tive-desktop/src/blocks.rs` adds how they get there (all with one spring, so that edges always meet) and what a hand
   does. `panel.rs` draws the frame: heads, edges, layers, the preview. What is in a block is drawn by whoever it is of.
 - A block is laid out at the size it will have and cut off meanwhile, so nothing is laid out anew while it moves.

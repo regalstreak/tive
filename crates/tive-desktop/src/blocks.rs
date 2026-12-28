@@ -281,7 +281,7 @@ impl Blocks {
     }
 
     fn show(&mut self, id: String, chat: u64, share: f32) {
-        self.layout.zoomed = self.layout.zoomed.take().filter(|zoomed| *zoomed == id);
+        self.layout.keep_zoom(&id);
         if self.layout.has(&id) {
             return self.layout.choose(&id);
         }
@@ -309,7 +309,7 @@ impl Blocks {
     /// Shows a tool where it is, else below the chat.
     pub fn show_below(&mut self, tool: Tool, chat: u64, share: f32) {
         let id = Block::Tool(tool).id();
-        self.layout.zoomed = self.layout.zoomed.take().filter(|zoomed| *zoomed == id);
+        self.layout.keep_zoom(&id);
         if self.layout.has(&id) {
             return self.layout.choose(&id);
         }

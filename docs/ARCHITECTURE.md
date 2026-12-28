@@ -511,6 +511,24 @@ time, also on its way out, and once none is on it, it goes where it belongs. Nev
 of a gesture be the only thing that does so, as the system takes fingers away without a word.
 What opens is uncovered like a curtain: it stands still and at most a screen of it is drawn.
 
+## 5p. The layout of a project (`hub/layouts.rs` in the bridge, `layout.rs` in the core)
+
+The bridge keeps where blocks are, one layout per project folder, so that two
+windows or two computers show the same and neither can put the other's work away.
+A layout has one or more tabs, each with its own blocks; with a single tab no tab
+bar is shown. It is kept in `layouts.json` of the state folder and written at once,
+atomically. Every change has a number (`rev`) that goes up with it.
+
+- Frames: `layouts {layouts[]}` on connecting and on asking, `layout {folder, rev,
+  layout}` to ask for one, and `layout_set {folder, rev, layout}` to change one. A
+  change built on an old number is answered with the one that holds, and not
+  applied, so an app can build on it again. Every change is told to all as `layout`.
+- Only what a person or an agent did is sent, never the outcome of a small window
+  or the end of a drag in between: the app sends the layout when the change is
+  done, not on every frame of a drag.
+- An older bridge does not know these frames: the app then keeps the layout itself,
+  as before. What the app had in its settings is taken over once.
+
 ## 5l. Blocks (`hub/blocks.rs`, `Block` in the core)
 
 Whatever runs is one kind of thing: a `Block` has an id, a kind (chat, terminal, page or the
