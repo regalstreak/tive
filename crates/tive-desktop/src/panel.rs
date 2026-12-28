@@ -354,12 +354,12 @@ impl Workspace {
             Some(Block::Tool(Tool::Terminal)) => self.shown_in_tool(cx).and_then(|id| self.port_of(&id, cx)),
             _ => None,
         };
+        let beside = closes.clone();
         let page = port.map(|port| {
             ui::icon_button("open-port", "globe", &theme)
                 .tooltip(ui::tip_of(format!("Open localhost:{port}")))
                 .on_click(cx.listener(move |this, _, window, cx| {
-                    this.new_page(window, cx);
-                    this.visit_latest(&format!("http://localhost:{port}"), window, cx);
+                    this.open_page_beside(&beside, &format!("http://localhost:{port}"), window, cx);
                 }))
         });
         let close =

@@ -436,17 +436,26 @@ impl Workspace {
         id.into_iter().for_each(|id| self.visit_in(id, address, window, cx));
     }
 
-    /// In the page that was just made, whether it is a block of its own or in the tool.
-    pub fn visit_latest(&mut self, address: &str, window: &mut Window, cx: &mut Context<Self>) {
+    /// Shows an address next to a block: in the page that is there already, or in a new one.
+    pub fn open_page_beside(&mut self, anchor: &str, address: &str, window: &mut Window, cx: &mut Context<Self>) {
         self.prepare_pages(window, cx);
-        let latest = self
-            .browser
-            .as_ref()
-            .and_then(|browser| browser.all().filter(|tab| tab.web.is_none()).map(|tab| tab.id).max());
-        match latest {
-            Some(id) => self.visit_in(id, address, window, cx),
-            None => self.visit(address, window, cx),
+        let here = self.blocks.layout.tab().blocks();
+        let same =
+            |tab: &&Tab| tab.visit.address.starts_with(address) && here.contains(&Block::Page(tab.key.clone()).id());
+        let known =
+            self.browser.as_ref().and_then(|browser| browser.all().find(same)).map(|tab| (tab.id, tab.key.clone()));
+        if let Some((id, key)) = known {
+            self.choose_block(&Block::Page(key).id(), window, cx);
+            return self.visit_in(id, address, window, cx);
         }
+        let key = uuid::Uuid::new_v4().simple().to_string();
+        let block = Block::Page(key.clone()).id();
+        let spot = tive_core::layout::Spot::Beside(anchor.to_owned(), tive_core::layout::Side::Right);
+        self.blocks.layout.place(&block, &spot);
+        self.keep_layout(cx);
+        self.prepare_pages(window, cx);
+        let id = self.browser.as_ref().and_then(|browser| browser.by_key(&key)).map(|tab| tab.id);
+        id.into_iter().for_each(|id| self.visit_in(id, address, window, cx));
     }
 
     fn visit_in(&mut self, id: usize, address: &str, window: &mut Window, cx: &mut Context<Self>) {
