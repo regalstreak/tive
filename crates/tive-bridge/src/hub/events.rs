@@ -27,75 +27,48 @@ pub(super) enum Scope {
     Block(String),
 }
 
-impl Scope {
-    /// The name of what was seen, which is kept as long as someone follows it.
-    fn key(&self) -> String {
-        match self {
-            Scope::All => "all".into(),
-            Scope::Project(folder) => format!("project:{}", folder.display()),
-            Scope::Block(id) => format!("block:{id}"),
-        }
-    }
-}
+/// By id, how each block was when it was last looked at.
+type Seen = HashMap<String, Value>;
 
 #[derive(Default)]
 pub(super) struct Events {
-    /// Who follows what, by connection.
-    follow: HashMap<u64, Scope>,
-    /// How each scope was when it was last looked at, by block id.
-    seen: HashMap<String, HashMap<String, Value>>,
-    /// It is being looked at again, and one look is enough.
+    /// Who follows what, and what they were told so far. Several may follow the same.
+    follow: HashMap<u64, (Scope, Seen)>,
+    /// It will be looked at again anyway.
     ticking: bool,
 }
 
 impl Events {
-    pub(super) fn is_empty(&self) -> bool {
-        self.follow.is_empty()
-    }
-
     pub(super) fn forget(&mut self, conn: u64) {
         self.follow.remove(&conn);
-        if self.follow.is_empty() {
-            self.seen.clear();
-        }
     }
+}
 
-    pub(super) fn follow(&mut self, conn: u64, scope: Scope) {
-        self.follow.insert(conn, scope);
-    }
+fn by_id(now: Vec<Value>) -> Seen {
+    now.into_iter().map(|one| (text_of(&one, "id").to_owned(), one)).collect()
+}
 
-    /// Takes what is there now as what was there, without saying anything about
-    /// it: what happens from here on is the news.
-    fn observe(&mut self, scope: &Scope, now: Vec<Value>) {
-        let kept: HashMap<String, Value> = now.into_iter().map(|one| (text_of(&one, "id").to_owned(), one)).collect();
-        self.seen.insert(scope.key(), kept);
-    }
-
-    /// The events since the last look: opened, closed, renamed, another state.
-    fn changed(&mut self, scope: &Scope, now: Vec<Value>) -> Vec<Value> {
-        let key = scope.key();
-        let before = self.seen.remove(&key).unwrap_or_default();
-        let mut events = Vec::new();
-        for one in &now {
-            let id = text_of(one, "id").to_owned();
-            let was = before.get(&id);
-            let event = match was {
-                None => "opened",
-                Some(was) if text_of(was, "state") != text_of(one, "state") => "state",
-                Some(was) if text_of(was, "title") != text_of(one, "title") => "renamed",
-                Some(_) => continue,
-            };
-            events.push(json!({"type": "event", "at": crate::now_ms(), "event": event, "block": one}));
-        }
-        for (id, was) in &before {
-            if !now.iter().any(|one| text_of(one, "id") == id) {
-                events.push(json!({"type": "event", "at": crate::now_ms(), "event": "closed", "block": was}));
+/// What is new since the last look: opened, closed, renamed, another state.
+fn changed(before: &Seen, now: &[Value]) -> Vec<Value> {
+    let event =
+        |event: &str, block: &Value| json!({"type": "event", "at": crate::now_ms(), "event": event, "block": block});
+    let mut events = Vec::new();
+    for one in now {
+        match before.get(text_of(one, "id")) {
+            None => events.push(event("opened", one)),
+            Some(was) => {
+                if was["state"] != one["state"] {
+                    events.push(event("state", one));
+                }
+                if was["title"] != one["title"] {
+                    events.push(event("renamed", one));
+                }
             }
         }
-        let kept: HashMap<String, Value> = now.into_iter().map(|one| (text_of(&one, "id").to_owned(), one)).collect();
-        self.seen.insert(key, kept);
-        events
     }
+    let is_gone = |id: &str| !now.iter().any(|one| text_of(one, "id") == id);
+    events.extend(before.iter().filter(|(id, _)| is_gone(id)).map(|(_, was)| event("closed", was)));
+    events
 }
 
 impl State {
@@ -141,34 +114,27 @@ impl State {
         };
         self.send(conn, &json!({"type": "events_started", "id": id, "scope": described}));
         // What is there now is not news; what changes from here is.
-        let now = self.now_in(&scope);
-        self.events.observe(&scope, now);
-        self.events.follow(conn, scope);
-        self.events_poll();
+        let now = by_id(self.now_in(&scope));
+        self.events.follow.insert(conn, (scope, now));
+        self.events_later();
         true
     }
 
     /// Looks at what is followed, says what changed, and comes back for more.
     pub(super) fn events_poll(&mut self) {
         self.events.ticking = false;
-        if self.events.is_empty() {
-            self.events.ticking = false;
-            return;
+        let mut following = std::mem::take(&mut self.events.follow);
+        for (conn, (scope, seen)) in &mut following {
+            let now = self.now_in(scope);
+            changed(seen, &now).iter().for_each(|event| self.send(*conn, event));
+            *seen = by_id(now);
         }
-        let following: Vec<(u64, Scope)> =
-            self.events.follow.iter().map(|(conn, scope)| (*conn, scope.clone())).collect();
-        for (conn, scope) in following {
-            if !self.connections.contains_key(&conn) {
-                self.events.forget(conn);
-                continue;
-            }
-            let now = self.now_in(&scope);
-            for event in self.events.changed(&scope, now) {
-                self.send(conn, &event);
-            }
-        }
-        if !self.events.ticking {
-            self.events.ticking = true;
+        self.events.follow = following;
+        self.events_later();
+    }
+
+    fn events_later(&mut self) {
+        if !self.events.follow.is_empty() && !std::mem::replace(&mut self.events.ticking, true) {
             self.hub.after(TICK, super::Msg::EventsTick);
         }
     }
@@ -257,7 +223,7 @@ impl State {
     }
 
     /// The project that a block is in, whatever kind it is.
-    fn folder_of(&self, id: &str) -> Option<PathBuf> {
+    pub(super) fn folder_of(&self, id: &str) -> Option<PathBuf> {
         if let Some(session) = self.sessions.get(id) {
             return Some(session.cwd.clone());
         }
@@ -285,5 +251,22 @@ fn shell_state(shell: &Value) -> &'static str {
         (true, false) => "working",
         (true, true) if job["code"] == 0 => "done",
         _ => "failed",
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn what_changed_is_told() {
+        let block = |id: &str, title: &str, state: &str| json!({"id": id, "title": title, "state": state});
+        let before = by_id(vec![block("a", "A", "working"), block("b", "B", "open"), block("c", "C", "open")]);
+        let now = [block("a", "Done", "done"), block("b", "B", "open"), block("d", "D", "open")];
+        let told: Vec<_> = changed(&before, &now)
+            .iter()
+            .map(|one| format!("{} {}", text_of(one, "event"), text_of(&one["block"], "id")))
+            .collect();
+        assert_eq!(told, ["state a", "renamed a", "opened d", "closed c"]);
     }
 }

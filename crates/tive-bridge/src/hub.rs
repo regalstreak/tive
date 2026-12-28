@@ -869,6 +869,7 @@ impl State {
                 self.pages.disconnected(conn);
                 self.plugins.disconnected(conn);
                 self.events.forget(conn);
+                self.keys.forget(conn);
             }
             Msg::Held(Some(frame)) => self.held(&frame),
             Msg::Holding(link, held) => {
@@ -1079,7 +1080,7 @@ impl State {
     // --- frames ---
 
     fn send(&self, conn: u64, value: &Value) {
-        self.keys.note(value);
+        self.keys.note(conn, value);
         // Every failure says what kind it is, for `tive` and for the apps.
         let coded = api::with_code(value);
         if let Some(connection) = self.connections.get(&conn) {
@@ -3588,7 +3589,8 @@ impl State {
                 let (hub, id) = (self.hub.clone(), id.clone());
                 tokio::task::spawn_blocking(move || {
                     let mut frame = crate::servers::list(&cwd);
-                    frame["id"] = id;
+                    // Apps take only what is about the chat they show.
+                    (frame["id"], frame["sid"]) = (id, sid.into());
                     hub.send(Msg::Reply { conn, frame });
                 });
             }
@@ -3916,14 +3918,7 @@ impl State {
                 if name.is_empty() {
                     return self.send(conn, &error("name required"));
                 }
-                let Some(session) = self.sessions.get_mut(&sid) else { return };
-                session.name = Some(name.clone());
-                if session.process.is_some() {
-                    self.write(&sid, json!({"type": "set_session_name", "name": name, "id": "name"}));
-                }
-                self.emit_meta(&sid);
-                self.save_chat(&sid);
-                self.schedule_scan();
+                self.name_chat(&sid, name);
             }
             "delete_session" => {
                 if self.sessions.get(&sid).is_some_and(|s| s.busy) {
