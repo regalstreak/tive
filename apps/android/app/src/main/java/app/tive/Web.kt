@@ -434,7 +434,12 @@ private fun view(context: Context, client: Client, tabs: Tabs, tab: Tab): WebVie
     val slop = ViewConfiguration.get(context).scaledTouchSlop
     var from = 0f to 0f
     view.setOnTouchListener { _, event ->
-        if (event.actionMasked == MotionEvent.ACTION_DOWN) from = event.x to event.y
+        if (event.actionMasked == MotionEvent.ACTION_DOWN) {
+            from = event.x to event.y
+            // What a finger does on a page is for the page. Scrolling is never quite straight, and
+            // would drag the tools away; the line above it and going back still do.
+            view.parent?.requestDisallowInterceptTouchEvent(true)
+        }
         val still = abs(event.x - from.first) < slop && abs(event.y - from.second) < slop
         if (event.actionMasked == MotionEvent.ACTION_UP && still) tab.taps.tapped(event.eventTime)
         false

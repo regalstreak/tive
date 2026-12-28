@@ -279,11 +279,6 @@ fun TerminalPage(store: Store, nav: Navigator) = Column(Modifier.fillMaxSize()) 
             },
             { store.command("terminal_new") }, Modifier.weight(1f),
         )
-        Txt(
-            "Add to message",
-            Modifier.tap { quote("From the terminal:", "", store.terminalText()); nav.place = null }.padding(8.dp),
-            size = 13.5.sp, color = colors.soft, weight = FontWeight.Medium,
-        )
     }
     Column(Modifier.weight(1f).background(colors.canvas).navigationBarsPadding().imePadding()) {
 
@@ -334,8 +329,9 @@ fun TerminalPage(store: Store, nav: Navigator) = Column(Modifier.fillMaxSize()) 
     }
     val context = LocalContext.current.applicationContext
     val clipboard = context.getSystemService(android.content.ClipboardManager::class.java)
+    Row(Modifier.fillMaxWidth().padding(end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
     Row(
-        Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 8.dp, vertical = 7.dp),
+        Modifier.weight(1f).horizontalScroll(rememberScrollState()).padding(horizontal = 8.dp, vertical = 7.dp),
         Arrangement.spacedBy(6.dp),
     ) {
         Key("esc") { key("escape") }
@@ -358,6 +354,12 @@ fun TerminalPage(store: Store, nav: Navigator) = Column(Modifier.fillMaxSize()) 
                 }
             }
         }
+    }
+    // Beside the keys, which scroll, so that it is always there.
+    RoundButton("chat", "Add to message", lit = Lit.Quiet) {
+        quote("From the terminal:", "", store.terminalText())
+        nav.place = null
+    }
     }
 }
 }

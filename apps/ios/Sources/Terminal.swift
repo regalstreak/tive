@@ -175,7 +175,6 @@ struct TerminalPage: View {
             HStack(spacing: 0) {
                 TabStrip(all: store.ownShells, chosen: shell?.id, name: \.title, closing: "End this terminal", onChoose: { store.chosenShell[$0.folder] = $0.id }, onClose: close) { store.command("terminal_new") }
                 Spacer(minLength: 0)
-                Text("Add to message").type(13.5, .soft, .medium).lineLimit(1).fixedSize().padding(8).tap { store.draft.quote("From the terminal:", "", store.terminalText()); nav.leave() }
             }.padding(.trailing, 8)
             VStack(spacing: 0) {
             ZStack {
@@ -187,6 +186,7 @@ struct TerminalPage: View {
                 }
                 if shell == nil { Working() }
             }.padding(.top, 4)
+            HStack(spacing: 0) {
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 6) {
                     button("esc") { key("escape") }
@@ -200,6 +200,9 @@ struct TerminalPage: View {
                         store.terminal("picture", ["mimeType": file.mime, "data": file.data])
                     }.frame(width: 62, height: 40)
                 }.padding(.horizontal, 8).padding(.vertical, 7)
+            }
+            // Beside the keys, which scroll, so that it is always there.
+            RoundButton("chat", "Add to message", lit: .quiet) { store.draft.quote("From the terminal:", "", store.terminalText()); nav.leave() }.padding(.trailing, 6)
             }
             }.background(Color.canvas.ignoresSafeArea(edges: .bottom))
         }
