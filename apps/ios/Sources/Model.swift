@@ -364,6 +364,8 @@ struct Started: Identifiable, Equatable {
     let id: String, title: String, detail: String, state: String, agent: String, branch: String?, isChat: Bool, isPage: Bool, isView: Bool
     /// Of an agent: a sentence about it, what it asks, since when it works, and the pictures it made.
     let name: String, verb: String, about: String, dialog: Dialog?, since: Double, made: [String]
+    /// It did the same as others in a copy, so what it did can be kept; and how much that is.
+    let keeps: Bool, added: Int, removed: Int
     var runs: Bool { state == "working" || state == "waiting" }
 
     init(_ j: J) {
@@ -372,6 +374,7 @@ struct Started: Identifiable, Equatable {
         since = j["since"].number ?? 0; made = j["made"].list.map(\.str)
         agent = j["agent"].str; branch = j["branch"].text; isChat = j["kind"].str == "chat"; isPage = j["kind"].str == "page"
         isView = j["kind"].str == "view"
+        keeps = j["keeps"].flag; added = j["changes"]["additions"].int; removed = j["changes"]["deletions"].int
     }
 }
 

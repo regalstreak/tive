@@ -52,6 +52,9 @@ pub enum Choice {
     /// One that was saved, and what is typed, to be saved.
     Prompt(String),
     SavePrompt(String),
+    /// To be one of those that do the same.
+    Compare(String),
+    StartCompare,
     /// A view of a plugin.
     View(String, String),
     /// A command of a plugin.
@@ -84,6 +87,8 @@ pub enum Kind {
     Computers,
     /// Of the project, on GitHub.
     Issues,
+    /// Agents to give the same task to.
+    Compare,
     /// Text for a chat's new name.
     Rename(String),
     /// The same for the tab of a terminal.
@@ -181,6 +186,7 @@ impl Workspace {
             Kind::Browse => ("Search folders", String::new()),
             Kind::Computers => ("Switch computer", String::new()),
             Kind::Issues => ("Search issues", String::new()),
+            Kind::Compare => ("Which agents do it?", String::new()),
             Kind::Rename(sid) => {
                 let sessions = &self.transcript.read(cx).replica.sessions;
                 let title = sessions.iter().find(|s| s.sid == *sid).map(|s| s.title().to_owned());
@@ -462,6 +468,24 @@ impl Workspace {
                 };
                 known.chain([add]).collect()
             }
+            Kind::Compare => {
+                let chosen = &self.comparing;
+                let start = (chosen.len() > 1).then(|| Item {
+                    label: format!("Start {} agents", chosen.len()),
+                    detail: "Each in a copy of the project; you keep the best".into(),
+                    icon: Some("send"),
+                    current: false,
+                    choice: Choice::StartCompare,
+                });
+                let agents = replica.agents.iter().filter(|agent| agent.problem.is_none()).map(|agent| Item {
+                    label: agent.name.clone(),
+                    detail: String::new(),
+                    icon: Some(ui::known_icon(&format!("agent-{}", agent.id))),
+                    current: chosen.contains(&agent.id),
+                    choice: Choice::Compare(agent.id.clone()),
+                });
+                start.into_iter().chain(agents).collect()
+            }
             Kind::Issues => {
                 let issues = self.issues.iter().flat_map(|(issues, _)| issues);
                 issues
@@ -525,6 +549,9 @@ impl Workspace {
             // It goes on in the same list.
             if let Choice::Into(path) = &choice {
                 return self.list_folders(path, cx);
+            }
+            if let Choice::Compare(agent) = choice {
+                return self.toggle_compared(agent, cx);
             }
             self.close_palette(window, cx);
             self.choose(kind, choice, window, cx);
@@ -596,9 +623,58 @@ impl Workspace {
             Choice::Folder(path) => self.set_folder(&path, window, cx),
             Choice::BrowseFolders => self.browse_folders(window, cx),
             Choice::Into(path) => self.list_folders(&path, cx),
+            Choice::Compare(_) => {}
+            Choice::StartCompare => self.start_compare(cx),
             Choice::Computer(id) => self.look_at_computer(id, window, cx),
             Choice::AddComputer => self.add_computer(window, cx),
         }
+    }
+
+    /// Asks which agents are to do what is typed, each for itself.
+    pub fn choose_compared(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let typed = self.composer.as_ref().map(|composer| composer.text()).unwrap_or_default();
+        if typed.trim().is_empty() {
+            return self.show_toast("Type first what they are to do".into(), cx);
+        }
+        self.show_palette(Kind::Compare, window, cx);
+    }
+
+    fn toggle_compared(&mut self, agent: String, cx: &mut Context<Self>) {
+        let chosen = &mut self.comparing;
+        match chosen.iter().position(|one| *one == agent) {
+            Some(at) => drop(chosen.remove(at)),
+            None => chosen.push(agent.clone()),
+        }
+        let items = self.palette_items(&Kind::Compare, "", cx);
+        if let Some(palette) = &mut self.palette {
+            // The next one is looked for anew; the mark stays on this one.
+            let is_it = |item: &Item| matches!(&item.choice, Choice::Compare(one) if *one == agent);
+            palette.input.update(cx, |input, cx| input.set_text("", cx));
+            palette.shown = (0..items.len()).collect();
+            palette.selected = items.iter().position(is_it).unwrap_or(0);
+            palette.items = items;
+        }
+        cx.notify();
+    }
+
+    fn start_compare(&mut self, cx: &mut Context<Self>) {
+        let Some(text) = self.composer.as_ref().map(|composer| composer.text()) else { return };
+        let files: Vec<_> = self.attachments.iter().map(crate::workspace::Attachment::wire).collect();
+        let agents = self.comparing.clone();
+        let mut is_sent = false;
+        self.replica(cx, |r| {
+            is_sent = r.compare(&text, &files, &agents);
+            Vec::new()
+        });
+        if !is_sent {
+            return self.show_toast("Not now: the bridge cannot be reached".into(), cx);
+        }
+        if let Some(composer) = &self.composer {
+            composer.set_text("");
+        }
+        self.drop_attachments(cx);
+        self.all_blocks = true;
+        self.flush(cx);
     }
 
     /// Asks for the issues of the project, and lists them once they are here.

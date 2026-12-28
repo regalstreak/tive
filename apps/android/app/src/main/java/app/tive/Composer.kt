@@ -256,7 +256,8 @@ fun Composer(store: Store, nav: Navigator, shared: Intent?, onShared: () -> Unit
                                 Alignment.Center,
                             ) { Box(Modifier.size(13.dp).clip(RoundedCornerShape(3.dp)).background(Color.White)) }
                         } else {
-                            Box(Modifier.size(40.dp).tap(label = "Send", shrink = 0.9f, onHold = { if (meta.busy && !empty) nav.sheet = Sheet.Sending { way ->
+                            Box(Modifier.size(40.dp).tap(label = "Send", shrink = 0.9f, onHold = { if (!empty) nav.sheet = Sheet.Sending { way ->
+                                if (way == "compare") { nav.sheet = Sheet.Compare; return@Sending }
                                 if (way == "beside") draft.put("/parallel ${draft.text.trim()}")
                                 send(way == "later")
                             } }) { send() }.bead(!empty), Alignment.Center) {
@@ -435,7 +436,10 @@ private fun StartedRow(store: Store, nav: Navigator, block: Started) {
             if (detail.isEmpty()) Modifier.weight(1f) else Modifier.widthIn(max = 190.dp), size = 13.5.sp, color = colors.text, lines = 1,
         )
         if (detail.isNotEmpty()) Txt(detail, Modifier.weight(1f), size = 12.5.sp, color = colors.faint, lines = 1)
-        if (block.branch != null) Icon("branch", size = 12.dp, color = colors.faint)
+        val changes = block.changes?.takeIf { it.files > 0 }
+        if (changes != null) Counts(changes.additions, changes.deletions)
+        else if (block.branch != null) Icon("branch", size = 12.dp, color = colors.faint)
+        if (block.keeps && changes != null) Pill("Keep", height = 28.dp) { store.command("compare_keep", "block" to JsonPrimitive(block.id)) }
         Mark(block.state)
         val ends = if (block.runs) "Stop it" else "Put it away"
         val end = Modifier.size(width = 44.dp, height = 38.dp).tap(label = ends, shrink = 0.9f) {

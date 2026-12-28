@@ -103,6 +103,10 @@ Env: `PORT`, `PI_TOKEN` (comma-separated allowlist), `PI_CWD`, `PI_BIN`,
   the request is merged or closed, or after five rounds of failing checks, with a notice to the user.
 - **Issues** (`pulls::issues`). `issues {sid}` answers with the open ones of the repository, each with a `task`: the words an
   app puts into the message box. They are never sent by themselves, as anyone can write an issue.
+- **The same task to several agents** (`hub/compare.rs`). `compare {sid, text, attachments?, agents: [{agent, model?, wants?}]}`
+  starts each like `start_beside` in a copy of its own, as one `group`; their rows carry `group` and `changes`.
+  `compare_keep {sid, block}` commits what is left in all copies, merges that one, and removes the copies. What the others
+  did stays on their branches, named in `compare_kept`.
 - **Saved prompts** (`hub/prompts.rs`). `prompts` tells all devices those there are, `prompt_save {prompt: {id?,
   name, text}}` and `prompt_remove {prompt}` change them. The apps ask for what is `{{like this}}`.
 - **Free commands.** `tive help`, `show`, `list` and those about agents are never asked about (`is_ours`).

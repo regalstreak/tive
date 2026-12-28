@@ -154,6 +154,9 @@ pub struct SessionRow {
     pub dialog: Option<Dialog>,
     pub since: i64,
     pub made: Vec<String>,
+    /// Others do the same task, of which one is kept; and what it changed so far.
+    pub group: Option<String>,
+    pub changes: Option<Totals>,
     /// How many that it started work right now. Set by `nested`.
     pub helpers: usize,
 }
@@ -709,6 +712,9 @@ pub struct Block {
     pub dialog: Option<Dialog>,
     pub since: i64,
     pub made: Vec<String>,
+    /// It did the same as others in a copy, so the user can keep what it did, and how much that is.
+    pub keeps: bool,
+    pub changes: Option<Totals>,
     /// All of it as a sentence about an agent, the same in every app: "Codex",
     /// "is working on", "“Sunset picture”".
     pub name: String,
@@ -759,6 +765,8 @@ impl Block {
             dialog: row.dialog.clone(),
             since: row.since,
             made: row.made.clone(),
+            keeps: row.group.is_some() && state == BlockState::Done,
+            changes: row.changes.filter(|_| row.worktree.is_some()),
             name: String::new(),
             verb: String::new(),
             about: String::new(),
@@ -784,6 +792,8 @@ impl Block {
             dialog: None,
             since: 0,
             made: Vec::new(),
+            keeps: false,
+            changes: None,
             name: String::new(),
             verb: String::new(),
             about: String::new(),
@@ -808,6 +818,8 @@ impl Block {
             dialog: None,
             since: 0,
             made: Vec::new(),
+            keeps: false,
+            changes: None,
             name: String::new(),
             verb: String::new(),
             about: String::new(),
@@ -831,6 +843,8 @@ impl Block {
             dialog: None,
             since: 0,
             made: Vec::new(),
+            keeps: false,
+            changes: None,
             name: String::new(),
             verb: String::new(),
             about: String::new(),
@@ -1173,6 +1187,16 @@ impl Replica {
         true
     }
 
+    /// Gives a task to several agents, each in a copy of the project. False if that is not possible now.
+    pub fn compare(&mut self, text: &str, attachments: &[Value], agents: &[String]) -> bool {
+        if !self.connected || self.open.is_none() || text.trim().is_empty() || agents.len() < 2 {
+            return false;
+        }
+        let agents: Vec<_> = agents.iter().map(|agent| json!({"agent": agent})).collect();
+        self.command("compare", json!({"text": text.trim(), "attachments": attachments, "agents": agents}));
+        true
+    }
+
     /// The chat that the open one was started from.
     pub fn parent(&self) -> Option<&SessionRow> {
         let row = self.sessions.iter().find(|row| Some(&row.sid) == self.open.as_ref())?;
@@ -1227,7 +1251,15 @@ impl Replica {
         let of_chat = |job: &Job| job.by.is_some() && job.by == self.open && job.matters();
         let shells = self.terminals.iter().filter(|shell| shell.job.as_ref().is_some_and(of_chat));
         // The one that was started last is at the end, as in the terminals.
-        let mut all: Vec<_> = chats.map(Block::of_chat).collect();
+        let one = |row: &SessionRow| {
+            let mut block = Block::of_chat(row);
+            // They all have the same task; who does it is what tells them apart.
+            if row.group.is_some() {
+                block.title = self.agent(&row.agent).map_or_else(|| row.agent.clone(), |agent| agent.name.clone());
+            }
+            block
+        };
+        let mut all: Vec<_> = chats.map(one).collect();
         all.reverse();
         all.extend(shells.map(Block::of_shell));
         let pages = self.pages.iter().filter(|page| page.by.is_some() && page.by == self.open);

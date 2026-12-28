@@ -15,6 +15,7 @@ struct Sheets: ViewModifier {
                 switch sheet {
                 case .models: Models().presentationDetents([.fraction(0.86)])
                 case .sending: Sending().modifier(Fitted())
+                case .compare: Compare().modifier(Fitted())
                 case .issues: IssuesSheet().presentationDetents([.medium, .large])
                 case .prompts(let fresh): PromptsSheet(fresh: fresh).presentationDetents([.medium, .large])
                 case .folders: Folders().presentationDetents([.fraction(0.7), .large])
@@ -86,17 +87,45 @@ struct Option: View {
     }
 }
 
+/// Which agents do what is typed, each in a copy of the project. The user keeps the best.
+private struct Compare: View {
+    @Environment(Store.self) private var store
+    @Environment(\.dismiss) private var dismiss
+    @State private var chosen: [String] = []
+
+    var body: some View {
+        VStack(spacing: 0) {
+            SheetTitle("Give it to several agents")
+            Text("Each works in a copy of the project. You keep the best one.").type(15, .muted).padding(.horizontal, 14).padding(.vertical, 4)
+            ForEach(store.agents.filter { $0.problem == nil }) { agent in
+                Option(agent.name, icon: "agent-\(agent.id)", chosen: chosen.contains(agent.id)) {
+                    if let at = chosen.firstIndex(of: agent.id) { chosen.remove(at: at) } else { chosen.append(agent.id) }
+                }
+            }
+            Pill(chosen.count < 2 ? "Choose at least two" : "Start \(chosen.count) agents", primary: true, wide: true, enabled: chosen.count > 1) {
+                store.command("compare", ["text": store.draft.text, "agents": chosen.map { ["agent": $0] }])
+                store.draft.put("")
+                dismiss()
+            }.padding(8)
+        }.padding(.horizontal, 8)
+    }
+}
+
 /// The ways to say something while the agent works.
 private struct Sending: View {
     @Environment(Store.self) private var store
+    @Environment(Navigator.self) private var nav
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
         VStack(spacing: 0) {
-            SheetTitle("While it works")
-            Option("Steer it now", "It reads this after the step it is on", icon: "arrow-up", chosen: store.steers) { say(false) }
-            Option("When it is done", "This waits until then", icon: "clock", chosen: !store.steers) { say(true) }
+            SheetTitle(store.meta.busy ? "While it works" : "Send it")
+            if store.meta.busy {
+                Option("Steer it now", "It reads this after the step it is on", icon: "arrow-up", chosen: store.steers) { say(false) }
+                Option("When it is done", "This waits until then", icon: "clock", chosen: !store.steers) { say(true) }
+            } else { Option("To this agent", icon: "send") { say(false) } }
             Option("Give it to another agent", "Both work at once", icon: "parallel") { store.draft.put("/parallel " + store.draft.text); say(false) }
+            if store.draft.files.isEmpty { Option("Give it to several agents", "Each in a copy; you keep the best", icon: "board") { nav.sheet = .compare } }
         }.padding(.horizontal, 8)
     }
 

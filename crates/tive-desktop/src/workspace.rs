@@ -102,6 +102,8 @@ pub struct Workspace {
     pub columns_made: u64,
     pub page: Page,
     pub palette: Option<Palette>,
+    /// The agents that get the same task.
+    pub comparing: Vec<String>,
     /// Those of the project on GitHub, or why they are not known. None while it is asked.
     pub issues: Option<(Vec<tive_core::replica::Issue>, Option<String>)>,
     pub slash: Option<SlashMenu>,
@@ -282,6 +284,7 @@ impl Workspace {
             page: Page::Chat,
             palette: None,
             issues: None,
+            comparing: Vec::new(),
             slash: None,
             row_menu: None,
             settings_tab: SettingsTab::default(),
@@ -1421,6 +1424,7 @@ impl Workspace {
             .on_action(|_: &FocusNext, window, cx| window.focus_next(cx))
             .on_action(|_: &FocusPrevious, window, cx| window.focus_prev(cx))
             .on_action(cx.listener(|this, _: &InParallel, _, cx| this.send_beside(cx)))
+            .on_action(cx.listener(|this, _: &CompareAgents, window, cx| this.choose_compared(window, cx)))
             .on_action(cx.listener(|this, _: &ShowIssues, window, cx| this.show_issues(window, cx)))
             .on_action(cx.listener(|this, _: &ChooseFolder, window, cx| this.show_palette(Kind::Folders, window, cx)))
             .on_action(cx.listener(|this, _: &RenameChat, window, cx| {
@@ -1876,7 +1880,7 @@ impl Render for Workspace {
 }
 
 impl Attachment {
-    fn wire(&self) -> Value {
+    pub fn wire(&self) -> Value {
         json!({"name": self.name, "mimeType": self.mime, "data": self.data, "isText": self.preview.is_none()})
     }
 }

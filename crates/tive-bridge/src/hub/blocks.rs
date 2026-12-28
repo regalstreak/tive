@@ -31,6 +31,9 @@ pub struct Child {
     /// The pictures of its last turn that made any, as files.
     #[serde(default)]
     pub made: Vec<PathBuf>,
+    /// Others were given the same task, of which the user keeps one.
+    #[serde(default)]
+    pub group: Option<String>,
     /// When its state was last asked for by a command that waits for it.
     #[serde(skip)]
     waited: Option<Instant>,
@@ -124,7 +127,7 @@ impl State {
 
     /// Starts an agent beside the one of this chat. It knows what was said here,
     /// and works in the same folder or in a copy of it.
-    fn start_beside(&mut self, conn: u64, sid: &str, command: &Value) -> Result<String, String> {
+    pub(super) fn start_beside(&mut self, conn: u64, sid: &str, command: &Value) -> Result<String, String> {
         // Or what already waits for the agent here.
         let waits = string(command, "message").map(str::to_owned);
         let given = match &waits {
@@ -223,6 +226,8 @@ impl State {
         row["dialog"] = session.dialog.clone();
         row["since"] = session.since.into();
         row["made"] = json!(child.made);
+        row["group"] = json!(child.group);
+        row["changes"] = session.changes.clone();
     }
 
     /// The pictures of a chat's messages from here on, with their bytes.

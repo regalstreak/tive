@@ -348,7 +348,9 @@ impl Workspace {
                 BlockKind::View => ui::icon("puzzle", &theme),
             };
             let detail = block.detail.split_whitespace().collect::<Vec<_>>().join(" ");
-            let (opens, ends) = (block.id.clone(), block.id.clone());
+            let (opens, ends, keeps) = (block.id.clone(), block.id.clone(), block.id.clone());
+            let changes = block.changes.filter(|changes| changes.files > 0);
+            let counts = changes.map(|all| crate::changes::counts(all.additions, all.deletions, &theme));
             div()
                 .id(SharedString::from(format!("block {}", block.id)))
                 .flex_none()
@@ -381,6 +383,20 @@ impl Workspace {
                         .tooltip(ui::tip_of(format!("Works in a copy, on {branch}")))
                         .child(copy)
                 }))
+                .children(counts.into_iter().flatten())
+                .when(block.keeps && changes.is_some(), |d| {
+                    d.child(
+                        ui::button(SharedString::from(format!("keep {}", block.id)), "Keep", &theme)
+                            .h(px(22.))
+                            .tooltip(ui::tip_of(
+                                "Merge it into the project. What the others did stays on their branches",
+                            ))
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                cx.stop_propagation();
+                                this.command("compare_keep", json!({"block": keeps}), cx);
+                            })),
+                    )
+                })
                 .child(mark)
                 .child(
                     ui::icon_button(SharedString::from(format!("end {}", block.id)), icon, &theme)

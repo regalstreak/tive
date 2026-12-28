@@ -137,6 +137,17 @@ impl Worktrees {
         Ok(folder)
     }
 
+    /// Removes the folder of a copy. All that was committed there stays on its branch.
+    pub fn shelve(&mut self, folder: &Path) -> Result<(), String> {
+        let worktree = self.all.get(folder).ok_or("not a copy of a project")?.clone();
+        let repo = Repo::find(&worktree.project).ok_or("the project is gone")?;
+        if let Some(copy) = Repo::find(folder) {
+            repo.remove_folder(copy.root())?;
+        }
+        self.all.remove(folder);
+        self.save()
+    }
+
     /// Removes a copy. Refuses while it has anything that is nowhere else.
     pub fn remove(&mut self, folder: &Path) -> Result<(), String> {
         let worktree = self.all.get(folder).ok_or("not a copy of a project")?.clone();

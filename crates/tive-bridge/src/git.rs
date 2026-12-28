@@ -92,11 +92,25 @@ impl Repo {
         if self.line(&elsewhere).is_some_and(|count| count != "0") {
             return Err(format!("{branch} has commits that are neither merged nor pushed"));
         }
-        let folder = folder.to_str().ok_or("the folder has an odd name")?;
-        self.git(&["worktree", "remove", folder]).map_err(|error| {
-            if error.contains("modified or untracked") { "it has changes that are not committed".into() } else { error }
-        })?;
+        self.remove_folder(folder)?;
         self.git(&["branch", "-D", "-q", branch]).map(drop)
+    }
+
+    /// Removes the folder of a worktree, but not its branch.
+    pub fn remove_folder(&self, folder: &Path) -> Outcome<()> {
+        let folder = folder.to_str().ok_or("the folder has an odd name")?;
+        let removed = self.git(&["worktree", "remove", folder]).map_err(|error| {
+            if error.contains("modified or untracked") { "it has changes that are not committed".into() } else { error }
+        });
+        removed.map(drop)
+    }
+
+    pub fn has_commits(&self) -> bool {
+        self.line(&["rev-parse", "--verify", "-q", "HEAD"]).is_some()
+    }
+
+    pub fn is_clean(&self) -> Outcome<bool> {
+        self.git(&["status", "--porcelain"]).map(|out| out.trim().is_empty())
     }
 
     /// Merges a branch into the one checked out here, whose name it returns. If

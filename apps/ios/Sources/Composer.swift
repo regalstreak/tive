@@ -142,7 +142,7 @@ struct Composer: View {
                 .bead().tap("Stop", shrink: 0.9) { store.stop() }
         } else {
             Icon("send", 20, empty ? .muted : .white).frame(width: 40, height: 40).bead(!empty)
-                .tap("Send", shrink: 0.9, onHold: { if store.meta.busy && !empty { nav.sheet = .sending } }) { send(whenDone: nil) }
+                .tap("Send", shrink: 0.9, onHold: { if !empty { nav.sheet = .sending } }) { send(whenDone: nil) }
         }
     }
 
@@ -331,7 +331,10 @@ private struct Running: View {
             Text(block.isChat ? tidyTitle(block.title) : block.title).type(13.5, .ink).lineLimit(1)
                 .frame(maxWidth: detail.isEmpty ? .infinity : nil, alignment: .leading).layoutPriority(1)
             if !detail.isEmpty { Text(detail).type(12.5, .faint).lineLimit(1).frame(maxWidth: .infinity, alignment: .leading) }
-            if block.branch != nil { Icon("branch", 12, .faint) }
+            if block.added + block.removed > 0 {
+                Counts(added: block.added, removed: block.removed)
+                if block.keeps { Pill("Keep", height: 28) { store.command("compare_keep", ["block": block.id]) } }
+            } else if block.branch != nil { Icon("branch", 12, .faint) }
             StateMark(state: block.state)
             Icon(block.runs ? "stop" : "close", 12, .muted).frame(width: 44, height: 38).contentShape(Rectangle())
                 .tap(block.runs ? "Stop it" : "Put it away", shrink: 0.9) { store.command("block_close", ["block": block.id]) }

@@ -54,6 +54,7 @@ actions!(
         ChooseAccess,
         ChooseFolder,
         ShowIssues,
+        CompareAgents,
         ChooseComputer,
         InParallel,
         FocusNext,
@@ -145,6 +146,7 @@ shortcuts! {
     "access", "Choose what the agent may do", "cmd-shift-a", Some("access"), ChooseAccess;
     "parallel", "Do what is typed in parallel", "cmd-shift-enter", None, InParallel;
     "folder", "Choose folder", "cmd-o", Some("folder"), ChooseFolder;
+    "compare", "Give what is typed to several agents", "", Some("compare"), CompareAgents;
     "issues", "Work on an issue", "", Some("issues"), ShowIssues;
     "attach", "Attach files", "cmd-u", None, AttachFiles;
     "computer", "Switch computer", "", Some("computer"), ChooseComputer;
@@ -279,7 +281,7 @@ impl Shortcut {
     pub fn icon(&self) -> &'static str {
         match self.id {
             "new-chat" | "beside" => "compose",
-            "parallel" => "parallel",
+            "parallel" | "compare" => "parallel",
             "search" => "search",
             "model" | "thinking" => "sliders",
             "folder" => "folder",

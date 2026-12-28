@@ -71,6 +71,8 @@ sealed interface Sheet {
     data class Sending(val pick: (String) -> Unit) : Sheet
     data class Prompts(val fresh: String? = null) : Sheet
     data object Issues : Sheet
+    /** Agents to give the same task to. */
+    data object Compare : Sheet
     data object Add : Sheet
     data object Folders : Sheet
     data object Usage : Sheet

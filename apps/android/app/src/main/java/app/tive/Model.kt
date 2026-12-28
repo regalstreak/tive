@@ -334,6 +334,8 @@ data class Started(
     /** Of an agent: a sentence about it, what it asks, since when it works, and the pictures it made. */
     val name: String = "", val verb: String = "", val about: String = "",
     val dialog: Dialog? = null, val since: Long = 0, val made: List<String> = emptyList(),
+    /** It did the same as others in a copy, so what it did can be kept; and how much that is. */
+    val keeps: Boolean = false, val changes: Totals? = null,
 ) {
     val runs get() = state == "working" || state == "waiting"
     val isChat get() = kind == "chat"

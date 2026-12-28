@@ -46,12 +46,16 @@ fun Sheets(store: Store, nav: Navigator, pickers: Pickers, sheet: Sheet) {
     when (sheet) {
         Sheet.Models -> Models(store, close)
         is Sheet.Sending -> Column(Modifier.padding(8.dp)) {
-            SheetTitle("While it works")
-            Option("Steer it now", "It reads this after the step it is on", "arrow-up", store.steers) { close(); sheet.pick("now") }
-            Option("When it is done", "This waits until then", "clock", !store.steers) { close(); sheet.pick("later") }
+            SheetTitle(if (store.meta.busy) "While it works" else "Send it")
+            if (store.meta.busy) {
+                Option("Steer it now", "It reads this after the step it is on", "arrow-up", store.steers) { close(); sheet.pick("now") }
+                Option("When it is done", "This waits until then", "clock", !store.steers) { close(); sheet.pick("later") }
+            } else Option("To this agent", icon = "send") { close(); sheet.pick("now") }
             Option("Give it to another agent", "Both work at once", "parallel") { close(); sheet.pick("beside") }
+            if (draft.files.isEmpty()) Option("Give it to several agents", "Each in a copy; you keep the best", "board") { sheet.pick("compare") }
         }
         Sheet.Issues -> IssuesSheet(store, close)
+        Sheet.Compare -> CompareSheet(store, close)
         is Sheet.Prompts -> PromptsSheet(store, sheet.fresh, close)
         Sheet.Add -> Add(store, nav, pickers, close)
         Sheet.Folders -> Folders(store, close)

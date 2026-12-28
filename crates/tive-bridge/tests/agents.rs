@@ -326,6 +326,50 @@ fn a_chat_can_work_in_a_copy_of_the_project() {
     assert!(!copy.exists());
 }
 
+#[test]
+fn several_agents_do_the_same_and_the_user_keeps_one() {
+    let bridge = Bridge::start_with_acp(&[]);
+    let project = bridge.project("a").canonicalize().unwrap();
+    let git = |args: &[&str]| {
+        let out = std::process::Command::new("git").current_dir(&project).args(args).output().unwrap();
+        assert!(out.status.success(), "{args:?}");
+        String::from_utf8_lossy(&out.stdout).into_owned()
+    };
+    git(&["init", "-q", "-b", "main"]);
+    git(&["config", "user.name", "t"]);
+    git(&["config", "user.email", "t@t"]);
+    let mut app = bridge.connect();
+    let sid = new_chat(&mut app, json!({"access": "full", "cwd": project}));
+    let agent = app.open(&sid)["meta"]["agent"].clone();
+    let compare =
+        json!({"type": "compare", "sid": sid, "text": "WRITE", "agents": [{"agent": agent}, {"agent": agent}]});
+    let from = app.mark();
+    app.send(compare.clone());
+    assert!(text(&app.wait_type(from, "error"), "message").contains("commit something first"));
+    git(&["commit", "-qm", "first", "--allow-empty"]);
+    let from = app.mark();
+    app.send(compare);
+    let blocks = app.wait_type(from, "compared")["blocks"].clone();
+    let (one, other) = (text_of(&json!({"b": blocks[0]}), "b"), text_of(&json!({"b": blocks[1]}), "b"));
+    let done = |f: &Value, sid: &str| {
+        let rows = f["sessions"].as_array().into_iter().flatten();
+        let is_it = |row: &&Value| row["sid"] == *sid && row["worktree"].is_string() && row["busy"] == false;
+        rows.filter(is_it).any(|row| row["group"].is_string() && row["changes"]["files"] == 1)
+    };
+    for sid in [&one, &other] {
+        app.wait(from, "its work", |f| done(f, sid));
+    }
+    assert!(!project.join("wrote.txt").exists(), "each works in a copy");
+    let from = app.mark();
+    app.send(json!({"type": "compare_keep", "sid": sid, "block": one}));
+    let kept = app.wait_type(from, "compare_kept");
+    assert!(project.join("wrote.txt").exists() && kept["into"] == "main", "{kept}");
+    // What the other did is on its branch, and there is no copy left.
+    let branch = kept["branches"][0].as_str().unwrap();
+    assert!(git(&["show", "--stat", branch]).contains("wrote.txt"));
+    assert_eq!(git(&["worktree", "list"]).lines().count(), 1);
+}
+
 /// Of several chats, only the one that is looked at says everything.
 fn ask_in(app: &mut Client, sid: &str, prompt: &str) -> String {
     app.open(sid);

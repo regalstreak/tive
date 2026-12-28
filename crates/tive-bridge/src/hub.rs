@@ -4,6 +4,7 @@ mod api;
 mod back;
 mod blocks;
 mod comments;
+mod compare;
 mod events;
 mod kept;
 mod layouts;
@@ -122,6 +123,8 @@ pub enum Msg {
     /// Something that was put away until later is due back.
     Later,
     LookAtPulls,
+    /// One of several that did the same was kept.
+    Kept(Box<compare::Kept>),
     /// How a pull request stands that a chat watches, and who asked GitHub.
     PullSeen {
         sid: String,
@@ -990,6 +993,7 @@ impl State {
             }
             Msg::Later => self.later_due(),
             Msg::LookAtPulls => self.look_at_pulls(),
+            Msg::Kept(kept) => self.kept(*kept),
             Msg::PullSeen { sid, pull, me } => self.pull_seen(&sid, &pull, &me),
             Msg::Loaded { sid, transcript } => self.loaded(&sid, transcript),
             Msg::FilesChanged => self.schedule_scan(),
@@ -3301,6 +3305,7 @@ impl State {
             || self.prompt_command(conn, &command)
             || self.comment_command(conn, &command)
             || self.watch_command(conn, &command)
+            || self.compare_command(conn, &command)
             || self.settings_command(conn, &command)
         {
             return;
