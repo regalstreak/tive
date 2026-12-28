@@ -13,6 +13,7 @@ mod looks;
 mod notice;
 mod prompts;
 mod report;
+mod saved;
 mod scratch;
 mod settings;
 mod updates;
@@ -652,6 +653,7 @@ struct State {
     layouts: layouts::Layouts,
     prompts: prompts::Prompts,
     comments: comments::Comments,
+    saved_tabs: saved::SavedTabs,
     /// What agents used of their plans, and what chats cost.
     used: usage::Usage,
     settings: settings::Settings,
@@ -777,6 +779,7 @@ pub async fn run(config: Config) -> anyhow::Result<()> {
         layouts: layouts::Layouts::load(&config.state_dir),
         prompts: prompts::Prompts::load(config.state_dir.join("prompts.json")),
         comments: comments::Comments::load(config.state_dir.join("comments.json")),
+        saved_tabs: saved::SavedTabs::load(config.state_dir.join("saved-tabs.json")),
         used: usage::Usage::load(config.state_dir.join("usage.json")),
         settings: settings::Settings::load(config.state_dir.join("settings.json")),
         pages: crate::pages::Pages::new(&config.state_dir, hub.clone()),
@@ -929,6 +932,7 @@ impl State {
                 self.send(id, &self.prompts.wire());
                 self.send(id, &self.settings.wire());
                 self.send(id, &self.used.wire());
+                self.send(id, &self.saved_tabs.wire());
                 self.send(id, &self.updates_wire());
                 self.send(id, &json!({"type": "schedules", "schedules": self.schedules.wire()}));
                 self.send(id, &self.pages.wire());
@@ -1738,6 +1742,7 @@ impl State {
             "terminal_type" => true,
             "block_tell" => !self.sessions.contains_key(text_of(command, "block")),
             "terminal_new" => command["run"].is_string(),
+            "tab_use" => !self.saved_tabs.starts(text_of(command, "name")).is_empty(),
             "browser" => matches!(text_of(command, "action"), "eval" | "click" | "type" | "key"),
             "plugin_call" => {
                 let folder = self.sessions.get(sid).and_then(|session| session.cwd.to_str());
@@ -1745,16 +1750,26 @@ impl State {
             }
             _ => false,
         };
-        let Some(session) = self.sessions.get_mut(sid).filter(|_| acts) else { return false };
+        if !acts {
+            return false;
+        }
+        // Whoever says to be a chat has to be one. Without a chat it is the user, in a terminal of their own.
+        if !sid.is_empty() && !self.ensure_session(sid) {
+            let why = "there is no such chat, so nobody could be asked";
+            self.send(conn, &json!({"type": "error", "cmd": command["type"], "id": command["id"], "message": why}));
+            return true;
+        }
+        let Some(session) = self.sessions.get_mut(sid) else { return false };
         if session.may_use_tools || session.access(sid, &self.marks) == Access::Full {
             return false;
         }
+        let starts = self.saved_tabs.starts(text_of(command, "name"));
         session.tool_asks.push((conn, command.clone()));
         if session.dialog.is_null() {
             let wanted = ["text", "run", "script", "key", "method"]
                 .iter()
                 .find_map(|key| string(command, key))
-                .unwrap_or_default();
+                .unwrap_or(&starts);
             session.dialog = json!({"id": TOOLS, "method": "select",
                 "title": "Let this chat act in your terminals, browser and plugins?",
                 "message": wanted.trim(), "options": [YES_TOOLS, "No"], "prefill": ""});
@@ -3371,7 +3386,7 @@ impl State {
         {
             return;
         }
-        if self.holds_tool(conn, &sid, &command) {
+        if self.holds_tool(conn, &sid, &command) || self.saved_command(conn, &command) {
             return;
         }
         let needs_session = matches!(

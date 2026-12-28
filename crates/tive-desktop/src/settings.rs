@@ -212,6 +212,8 @@ const GROUPS: [(&str, &[&str]); 5] = [
             "swap-down",
             "to-new-tab",
             "terminal-block",
+            "save-layout",
+            "use-layout",
         ],
     ),
     (

@@ -633,6 +633,9 @@ atomically. Every change has a number (`rev`) that goes up with it.
   desktop app keeps the page itself, and its address in `desktop.json`, so it comes back after a restart; another
   computer shows the block with an empty address. A closed page stays loaded and quiet for a minute (`parked`),
   so undo brings it back as it was, with what was typed in it.
+- **Tabs to use again** (`hub/saved.rs`). `tab_save {name}` keeps the tab in front with what its terminals run, for all projects;
+  `tab_use` opens it as a new tab and starts them. An agent without full access has to ask first, and the question says what
+  would start. Apps send `folder`, `tive block save|use|forget|saved` the chat it is run in; one that is not there is refused.
 
 ## 5l. Blocks (`hub/blocks.rs`, `Block` in the core)
 

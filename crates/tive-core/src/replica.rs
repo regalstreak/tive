@@ -105,6 +105,8 @@ pub enum Change {
     Updates,
     /// Which colors there are for terminals.
     Looks,
+    /// The tabs that were saved to be used again.
+    SavedTabs,
     /// What helps to find out what is wrong, as text.
     Report(String),
     /// Which MCP servers and skills the agents have.
@@ -561,6 +563,15 @@ pub struct Update {
 /// Whether a time, in minutes after midnight, is one to say nothing. It may go over midnight.
 pub fn is_quiet(quiet: Option<[u16; 2]>, now: u16) -> bool {
     quiet.is_some_and(|[from, to]| if from <= to { (from..to).contains(&now) } else { now >= from || now < to })
+}
+
+/// A tab that was saved to be used again.
+#[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq)]
+#[serde(default)]
+pub struct SavedTab {
+    pub name: String,
+    /// The commands it starts.
+    pub runs: Vec<String>,
 }
 
 /// The plan of an agent, as it last said.
@@ -1087,6 +1098,7 @@ pub struct Replica {
     pub comments: Vec<LineComment>,
     /// What is left for each agent, and what all chats cost in the last 30 days, in dollars.
     pub plans: Vec<Plan>,
+    pub saved_tabs: Vec<SavedTab>,
     pub updates: Vec<Update>,
     /// None until it was asked for.
     pub kit: Option<Kit>,
@@ -1594,6 +1606,10 @@ impl Replica {
                 vec![Change::Kit]
             }
             "report" => vec![Change::Report(parse(&frame["text"]))],
+            "saved_tabs" => {
+                self.saved_tabs = parse(&frame["tabs"]);
+                vec![Change::SavedTabs]
+            }
             "looks" => {
                 self.looks = Some(parse(&frame["looks"]));
                 vec![Change::Looks]

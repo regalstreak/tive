@@ -65,6 +65,7 @@ pub enum Choice {
     Block(String),
     Tab(usize),
     File(String),
+    SavedTab(String),
     /// A view of a plugin.
     View(String, String),
     /// A command of a plugin.
@@ -105,6 +106,10 @@ pub enum Kind {
     Looks(bool),
     /// Of terminals.
     Fonts,
+    /// Tabs that were saved, to open one.
+    SavedTabs,
+    /// A name for the tab that is to be saved.
+    SaveTab,
     /// Text for a chat's new name.
     Rename(String),
     /// The same for the tab of a terminal.
@@ -205,6 +210,10 @@ impl Workspace {
             Kind::Issues => ("Search issues", String::new()),
             Kind::Compare => ("Which agents do it?", String::new()),
             Kind::Fonts => ("Search fonts", String::new()),
+            Kind::SavedTabs => ("Open a saved layout", String::new()),
+            Kind::SaveTab => {
+                ("Name this layout, to use it in any project", self.tab_name(self.blocks.layout.active(), cx))
+            }
             Kind::Looks(dark) => (if *dark { "Search dark themes" } else { "Search light themes" }, String::new()),
             Kind::Rename(sid) => {
                 let sessions = &self.transcript.read(cx).replica.sessions;
@@ -541,6 +550,17 @@ impl Workspace {
                 };
                 known.chain([add]).collect()
             }
+            Kind::SavedTabs => {
+                let all = replica.saved_tabs.iter().map(|tab| Item {
+                    label: tab.name.clone(),
+                    detail: if tab.runs.is_empty() { String::new() } else { format!("runs {}", tab.runs.join(", ")) },
+                    icon: Some("panel"),
+                    current: false,
+                    choice: Choice::SavedTab(tab.name.clone()),
+                });
+                all.collect()
+            }
+            Kind::SaveTab => Vec::new(),
             Kind::Fonts => {
                 let system = cx.text_system();
                 // All letters are as wide as each other, or it is none for a terminal.
@@ -632,6 +652,12 @@ impl Workspace {
         }
     }
 
+    /// Tabs to use again are kept by the bridge, which knows what their terminals run.
+    fn about_saved(&mut self, kind: &str, name: &str, cx: &mut Context<Self>) {
+        let folder = self.transcript.read(cx).replica.meta.cwd.clone();
+        self.request(json!({"type": kind, "name": name, "folder": folder}), cx);
+    }
+
     /// Files are looked up as one types; the answer comes a moment later.
     pub fn files_for_palette(&mut self, query: &str, files: &[String], cx: &mut Context<Self>) {
         let Some(palette) = self.palette.as_ref().filter(|palette| palette.kind == Kind::Anywhere) else { return };
@@ -677,6 +703,13 @@ impl Workspace {
             if !typed.is_empty() {
                 let rename = json!({"type": "set_session_name", "sid": sid, "name": typed});
                 self.request(rename, cx);
+            }
+            return self.close_palette(window, cx);
+        }
+        if palette.kind == Kind::SaveTab {
+            if !typed.is_empty() {
+                self.about_saved("tab_save", &typed, cx);
+                self.show_toast(format!("Saved. “Open a saved layout” brings {typed} into any project"), cx);
             }
             return self.close_palette(window, cx);
         }
@@ -790,6 +823,7 @@ impl Workspace {
             }
             Choice::Tab(at) => self.show_tab(at, window, cx),
             Choice::File(path) => self.open_path(&path, window, cx),
+            Choice::SavedTab(name) => self.about_saved("tab_use", &name, cx),
             Choice::Font(name) => Prefs::change(cx, |prefs| prefs.terminal_font = name.unwrap_or_default()),
             Choice::Computer(id) => self.look_at_computer(id, window, cx),
             Choice::AddComputer => self.add_computer(window, cx),
@@ -1131,11 +1165,14 @@ impl Workspace {
         let viewport = window.viewport_size();
         let (width, height) = (f32::from(viewport.width), f32::from(viewport.height));
         let (left, wide, docked) = self.palette_place(&kind, width);
-        let renames = matches!(kind, Kind::Rename(_) | Kind::RenameTerminal(_) | Kind::RenameTab(_));
+        let renames = matches!(kind, Kind::Rename(_) | Kind::RenameTerminal(_) | Kind::RenameTab(_) | Kind::SaveTab);
         let searches = !matches!(kind, Kind::Thinking | Kind::Access);
         let hint = (count == 0 && !renames).then(|| match (&kind, &self.issues) {
             (Kind::Issues, None) => "Asking GitHub…".to_owned(),
             (Kind::Issues, Some((_, Some(why)))) => why.clone(),
+            (Kind::SavedTabs, _) if palette.items.is_empty() => {
+                "Nothing is saved yet: “Save this tab as a layout” does that".into()
+            }
             (Kind::Issues, Some((issues, _))) if issues.is_empty() => "There are no open issues".to_owned(),
             _ => "Nothing matches".to_owned(),
         });

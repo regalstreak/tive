@@ -65,10 +65,38 @@ pub async fn run(mut bridge: Bridge, mut words: Words, out: &Out) -> anyhow::Res
             fields["part"] = part.into();
         }
         "tab" => return tab(&mut bridge, words, out).await,
+        "save" | "use" | "forget" | "saved" => return saved(&mut bridge, &action, words, out).await,
         other => return Err(help::no_such("block", other)),
     }
     words.nothing_left("block help")?;
     answer(&mut bridge, fields, out).await
+}
+
+/// Tabs to use again: `save NAME`, `use NAME`, `forget NAME`, and `saved`, which lists them.
+async fn saved(bridge: &mut Bridge, action: &str, mut words: Words, out: &Out) -> anyhow::Result<()> {
+    let kind = match action {
+        "save" => "tab_save",
+        "use" => "tab_use",
+        "forget" => "tab_forget",
+        _ => "saved_tabs",
+    };
+    let name = if action == "saved" { String::new() } else { words.next("its name")? };
+    words.nothing_left("block help")?;
+    let said = bridge.ask(kind, json!({"name": name})).await?;
+    if out.json {
+        out.value(&said["tabs"]);
+        return Ok(());
+    }
+    let all = said["tabs"].as_array().cloned().unwrap_or_default();
+    if all.is_empty() {
+        out.line("nothing is saved; tive block save NAME keeps the tab in front");
+    }
+    for tab in &all {
+        let runs: Vec<_> = tab["runs"].as_array().into_iter().flatten().filter_map(Value::as_str).collect();
+        let runs = if runs.is_empty() { String::new() } else { format!("  runs {}", runs.join(", ")) };
+        out.line(format!("{}  {} blocks{runs}", tab["name"].as_str().unwrap_or_default(), tab["blocks"]));
+    }
+    Ok(())
 }
 
 async fn tab(bridge: &mut Bridge, mut words: Words, out: &Out) -> anyhow::Result<()> {

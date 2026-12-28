@@ -195,13 +195,18 @@ pub const COMMANDS: &[Command] = &[
             "block close BLOCK",
             "block tab new [--name NAME]",
             "block tab show N | close N | name N NAME | move FROM TO | move-block BLOCK --to N",
+            "block save NAME      keeps the tab in front, with what its terminals run, to be used in any project",
+            "block use NAME | forget NAME | saved",
         ],
         example: "tive block open terminal --beside files --side bottom",
         more: &[
             "SIDE is left, right, top or bottom. BLOCK is files, terminal, browser, changes, plugins,",
             "or the id of a view, a terminal or a page.",
         ],
-        actions: &["list", "open", "move", "split", "float", "fill", "focus", "swap", "resize", "close", "tab"],
+        actions: &[
+            "list", "open", "move", "split", "float", "fill", "focus", "swap", "resize", "close", "tab", "save", "use",
+            "forget", "saved",
+        ],
     },
     Command {
         tool: "plugin",

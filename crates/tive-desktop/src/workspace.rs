@@ -1488,6 +1488,8 @@ impl Workspace {
             .on_action(|_: &LargerText, _, cx| Prefs::change(cx, |prefs| prefs.larger_terminal(Some(1.))))
             .on_action(|_: &SmallerText, _, cx| Prefs::change(cx, |prefs| prefs.larger_terminal(Some(-1.))))
             .on_action(|_: &UsualText, _, cx| Prefs::change(cx, |prefs| prefs.larger_terminal(None)))
+            .on_action(cx.listener(|this, _: &SaveLayout, window, cx| this.show_palette(Kind::SaveTab, window, cx)))
+            .on_action(cx.listener(|this, _: &UseLayout, window, cx| this.show_palette(Kind::SavedTabs, window, cx)))
             .on_action(cx.listener(|this, _: &GoAnywhere, window, cx| {
                 this.found_files.clear();
                 this.show_palette(Kind::Anywhere, window, cx);

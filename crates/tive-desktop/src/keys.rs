@@ -56,6 +56,8 @@ actions!(
         ShowIssues,
         CopyMode,
         GoAnywhere,
+        SaveLayout,
+        UseLayout,
         LargerText,
         SmallerText,
         UsualText,
@@ -153,6 +155,8 @@ shortcuts! {
     "parallel", "Do what is typed in parallel", "cmd-shift-enter", None, InParallel;
     "folder", "Choose folder", "cmd-o", Some("folder"), ChooseFolder;
     "compare", "Give what is typed to several agents", "", Some("compare"), CompareAgents;
+    "save-layout", "Save this tab as a layout", "", None, SaveLayout;
+    "use-layout", "Open a saved layout", "", None, UseLayout;
     "copy-mode", "Select in the terminal by keyboard", "cmd-shift-c", None, CopyMode;
     "terminal-larger", "Larger text in the terminal", "", None, LargerText;
     "terminal-smaller", "Smaller text in the terminal", "", None, SmallerText;

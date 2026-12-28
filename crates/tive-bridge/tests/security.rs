@@ -137,3 +137,40 @@ fn an_agent_asks_before_it_acts_in_the_users_terminals() {
     tool.send(ask("t3"));
     assert_eq!(tool.wait(0, "an answer", kind("t3"))["type"], "typed");
 }
+
+#[test]
+fn a_saved_layout_asks_for_what_it_starts_and_a_chat_that_is_not_there_may_nothing() {
+    let bridge = Bridge::start_with_acp(&[]);
+    let mut app = bridge.connect();
+    app.send(json!({"type": "new", "agent": "opencode", "localId": "n", "cwd": bridge.project("a")}));
+    let sid = text(&app.wait_type(0, "created"), "sid").to_owned();
+    // The user has a terminal that runs something, and saves the tab.
+    app.send(json!({"type": "terminal_new", "folder": bridge.project("a"), "sid": sid}));
+    app.wait_type(0, "terminal_started");
+    let saved = json!({"work": {"tab": {"name": "work", "tiled": {"stack": {"blocks": ["terminal:1"], "chosen": 0}},
+        "layers": [], "zoomed": null, "made": 0}, "runs": {"terminal:1": {"command": "touch sprung", "name": null}}}});
+    let mut bridge = bridge;
+    bridge.stop();
+    std::fs::write(bridge.dir.join("state/saved-tabs.json"), saved.to_string()).unwrap();
+    bridge.launch();
+    let mut app = bridge.connect();
+    app.send(json!({"type": "new", "agent": "opencode", "localId": "m", "cwd": bridge.project("a")}));
+    let sid = text(&app.wait_type(0, "created"), "sid").to_owned();
+    let mut tool = bridge.connect();
+    let from = app.mark();
+    tool.send(json!({"type": "tab_use", "id": "u1", "sid": sid, "name": "work"}));
+    let meta = app.wait_meta(from, &sid, "the question", |meta| meta["dialog"].is_object());
+    assert_eq!(meta["dialog"]["message"], "touch sprung");
+    app.send(json!({"type": "ui_response", "sid": sid, "value": "No"}));
+    assert_eq!(tool.wait(0, "a no", |f| f["id"] == "u1")["type"], "error");
+    for command in [
+        json!({"type": "terminal_new", "id": "u2", "sid": "no-such-chat", "run": "touch sprung", "cwd": bridge.project("a")}),
+        json!({"type": "tab_use", "id": "u2", "sid": "no-such-chat", "name": "work", "cwd": bridge.project("a")}),
+    ] {
+        let from = tool.mark();
+        tool.send(command);
+        assert_eq!(tool.wait(from, "a no", |f| f["id"] == "u2")["type"], "error");
+    }
+    std::thread::sleep(Duration::from_millis(400));
+    assert!(!bridge.project("a").join("sprung").exists());
+}

@@ -159,6 +159,8 @@ fn a_command_gets_a_terminal_that_says_how_it_ended() {
         let ran = std::process::Command::new(env!("CARGO_BIN_EXE_tive-bridge"))
             .args(words)
             .current_dir(&project)
+            // Whoever runs the tests may do so in a chat of Tive.
+            .env_remove("TIVE_CHAT")
             .env("TIVE_HOME", bridge.dir.join("state"))
             .output()
             .unwrap();

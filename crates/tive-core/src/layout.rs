@@ -414,6 +414,18 @@ impl Tab {
         self.zoomed.iter_mut().filter(|zoomed| *zoomed == from).for_each(|zoomed| to.clone_into(zoomed));
     }
 
+    /// The same tab with another block in the place of one.
+    pub fn rename_block(&mut self, from: &str, to: &str) {
+        self.rename(from, to);
+        if self.zoomed.as_deref() == Some(from) {
+            self.zoomed = Some(to.to_owned());
+        }
+    }
+
+    pub fn remove_block(&mut self, block: &str) {
+        self.remove(block);
+    }
+
     fn layer_of(&self, block: &str) -> Option<u64> {
         let holds = |layer: &&Layer| {
             let mut all = Vec::new();
@@ -494,6 +506,14 @@ impl Layout {
         self.tabs.insert(at, Tab { name: name.trim().chars().take(60).collect(), ..Tab::default() });
         self.active = at;
         at
+    }
+
+    /// One that is whole already, in front. What is in it is nowhere else then.
+    pub fn add_whole_tab(&mut self, tab: Tab) {
+        tab.blocks().iter().for_each(|block| self.remove_all(block));
+        self.tabs.push(tab);
+        self.active = self.tabs.len() - 1;
+        self.tidy_tabs();
     }
 
     /// Puts a tab away. The last one stays, empty. Says where its blocks went.
@@ -1090,6 +1110,22 @@ mod tests {
         assert_eq!(layout.places(ROOM).0[0].shown(), "other");
         layout.remove("other");
         assert_eq!(layout.places(ROOM).0.len(), 3);
+    }
+
+    #[test]
+    fn a_whole_tab_comes_in_front_and_takes_its_blocks_along() {
+        let mut layout = usual();
+        let before = layout.blocks();
+        let mut tab = layout.tab().clone();
+        let first = tab.blocks()[0].clone();
+        tab.rename_block(&first, "new");
+        layout.add_whole_tab(tab);
+        let mut now = layout.blocks();
+        now.sort();
+        let mut wanted: Vec<_> = before.into_iter().chain(["new".to_owned()]).collect();
+        wanted.sort();
+        assert_eq!(now, wanted);
+        assert!(layout.tab().has("new") && !layout.tab().has(&first) && layout.tabs().len() == 2);
     }
 
     #[test]
