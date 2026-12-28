@@ -491,7 +491,8 @@ mod tests {
     /// The reference is made from the table, so the two cannot drift apart.
     #[test]
     fn the_doc_is_what_the_table_says() {
-        let have = include_str!("../../../../docs/API.md");
+        // Git gives files other line ends on Windows.
+        let have = include_str!("../../../../docs/API.md").replace("\r\n", "\n");
         assert!(
             have.trim_end() == markdown().trim_end(),
             "docs/API.md is not current: make it again with `tive api --doc > docs/API.md`"

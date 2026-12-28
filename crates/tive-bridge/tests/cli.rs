@@ -147,13 +147,15 @@ fn asking_twice_with_one_key_makes_one() {
     assert_ne!(other, first);
 }
 
+// Its shell on Windows has no `printf`.
+#[cfg(unix)]
 #[test]
 fn a_terminal_can_be_read_with_its_colours_or_as_a_page() {
     let (bridge, project) = ready();
     let (_, id, _) =
         tive(&bridge, &project, &["run", "--name", "colours", "--", "printf", "\\033[31mred\\033[0m done"]);
     let id = id.trim().to_owned();
-    std::thread::sleep(std::time::Duration::from_millis(500));
+    tive(&bridge, &project, &["wait", &id]);
     let (code, plain, _) = tive(&bridge, &project, &["terminal", "read", &id, "--all"]);
     assert_eq!(code, 0);
     assert!(plain.contains("red done") && !plain.contains('\x1b'), "{plain}");

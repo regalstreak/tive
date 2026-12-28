@@ -85,6 +85,7 @@ impl State {
             (None, _) => {
                 let own = self.sessions.get(sid).map(|session| session.cwd.clone());
                 let wanted = string(what, "cwd").map(PathBuf::from).filter(|_| sid.is_empty());
+                let wanted = wanted.map(|cwd| crate::config::real(&cwd).unwrap_or(cwd));
                 match own.or(wanted).or_else(|| self.project_of(sid, command)) {
                     Some(folder) => Scope::Project(folder),
                     None => Scope::All,
