@@ -43,6 +43,14 @@ const ENDS: [&str; 24] = [
     "site", "online", "tech", "store", "uk", "de", "in", "eu",
 ];
 
+/// Whether an address can be read for what it is. Letters of other alphabets can look
+/// like ours, and what stands before an `@` is no computer.
+pub fn is_plain(target: &str) -> bool {
+    let rest = target.split_once("://").map_or(target, |(_, rest)| rest);
+    let place = rest.split(['/', '?', '#', '\\']).next().unwrap_or_default();
+    place.is_ascii() && !place.contains('@') && !place.to_lowercase().split('.').any(|part| part.starts_with("xn--"))
+}
+
 /// Whether it opens in a browser, rather than in some other app.
 pub fn is_web(target: &str) -> bool {
     let target = target.trim_start().to_lowercase();
@@ -126,6 +134,8 @@ mod tests {
         ] {
             assert!(!leads_elsewhere(shown, target), "{shown} → {target}");
         }
+        assert!(is_plain("https://a.dev/ä@b") && !is_plain("https://\u{430}pple.com"));
+        assert!(!is_plain("https://xn--pple-43d.com") && !is_plain("https://github.com@evil.example/"));
         assert!(is_web("HTTPS://a.b") && !is_web("zoommtg://join") && !is_web("file:///etc/passwd"));
     }
 
