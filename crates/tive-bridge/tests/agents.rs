@@ -352,6 +352,9 @@ fn several_agents_do_the_same_and_the_user_keeps_one() {
     let blocks = app.wait_type(from, "compared")["blocks"].clone();
     let (one, other) = (text_of(&json!({"b": blocks[0]}), "b"), text_of(&json!({"b": blocks[1]}), "b"));
     let done = |f: &Value, sid: &str| {
+        if f["type"] == "status" {
+            return f["sid"] == *sid && f["busy"] == false && f["group"].is_string() && f["changes"]["files"] == 1;
+        }
         let rows = f["sessions"].as_array().into_iter().flatten();
         let is_it = |row: &&Value| row["sid"] == *sid && row["worktree"].is_string() && row["busy"] == false;
         rows.filter(is_it).any(|row| row["group"].is_string() && row["changes"]["files"] == 1)

@@ -1088,6 +1088,10 @@ impl State {
                 if let Some(session) = self.sessions.get_mut(&sid).filter(|s| s.changes != totals) {
                     session.changes = totals;
                     self.emit_meta(&sid);
+                    // The chat that started it says how much it changed.
+                    if self.marks.children.contains_key(&sid) {
+                        self.broadcast_status(&sid, false);
+                    }
                 }
             }
             Msg::Flush(sid) => self.flush(&sid),

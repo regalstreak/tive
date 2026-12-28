@@ -1694,6 +1694,7 @@ impl Replica {
             row.dialog = parse(&frame["dialog"]);
             if frame["since"].is_i64() {
                 (row.since, row.made) = (parse(&frame["since"]), parse(&frame["made"]));
+                (row.group, row.changes) = (parse(&frame["group"]), parse(&frame["changes"]));
             }
             if frame["done"] == true {
                 row.outcome = parse(&frame["snippet"]);
