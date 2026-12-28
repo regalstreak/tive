@@ -67,6 +67,7 @@ pub fn changes(replica: &Replica, live: Option<&Live>, changes: Vec<Change>, out
             Change::Removed(at) => json!({"t": "remove", "at": at}),
             Change::Toast(text) => json!({"t": "toast", "text": text}),
             Change::WentBack(text) => json!({"t": "went_back", "text": text}),
+            Change::Needs { sid, title, what } => json!({"t": "needs", "sid": sid, "title": title, "what": what}),
             Change::Done { sid, title, snippet } => {
                 json!({"t": "done", "sid": sid, "title": title, "snippet": snippet})
             }
@@ -162,7 +163,8 @@ fn dressed(part: &Value) -> Value {
 fn settings(replica: &Replica) -> Value {
     let look = |look: &Option<tive_core::look::Look>| look.as_ref().map(tive_core::look::Look::made_readable);
     json!({"t": "settings", "steers": !replica.waits, "lookDark": look(&replica.look_dark),
-        "lookLight": look(&replica.look_light)})
+        "lookLight": look(&replica.look_light), "tellsDone": !replica.mutes_done, "tellsNeeds": !replica.mutes_needs,
+        "quiet": replica.quiet})
 }
 
 fn prompts(replica: &Replica) -> Value {

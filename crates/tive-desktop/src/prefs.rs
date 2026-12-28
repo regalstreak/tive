@@ -37,6 +37,8 @@ pub struct Prefs {
     pub accent: usize,
     pub text_size: f32,
     pub notifications: bool,
+    /// The icon in the Dock says how many chats wait for the user.
+    pub counts_on_icon: bool,
     /// Return inserts a line and command-return sends.
     pub send_with_command: bool,
     pub sidebar_hidden: bool,
@@ -87,6 +89,7 @@ impl Default for Prefs {
             accent: 0,
             text_size: 14.,
             notifications: true,
+            counts_on_icon: true,
             send_with_command: false,
             sidebar_hidden: false,
             agents_browse: true,

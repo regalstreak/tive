@@ -509,11 +509,68 @@ impl Workspace {
                 &theme,
             )
             .into_any_element(),
+        ];
+        let replica = &self.transcript.read(cx).replica;
+        let tells = |id: &'static str, key: &'static str, on: bool| {
+            ui::toggle(id, on, &theme).on_click(cx.listener(move |this, _, _, cx| {
+                this.request(json!({"type": "settings_set", key: !on}), cx);
+            }))
+        };
+        let [from, to] = replica.quiet.unwrap_or([22 * 60, 7 * 60]);
+        let is_quiet = replica.quiet.is_some();
+        let hour = |id: &'static str, at: u16, which: usize| {
+            ui::button(id, format!("{}:{:02}", at / 60, at % 60), &theme).on_click(cx.listener(
+                move |this, _, _, cx| {
+                    // An hour later with each click, around the clock.
+                    let mut times = [from, to];
+                    times[which] = (at / 60 + 1) % 24 * 60;
+                    this.request(json!({"type": "settings_set", "quiet": times}), cx);
+                },
+            ))
+        };
+        let notices = [
+            ui::setting(
+                "Tell me when an agent needs me",
+                Some("On this computer when you look elsewhere, and on your phones".into()),
+                tells("tells-needs", "tellsNeeds", !replica.mutes_needs),
+                &theme,
+            )
+            .into_any_element(),
             ui::setting(
                 "Tell me when an agent is done",
-                Some("Only when you are looking at something else".into()),
+                None,
+                tells("tells-done", "tellsDone", !replica.mutes_done),
+                &theme,
+            )
+            .into_any_element(),
+            ui::setting(
+                "Quiet hours",
+                Some("Nothing is told then, on any device. A click on a time moves it by an hour".into()),
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(8.))
+                    .when(is_quiet, |d| d.child(hour("quiet-from", from, 0)).child("to").child(hour("quiet-to", to, 1)))
+                    .child(ui::toggle("quiet", is_quiet, &theme).on_click(cx.listener(move |this, _, _, cx| {
+                        let quiet = if is_quiet { serde_json::Value::Null } else { json!([from, to]) };
+                        this.request(json!({"type": "settings_set", "quiet": quiet}), cx);
+                    }))),
+                &theme,
+            )
+            .into_any_element(),
+            ui::setting(
+                "Notices on this computer",
+                None,
                 ui::toggle("notifications", prefs.notifications, &theme)
                     .on_click(|_, _, cx| Prefs::change(cx, |p| p.notifications = !p.notifications)),
+                &theme,
+            )
+            .into_any_element(),
+            ui::setting(
+                "Count on the app's icon",
+                Some("How many chats wait for you".into()),
+                ui::toggle("counts-on-icon", prefs.counts_on_icon, &theme)
+                    .on_click(|_, _, cx| Prefs::change(cx, |p| p.counts_on_icon = !p.counts_on_icon)),
                 &theme,
             )
             .into_any_element(),
@@ -541,6 +598,8 @@ impl Workspace {
             .child(ui::card(looks, &theme))
             .child(div().h(px(14.)))
             .child(ui::card(writing, &theme))
+            .child(div().h(px(14.)))
+            .child(ui::card(notices, &theme))
             .child(div().h(px(14.)))
             .child(ui::card(files, &theme))
     }

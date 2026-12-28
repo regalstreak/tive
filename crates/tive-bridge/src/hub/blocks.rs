@@ -415,7 +415,7 @@ impl State {
             };
             let text = format!("{} sent you {what}", session.kind.name);
             let title = session.title().unwrap_or("Chat").to_owned();
-            self.remote.notify(&json!({"sid": sid, "title": title, "text": text, "blocked": false}));
+            self.tell_phones(false, &json!({"sid": sid, "title": title, "text": text, "blocked": false}));
         }
         json!({"type": "file_shown", "id": id, "files": files})
     }

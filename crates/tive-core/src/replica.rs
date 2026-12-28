@@ -121,6 +121,12 @@ pub enum Change {
         mime: String,
         data: String,
     },
+    /// An agent waits for an answer of the user, from now on.
+    Needs {
+        sid: String,
+        title: String,
+        what: String,
+    },
     /// A turn finished somewhere: chat id, title, last words.
     Done {
         sid: String,
@@ -550,6 +556,11 @@ pub struct Update {
     pub state: String,
     /// The same as a sentence.
     pub says: String,
+}
+
+/// Whether a time, in minutes after midnight, is one to say nothing. It may go over midnight.
+pub fn is_quiet(quiet: Option<[u16; 2]>, now: u16) -> bool {
+    quiet.is_some_and(|[from, to]| if from <= to { (from..to).contains(&now) } else { now >= from || now < to })
 }
 
 /// The plan of an agent, as it last said.
@@ -1085,6 +1096,10 @@ pub struct Replica {
     /// The colors of terminals in the dark and in the light, if not the usual ones.
     pub look_dark: Option<Look>,
     pub look_light: Option<Look>,
+    /// The user does not want to be told that an agent is done, or that one needs them, and nothing in the quiet.
+    pub mutes_done: bool,
+    pub mutes_needs: bool,
+    pub quiet: Option<[u16; 2]>,
     /// Those there are. None until they were asked for.
     pub looks: Option<Vec<Look>>,
     pub terminals: Vec<Shell>,
@@ -1560,6 +1575,8 @@ impl Replica {
                 self.waits = frame["steers"] == false;
                 let look = |key: &str| parse::<Option<Look>>(&frame[key]).filter(|look| look.ansi.len() == 16);
                 (self.look_dark, self.look_light) = (look("lookDark"), look("lookLight"));
+                (self.mutes_done, self.mutes_needs) = (frame["tellsDone"] == false, frame["tellsNeeds"] == false);
+                self.quiet = parse(&frame["quiet"]);
                 vec![Change::Settings]
             }
             "prompts" => {
@@ -1742,7 +1759,12 @@ impl Replica {
         let mut changes = Vec::new();
         if let Some(row) = self.sessions.iter_mut().find(|s| s.sid == sid) {
             row.busy = busy;
+            let needs = frame["blocked"] == true && !row.blocked && frame["muted"] != true;
             row.blocked = frame["blocked"] == true;
+            if needs {
+                let what = parse(&frame["activity"]);
+                changes.push(Change::Needs { sid: sid.clone(), title: row.title().to_owned(), what });
+            }
             row.activity = parse(&frame["activity"]);
             row.dialog = parse(&frame["dialog"]);
             if frame["since"].is_i64() {
@@ -1886,6 +1908,15 @@ fn parse<T: for<'de> Deserialize<'de> + Default>(value: &Value) -> T {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn the_quiet_goes_over_midnight() {
+        let night = Some([22 * 60, 7 * 60]);
+        assert!(
+            is_quiet(night, 23 * 60) && is_quiet(night, 0) && !is_quiet(night, 7 * 60) && !is_quiet(night, 12 * 60)
+        );
+        assert!(is_quiet(Some([60, 120]), 90) && !is_quiet(Some([60, 120]), 120) && !is_quiet(None, 0));
+    }
+
     #[test]
     fn a_plan_says_whether_it_lasts() {
         let hour = 3_600_000;

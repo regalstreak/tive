@@ -1489,8 +1489,10 @@ impl State {
         if has_news && !self.marks.muted.contains(sid) {
             let text = if blocked { activity.clone() } else { session.outcome() };
             let title = session.title().unwrap_or("Chat").chars().take(120).collect::<String>();
-            self.remote.notify(&notice::waking(sid, &title, &text, blocked, &session.dialog));
+            let notice = notice::waking(sid, &title, &text, blocked, &session.dialog);
+            self.tell_phones(blocked, &notice);
         }
+        let Some(session) = self.sessions.get(sid) else { return };
         let mut status = json!({"type": "status", "sid": sid, "busy": session.busy, "blocked": blocked, "activity": activity,
                 "muted": self.marks.muted.contains(sid)});
         self.about_child(sid, &mut status);

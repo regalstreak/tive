@@ -72,6 +72,16 @@ struct SettingsPage: View {
                         if store.agents.isEmpty { Line(title: "Not connected", detail: "Your agents show up here once it is") {} }
                     }
                     KitSettings()
+                    Heading(text: "Notices, on all your devices")
+                    Card {
+                        let hours = store.quiet ?? [22 * 60, 7 * 60]
+                        let clock = { (at: Int) in String(format: "%d:%02d", at / 60, at % 60) }
+                        Switch(title: "When an agent needs me", detail: "It asks something, or waits for a yes", on: Binding { store.tellsNeeds } set: { store.request("settings_set", ["tellsNeeds": $0]) })
+                        Rule(inset: 16)
+                        Switch(title: "When an agent is done", detail: "With what it came to", on: Binding { store.tellsDone } set: { store.request("settings_set", ["tellsDone": $0]) })
+                        Rule(inset: 16)
+                        Switch(title: "Quiet hours", detail: "Nothing is told from \(clock(hours[0])) to \(clock(hours[1]))", on: Binding { store.quiet != nil } set: { store.request("settings_set", ["quiet": $0 ? hours as Any : NSNull()]) })
+                    }
                     Heading(text: "Dictation")
                     Card {
                         let speech = store.speech, model = speech?.models.first { $0.id == speech?.model }

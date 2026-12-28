@@ -1055,6 +1055,12 @@ pub fn tick() {
 }
 
 /// Makes the app follow the system, or stay dark or light.
+/// The number on the icon in the Dock; none for zero.
+pub fn badge(count: usize) {
+    let label = (count > 0).then(|| NSString::from_str(&count.to_string()));
+    NSApplication::sharedApplication(main_thread()).dockTile().setBadgeLabel(label.as_deref());
+}
+
 pub fn set_appearance(dark: Option<bool>) {
     let name = dark.map(|dark| if dark { "NSAppearanceNameDarkAqua" } else { "NSAppearanceNameAqua" });
     let appearance = name.and_then(|name| NSAppearance::appearanceNamed(&NSString::from_str(name)));

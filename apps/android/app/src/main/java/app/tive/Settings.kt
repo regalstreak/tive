@@ -81,6 +81,25 @@ fun SettingsPage(store: Store, nav: Navigator, askToNotify: () -> Unit, onBack: 
 
         KitSettings(store, nav)
 
+        Heading("Notices, on all your devices")
+        Card(Modifier.fillMaxWidth()) {
+            Column {
+                fun set(key: String, value: kotlinx.serialization.json.JsonElement) = store.request("settings_set", key to value)
+                Line("When an agent needs me") { Toggle(store.tellsNeeds, "When an agent needs me") { set("tellsNeeds", JsonPrimitive(!store.tellsNeeds)) } }
+                Rule(16.dp)
+                Line("When an agent is done") { Toggle(store.tellsDone, "When an agent is done") { set("tellsDone", JsonPrimitive(!store.tellsDone)) } }
+                Rule(16.dp)
+                val hours = store.quiet ?: listOf(22 * 60, 7 * 60)
+                fun clock(at: Int) = "%d:%02d".format(at / 60, at % 60)
+                Line("Quiet hours", "Nothing is told from ${clock(hours[0])} to ${clock(hours[1])}") {
+                    Toggle(store.quiet != null, "Quiet hours") {
+                        val now = if (store.quiet != null) kotlinx.serialization.json.JsonNull else kotlinx.serialization.json.JsonArray(hours.map(::JsonPrimitive))
+                        set("quiet", now)
+                    }
+                }
+            }
+        }
+
         Heading("Dictation")
         Card(Modifier.fillMaxWidth()) {
             LaunchedEffect(store.connected) { if (store.connected) store.request("speech") }

@@ -16,11 +16,16 @@ struct Chosen {
     /// The colors of terminals in the dark and in the light. Without, those of the apps.
     look_dark: Option<Look>,
     look_light: Option<Look>,
+    /// Whether devices are told that an agent is done, and that one needs the user.
+    tells_done: bool,
+    tells_needs: bool,
+    /// Nothing is told from the first to the second, in minutes after midnight.
+    quiet: Option<[u16; 2]>,
 }
 
 impl Default for Chosen {
     fn default() -> Self {
-        Self { steers: true, look_dark: None, look_light: None }
+        Self { steers: true, look_dark: None, look_light: None, tells_done: true, tells_needs: true, quiet: None }
     }
 }
 
@@ -37,7 +42,8 @@ impl Settings {
 
     pub(super) fn wire(&self) -> Value {
         json!({"type": "settings", "steers": self.chosen.steers, "lookDark": self.chosen.look_dark,
-            "lookLight": self.chosen.look_light})
+            "lookLight": self.chosen.look_light, "tellsDone": self.chosen.tells_done,
+            "tellsNeeds": self.chosen.tells_needs, "quiet": self.chosen.quiet})
     }
 }
 
@@ -48,6 +54,16 @@ impl State {
             crate::log!("could not save the settings: {error}");
         }
         self.broadcast(&self.settings.wire());
+    }
+
+    /// Wakes the phones, unless the user wants to hear nothing of that now.
+    pub(super) fn tell_phones(&self, needs: bool, notice: &Value) {
+        let chosen = &self.settings.chosen;
+        let now = chrono::Timelike::num_seconds_from_midnight(&chrono::Local::now()) / 60;
+        let wants = if needs { chosen.tells_needs } else { chosen.tells_done };
+        if wants && !tive_core::replica::is_quiet(chosen.quiet, now as u16) {
+            self.remote.notify(notice);
+        }
     }
 
     pub(super) fn use_look(&mut self, dark: bool, look: Option<Look>) {
@@ -62,6 +78,14 @@ impl State {
             "settings_set" => {
                 if let Some(steers) = command["steers"].as_bool() {
                     self.settings.chosen.steers = steers;
+                }
+                let chosen = &mut self.settings.chosen;
+                for (key, tells) in [("tellsDone", &mut chosen.tells_done), ("tellsNeeds", &mut chosen.tells_needs)] {
+                    *tells = command[key].as_bool().unwrap_or(*tells);
+                }
+                if let Some(quiet) = command.get("quiet") {
+                    let times: Option<[u16; 2]> = serde_json::from_value(quiet.clone()).ok().flatten();
+                    chosen.quiet = times.filter(|times| times.iter().all(|time| *time < 24 * 60));
                 }
                 self.keep_settings();
             }

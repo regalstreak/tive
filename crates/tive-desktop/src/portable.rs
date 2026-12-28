@@ -69,6 +69,9 @@ pub fn sidebar_glass(_: &mut Window, _: &mut App) -> Option<NativeView> {
 
 pub fn tick() {}
 
+/// There is no such number on the icon here.
+pub fn badge(_: usize) {}
+
 pub fn set_appearance(dark: Option<bool>) {
     crate::theme::choose(dark);
 }

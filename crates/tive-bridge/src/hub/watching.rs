@@ -169,7 +169,7 @@ impl State {
                 self.marks.watched.remove(sid);
                 self.emit_meta(sid);
                 let title = self.sessions.get(sid).and_then(|session| session.title()).unwrap_or("Chat").to_owned();
-                self.remote.notify(&json!({"sid": sid, "title": title, "text": why, "blocked": false}));
+                self.tell_phones(false, &json!({"sid": sid, "title": title, "text": why, "blocked": false}));
             }
         }
         self.save_marks();

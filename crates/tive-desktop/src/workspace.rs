@@ -106,6 +106,8 @@ pub struct Workspace {
     /// A server that only one agent has, which a click removed almost.
     pub sure_server: Option<String>,
     pub all_skills: bool,
+    /// The number that is on the icon of the app.
+    pub on_icon: usize,
     /// Files that were found for what is typed into “go to anything”.
     pub found_files: Vec<String>,
     /// The agents that get the same task.
@@ -292,6 +294,7 @@ impl Workspace {
             issues: None,
             comparing: Vec::new(),
             found_files: Vec::new(),
+            on_icon: 0,
             new_server: None,
             sure_server: None,
             all_skills: false,
@@ -492,6 +495,9 @@ impl Workspace {
                 Change::Reset => stale = true,
                 Change::ScheduleSaved => self.schedule_saved(cx),
                 Change::Done { sid, title, snippet } => self.finished(sid, title, snippet, window, cx),
+                Change::Needs { sid, title, what } if !self.is_looked_at(&sid, window, cx) => {
+                    self.tell(true, sid, format!("{title} needs you"), what, cx);
+                }
                 _ => {}
             }
         }
@@ -513,6 +519,7 @@ impl Workspace {
             window.focus(&gpui::Focusable::focus_handle(field.read(cx), cx), cx);
         }
         self.sync_layout(window, cx);
+        self.count_on_icon(cx);
         self.flush(cx);
     }
 
@@ -555,22 +562,46 @@ impl Workspace {
         }
     }
 
+    fn is_looked_at(&self, sid: &str, window: &Window, cx: &Context<Self>) -> bool {
+        self.is_shown(sid, cx) && self.page == Page::Chat && window.is_window_active()
+    }
+
     fn finished(&mut self, sid: String, title: String, snippet: String, window: &Window, cx: &mut Context<Self>) {
-        if self.is_shown(&sid, cx) && self.page == Page::Chat && window.is_window_active() {
+        if self.is_looked_at(&sid, window, cx) {
             return;
         }
         self.unseen.insert(sid.clone());
+        let title = title.lines().next().filter(|t| !t.is_empty()).unwrap_or("Chat finished").to_owned();
+        self.tell(false, sid, title, snippet, cx);
+    }
+
+    /// A notice of the system, unless the user wants to hear nothing of that now.
+    fn tell(&self, needs: bool, sid: String, title: String, body: String, cx: &mut Context<Self>) {
+        let replica = &self.transcript.read(cx).replica;
+        let now = chrono::Timelike::num_seconds_from_midnight(&chrono::Local::now()) / 60;
+        let mutes = if needs { replica.mutes_needs } else { replica.mutes_done };
+        if mutes || tive_core::replica::is_quiet(replica.quiet, now as u16) {
+            return;
+        }
         // The notification system only accepts a real app.
         let bundled = std::env::current_exe().is_ok_and(|path| path.to_string_lossy().contains(".app/Contents/"));
         if bundled && self.is_first && cx.global::<Prefs>().notifications {
-            let title = title.lines().next().filter(|t| !t.is_empty()).unwrap_or("Chat finished").to_owned();
-            let body = snippet.into();
             cx.show_system_notification(SystemNotification {
                 tag: sid.into(),
                 title: title.into(),
-                body,
+                body: body.into(),
                 actions: Vec::new(),
             });
+        }
+    }
+
+    /// The number on the icon in the Dock: chats that wait for the user.
+    fn count_on_icon(&mut self, cx: &Context<Self>) {
+        let replica = &self.transcript.read(cx).replica;
+        let waits = replica.sessions.iter().filter(|row| row.blocked && !row.archived && !row.muted).count();
+        let waits = if cx.global::<Prefs>().counts_on_icon { waits } else { 0 };
+        if self.is_first && std::mem::replace(&mut self.on_icon, waits) != waits {
+            crate::mac::badge(waits);
         }
     }
 

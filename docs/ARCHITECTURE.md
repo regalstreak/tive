@@ -120,6 +120,9 @@ Env: `PORT`, `PI_TOKEN` (comma-separated allowlist), `PI_CWD`, `PI_BIN`,
 - **A report** (`hub/report.rs`): versions, what runs and the end of the log, as text to send to someone, for `tive report` and
   the settings of all apps. Keys, the name of the user and what projects are called are taken out.
 - **Addresses**: `docs/NETWORK.md` has all that Tive talks to. `tests/network.rs` fails if one in the code is not there.
+- **Notices**: `settings` says for all devices whether to tell that an agent needs the user (`tellsNeeds`) and that one is done
+  (`tellsDone`), and the `quiet` in minutes after midnight. The bridge wakes phones by it (`tell_phones`), the desktop shows its
+  own by it, and counts the chats that wait on its icon in the Dock.
 - **Saved prompts** (`hub/prompts.rs`). `prompts` tells all devices those there are, `prompt_save {prompt: {id?,
   name, text}}` and `prompt_remove {prompt}` change them. The apps ask for what is `{{like this}}`.
 - **Free commands.** `tive help`, `show`, `list` and those about agents are never asked about (`is_ours`).
