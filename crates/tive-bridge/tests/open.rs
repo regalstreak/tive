@@ -99,12 +99,12 @@ fn pages_of_a_project_are_given_to_its_browser_only() {
 #[test]
 fn a_wrong_command_fails_and_says_what_was_meant() {
     let bridge = configured();
+    // By the name it is called by: as `tive-bridge` and without words it is a bridge, and stays.
+    let program = bridge.dir.join(format!("tive{}", std::env::consts::EXE_SUFFIX));
+    let built = env!("CARGO_BIN_EXE_tive-bridge");
+    std::fs::hard_link(built, &program).or_else(|_| std::fs::copy(built, &program).map(|_| ())).unwrap();
     let tive = |words: &[&str]| {
-        let ran = Command::new(env!("CARGO_BIN_EXE_tive-bridge"))
-            .args(words)
-            .env("TIVE_HOME", bridge.dir.join("state"))
-            .output()
-            .unwrap();
+        let ran = Command::new(&program).args(words).env("TIVE_HOME", bridge.dir.join("state")).output().unwrap();
         let said = [ran.stdout, ran.stderr].map(|said| String::from_utf8_lossy(&said).into_owned());
         (ran.status.success(), said.join(""))
     };
