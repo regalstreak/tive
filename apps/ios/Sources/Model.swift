@@ -161,7 +161,7 @@ struct Queued: Equatable, Identifiable { let id: String, text: String }
 struct Meta: Equatable {
     var cwd: String?, name: String?, preview: String?, model: Model?, thinkingLevel: String?, busy = false, note: String?
     var dialog: Dialog?, agent = "pi", access: String?, usage: Usage?, carriedFrom: String?, changes: Totals?
-    var queue: [Queued] = [], branch: String?, isCopy = false, project = ""
+    var queue: [Queued] = [], branch: String?, isCopy = false, watchesPull = false, project = ""
     /// Those its model has, once the agent has said so.
     var thinkingLevels: [String]?
     /// Of the plan of its agent; empty if that does not say.
@@ -189,6 +189,7 @@ struct Meta: Equatable {
         queue = j["queue"].list.map { Queued(id: $0["id"].str, text: $0["text"].str) }
         let p = j["problem"]
         if p.isThere { problem = [p["title"].str, p["advice"].str, p["detail"].str] }
+        watchesPull = j["watchesPull"].flag
         isCopy = w.isThere; branch = w["branch"].text; project = w["project"].str
     }
 }

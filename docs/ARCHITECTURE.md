@@ -96,6 +96,11 @@ Env: `PORT`, `PI_TOKEN` (comma-separated allowlist), `PI_CWD`, `PI_BIN`,
 - **Comments on changed lines** (`hub/comments.rs`). `comment_set {sid, comment: {path, line, removed, code, text}}` keeps
   one per line (without `text` it goes), `comments_drop {sid}` all of them, and `comments_send {sid, text?, whenDone?}` tells
   the agent all at once as one prompt. `comments {sid, comments[]}` goes to all devices, and to whoever opens the chat.
+- **Watching a pull request** (`hub/watching.rs`). `pull_watch {sid, on}`, seen as `meta.watchesPull`. Once a minute the bridge
+  looks at it while the agent rests, and tells the agent, once each, of checks that failed (all together, when none runs any
+  more), of a conflict, and of comments by people who may change the project (`authorAssociation`). Never of what others
+  or the user's own account wrote: anyone can comment on a public one, and an agent must not answer itself. It ends when
+  the request is merged or closed, or after five rounds of failing checks, with a notice to the user.
 - **Saved prompts** (`hub/prompts.rs`). `prompts` tells all devices those there are, `prompt_save {prompt: {id?,
   name, text}}` and `prompt_remove {prompt}` change them. The apps ask for what is `{{like this}}`.
 - **Free commands.** `tive help`, `show`, `list` and those about agents are never asked about (`is_ours`).

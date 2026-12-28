@@ -152,6 +152,28 @@ impl Workspace {
                     ),
                 )
             });
+        let watches = self.transcript.read(cx).replica.meta.watches_pull;
+        let watch = is_open.then(|| {
+            let what = format!("{agent} fixes checks that fail, looks at what your team says, and resolves conflicts");
+            let toggle = ui::toggle("pull-watch", watches, &theme).on_click(cx.listener(move |this, _, _, cx| {
+                this.command("pull_watch", json!({"on": !watches}), cx);
+            }));
+            div()
+                .flex()
+                .items_center()
+                .gap(px(12.))
+                .px(px(12.))
+                .py(px(10.))
+                .glass(Glass::Card, 12., &theme)
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .child(div().font_weight(FontWeight::MEDIUM).text_color(theme.text).child("Keep an eye on it"))
+                        .child(div().text_size(px(12.)).text_color(theme.muted).child(what)),
+                )
+                .child(toggle)
+        });
         div()
             .flex_1()
             .min_h_0()
@@ -170,6 +192,7 @@ impl Workspace {
                     .flex_col()
                     .gap(px(16.))
                     .child(head)
+                    .children(watch)
                     .children(checks)
                     .child(talk),
             )

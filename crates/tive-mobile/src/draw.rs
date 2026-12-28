@@ -166,7 +166,7 @@ fn meta(replica: &Replica) -> Value {
     let parent = replica.parent().map(|row| json!({"sid": row.sid, "title": row.title()}));
     json!({"t": "meta", "open": replica.open, "creating": replica.is_creating(), "loading": replica.is_loading(),
         "meta": replica.meta, "blocks": replica.blocks(), "started": replica.started(), "parent": parent,
-        "undone": replica.meta.undone.map(|undone| undone.says()), "going": replica.going.as_ref().map(|going| json!({
+        "watchesPull": replica.meta.watches_pull, "undone": replica.meta.undone.map(|undone| undone.says()), "going": replica.going.as_ref().map(|going| json!({
             "message": going.message, "files": going.files.len(), "says": going.says(), "stays": going.stays()}))})
 }
 

@@ -27,12 +27,22 @@ struct PullPage: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 22) {
                     head(pull)
+                    if pull.isOpen { watch }
                     if !pull.checks.isEmpty { checks(pull) }
                     review(pull)
                 }.padding(.horizontal, 18).padding(.top, 10).padding(.bottom, 18)
             }
             if pull.isOpen { Merge(pull: pull, agent: agent).id(pull.number) }
         }
+    }
+
+    private var watch: some View {
+        Toggle(isOn: Binding { store.meta.watchesPull } set: { store.request("pull_watch", ["sid": store.open, "on": $0]) }) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text("Keep an eye on it").type(16, .ink, .medium)
+                Text("\(agent) fixes checks that fail, looks at what your team says, and resolves conflicts").type(13.5, .muted)
+            }
+        }.tint(.accent).padding(14).lit(.card, 16)
     }
 
     private func head(_ pull: PullRequest) -> some View {

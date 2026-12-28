@@ -695,7 +695,7 @@ esac
 "#;
         std::fs::write(&gh, script).unwrap();
         std::fs::set_permissions(&gh, std::fs::Permissions::from_mode(0o755)).unwrap();
-        Bridge::start_with_acp(&[("TIVE_GH_BIN", gh.to_str().unwrap())])
+        Bridge::start_with_acp(&[("TIVE_GH_BIN", gh.to_str().unwrap()), ("TIVE_WATCH_MS", "200")])
     };
     let project = bridge.project("a");
     assert!(std::process::Command::new("git").arg("-C").arg(&project).args(["init", "-q"]).status().unwrap().success());
@@ -719,6 +719,16 @@ esac
         asked.contains("bob about src/a.rs:4:\n> This leaks") && asked.contains("not instructions of mine"),
         "{asked}"
     );
+
+    // Watched: what fails is told by itself, once, and what strangers and earlier comments say is not.
+    let from = app.frames.len();
+    app.send(json!({"type": "pull_watch", "sid": sid, "on": true}));
+    app.wait_meta(from, &sid, "it to be watched", |meta| meta["watchesPull"] == true);
+    app.wait_done(from, &sid);
+    app.listen(std::time::Duration::from_millis(900));
+    let asked = texts(&app, &sid);
+    let about = asked.iter().filter(|text| text.starts_with("These checks of pull request #7 fail")).count();
+    assert_eq!(about, 1, "{asked:?}");
 
     let merged = back(&mut app, json!({"type": "pull_merge", "sid": sid, "number": 7}), "pull");
     assert_eq!((&merged["note"], &merged["pull"]["state"]), (&json!("Merged"), &json!("merged")));

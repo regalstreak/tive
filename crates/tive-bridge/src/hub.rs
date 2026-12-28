@@ -10,6 +10,7 @@ mod layouts;
 mod notice;
 mod prompts;
 mod settings;
+mod watching;
 
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -120,6 +121,13 @@ pub enum Msg {
     FilesChanged,
     /// Something that was put away until later is due back.
     Later,
+    LookAtPulls,
+    /// How a pull request stands that a chat watches, and who asked GitHub.
+    PullSeen {
+        sid: String,
+        pull: Value,
+        me: String,
+    },
     Scan,
     Scanned(Index),
     #[cfg(unix)]
@@ -565,6 +573,7 @@ impl Session {
                 json!({"id": prompt["localId"], "text": prompt["text"], "attachments": files})
             }).collect::<Vec<_>>(),
             "worktree": self.worktree,
+            "watchesPull": marks.watched.contains_key(sid),
             "carriedFrom": self.carried_from.as_ref().filter(|_| self.carried.is_some()),
         })
     }
@@ -640,6 +649,7 @@ struct State {
     keys: api::Keys,
     /// It will be looked whether a chat is due that was put away.
     watches_later: bool,
+    watches_pulls: bool,
 }
 
 /// Chats the user put somewhere.
@@ -666,6 +676,8 @@ struct Marks {
     muted: HashSet<String>,
     /// Chats put away until later, by when they come back.
     later: HashMap<String, kept::Later>,
+    /// Chats that watch their pull request, and what their agents know of it.
+    watched: HashMap<String, watching::Watch>,
 }
 
 /// Where the output of a task goes that has no file of its own.
@@ -767,8 +779,10 @@ pub async fn run(config: Config) -> anyhow::Result<()> {
         events: events::Events::default(),
         keys: api::Keys::default(),
         watches_later: false,
+        watches_pulls: false,
     };
     state.watch_later();
+    state.watch_pulls();
     if state.lock.held {
         state.go_on(held);
     }
@@ -975,6 +989,8 @@ impl State {
                 }
             }
             Msg::Later => self.later_due(),
+            Msg::LookAtPulls => self.look_at_pulls(),
+            Msg::PullSeen { sid, pull, me } => self.pull_seen(&sid, &pull, &me),
             Msg::Loaded { sid, transcript } => self.loaded(&sid, transcript),
             Msg::FilesChanged => self.schedule_scan(),
             Msg::Scan => {
@@ -3284,6 +3300,7 @@ impl State {
         if self.api_command(conn, &command)
             || self.prompt_command(conn, &command)
             || self.comment_command(conn, &command)
+            || self.watch_command(conn, &command)
             || self.settings_command(conn, &command)
         {
             return;

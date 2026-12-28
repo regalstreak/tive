@@ -203,6 +203,8 @@ data class Meta(
     val changes: Totals? = null,
     val queue: List<Queued> = emptyList(),
     val worktree: Worktree? = null,
+    /** Its agent is told what happens to the pull request. */
+    val watchesPull: Boolean = false,
     val problem: Problem? = null,
 ) {
     val folder get() = worktree?.project?.ifEmpty { null } ?: cwd ?: ""

@@ -53,6 +53,21 @@ fun PullPage(store: Store) {
                 }
                 Txt("${pull.head} into ${pull.base}", size = 14.sp, color = colors.muted, lines = 1)
             }
+            if (pull.isOpen) {
+                val watches = store.meta.watchesPull
+                Row(
+                    Modifier.fillMaxWidth().lit(Lit.Card, RoundedCornerShape(16.dp)).padding(14.dp),
+                    Arrangement.spacedBy(12.dp), Alignment.CenterVertically,
+                ) {
+                    Column(Modifier.weight(1f), Arrangement.spacedBy(2.dp)) {
+                        Txt("Keep an eye on it", size = 16.sp, weight = FontWeight.Medium)
+                        Txt("$agent fixes checks that fail, looks at what your team says, and resolves conflicts", size = 13.5.sp, color = colors.muted)
+                    }
+                    Toggle(watches, "Keep an eye on it") {
+                        store.request("pull_watch", "sid" to JsonPrimitive(store.open.orEmpty()), "on" to JsonPrimitive(!watches))
+                    }
+                }
+            }
             if (pull.checks.isNotEmpty()) {
                 Column {
                     Title("Checks", pull.checksSay)

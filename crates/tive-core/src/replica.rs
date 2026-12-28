@@ -548,6 +548,8 @@ pub struct Meta {
     pub limits: Vec<Limit>,
     /// The last step back, as long as it can be taken back.
     pub undone: Option<Undone>,
+    /// Its agent is told what happens to the pull request.
+    pub watches_pull: bool,
     /// By the id of a prompt that was said in several ways: which of how many.
     pub versions: Option<HashMap<String, [usize; 2]>>,
     /// Nothing outside of a git repository.

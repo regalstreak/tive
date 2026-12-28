@@ -62,13 +62,20 @@ fn plain(text: &str) -> String {
     crate::transcript::cap(shown.trim(), 4_000)
 }
 
+/// Whether whoever said it may change the project. Anyone can say something about a public one.
+fn is_trusted(one: &Value) -> bool {
+    let role = string(one, "authorAssociation").or_else(|| string(one, "author_association"));
+    matches!(role, Some("OWNER" | "MEMBER" | "COLLABORATOR"))
+}
+
 fn comment(one: &Value, by: &Value) -> Option<Value> {
     let text = plain(text_of(one, "body"));
     let at = ["createdAt", "submittedAt", "created_at"].iter().find_map(|key| string(one, key));
     let at = at.and_then(|at| chrono::DateTime::parse_from_rfc3339(at).ok()).map(|at| at.timestamp_millis());
     (!text.is_empty()).then(|| {
         json!({"by": by, "text": text, "at": at, "path": one["path"], "line": one["line"],
-            "url": string(one, "url").or_else(|| string(one, "html_url"))})
+            "url": string(one, "url").or_else(|| string(one, "html_url")), "trusted": is_trusted(one),
+            "mine": one["viewerDidAuthor"] == true})
     })
 }
 
