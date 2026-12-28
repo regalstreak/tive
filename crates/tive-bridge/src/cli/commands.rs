@@ -1,0 +1,477 @@
+//! What was started here: a command of its own, another agent, a file for the
+//! user, and the few verbs for everything: list, read, wait, tell, close, undo.
+
+use std::time::{Duration, Instant};
+
+use anyhow::{Context as _, ensure};
+use serde_json::{Value, json};
+
+use super::bridge::{Bridge, one_of, plain, short};
+use super::out::{Cell, Ink, Out};
+use super::words::{Options, Words};
+use super::{help, line};
+use crate::failure::{Code, Failure};
+
+/// Agents give up on a command after two minutes.
+const PATIENCE: Duration = Duration::from_secs(100);
+
+/// `tive run -- COMMAND`: a command in a terminal of its own.
+pub async fn start(mut bridge: Bridge, mut words: Words, out: &Out) -> anyhow::Result<()> {
+    let command = line(&words.split_at_task("tive run -- COMMAND")?);
+    ensure!(!command.trim().is_empty(), "say which command");
+    let (name, again, key) = (words.option("--name")?, words.flag("--again"), words.option("--key")?);
+    let waits = words.flag("--wait");
+    let patience = words.number("--seconds")?.map(Duration::from_secs);
+    words.nothing_left("run")?;
+    let made = bridge.ask("terminal_new", json!({"run": command, "name": name, "again": again, "key": key})).await?;
+    let id = made["terminal"].as_str().unwrap_or_default().to_owned();
+    // One value for a program, with the end of it if it waits.
+    if !(waits && out.json) {
+        out.value(&json!({"id": id}));
+    }
+    out.line(out.id(&id));
+    if !waits {
+        return Ok(());
+    }
+    let started = Instant::now();
+    loop {
+        tokio::time::sleep(Duration::from_millis(150)).await;
+        let all = bridge.terminals().await?;
+        let job = &all.iter().find(|one| one["id"] == *id).context("the terminal was closed")?["job"];
+        if job["has_ended"] == true {
+            let (code, text) = (job["code"].as_i64().unwrap_or(130) as i32, bridge.text(&id, 200).await?);
+            out.value(&json!({"id": id, "code": code, "output": text}));
+            out.line(&text);
+            std::process::exit(code);
+        }
+        ensure!(
+            patience.is_none_or(|most| started.elapsed() < most),
+            "it still runs; see: tive terminal read {}",
+            short(&id)
+        );
+    }
+}
+
+/// `tive agent -- TASK`: another agent for a part of the task.
+pub async fn agent(mut bridge: Bridge, mut words: Words, out: &Out) -> anyhow::Result<()> {
+    let task = words.split_at_task("tive agent -- TASK")?.join(" ");
+    ensure!(!task.trim().is_empty(), "say what it is to do");
+    let (name, agent) = (words.option("--name")?, words.option("--agent")?);
+    let (copy, fresh, key) = (words.flag("--copy"), words.flag("--fresh"), words.option("--key")?);
+    let waits = words.flag("--wait");
+    let patience = words.number("--seconds")?;
+    words.nothing_left("agent")?;
+    let ask = json!({"text": task, "name": name, "agent": agent, "copy": copy, "fresh": fresh, "tells": true,
+        "key": key});
+    let made =
+        bridge.ask("start_beside", ask).await.context("only an agent in a chat of Tive can start another").map_err(
+            |why| {
+                Failure::new(crate::failure::code_for(&why), format!("{why:#}"))
+                    .with_next("tive agent works through a chat of Tive itself")
+            },
+        )?;
+    let id = made["block"].as_str().unwrap_or_default().to_owned();
+    if !(waits && out.json) {
+        out.value(&json!({"id": id}));
+    }
+    out.line(out.id(&id));
+    if waits {
+        return until_done(&mut bridge, &id, patience, out).await;
+    }
+    out.line("You will be told when it is done.");
+    Ok(())
+}
+
+/// `tive show FILE...`: files for the user, in this chat.
+pub async fn show(mut bridge: Bridge, words: Words, out: &Out) -> anyhow::Result<()> {
+    if words.0.is_empty() {
+        let why = Failure::new(Code::BadRequest, "say which file to show the user");
+        return Err(why.with_next("as in: tive show report.pdf").into());
+    }
+    let folder = std::env::current_dir()?;
+    let files =
+        words.0.iter().map(|file| crate::config::real(&folder.join(file)).with_context(|| format!("no file {file}")));
+    let files = files.collect::<anyhow::Result<Vec<_>>>()?;
+    let shown = bridge.ask("show_file", json!({"paths": files})).await?;
+    // Apps read this to show them; see `ChatMessage::shows`.
+    if !out.json {
+        println!("{}", tive_proto::SHOWN);
+    }
+    out.value(&json!({"files": shown["files"]}));
+    for file in shown["files"].as_array().into_iter().flatten() {
+        out.line(format!("- {} bytes: {}", file["size"], file["path"].as_str().unwrap_or_default()));
+    }
+    Ok(())
+}
+
+/// `tive open FILE [--with PLUGIN]`: beside the chat, in what shows such files.
+pub async fn open(mut bridge: Bridge, mut words: Words, out: &Out) -> anyhow::Result<()> {
+    let with = words.option("--with")?;
+    let wanted = words.next("which file")?;
+    words.nothing_left("open")?;
+    let path = std::path::absolute(&wanted)?;
+    ensure!(path.exists(), "no file {wanted}");
+    let shown = bridge.ask("open_file", json!({"path": path, "with": with, "show": true})).await?;
+    let shown_with = shown["with"].as_str().unwrap_or("tive").to_owned();
+    out.value(&json!({"path": path, "shown": shown_with}));
+    out.line(format!("Shown with {shown_with}"));
+    Ok(())
+}
+
+/// `tive list`: what there is in this project, and how it stands.
+pub async fn list(mut bridge: Bridge, mut words: Words, out: &Out) -> anyhow::Result<()> {
+    let only = words.option("--kind")?;
+    words.nothing_left("list")?;
+    let mut all = bridge.blocks().await?;
+    if let Some(kind) = only {
+        let kind = one_of(&kind, &["chat", "terminal", "page", "view"]).ok_or_else(|| {
+            Failure::new(Code::BadRequest, format!("a kind is chat, terminal, page or view, not “{kind}”"))
+        })?;
+        all.retain(|one| one["kind"] == kind);
+    }
+    if all.is_empty() {
+        out.line("Nothing was started here.");
+    }
+    out.value(&json!({"blocks": all}));
+    let rows: Vec<Vec<Cell>> = all
+        .iter()
+        .map(|one| {
+            let of = |key: &str| one[key].as_str().unwrap_or_default().to_owned();
+            let kind = match &*of("kind") {
+                "chat" => of("agent"),
+                other => other.to_owned(),
+            };
+            vec![
+                Cell::dim(short(&of("id"))),
+                Cell { text: one["state"].as_str().unwrap_or_default().into(), ink: ink_of(&of("state")) },
+                Cell::dim(kind),
+                Cell::new(plain(&of("title"))),
+            ]
+        })
+        .collect();
+    out.table(&rows, 3);
+    Ok(())
+}
+
+/// How a state is drawn.
+fn ink_of(state: &str) -> Ink {
+    match state {
+        "working" | "open" => Ink::Busy,
+        "waiting" => Ink::Warn,
+        "done" => Ink::Good,
+        "failed" => Ink::Bad,
+        _ => Ink::Dim,
+    }
+}
+
+/// The verbs that take one block: read, wait, tell, close, rename.
+pub async fn block(mut bridge: Bridge, action: &str, mut words: Words, out: &Out) -> anyhow::Result<()> {
+    // Before the id or right after it, but not in what is said.
+    let mut options = Options::default();
+    options.take(&mut words)?;
+    let wanted = words.next("which one")?;
+    let one = bridge.block(&wanted).await?;
+    let id = one["id"].as_str().unwrap_or_default().to_owned();
+    let kind = one["kind"].as_str().unwrap_or_default().to_owned();
+    options.take(&mut words)?;
+    let for_ = words.option("--for")?;
+    let for_ = for_.clone();
+    let undo = words.flag("--undo");
+    match action {
+        "read" => {
+            let text = bridge.said(&id, options.lines.unwrap_or(100)).await?;
+            out.value(&json!({"id": id, "kind": kind, "title": one["title"], "text": text,
+                "pictures": one["pictures"]}));
+            out.line(&text);
+        }
+        "wait" => {
+            wait_for(&mut bridge, &id, &kind, for_.as_deref(), &mut words, options.seconds, out).await?;
+            return Ok(());
+        }
+        "tell" => {
+            let text = words.rest();
+            ensure!(!text.trim().is_empty(), "say what to tell it");
+            bridge.ask("block_tell", json!({"block": id, "text": text, "tells": true})).await?;
+            if !(options.waits && out.json) {
+                out.value(&json!({"id": id, "told": true}));
+            }
+            if options.waits {
+                until_done(&mut bridge, &id, options.seconds, out).await?;
+            }
+        }
+        "close" => {
+            if undo {
+                bridge.ask("terminal_close", json!({"terminal": id, "undo": true})).await?;
+            } else {
+                bridge.ask("block_close", json!({"block": id})).await?;
+            }
+            out.value(&json!({"id": id, "closed": true, "undo": undo}));
+            out.line(format!(
+                "{} {}",
+                out.id(&id),
+                if undo { "goes on for a minute: tive undo brings it back" } else { "closed" }
+            ));
+        }
+        "rename" => {
+            let name = words.rest();
+            ensure!(!name.trim().is_empty(), "say the name");
+            let made = bridge.ask("rename", json!({"block": id, "name": name})).await?;
+            out.value(&json!({"id": id, "name": made["name"]}));
+            out.line(format!("{} {}", out.id(&id), made["name"].as_str().unwrap_or_default()));
+        }
+        _ => return Err(help::no_such("", action)),
+    }
+    Ok(())
+}
+
+/// Until the block is done, or until what was asked for is true.
+async fn wait_for(
+    bridge: &mut Bridge,
+    id: &str,
+    kind: &str,
+    for_: Option<&str>,
+    words: &mut Words,
+    seconds: Option<u64>,
+    out: &Out,
+) -> anyhow::Result<()> {
+    let wanted = match for_.map(str::to_lowercase).as_deref() {
+        None | Some("done") => return until_done(bridge, id, seconds, out).await,
+        Some("text") => "text",
+        Some("port") => "port",
+        Some("waiting") => "waiting",
+        Some("idle") => "idle",
+        Some(other) => {
+            return Err(Failure::new(
+                Code::BadRequest,
+                format!("wait for done, waiting, idle, text or port, not “{other}”"),
+            )
+            .into());
+        }
+    };
+    let patience = Duration::from_secs(seconds.unwrap_or(if wanted == "port" { 120 } else { 60 }));
+    let started = Instant::now();
+    match wanted {
+        "text" => {
+            ensure!(kind == "terminal", "--for text is for a terminal's output");
+            let wanted = words.rest();
+            ensure!(!wanted.is_empty(), "say what to wait for");
+            let count = |text: &str| text.lines().filter(|line| line.contains(&wanted)).count();
+            // Not what was there before, nor the command that was typed for it.
+            let before = count(&bridge.text(id, 2000).await?);
+            loop {
+                let text = bridge.text(id, 2000).await?;
+                if count(&text) > before || (before > 0 && started.elapsed() > Duration::from_millis(1500)) {
+                    let rows: Vec<_> = text.lines().collect();
+                    let end = rows[rows.len().saturating_sub(20)..].join("\n");
+                    out.value(&json!({"id": id, "found": true, "text": end}));
+                    out.line(&end);
+                    return Ok(());
+                }
+                ensure!(started.elapsed() < patience, "“{wanted}” did not show up");
+                tokio::time::sleep(Duration::from_millis(250)).await;
+            }
+        }
+        "port" => {
+            let is_mine = |server: &Value| server["ours"] == true;
+            let ports = |frame: &Value| -> Vec<u64> {
+                frame["servers"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter(|s| is_mine(s))
+                    .filter_map(|s| s["port"].as_u64())
+                    .collect()
+            };
+            let before = ports(&bridge.ask("servers", json!({})).await?);
+            loop {
+                let now = ports(&bridge.ask("servers", json!({})).await?);
+                if let Some(port) = now.iter().find(|port| !before.contains(port)) {
+                    out.value(&json!({"id": id, "port": port}));
+                    out.line(format!("listening on {port}"));
+                    return Ok(());
+                }
+                ensure!(started.elapsed() < patience, "nothing of this project listens yet");
+                tokio::time::sleep(Duration::from_millis(400)).await;
+            }
+        }
+        "waiting" => loop {
+            let state = state_of(bridge, id).await?;
+            if state == "waiting" {
+                out.value(&json!({"id": id, "state": "waiting"}));
+                out.line("It waits for an answer of the user.");
+                return Ok(());
+            }
+            ensure!(started.elapsed() < patience, "it did not wait for the user");
+            ensure!(state == "working", "it is done, and did not wait for the user");
+            tokio::time::sleep(Duration::from_millis(300)).await;
+        },
+        _ => loop {
+            let state = state_of(bridge, id).await?;
+            if state != "working" {
+                out.value(&json!({"id": id, "state": state}));
+                out.line(format!("It is {state}."));
+                return Ok(());
+            }
+            ensure!(started.elapsed() < patience, "it still works; see: tive read {id}");
+            tokio::time::sleep(Duration::from_millis(300)).await;
+        },
+    }
+}
+
+/// How one block stands now.
+async fn state_of(bridge: &mut Bridge, id: &str) -> anyhow::Result<String> {
+    let all = bridge.blocks().await?;
+    let one = all.iter().find(|one| one["id"] == *id).context("it was closed")?;
+    Ok(one["state"].as_str().unwrap_or_default().to_owned())
+}
+
+/// Waits, and says what came of it. Ends as a failure if that is what it was.
+pub async fn until_done(bridge: &mut Bridge, id: &str, patience: Option<u64>, out: &Out) -> anyhow::Result<()> {
+    let started = Instant::now();
+    let mut told = false;
+    loop {
+        // Whoever waits is not told once more.
+        let gives_up = started.elapsed() > patience.map_or(PATIENCE, Duration::from_secs);
+        let answer = bridge.ask("blocks", json!({"for": id, "left": gives_up})).await?;
+        let block =
+            answer["blocks"].as_array().into_iter().flatten().find(|one| one["id"] == *id).context("it was closed")?;
+        let kind = block["kind"].as_str().unwrap_or_default().to_owned();
+        match block["state"].as_str().unwrap_or_default() {
+            "working" => {}
+            "waiting" if told => {}
+            "waiting" => {
+                if !out.json {
+                    eprintln!("It waits for an answer of the user: {}", block["activity"].as_str().unwrap_or_default());
+                }
+                told = true;
+            }
+            state => {
+                let text = bridge.said(id, 200).await?;
+                out.value(&json!({"id": id, "state": state, "code": block["code"], "text": text}));
+                out.line(&text);
+                std::process::exit(if state == "failed" { block["code"].as_i64().unwrap_or(1) as i32 } else { 0 });
+            }
+        }
+        if gives_up && kind == "chat" {
+            out.value(&json!({"id": id, "state": "working"}));
+            out.line("It still works. You will be told when it is done: go on with something else, or end your turn.");
+            return Ok(());
+        }
+        ensure!(
+            kind == "chat" || patience.is_none_or(|most| started.elapsed() < Duration::from_secs(most)),
+            "it still works; see: tive read {}",
+            short(id)
+        );
+        tokio::time::sleep(Duration::from_millis(300)).await;
+    }
+}
+
+/// `tive undo`: the last terminal that was closed here, while it is still running.
+pub async fn undo(mut bridge: Bridge, words: Words, out: &Out) -> anyhow::Result<()> {
+    words.nothing_left("undo")?;
+    let made = bridge.ask("undo", json!({})).await?;
+    let id = made["terminal"].as_str().unwrap_or_default().to_owned();
+    out.value(&json!({"id": id, "name": made["name"]}));
+    out.line(format!("{} {} is back", out.id(&id), made["name"].as_str().unwrap_or_default()));
+    Ok(())
+}
+
+/// `tive status`: the bridge, and what it holds.
+pub async fn status(mut bridge: Bridge, words: Words, out: &Out) -> anyhow::Result<()> {
+    words.nothing_left("status")?;
+    let said = bridge.ask("status", json!({})).await?;
+    out.value(&said);
+    let of = |key: &str| said[key].as_str().unwrap_or_default().to_owned();
+    let count = |key: &str| said[key].as_u64().unwrap_or_default();
+    let rows = vec![
+        vec![Cell::dim("bridge"), Cell::new(format!("{} on port {} ({})", of("version"), count("port"), of("owner")))],
+        vec![Cell::dim("up"), Cell::new(up(count("uptime")))],
+        vec![Cell::dim("folder"), Cell::new(of("folder"))],
+        vec![Cell::dim("clients"), Cell::new(count("clients").to_string())],
+        vec![Cell::dim("chats"), Cell::new(format!("{}, {} working", count("chats"), count("working")))],
+        vec![Cell::dim("terminals"), Cell::new(count("terminals").to_string())],
+        vec![Cell::dim("pages"), Cell::new(format!("{}, and {} views", count("pages"), count("views")))],
+    ];
+    out.table(&rows, 1);
+    Ok(())
+}
+
+/// How long, in words.
+fn up(seconds: u64) -> String {
+    let (days, hours, minutes) = (seconds / 86_400, seconds % 86_400 / 3600, seconds % 3600 / 60);
+    match (days, hours, minutes) {
+        (0, 0, 0) => "less than a minute".into(),
+        (0, 0, minutes) => format!("{minutes} minutes"),
+        (0, hours, minutes) => format!("{hours} hours {minutes} minutes"),
+        (days, hours, _) => format!("{days} days {hours} hours"),
+    }
+}
+
+/// `tive logs`: what the bridge itself wrote down.
+pub async fn logs(mut bridge: Bridge, mut words: Words, out: &Out) -> anyhow::Result<()> {
+    let lines = words.number("--lines")?.unwrap_or(40);
+    words.nothing_left("logs")?;
+    let said = bridge.ask("logs", json!({"lines": lines})).await?;
+    let all = said["lines"].as_array().cloned().unwrap_or_default();
+    out.value(&json!({"lines": all}));
+    for line in &all {
+        out.line(line.as_str().unwrap_or_default());
+    }
+    Ok(())
+}
+
+/// `tive ids`: what there is here, as an id and a name on each line. For a script
+/// or a completion script, which has no room for a table.
+pub async fn ids(mut bridge: Bridge, mut words: Words, out: &Out) -> anyhow::Result<()> {
+    let what = words.0.first().cloned().unwrap_or_else(|| "blocks".to_owned());
+    words.0.remove(0);
+    words.nothing_left("ids")?;
+    let all = match &*what {
+        "blocks" => bridge.blocks().await?,
+        "terminals" => bridge.terminals().await?,
+        "plugins" => {
+            let all = bridge.ask("plugins", json!({})).await?["plugins"].as_array().cloned().unwrap_or_default();
+            all.into_iter()
+                .map(|one| {
+                    json!({"id": one["id"].as_str().unwrap_or_default().split('@').next(),
+                "name": one["name"]})
+                })
+                .collect()
+        }
+        "views" => bridge.views().await?,
+        "pages" => bridge.pages().await?,
+        other => {
+            return Err(Failure::new(
+                Code::BadRequest,
+                format!("ids are of blocks, terminals, plugins, views or pages, not “{other}”"),
+            )
+            .into());
+        }
+    };
+    let pairs: Vec<Value> = all
+        .iter()
+        .map(|one| {
+            let name = ["title", "name", "address"]
+                .iter()
+                .find_map(|key| one[*key].as_str().filter(|name| !name.is_empty()))
+                .unwrap_or_default();
+            // The whole id: it is what a script tells us next time.
+            json!({"id": one["id"].as_str().unwrap_or_default(), "name": plain(name), "kind": one["kind"]})
+        })
+        .collect();
+    out.value(&json!({"ids": pairs}));
+    for one in &pairs {
+        out.line(format!("{}\t{}", one["id"].as_str().unwrap_or_default(), one["name"].as_str().unwrap_or_default()));
+    }
+    Ok(())
+}
+
+/// `tive words TOOL`: what can follow it, for a completion script.
+pub fn words(mut words: Words, out: &Out) -> anyhow::Result<()> {
+    let tool = words.next("which command")?;
+    words.nothing_left("words")?;
+    let all = help::actions(&tool);
+    ensure!(help::find(&tool).is_some(), "there is no `tive {tool}`");
+    out.line(all.join(" "));
+    Ok(())
+}

@@ -306,6 +306,26 @@ impl Shells {
         Some(rows[rows.len().saturating_sub(lines)..].join("\n"))
     }
 
+    /// What it shows, as asked for: as text, with colours, or as a page.
+    pub fn render(&self, id: &str, command: &Value) -> Option<String> {
+        let showing = crate::term_text::Showing::of(command);
+        Some(crate::term_text::render(&self.all.get(id)?.term, &showing))
+    }
+
+    /// The last terminal of this folder that was put away, while it is still there.
+    pub fn last_closed(&self, folder: &Path) -> Option<(String, String)> {
+        self.all
+            .iter()
+            .filter(|(_, shell)| shell.folder.as_path() == folder)
+            .filter_map(|(id, shell)| {
+                let closed = self.closed.get(id)?;
+                let name = shell.name.clone().unwrap_or_else(|| format!("Terminal {}", shell.number));
+                Some((closed.until, (id.clone(), name)))
+            })
+            .max_by_key(|(until, _)| *until)
+            .map(|(_, found)| found)
+    }
+
     /// Types something.
     pub fn write(&self, id: &str, bytes: &[u8]) -> bool {
         let shell = self.all.get(id);

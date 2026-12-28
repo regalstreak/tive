@@ -113,7 +113,7 @@ fn a_wrong_command_fails_and_says_what_was_meant() {
     let (ok, said) = tive(&["browser", "opne", "x"]);
     assert!(!ok && said.contains("did you mean `tive browser open`?"), "{said}");
     let (ok, said) = tive(&["show"]);
-    assert!(!ok && said.contains("tive show FILE"), "{said}");
+    assert!(!ok && said.contains("tive show report.pdf"), "{said}");
     for words in [&["browser", "help"][..], &["help", "browser"], &["browser", "--help"]] {
         let (ok, said) = tive(words);
         assert!(ok && said.contains("tive browser open") && !said.contains("tive agent"), "{said}");

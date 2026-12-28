@@ -1,0 +1,277 @@
+//! `tive` as an agent and a script see it: what it prints, what it exits with,
+//! and which of the ways in it offers.
+
+mod support;
+
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+use serde_json::{Value, json};
+use support::{Bridge, text};
+
+/// A bridge with a config that `tive` finds, and the words to run it.
+fn ready() -> (Bridge, PathBuf) {
+    let bridge = Bridge::start();
+    let config = json!({"port": bridge.port(), "token": support::TOKEN}).to_string();
+    std::fs::write(bridge.dir.join("state/config.json"), config).unwrap();
+    let project = bridge.project("cli");
+    std::fs::create_dir_all(&project).unwrap();
+    (bridge, project)
+}
+
+/// Runs `tive` there, and says what a script would see.
+fn tive(bridge: &Bridge, project: &Path, words: &[&str]) -> (i32, String, String) {
+    tive_at(&bridge.dir.join("state"), project, words)
+}
+
+/// The same, from a chat of Tive, which may have to ask the user first.
+fn tive_in(bridge: &Bridge, project: &Path, chat: &str, words: &[&str]) -> (i32, String, String) {
+    tive_where(&bridge.dir.join("state"), project, Some(chat), words)
+}
+
+/// The same, with a state folder of its own: for a bridge that is not there.
+fn tive_at(state: &Path, project: &Path, words: &[&str]) -> (i32, String, String) {
+    tive_where(state, project, None, words)
+}
+
+fn tive_where(state: &Path, project: &Path, chat: Option<&str>, words: &[&str]) -> (i32, String, String) {
+    let ran = std::process::Command::new(env!("CARGO_BIN_EXE_tive-bridge"))
+        .args(words)
+        .current_dir(project)
+        .env("TIVE_HOME", state)
+        .env("TIVE_CHAT", chat.unwrap_or_default())
+        .env_remove("TIVE_TOKEN")
+        .output()
+        .unwrap();
+    let said = |bytes: &[u8]| String::from_utf8_lossy(bytes).into_owned();
+    (ran.status.code().unwrap_or(-1), said(&ran.stdout), said(&ran.stderr))
+}
+
+#[test]
+fn a_failure_says_its_kind_and_a_script_gets_a_number_for_it() {
+    let (bridge, project) = ready();
+    // Asked wrong: a word that is not one of ours, and what was probably meant.
+    let (code, _, why) = tive(&bridge, &project, &["termnal"]);
+    assert_eq!(code, 2, "{why}");
+    assert!(why.contains("did you mean `tive terminal`?"), "{why}");
+    // There is no such thing.
+    let (code, _, why) = tive(&bridge, &project, &["read", "nothing"]);
+    assert_eq!(code, 3, "{why}");
+    // What an agent sees as one value, with what to do next.
+    let (code, _, why) = tive(&bridge, &project, &["read", "nothing", "--json"]);
+    let told: Value = serde_json::from_str(why.trim()).expect("an error as JSON");
+    assert_eq!(code, 3);
+    assert_eq!(told["code"], "not_found");
+    assert!(told["message"].as_str().unwrap().contains("nothing"), "{told}");
+    assert!(told["next"].as_str().is_some(), "{told}");
+    // Tive that is not there is not a failure of the words.
+    let away = project.join("away");
+    std::fs::create_dir_all(&away).unwrap();
+    std::fs::write(away.join("config.json"), r#"{"port": 9, "token": "x"}"#).unwrap();
+    let (code, _, why) = tive_at(&away, &project, &["list"]);
+    assert_eq!(code, 6, "{why}");
+    assert!(why.contains("cannot reach Tive"), "{why}");
+}
+
+#[test]
+fn a_program_gets_one_value_and_a_person_gets_a_table() {
+    let (bridge, project) = ready();
+    tive(&bridge, &project, &["run", "--name", "dev", "--", "sleep", "20"]);
+    let (code, said, _) = tive(&bridge, &project, &["list", "--json"]);
+    let told: Value = serde_json::from_str(said.trim()).expect("one value");
+    assert_eq!(code, 0);
+    let all = told["blocks"].as_array().unwrap();
+    assert!(all.iter().any(|one| one["title"] == "dev" && one["kind"] == "terminal"), "{told}");
+    // For a person: short ids, lined up, no colour without a terminal.
+    let (_, said, _) = tive(&bridge, &project, &["list"]);
+    let line = said.lines().find(|line| line.contains("dev")).unwrap_or_default().to_owned();
+    assert!(line.starts_with("  ") || line.len() > 8, "{said}");
+    assert!(!said.contains('\x1b'), "no colour into a pipe: {said}");
+    // The bridge says how it stands, in the same value.
+    let (_, said, _) = tive(&bridge, &project, &["status", "--json"]);
+    let told: Value = serde_json::from_str(said.trim()).unwrap();
+    assert!(told["version"].as_str().is_some() && told["terminals"].as_u64() == Some(1), "{told}");
+    // And what it wrote down.
+    let (_, said, _) = tive(&bridge, &project, &["logs", "--lines", "5"]);
+    assert!(said.contains("listening on"), "{said}");
+}
+
+#[test]
+fn a_name_or_the_end_of_an_id_finds_one_and_says_when_several_do() {
+    let (bridge, project) = ready();
+    let (_, first, _) = tive(&bridge, &project, &["run", "--name", "dev", "--", "sleep", "20"]);
+    let first = first.trim().to_owned();
+    tive(&bridge, &project, &["run", "--name", "deploy", "--", "sleep", "20"]);
+    // The whole id, the start of it, and the name, without case.
+    for wanted in [first.as_str(), &first[..6], "dEv"] {
+        let (code, said, why) = tive(&bridge, &project, &["read", wanted]);
+        assert_eq!(code, 0, "“{wanted}”: {why}");
+        assert!(said.is_empty() || !said.contains("several"), "{wanted}: {said}");
+    }
+    // Two that start the same say which they are.
+    let (code, _, why) = tive(&bridge, &project, &["read", "de"]);
+    assert_eq!(code, 5, "{why}");
+    assert!(why.contains("several fit") && why.contains("deploy"), "{why}");
+}
+
+#[test]
+fn every_method_of_the_api_is_one_the_bridge_knows() {
+    let (bridge, project) = ready();
+    let (_, listed, _) = tive(&bridge, &project, &["api"]);
+    for method in tive_bridge::cli::api::METHODS {
+        // A method that is not in the table cannot be called at all.
+        assert!(listed.contains(method.name), "{} is not listed", method.name);
+        let (_, said, why) = tive(&bridge, &project, &["api", method.name, method.example]);
+        assert!(!why.contains("unknown command"), "{} is not known to the bridge: {why}", method.name);
+        assert!(!said.contains("unknown command"), "{}: {said}", method.name);
+        assert!(!why.contains("there is no method"), "{} is not callable: {why}", method.name);
+    }
+    // One that is not in the table is refused, and says what is near.
+    let (code, _, why) = tive(&bridge, &project, &["api", "terminal_tex"]);
+    assert_eq!(code, 2);
+    assert!(why.contains("did you mean `terminal_text`?"), "{why}");
+}
+
+#[test]
+fn asking_twice_with_one_key_makes_one() {
+    let (bridge, project) = ready();
+    let once = |words: &[&str]| tive(&bridge, &project, words).1.trim().to_owned();
+    let (first, again) =
+        (once(&["run", "--key", "dev", "--", "sleep", "20"]), once(&["run", "--key", "dev", "--", "sleep", "20"]));
+    assert_eq!(first, again, "the same answer, and no second terminal");
+    let (_, said, _) = tive(&bridge, &project, &["list", "--json"]);
+    let told: Value = serde_json::from_str(said.trim()).unwrap();
+    assert_eq!(told["blocks"].as_array().unwrap().len(), 1);
+    // Another key is another one.
+    let other = once(&["run", "--key", "dev2", "--", "sleep", "20"]);
+    assert_ne!(other, first);
+}
+
+#[test]
+fn a_terminal_can_be_read_with_its_colours_or_as_a_page() {
+    let (bridge, project) = ready();
+    let (_, id, _) =
+        tive(&bridge, &project, &["run", "--name", "colours", "--", "printf", "\\033[31mred\\033[0m done"]);
+    let id = id.trim().to_owned();
+    std::thread::sleep(std::time::Duration::from_millis(500));
+    let (code, plain, _) = tive(&bridge, &project, &["terminal", "read", &id, "--all"]);
+    assert_eq!(code, 0);
+    assert!(plain.contains("red done") && !plain.contains('\x1b'), "{plain}");
+    let (_, ansi, _) = tive(&bridge, &project, &["terminal", "read", &id, "--format", "ansi", "--all"]);
+    assert!(ansi.contains("\x1b[31mred"), "{ansi:?}");
+    let (_, html, _) = tive(&bridge, &project, &["terminal", "read", &id, "--format", "html", "--all"]);
+    assert!(html.contains("<pre class=\"tive\">") && html.contains("red"), "{html}");
+    // Without the spaces at the end of what it shows.
+    let (_, trimmed, _) = tive(&bridge, &project, &["terminal", "read", &id, "--all", "--trim"]);
+    assert!(trimmed.lines().all(|line| !line.ends_with(' ')), "{trimmed:?}");
+}
+
+#[test]
+fn what_happens_is_followed_by_a_block_or_a_project() {
+    let (bridge, project) = ready();
+    // As the bridge says it, which is where it really is.
+    let folder = std::fs::canonicalize(&project).unwrap();
+    let mut app = bridge.connect();
+    let from = app.mark();
+    app.send(json!({"type": "events_follow", "what": {"cwd": folder}, "id": "1"}));
+    let started = app.wait(from, "events to start", |f| f["type"] == "events_started");
+    assert!(started["scope"].as_str().is_some(), "{started}");
+    let from = app.mark();
+    tive(&bridge, &project, &["run", "--name", "watched", "--", "sleep", "20"]);
+    let opened = app.wait(from, "it to open", |f| f["type"] == "event" && f["event"] == "opened");
+    assert_eq!(text(&opened["block"], "title"), "watched");
+    assert_eq!(text(&opened["block"], "kind"), "terminal");
+    // A term that was closed is news too, when it goes.
+    let id = text(&opened["block"], "id").to_owned();
+    let from = app.mark();
+    app.send(json!({"type": "terminal_close", "terminal": id, "id": "2"}));
+    app.wait(from, "it to close", |f| f["type"] == "event" && f["event"] == "closed");
+    // One block is followed, and nothing else of the project.
+    let (_, mine, _) = tive(&bridge, &project, &["run", "--name", "mine", "--", "sleep", "20"]);
+    let mine = mine.trim().to_owned();
+    let mut one = bridge.connect();
+    let from = one.mark();
+    one.send(json!({"type": "events_follow", "what": {"block": mine}, "id": "4"}));
+    one.wait(from, "one block to be followed", |f| f["type"] == "events_started");
+    let from = one.mark();
+    tive(&bridge, &project, &["run", "--name", "not mine", "--", "sleep", "20"]);
+    one.listen(Duration::from_millis(1200));
+    assert_eq!(one.count(from, |f| f["type"] == "event"), 0, "only the block that was asked for");
+    // The stream outlives nobody: it ends with the connection.
+    drop(app);
+    let mut after = bridge.connect();
+    let from = after.mark();
+    after.send(json!({"type": "events_follow", "what": {"all": true}, "id": "3"}));
+    after.wait(from, "the bridge to go on", |f| f["type"] == "events_started");
+}
+
+#[test]
+fn a_terminal_comes_back_after_a_soft_close() {
+    let (bridge, project) = ready();
+    let (_, id, _) = tive(&bridge, &project, &["run", "--name", "back", "--", "sleep", "30"]);
+    let id = id.trim().to_owned();
+    let (code, _, why) = tive(&bridge, &project, &["close", &id, "--undo"]);
+    assert_eq!(code, 0, "{why}");
+    let (code, said, why) = tive(&bridge, &project, &["undo"]);
+    assert_eq!(code, 0, "{why}");
+    assert!(said.contains("is back"), "{said}");
+    // Only the last one, and only while it still runs.
+    let (code, _, why) = tive(&bridge, &project, &["undo"]);
+    assert_eq!(code, 3, "{why}");
+    assert!(why.contains("nothing was closed"), "{why}");
+}
+
+#[test]
+fn every_command_has_help_and_is_in_the_completion() {
+    let (bridge, project) = ready();
+    let (_, said, _) = tive(&bridge, &project, &["help"]);
+    let shells = ["bash", "zsh", "fish", "powershell", "nu"];
+    let scripts: Vec<String> = shells.iter().map(|shell| tive(&bridge, &project, &["completion", shell]).1).collect();
+    for tool in tive_bridge::cli::help::tools() {
+        assert!(said.contains(&format!("tive {tool}")), "no help for {tool}");
+        assert_eq!(tive(&bridge, &project, &["help", tool]).0, 0, "{tool}");
+        for (at, shell) in shells.iter().enumerate() {
+            assert!(scripts[at].contains(tool), "{shell} does not complete {tool}");
+        }
+    }
+    // Each command says an example of its own.
+    for tool in tive_bridge::cli::help::tools() {
+        let (_, help, _) = tive(&bridge, &project, &["help", tool]);
+        assert!(help.contains("as in: tive"), "{tool} has no example");
+    }
+}
+
+#[test]
+fn a_method_that_acts_for_the_user_asks_the_same_as_the_command() {
+    // A chat that may not act in the terminals yet, and the user says no.
+    let bridge = Bridge::start_with_acp(&[]);
+    let config = json!({"port": bridge.port(), "token": support::TOKEN}).to_string();
+    std::fs::write(bridge.dir.join("state/config.json"), config).unwrap();
+    let project = bridge.project("a");
+    let mut app = bridge.connect();
+    app.send(json!({"type": "new", "agent": "opencode", "localId": "n", "cwd": project, "access": "edits"}));
+    let sid = text(&app.wait_type(0, "created"), "sid").to_owned();
+    let (_, terminal, _) = tive_in(&bridge, &bridge.project("a"), &sid, &["terminal", "new"]);
+    let terminal = terminal.trim().to_owned();
+    // The same frame as `tive terminal send`, so the same question is asked.
+    let ask = json!({"terminal": terminal, "text": "echo hi\r"}).to_string();
+    // It waits for the answer, so it runs beside this one.
+    let asked = {
+        let (state, project, sid) = (bridge.dir.join("state"), bridge.project("a"), sid.clone());
+        std::thread::spawn(move || {
+            let ran = std::process::Command::new(env!("CARGO_BIN_EXE_tive-bridge"))
+                .args(["api", "terminal_type", &ask])
+                .current_dir(&project)
+                .env("TIVE_HOME", &state)
+                .env("TIVE_CHAT", &sid)
+                .output()
+                .unwrap();
+            (ran.status.code().unwrap_or(-1), String::from_utf8_lossy(&ran.stderr).into_owned())
+        })
+    };
+    app.wait_meta(0, &sid, "the question", |meta| meta["dialog"].is_object());
+    app.send(json!({"type": "ui_response", "sid": sid, "value": "No"}));
+    let (code, why) = asked.join().unwrap();
+    assert_eq!(code, 4, "{why}");
+    assert!(why.contains("does not want"), "{why}");
+}

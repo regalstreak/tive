@@ -1,0 +1,465 @@
+//! Every command there is, in one table: the help, the completion and the tests
+//! read it from here, so a new command cannot be missing one of them.
+
+/// One command of `tive`.
+pub struct Command {
+    pub tool: &'static str,
+    /// What a person wants to do, as a heading in the help.
+    pub group: &'static str,
+    /// One line: what it is for.
+    pub about: &'static str,
+    /// How it is written, without the `tive` in front.
+    pub usage: &'static [&'static str],
+    /// One real one, to go on from.
+    pub example: &'static str,
+    /// What is worth knowing before using it.
+    pub more: &'static [&'static str],
+    /// What can follow it, as in `tive browser open`.
+    pub actions: &'static [&'static str],
+}
+
+/// The commands, in the order of the help: by what one wants to do.
+pub const COMMANDS: &[Command] = &[
+    Command {
+        tool: "run",
+        group: "A command of its own",
+        about: "Runs a command in a terminal the user can watch.",
+        usage: &["run [--name NAME] [--again] [--key KEY] [--wait [--seconds N]] -- COMMAND..."],
+        example: "tive run --name dev -- npm run dev",
+        more: &[
+            "It prints the id of the terminal; its output stays there when it has ended.",
+            "--wait prints the end of the output and exits as the command did.",
+            "--again starts it again after a restart of the computer: for servers, not for what must run once.",
+        ],
+        actions: &[],
+    },
+    Command {
+        tool: "agent",
+        group: "Other agents",
+        about: "Has another agent do a part of the task; the user sees it work in this chat.",
+        usage: &["agent [--agent ID] [--name NAME] [--copy] [--fresh] [--key KEY] [--wait [--seconds N]] -- TASK..."],
+        example: "tive agent --name \"Fix the login\" --copy --wait -- fix the failing test in auth.rs",
+        more: &[
+            "It knows what was said in this chat, and has the pictures of the last message, unless --fresh.",
+            "--copy gives it a copy of the project on a branch of its own: use that if both of you change files.",
+            "--agent pi, claude, codex, opencode, ...; the same as you unless given.",
+            "--wait prints its last words and the pictures it made once it is done. If that takes long, you are told",
+            "later: go on, or end your turn. The same if you do not wait.",
+        ],
+        actions: &[],
+    },
+    Command {
+        tool: "show",
+        group: "Files for the user",
+        about: "Gives the user files in this chat, to open, save and share on whatever device they are.",
+        usage: &["show FILE..."],
+        example: "tive show report.pdf",
+        more: &["Instead of saying where a file is. The user may be on a phone."],
+        actions: &[],
+    },
+    Command {
+        tool: "open",
+        group: "Files for the user",
+        about: "Shows the user a file beside the chat.",
+        usage: &["open FILE [--with PLUGIN]"],
+        example: "tive open docs/index.html",
+        more: &["A file opens in whatever shows such files, a page of the project in the browser."],
+        actions: &[],
+    },
+    Command {
+        tool: "list",
+        group: "What was started here",
+        about: "What there is in this project, and how it stands.",
+        usage: &["list [--json]"],
+        example: "tive list",
+        more: &[],
+        actions: &[],
+    },
+    Command {
+        tool: "read",
+        group: "What was started here",
+        about: "The last words of an agent, or the end of the output of a command.",
+        usage: &["read ID [--lines N]"],
+        example: "tive read 1a2b --lines 40",
+        more: &["ID is a block: the start of its id, or its name."],
+        actions: &[],
+    },
+    Command {
+        tool: "wait",
+        group: "What was started here",
+        about: "Waits until it is done, or until what you say is true.",
+        usage: &["wait ID [--for done|waiting|idle|text TEXT|port] [--seconds N]"],
+        example: "tive wait 1a2b --for text ready",
+        more: &[
+            "It exits as what it waited for did: 0 when it is done, or its code if it failed.",
+            "--for waiting: until the agent asks the user something. --for idle: until it does nothing.",
+            "--for text TEXT: until that shows up in a terminal. --for port: until it listens on a port.",
+        ],
+        actions: &[],
+    },
+    Command {
+        tool: "tell",
+        group: "What was started here",
+        about: "Says more to an agent, or types a line into a terminal.",
+        usage: &["tell ID [--wait] TEXT..."],
+        example: "tive tell 1a2b also update the readme",
+        more: &["--wait waits for the answer, as `tive wait` does."],
+        actions: &[],
+    },
+    Command {
+        tool: "close",
+        group: "What was started here",
+        about: "Stops what works, or puts away what does not.",
+        usage: &["close ID [--undo]"],
+        example: "tive close 1a2b",
+        more: &["--undo closes a terminal softly: it goes on for a minute and `tive undo` brings it back."],
+        actions: &[],
+    },
+    Command {
+        tool: "rename",
+        group: "What was started here",
+        about: "Gives a block a name of its own, which the user sees.",
+        usage: &["rename ID NAME..."],
+        example: "tive rename 1a2b Tests",
+        more: &[],
+        actions: &[],
+    },
+    Command {
+        tool: "undo",
+        group: "What was started here",
+        about: "Brings back the last terminal that was closed here, if that was within its minute.",
+        usage: &["undo"],
+        example: "tive undo",
+        more: &[],
+        actions: &[],
+    },
+    Command {
+        tool: "terminal",
+        group: "Terminals",
+        about: "The terminals of this project: start, type, read, wait, close.",
+        usage: &[
+            "terminal list                                     those of this project",
+            "terminal new [--beside ID [--down]] [--key KEY]   starts one; --beside splits that one's room",
+            "terminal send ID TEXT...                          types a line and presses return (--no-enter: only types)",
+            "terminal key ID KEY                               enter, tab, escape, up, down, left, right, backspace, ctrl-c, ...",
+            "terminal read ID [--lines N | --all]              the last lines (100); --format text|ansi|html, --unwrap, --trim",
+            "terminal wait ID TEXT [--seconds N]               until TEXT shows up (30)",
+            "terminal close ID                                 ends what runs in it",
+        ],
+        example: "tive terminal new",
+        more: &["ID is the start of an id, or the name of a terminal."],
+        actions: &["list", "new", "send", "key", "read", "wait", "close"],
+    },
+    Command {
+        tool: "browser",
+        group: "The browser",
+        about: "The browser the user sees: open pages, read them, click and type.",
+        usage: &[
+            "browser open ADDRESS|FILE               in a new tab, or in --tab N: localhost:3000, example.com, docs/index.html",
+            "browser tabs",
+            "browser read [--find TEXT]              the text, and what can be used as [number] kind name",
+            "browser click NUMBER",
+            "browser type NUMBER TEXT... [--enter]",
+            "browser key KEY                         Enter, Escape, ArrowDown, ...",
+            "browser scroll up|down|top|bottom",
+            "browser picture [FILE]                  saves what is in sight as PNG; prints where",
+            "browser eval SCRIPT                     what a line of JavaScript says",
+            "browser back | reload | close",
+        ],
+        example: "tive browser open localhost:3000",
+        more: &[
+            "It acts on the tab in front, or on --tab N.",
+            "Numbers are only good until the page changes: read it again after that.",
+        ],
+        actions: &[
+            "open", "tabs", "read", "click", "type", "key", "scroll", "picture", "eval", "back", "reload", "close",
+        ],
+    },
+    Command {
+        tool: "plugin",
+        group: "Plugins",
+        about: "The plugins of the user: what they can do, and showing one.",
+        usage: &[
+            "plugin list                             which there are, and what they can do",
+            r#"plugin call NAME METHOD [JSON]          as in: call board add '{"title": "Fix the login"}'"#,
+            "plugin open NAME [VIEW] [JSON]          shows a view of it to the user; prints its id",
+            "plugin look NAME|ID                     what a view shows, in words",
+            "plugin guide                            how to write one. Read it before you do",
+            "plugin new NAME [--python] [--project]  makes a first one to go on from; prints where",
+            "plugin log NAME [--all]                 what it printed since it last changed, and what is wrong with it",
+            "plugin restart NAME",
+        ],
+        example: "tive plugin list",
+        more: &[],
+        actions: &["list", "call", "open", "look", "log", "new", "restart", "guide"],
+    },
+    Command {
+        tool: "events",
+        group: "This computer",
+        about: "A live stream of what happens: blocks opened, changed state, closed, renamed.",
+        usage: &["events [--block ID] [--project] [--all] [--json]"],
+        example: "tive events --project",
+        more: &[
+            "One line each, until Ctrl-C or the reader goes away.",
+            "An agent hears of its own project only; --all is for a person at this computer.",
+        ],
+        actions: &[],
+    },
+    Command {
+        tool: "status",
+        group: "This computer",
+        about: "The bridge: its version, how long it runs, who is connected, what works.",
+        usage: &["status [--json]"],
+        example: "tive status",
+        more: &[],
+        actions: &[],
+    },
+    Command {
+        tool: "logs",
+        group: "This computer",
+        about: "What the bridge itself wrote down, latest last.",
+        usage: &["logs [--lines N] [--json]"],
+        example: "tive logs --lines 50",
+        more: &[],
+        actions: &[],
+    },
+    Command {
+        tool: "api",
+        group: "For programs",
+        about: "Every method there is, and calling one: the same calls the app makes.",
+        usage: &["api", "api METHOD [JSON | --help]"],
+        example: r#"tive api terminal_new '{"run": "npm run dev"}'"#,
+        more: &[
+            "`tive api` lists them with what they take and what they answer.",
+            "`tive api METHOD --help` shows one with an example.",
+            "A method that is not listed cannot be called; those that act for the user ask first, as always.",
+        ],
+        actions: &[],
+    },
+    Command {
+        tool: "completion",
+        group: "For programs",
+        about: "A completion script for your shell, with the words of this table.",
+        usage: &["completion bash|zsh|fish|powershell|nu", "completion --install"],
+        example: "tive completion zsh > ~/.zsh/completions/_tive",
+        more: &["It completes ids and names by asking the bridge as you type."],
+        actions: &[],
+    },
+    Command {
+        tool: "ids",
+        group: "For programs",
+        about: "The ids and names of this project, one a line: for scripts and for completion.",
+        usage: &["ids [blocks|terminals|plugins|views|pages]"],
+        example: "tive ids blocks",
+        more: &["A tab between the id and the name, so a pipeline can cut it in two."],
+        actions: &[],
+    },
+    Command {
+        tool: "words",
+        group: "For programs",
+        about: "The words that can follow a command, for a completion script.",
+        usage: &["words TOOL"],
+        example: "tive words browser",
+        more: &[],
+        actions: &[],
+    },
+    Command {
+        tool: "help",
+        group: "For programs",
+        about: "This, or one command of it.",
+        usage: &["help [TOOL [ACTION]]"],
+        example: "tive help browser",
+        more: &[],
+        actions: &[],
+    },
+];
+
+/// The first line of the help, and where the rest stands.
+pub const INTRO: &str = "tive: the terminals, the browser and the blocks the user sees in Tive";
+
+/// What a shell script sees, in the help and in docs/API.md.
+pub const EXITS: &str = "\
+Every command ends with a number: 0 when it worked, 1 when something else went wrong,
+2 when it was asked wrong, 3 when there was no such thing, 4 when the user or the
+settings do not allow it, 5 when it does not fit how things are (several fit, or it is
+over), 6 when Tive is away, 7 when it took too long. A command that waits ends as what
+it waited for did, and 130 is what a stop by Ctrl-C makes of anything.
+
+--json gives one value on stdout, for a program: errors come as {code, message, next}
+on stderr. Without it there are calm tables for people, in colour only on a terminal.";
+
+impl Command {
+    /// What can follow it, for a wrong word and for completion.
+    pub fn all_actions(&self) -> Vec<&'static str> {
+        self.actions.to_vec()
+    }
+}
+
+/// The command of that name, if there is one.
+pub fn find(tool: &str) -> Option<&'static Command> {
+    COMMANDS.iter().find(|command| command.tool == tool)
+}
+
+/// Every command there is, but `help`, which is always there anyway.
+pub fn tools() -> Vec<&'static str> {
+    COMMANDS.iter().map(|command| command.tool).filter(|tool| *tool != "help").collect()
+}
+
+/// What can follow a command, as in `tive browser open`.
+pub fn actions(tool: &str) -> Vec<&'static str> {
+    find(tool).map(Command::all_actions).unwrap_or_default()
+}
+
+/// The options of a command, taken from how it is written, so that there is one
+/// place to add one: `[--name NAME] [--again]` is `--name` and `--again`.
+pub fn options(tool: &str) -> Vec<String> {
+    let Some(command) = find(tool) else { return Vec::new() };
+    let mut all: Vec<String> = Vec::new();
+    let lines = command.usage.iter().chain(command.more.iter().filter(|line| line.starts_with("--")));
+    for word in lines.flat_map(|line| line.split_whitespace()) {
+        let word = word.trim_matches(|c: char| "[](),.|…".contains(c));
+        let word = word.split(['=', ',']).next().unwrap_or(word);
+        if word.starts_with("--") && !all.iter().any(|one| one == word) {
+            all.push(word.to_owned());
+        }
+    }
+    all
+}
+
+/// What an option is for, from the line of the help that explains it.
+pub fn option_about(tool: &str, option: &str) -> String {
+    let Some(command) = find(tool) else { return String::new() };
+    let line = command.more.iter().find(|line| line.trim_start().starts_with(option));
+    line.map(|line| line.trim_start().trim_start_matches(option).trim_start_matches([':', ' ']).to_owned())
+        .unwrap_or_default()
+}
+
+/// The help, by what one wants to do: a heading once, then what is under it.
+pub fn all() -> String {
+    let mut said = format!("{INTRO}\n");
+    let mut group = "";
+    for command in COMMANDS {
+        if command.group != group {
+            group = command.group;
+            said += &format!("\n{group}\n");
+        }
+        said += &body(command);
+    }
+    said += &format!("\n{EXITS}\n");
+    said
+}
+
+/// One command under its heading: how it is written, what it is for, and an example.
+fn body(command: &Command) -> String {
+    let mut said = String::new();
+    for line in command.usage {
+        said += &format!("  tive {line}\n");
+    }
+    if command.usage.is_empty() {
+        said += &format!("  tive {}\n", command.tool);
+    }
+    said += &format!("      {}\n", command.about);
+    for line in command.more {
+        said += &format!("      {line}\n");
+    }
+    said += &format!("    as in: {}\n", command.example);
+    said
+}
+
+/// The help of one command, with its heading.
+pub fn one(command: &Command) -> String {
+    format!("\n{}\n{}", command.group, body(command))
+}
+
+/// The same by its name.
+pub fn on(tool: &str) -> String {
+    find(tool).map_or_else(all, one)
+}
+
+/// How many letters are wrong, missing, too many or swapped with the next.
+pub fn apart(a: &str, b: &str) -> usize {
+    let (a, b): (Vec<char>, Vec<char>) = (a.chars().collect(), b.chars().collect());
+    let mut rows = vec![(0..=b.len()).collect::<Vec<_>>()];
+    for i in 1..=a.len() {
+        let mut row = vec![i];
+        for j in 1..=b.len() {
+            let is_same = a[i - 1] == b[j - 1];
+            let mut least = (rows[i - 1][j] + 1).min(row[j - 1] + 1).min(rows[i - 1][j - 1] + usize::from(!is_same));
+            if i > 1 && j > 1 && a[i - 1] == b[j - 2] && a[i - 2] == b[j - 1] {
+                least = least.min(rows[i - 2][j - 2] + 1);
+            }
+            row.push(least);
+        }
+        rows.push(row);
+    }
+    rows[a.len()][b.len()]
+}
+
+/// What is said elsewhere for what we call something else.
+const ELSEWHERE: [(&str, &str); 24] = [
+    ("ls", "list"),
+    ("ps", "list"),
+    ("status", "status"),
+    ("blocks", "list"),
+    ("chats", "list"),
+    ("logs", "logs"),
+    ("log", "logs"),
+    ("cat", "read"),
+    ("snapshot", "read"),
+    ("text", "read"),
+    ("kill", "close"),
+    ("stop", "close"),
+    ("rm", "close"),
+    ("exec", "run"),
+    ("start", "run"),
+    ("send", "tell"),
+    ("goto", "open"),
+    ("navigate", "open"),
+    ("visit", "open"),
+    ("screenshot", "picture"),
+    ("js", "eval"),
+    ("fill", "type"),
+    ("press", "key"),
+    ("web", "browser"),
+];
+
+/// What a word that is none of ours was probably meant to be.
+pub fn meant(word: &str, all: &[&'static str]) -> Option<&'static str> {
+    let word = word.to_lowercase();
+    let known = ELSEWHERE.iter().find(|(theirs, ours)| *theirs == word && all.contains(ours)).map(|(_, ours)| *ours);
+    let near = || {
+        all.iter().map(|one| (apart(&word, one), *one)).min().filter(|(far, one)| *far <= 2 && *far * 2 <= one.len())
+    };
+    known.or_else(|| near().map(|(_, one)| one))
+}
+
+/// That there is no such thing, what was probably meant, and what there is.
+pub fn no_such(tool: &str, action: &str) -> anyhow::Error {
+    let (before, all) = match tool {
+        "" => (String::new(), tools()),
+        _ => (format!("{tool} "), actions(tool)),
+    };
+    let guess = meant(action, &all).map(|one| format!("; did you mean `tive {before}{one}`?")).unwrap_or_default();
+    let more = if tool.is_empty() { "tive help".to_owned() } else { format!("tive help {tool}") };
+    crate::failure::Failure::new(
+        crate::failure::Code::BadRequest,
+        format!("there is no `tive {before}{action}`{guess}\nThere is: {}\nSee: {more}", all.join(", ")),
+    )
+    .with_next(more)
+    .into()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn each_action_says_how_it_is_written() {
+        for command in COMMANDS {
+            let usage = command.usage.join(" ");
+            assert!(!command.usage.is_empty(), "{}", command.tool);
+            let missing = command.actions.iter().find(|action| !usage.split(' ').any(|word| word == **action));
+            assert_eq!(missing, None, "{}", command.tool);
+        }
+    }
+}

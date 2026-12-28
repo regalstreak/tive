@@ -1,0 +1,544 @@
+# The API of the bridge
+
+Everything between an app and the bridge is one JSON object a frame, over the socket, `ws://127.0.0.1:PORT/?token=…`.
+This is what is meant for others: what `tive api` calls, and what the app calls. `tive api METHOD '{"…": …}'`
+sends one and prints the answer; `tive api` lists them.
+
+Every failure answers `{"type": "error", "code": …, "message": …, "next": …}`, where the code is one of
+`not_found`, `not_allowed`, `bad_request`, `away`, `timeout`, `conflict` or `failed`.
+
+Methods that act for the user go through the same permission as the command that does the same thing: the
+bridge asks them once per chat before an agent types into a terminal, clicks or types on a page, or calls a
+method of a plugin that acts. The ones marked so here may ask.
+
+This file is made from the table in `crates/tive-bridge/src/cli/api.rs`, and a test keeps it so.
+
+## `status`
+
+The bridge: its version, how long it runs, who is connected, what it holds.
+
+Takes nothing.
+
+Answers: version, uptime in seconds, clients, chats, working, terminals, pages, views, folder, owner, port.
+
+```bash
+tive api status '{}'
+```
+
+## `logs`
+
+What the bridge itself wrote down, latest last.
+
+| What | Which |
+|---|---|
+| `lines` | how many, 40 unless given |
+
+Answers: lines: one string each.
+
+```bash
+tive api logs '{"lines": 20}'
+```
+
+## `project`
+
+The folder that asks here: that of the chat, or of where the command runs.
+
+Takes nothing.
+
+Answers: folder.
+
+```bash
+tive api project '{}'
+```
+
+## `blocks`
+
+What was started here: chats, terminals, pages and views, and how they stand.
+
+| What | Which |
+|---|---|
+| `for` | one block that is waited for, so it knows someone waits |
+
+Answers: blocks: id, kind, title, state, by, code, folder, activity, agent.
+
+```bash
+tive api blocks '{}'
+```
+
+## `block_text`
+
+The last words of an agent, or the end of what a terminal shows.
+
+| What | Which |
+|---|---|
+| `block` | its id |
+| `lines` | 100 unless given |
+
+Answers: text, and pictures that the last turn made.
+
+```bash
+tive api block_text '{"block": "1a2b3c4d", "lines": 40}'
+```
+
+## `terminals`
+
+The terminals of this project, with what runs in them and how that ended.
+
+Takes nothing.
+
+Answers: terminals: id, folder, number, name, job {command, by, again, has_ended, code}; tabs.
+
+```bash
+tive api terminals '{}'
+```
+
+## `terminal_text`
+
+What a terminal shows and showed.
+
+| What | Which |
+|---|---|
+| `terminal` | its id |
+| `lines` | how many from the end; 0 is all that is kept |
+| `format` | text, ansi or html |
+| `unwrap` | join the lines the terminal broke |
+| `trim` | without the spaces at the end of lines |
+
+Answers: text.
+
+```bash
+tive api terminal_text '{"terminal": "1a2b3c4d", "lines": 50}'
+```
+
+## `pages`
+
+The pages of the browser, and what each is loading.
+
+Takes nothing.
+
+Answers: pages: id, folder, by, address, title, loading, problem.
+
+```bash
+tive api pages '{}'
+```
+
+## `views`
+
+The views of plugins that are open.
+
+Takes nothing.
+
+Answers: views: id, plugin, title, state, folder, by, note.
+
+```bash
+tive api views '{}'
+```
+
+## `view_text`
+
+What a view of a plugin shows, in words.
+
+| What | Which |
+|---|---|
+| `view` | its id |
+
+Answers: text.
+
+```bash
+tive api view_text '{"view": "1a2b3c4d"}'
+```
+
+## `plugins`
+
+The plugins of the user, and the methods each one has.
+
+Takes nothing.
+
+Answers: plugins: id, name, description, state, problem, methods [{name, description, params}].
+
+```bash
+tive api plugins '{}'
+```
+
+## `plugin_log`
+
+What a plugin printed, and what is wrong with it.
+
+| What | Which |
+|---|---|
+| `plugin` | its id |
+| `all` | everything, not only since it last changed |
+
+Answers: text.
+
+```bash
+tive api plugin_log '{"plugin": "board"}'
+```
+
+## `servers`
+
+What listens on a port of this computer, those of this project first.
+
+Takes nothing.
+
+Answers: servers: port, name, ours.
+
+```bash
+tive api servers '{}'
+```
+
+## `models`
+
+The agents that are installed, with the models and thinking levels of each.
+
+Takes nothing.
+
+Answers: agents: id, name, models, thinkingLevels, defaultModel, problem.
+
+```bash
+tive api models '{}'
+```
+
+## `files`
+
+Files of this project that fit a name.
+
+| What | Which |
+|---|---|
+| `query` | part of a name |
+
+Answers: files: path, name.
+
+```bash
+tive api files '{"query": "readme"}'
+```
+
+## `list_files`
+
+What is in a folder of this project, and nothing outside of it.
+
+| What | Which |
+|---|---|
+| `path` | from the root of the project |
+
+Answers: entries: name, path, is_dir, size.
+
+```bash
+tive api list_files '{"path": "docs"}'
+```
+
+## `read_file`
+
+A file of this project, as text.
+
+| What | Which |
+|---|---|
+| `path` | from the root of the project |
+
+Answers: text, modified, path.
+
+```bash
+tive api read_file '{"path": "README.md"}'
+```
+
+## `changes`
+
+What is not committed where this chat works.
+
+| What | Which |
+|---|---|
+| `scope` | turn, for what the last turn changed |
+
+Answers: files: path, added, removed, isRepo.
+
+```bash
+tive api changes '{}'
+```
+
+## `diff`
+
+What changed in one file, as a diff.
+
+| What | Which |
+|---|---|
+| `path` | the file |
+| `scope` | turn, for what the last turn changed |
+
+Answers: diff, and the file it is of.
+
+```bash
+tive api diff '{"path": "src/main.rs"}'
+```
+
+## `find`
+
+Where something is said in this chat, by message number.
+
+| What | Which |
+|---|---|
+| `query` | what to look for |
+
+Answers: at: the message numbers.
+
+```bash
+tive api find '{"query": "login"}'
+```
+
+## `events_follow`
+
+Follow what happens: blocks opened, changed state, closed, renamed. One event frame each.
+
+| What | Which |
+|---|---|
+| `block` | only this block and what it started |
+| `cwd` | the project to follow |
+
+Answers: events_started, then event {event, at, block {id, kind, title, state}}.
+
+```bash
+tive api events_follow '{"cwd": "/home/you/project"}'
+```
+
+## `terminal_new`
+
+Starts a terminal, or runs a command in one, and answers its id.
+
+| What | Which |
+|---|---|
+| `run` | a line for the shell, instead of an empty one |
+| `name` | what the user sees |
+| `again` | start it again after a restart of the computer |
+| `beside` | split the room of this terminal |
+| `key` | asking twice with the same key makes one |
+
+Answers: terminal: the id.
+
+```bash
+tive api terminal_new '{"run": "npm run dev", "name": "dev"}'
+```
+
+May ask the user first: it acts for them.
+
+## `terminal_type`
+
+Types into a terminal, as a person would.
+
+| What | Which |
+|---|---|
+| `terminal` | its id |
+| `text` | what to type; \r is a return |
+
+Answers: typed.
+
+```bash
+tive api terminal_type '{"terminal": "1a2b3c4d", "text": "ls\r"}'
+```
+
+May ask the user first: it acts for them.
+
+## `terminal_close`
+
+Closes a terminal and ends what runs in it, or puts it away for a minute.
+
+| What | Which |
+|---|---|
+| `terminal` | its id |
+| `undo` | go on for a minute, so `undo` can bring it back |
+
+Answers: terminal_closed, with its name if it was put away.
+
+```bash
+tive api terminal_close '{"terminal": "1a2b3c4d"}'
+```
+
+## `terminal_reopen`
+
+Brings back a terminal that was put away, still running and where it was.
+
+| What | Which |
+|---|---|
+| `terminal` | its id |
+
+Answers: terminal_started.
+
+```bash
+tive api terminal_reopen '{"terminal": "1a2b3c4d"}'
+```
+
+## `undo`
+
+Brings back the last terminal of this project that was closed, while it still runs.
+
+Takes nothing.
+
+Answers: undone: terminal, and what it is called.
+
+```bash
+tive api undo '{}'
+```
+
+## `block_tell`
+
+Says something to an agent, or types a line into a terminal.
+
+| What | Which |
+|---|---|
+| `block` | its id |
+| `text` | what to say |
+
+Answers: told.
+
+```bash
+tive api block_tell '{"block": "1a2b3c4d", "text": "also the readme"}'
+```
+
+May ask the user first: it acts for them.
+
+## `block_close`
+
+Stops what a block does, or puts away its card.
+
+| What | Which |
+|---|---|
+| `block` | its id |
+
+Answers: closed.
+
+```bash
+tive api block_close '{"block": "1a2b3c4d"}'
+```
+
+## `rename`
+
+Gives a chat or a terminal a name that the user sees.
+
+| What | Which |
+|---|---|
+| `block` | its id |
+| `name` | what to call it |
+
+Answers: renamed: block, name.
+
+```bash
+tive api rename '{"block": "1a2b3c4d", "name": "Tests"}'
+```
+
+## `start_beside`
+
+Has another agent do a task beside this chat, where the user sees it.
+
+| What | Which |
+|---|---|
+| `text` | what it has to do |
+| `name` | two to four words for the user |
+| `agent` | which agent; the same as this one unless given |
+| `copy` | work in a copy of the project on a branch |
+| `fresh` | do not tell it what was said here |
+| `key` | asking twice with the same key makes one |
+
+Answers: started_beside: block, the id of the new chat.
+
+```bash
+tive api start_beside '{"text": "fix the failing test", "name": "Fix the test"}'
+```
+
+## `show_file`
+
+Gives the user files in this chat, to open, save and share on whatever device they are.
+
+| What | Which |
+|---|---|
+| `paths` | the files |
+
+Answers: files: path, size.
+
+```bash
+tive api show_file '{"paths": ["/tmp/report.pdf"]}'
+```
+
+## `open_file`
+
+Shows a file beside the chat, in whatever shows such files.
+
+| What | Which |
+|---|---|
+| `path` | the file |
+| `with` | the plugin to show it with |
+
+Answers: shown, and with what.
+
+```bash
+tive api open_file '{"path": "/tmp/report.pdf"}'
+```
+
+## `page_file`
+
+The address the browser can open a page of this project at.
+
+| What | Which |
+|---|---|
+| `path` | the file, inside the project |
+
+Answers: address.
+
+```bash
+tive api page_file '{"path": "docs/index.html"}'
+```
+
+## `view_open`
+
+Shows a view of a plugin to the user, and answers its id.
+
+| What | Which |
+|---|---|
+| `plugin` | the plugin |
+| `name` | which view of it |
+| `params` | what the plugin is to show |
+| `key` | asking twice with the same key makes one |
+
+Answers: view: the id.
+
+```bash
+tive api view_open '{"plugin": "board", "params": {"list": "todo"}}'
+```
+
+## `plugin_call`
+
+Calls a method of a plugin and answers what it says.
+
+| What | Which |
+|---|---|
+| `plugin` | the plugin |
+| `method` | from `plugins` |
+| `params` | what the method takes |
+
+Answers: result.
+
+```bash
+tive api plugin_call '{"plugin": "board", "method": "add", "params": {"title": "Fix the login"}}'
+```
+
+May ask the user first: it acts for them.
+
+## `browser`
+
+The browser the user sees: open, read, click, type, key, scroll, picture, eval.
+
+| What | Which |
+|---|---|
+| `action` | open, tabs, read, click, type, key, scroll, picture, eval, back, reload or close |
+| `address` | for open |
+| `ref` | the number of what to click or type into, from read |
+| `text` | what to type |
+| `key` | which key |
+| `script` | one line of JavaScript, for eval |
+| `tab` | which tab; the one in front unless given |
+
+Answers: answer: what the page said, and what can be used on it.
+
+```bash
+tive api browser '{"action": "open", "address": "localhost:3000"}'
+```
+
+May ask the user first: it acts for them.
+
