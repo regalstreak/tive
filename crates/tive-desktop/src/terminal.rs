@@ -758,6 +758,11 @@ impl Workspace {
         shells.filter(|id| !layout.has(&Block::Shell(id.clone()).id())).collect()
     }
 
+    pub fn port_of(&self, id: &str, cx: &gpui::App) -> Option<u16> {
+        let shells = &self.transcript.read(cx).replica.terminals;
+        shells.iter().find(|shell| shell.id == id)?.ports.first().copied()
+    }
+
     /// The one in sight there.
     pub fn shown_in_tool(&self, cx: &Context<Self>) -> Option<String> {
         self.chosen_terminal(cx).filter(|_| self.shows_terminal())
@@ -1096,7 +1101,7 @@ impl Workspace {
         let tabs = panes.iter().enumerate().filter_map(|(ix, pane)| {
             let ids: Vec<_> = pane.shells().into_iter().map(str::to_owned).collect();
             let first = ids.first()?.clone();
-            let name = shells.iter().find(|shell| shell.id == first).map(tive_core::replica::Shell::title);
+            let name = shells.iter().find(|shell| shell.id == first).map(tive_core::replica::Shell::label);
             let rang = shells.iter().any(|shell| shell.rang && ids.contains(&shell.id));
             let renamed = first.clone();
             let name_of_tab = name.clone().unwrap_or_default();

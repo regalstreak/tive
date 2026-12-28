@@ -436,6 +436,19 @@ impl Workspace {
         id.into_iter().for_each(|id| self.visit_in(id, address, window, cx));
     }
 
+    /// In the page that was just made, whether it is a block of its own or in the tool.
+    pub fn visit_latest(&mut self, address: &str, window: &mut Window, cx: &mut Context<Self>) {
+        self.prepare_pages(window, cx);
+        let latest = self
+            .browser
+            .as_ref()
+            .and_then(|browser| browser.all().filter(|tab| tab.web.is_none()).map(|tab| tab.id).max());
+        match latest {
+            Some(id) => self.visit_in(id, address, window, cx),
+            None => self.visit(address, window, cx),
+        }
+    }
+
     fn visit_in(&mut self, id: usize, address: &str, window: &mut Window, cx: &mut Context<Self>) {
         let Some(browser) = &mut self.browser else { return };
         let wishes = browser.wishes.clone();

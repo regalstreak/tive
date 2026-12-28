@@ -162,6 +162,8 @@ struct Shell {
     told: Arc<Mutex<Told>>,
     /// As the apps know it.
     said: Told,
+    /// Where what runs in it can be reached.
+    ports: Vec<u16>,
 }
 
 /// A command with a terminal of its own. It stays when it has ended, to be read.
@@ -327,7 +329,7 @@ impl Shells {
         shells.sort_by_key(|(_, shell)| (&shell.folder, shell.number));
         let shells = shells.into_iter().map(|(id, shell)| {
             json!({"id": id, "folder": shell.folder, "number": shell.number, "name": shell.name, "job": shell.job,
-                "title": shell.said.title, "rang": shell.said.rang,
+                "title": shell.said.title, "rang": shell.said.rang, "ports": shell.ports,
                 "at": shell.said.folder.as_ref().filter(|at| !same(at, &shell.folder))})
         });
         let tabs: Vec<_> = self.tabs.iter().map(Pane::wire).collect();
@@ -495,6 +497,8 @@ impl Shells {
         }
         env.insert("PATH".into(), crate::cli::path(&self.state).into());
         env.insert("TIVE_HOME".into(), json!(self.state));
+        // By which it is known what a port belongs to.
+        env.insert(crate::servers::TERMINAL.into(), id.into());
         self.link.say(json!({"type": "start", "id": id, "program": words[0], "args": words[1..], "env": env,
             "cwd": folder, "columns": size.columns, "lines": size.lines, "note": {"kind": "terminal"}}));
     }
@@ -520,6 +524,7 @@ impl Shells {
             viewers: HashMap::new(),
             told,
             said: Told::default(),
+            ports: Vec::new(),
         };
         self.all.insert(id.to_owned(), shell);
     }
@@ -696,6 +701,28 @@ impl Shells {
         out
     }
 
+    /// Whether what it printed sounds as if something can be reached now.
+    pub fn sounds_like_a_server(bytes: &[u8]) -> bool {
+        let words: [&[u8]; 6] = [b"localhost", b"127.0.0.1", b"0.0.0.0", b"http://", b"listening", b"port "];
+        let small = bytes.to_ascii_lowercase();
+        words.iter().any(|word| small.windows(word.len()).any(|part| part == *word))
+    }
+
+    /// Which ports belong to which terminal. True if that is news.
+    pub fn set_ports(&mut self, mut found: HashMap<String, Vec<u16>>) -> bool {
+        let mut is_new = false;
+        for (id, shell) in &mut self.all {
+            let ports = found.remove(id).unwrap_or_default();
+            is_new |= shell.ports != ports;
+            shell.ports = ports;
+        }
+        is_new
+    }
+
+    pub fn has_ports(&self) -> bool {
+        self.all.values().any(|shell| !shell.ports.is_empty())
+    }
+
     /// Where the shell of one is now.
     pub fn folder_of(&self, id: &str) -> Option<PathBuf> {
         let shell = self.all.get(id)?;
@@ -848,6 +875,12 @@ mod tests {
         assert_eq!(folder_in(&said("other-computer", "\u{7}")), None);
         assert_eq!(folder_in(b"\x1b]7;file:///no/such/folder\x07"), None);
         std::fs::remove_dir_all(here).unwrap();
+    }
+
+    #[test]
+    fn what_sounds_like_a_server_is_looked_at() {
+        assert!(Shells::sounds_like_a_server(b"  Local: http://LOCALHOST:5173/"));
+        assert!(Shells::sounds_like_a_server(b"Listening on 3000") && !Shells::sounds_like_a_server(b"total 16"));
     }
 
     #[test]

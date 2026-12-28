@@ -362,10 +362,10 @@ struct Shell: Identifiable, Equatable {
     /// `isOver`: a command, unlike a shell, can end while its terminal still shows it.
     let id: String, folder: String, number: Int, name: String?, isOver: Bool
     /// What the program in it calls itself, and whether it rang and nobody typed there since.
-    let called: String?, rang: Bool
-    var title: String { (rang ? "• " : "") + (name ?? called ?? (number == 1 ? "Terminal" : "Terminal \(number)")) }
+    let called: String?, rang: Bool, ports: [Int]
+    var title: String { (rang ? "• " : "") + ports.prefix(2).map { ":\($0) " }.joined() + (name ?? called ?? (number == 1 ? "Terminal" : "Terminal \(number)")) }
 
-    init(_ j: J) { id = j["id"].str; folder = j["folder"].str; number = j["number"].int; name = j["name"].text; isOver = j["job"]["has_ended"].flag; called = j["title"].text ?? j["at"].text.map { ($0 as NSString).lastPathComponent }; rang = j["rang"].flag }
+    init(_ j: J) { id = j["id"].str; folder = j["folder"].str; number = j["number"].int; name = j["name"].text; isOver = j["job"]["has_ended"].flag; called = j["title"].text ?? j["at"].text.map { ($0 as NSString).lastPathComponent }; rang = j["rang"].flag; ports = j["ports"].list.map(\.int) }
 }
 
 /// Something the agent of the open chat started.

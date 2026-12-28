@@ -996,6 +996,8 @@ pub struct Shell {
     pub rang: bool,
     /// Where its shell is, if that is not where it began.
     pub at: Option<String>,
+    /// Where what runs in it can be reached.
+    pub ports: Vec<u16>,
 }
 
 /// A command with a terminal of its own.
@@ -1027,6 +1029,11 @@ impl Shell {
             Some(Job { has_ended: true, code: None, .. }) => format!("{} was stopped", self.title()),
             _ => self.title(),
         }
+    }
+
+    /// Where it can be reached, and its title: ":3000 server". A long one is cut off at its end.
+    pub fn label(&self) -> String {
+        self.ports.iter().take(2).rfold(self.title(), |label, port| format!(":{port} {label}"))
     }
 
     pub fn title(&self) -> String {

@@ -136,6 +136,56 @@ fn ports_and_folders() -> (BTreeMap<u16, (String, String)>, HashMap<String, Stri
     (ports.collect(), HashMap::new())
 }
 
+/// What every program in a terminal of ours has in its environment: which one that is.
+pub const TERMINAL: &str = "TIVE_TERMINAL";
+
+/// The mark in the environment of processes, by process.
+#[cfg(not(any(target_os = "linux", windows)))]
+fn marks(pids: &[&str]) -> HashMap<String, String> {
+    let mut asked = Command::new("ps");
+    asked.args(["-Eww", "-o", "pid=,command=", "-p", &pids.join(",")]);
+    let output = asked.stdin(Stdio::null()).stderr(Stdio::null()).output();
+    let text = output.map(|output| String::from_utf8_lossy(&output.stdout).into_owned()).unwrap_or_default();
+    let mark = |line: &str| {
+        let mut words = line.split_whitespace();
+        let pid = words.next()?.to_owned();
+        let id = words.find_map(|word| word.strip_prefix(TERMINAL)?.strip_prefix('='))?;
+        Some((pid, id.to_owned()))
+    };
+    text.lines().filter_map(mark).collect()
+}
+
+#[cfg(target_os = "linux")]
+fn marks(pids: &[&str]) -> HashMap<String, String> {
+    let mark = |pid: &&str| {
+        let held = std::fs::read(format!("/proc/{pid}/environ")).ok()?;
+        let held =
+            held.split(|byte| *byte == 0).find_map(|one| one.strip_prefix(TERMINAL.as_bytes())?.strip_prefix(b"="));
+        Some(((*pid).to_owned(), String::from_utf8_lossy(held?).into_owned()))
+    };
+    pids.iter().filter_map(mark).collect()
+}
+
+/// The environment of other processes is not to be had there.
+#[cfg(windows)]
+fn marks(_: &[&str]) -> HashMap<String, String> {
+    HashMap::new()
+}
+
+/// The ports that programs in our terminals listen on, by terminal.
+pub fn by_terminal() -> HashMap<String, Vec<u16>> {
+    let (ports, _) = ports_and_folders();
+    let pids: Vec<_> = ports.values().map(|(pid, _)| &**pid).collect();
+    let marks = if pids.is_empty() { HashMap::new() } else { marks(&pids) };
+    let mut found: HashMap<String, Vec<u16>> = HashMap::new();
+    for (port, (pid, _)) in &ports {
+        if let Some(id) = marks.get(pid) {
+            found.entry(id.clone()).or_default().push(*port);
+        }
+    }
+    found
+}
+
 /// Those that run in `folder` first.
 pub fn list(folder: &Path) -> Value {
     let (mut ports, folders) = ports_and_folders();

@@ -327,3 +327,34 @@ fn a_shell_says_where_it_is_and_one_beside_it_begins_there() {
     run(&mut app, &second, "echo at=$PWD");
     assert!(read_until(&mut app, &second, from, "/where/deep").contains("/where/deep"));
 }
+
+#[test]
+fn a_terminal_says_which_port_its_program_listens_on() {
+    // A program of the system does not show its environment on a Mac.
+    let python = std::process::Command::new("python3").args(["-c", "import sys; print(sys.executable)"]).output();
+    let python = python.map(|out| String::from_utf8_lossy(&out.stdout).trim().to_owned()).unwrap_or_default();
+    if python.is_empty()
+        || cfg!(target_os = "macos")
+            && (python.starts_with("/usr") && !python.starts_with("/usr/local")
+                || python.contains("Xcode")
+                || python.contains("CommandLineTools"))
+    {
+        return eprintln!("no Python here that shows what it was started with");
+    }
+    let bridge = Bridge::start();
+    let project = bridge.project("a");
+    std::fs::create_dir_all(&project).unwrap();
+    let mut app = bridge.connect();
+    let (sid, _) = app.new_chat(&project);
+    let port = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+    let from = app.mark();
+    app.send(
+        json!({"type": "terminal_new", "sid": sid, "name": "web", "run": format!("python3 -u -m http.server {port}")}),
+    );
+    let terminal = text(&app.wait_type(from, "terminal_started"), "terminal").to_owned();
+    let has = |ports: Value| move |f: &Value| f["type"] == "terminals" && f["terminals"][0]["ports"] == ports;
+    app.wait(from, "its port", has(json!([port])));
+    let from = app.mark();
+    app.send(json!({"type": "terminal_input", "terminal": terminal, "data": BASE64_STANDARD.encode("\u{3}")}));
+    app.wait(from, "the port to be gone", has(json!([])));
+}

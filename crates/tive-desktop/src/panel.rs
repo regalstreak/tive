@@ -252,7 +252,7 @@ impl Workspace {
             Some(Block::Shell(id)) => {
                 let shells = &self.transcript.read(cx).replica.terminals;
                 let shell = shells.iter().find(|shell| shell.id == id);
-                (shell.map_or_else(|| "Terminal".into(), tive_core::replica::Shell::title), "terminal")
+                (shell.map_or_else(|| "Terminal".into(), tive_core::replica::Shell::label), "terminal")
             }
             Some(Block::Page(page)) => (self.page_name(&page), "globe"),
             None => (String::new(), "puzzle"),
@@ -348,6 +348,20 @@ impl Workspace {
                 this.keep_layout(cx);
                 cx.notify();
             }));
+        // What runs in this terminal can be seen beside it.
+        let port = match Block::parse(&closes) {
+            Some(Block::Shell(id)) => self.port_of(&id, cx),
+            Some(Block::Tool(Tool::Terminal)) => self.shown_in_tool(cx).and_then(|id| self.port_of(&id, cx)),
+            _ => None,
+        };
+        let page = port.map(|port| {
+            ui::icon_button("open-port", "globe", &theme)
+                .tooltip(ui::tip_of(format!("Open localhost:{port}")))
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    this.new_page(window, cx);
+                    this.visit_latest(&format!("http://localhost:{port}"), window, cx);
+                }))
+        });
         let close =
             ui::icon_button("close-panel", "close", &theme).on_click(cx.listener(move |this, _, window, cx| {
                 match Block::parse(&closes) {
@@ -355,7 +369,7 @@ impl Workspace {
                     _ => this.close_block(&closes, window, cx),
                 }
             }));
-        let buttons = [(!is_full && (is_roomy || layer.is_some())).then_some(float), Some(grow), Some(close)]
+        let buttons = [page, (!is_full && (is_roomy || layer.is_some())).then_some(float), Some(grow), Some(close)]
             .into_iter()
             .flatten();
         let buttons = buttons.map(|button| button.on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation()));

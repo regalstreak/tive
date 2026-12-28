@@ -130,6 +130,9 @@ pub enum Msg {
     /// Something that was put away until later is due back.
     Later,
     LookAtPulls,
+    LookAtPorts,
+    /// By terminal.
+    Ports(HashMap<String, Vec<u16>>),
     /// Terminals have these colors from now on.
     Look {
         dark: bool,
@@ -678,6 +681,7 @@ struct State {
     watches_later: bool,
     watches_pulls: bool,
     titles_wait: bool,
+    looks_at_ports: bool,
 }
 
 /// Chats the user put somewhere.
@@ -812,6 +816,7 @@ pub async fn run(config: Config) -> anyhow::Result<()> {
         watches_later: false,
         watches_pulls: false,
         titles_wait: false,
+        looks_at_ports: false,
     };
     state.watch_later();
     state.watch_pulls();
@@ -1025,6 +1030,21 @@ impl State {
             }
             Msg::Later => self.later_due(),
             Msg::LookAtPulls => self.look_at_pulls(),
+            Msg::LookAtPorts => {
+                let hub = self.hub.clone();
+                tokio::task::spawn_blocking(move || hub.send(Msg::Ports(crate::servers::by_terminal())));
+            }
+            Msg::Ports(found) => {
+                self.looks_at_ports = false;
+                if self.shells.set_ports(found) {
+                    self.broadcast(&self.shells.wire());
+                }
+                // Until all are gone, as a server can end without its terminal.
+                if self.shells.has_ports() {
+                    self.looks_at_ports = true;
+                    self.hub.after(Duration::from_secs(10), Msg::LookAtPorts);
+                }
+            }
             Msg::Look { dark, look } => self.use_look(dark, look.map(|look| *look)),
             Msg::Titles => {
                 self.titles_wait = false;
@@ -2081,6 +2101,12 @@ impl State {
                 let at = frame["at"].as_u64().unwrap_or(0) + bytes.len() as u64;
                 let frames = self.shells.output(id, at, &bytes);
                 self.send_all(frames);
+                if crate::shells::Shells::sounds_like_a_server(&bytes)
+                    && !std::mem::replace(&mut self.looks_at_ports, true)
+                {
+                    // It says so a moment before or after it is true.
+                    self.hub.after(Duration::from_millis(1200), Msg::LookAtPorts);
+                }
                 // Some change it with every step of a spinner.
                 if self.shells.is_called_anew(id) && !std::mem::replace(&mut self.titles_wait, true) {
                     self.hub.after(Duration::from_millis(400), Msg::Titles);

@@ -422,9 +422,9 @@ data class Shell(
     /** What the program in it calls itself, and whether it rang and nobody typed there since. */
     val title: String? = null, val rang: Boolean = false,
     /** Where its shell is, if that is not where it began. */
-    val at: String? = null,
+    val at: String? = null, val ports: List<Int> = emptyList(),
 ) {
-    val label get() = (if (rang) "• " else "") + (name ?: title ?: at?.trimEnd('/')?.substringAfterLast('/') ?: if (number == 1) "Terminal" else "Terminal $number")
+    val label get() = (if (rang) "• " else "") + ports.take(2).joinToString("") { ":$it " } + (name ?: title ?: at?.trimEnd('/')?.substringAfterLast('/') ?: if (number == 1) "Terminal" else "Terminal $number")
 
     /** A command, unlike a shell, can be over while its terminal still shows it. */
     @Immutable
