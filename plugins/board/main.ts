@@ -95,9 +95,12 @@ async function give(view: View, card: Card) {
     const doing = columns.find((one) => one.id === "doing");
     if (doing && !doing.cards.includes(same)) doing.cards.push(take(columns, card.id)!);
   });
-  // A quick one may be done before we know what it is called.
-  if (view.state.done.has(chat)) finished(view.project, chat);
-  else view.state.chats[chat] ??= "working";
+  // A quick one may be done before we know what it is called, or before anyone hears that it began.
+  if (view.state.done.has(chat)) return finished(view.project, chat);
+  setTimeout(async () => {
+    const now = (await view.blocks()).find((block) => block.id === chat);
+    if (now?.state === "done") finished(view.project, chat);
+  }, 5000);
 }
 
 /** An agent is done with a card: somebody has to look at it now. */
