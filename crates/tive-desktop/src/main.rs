@@ -16,6 +16,7 @@ mod find;
 mod follow;
 mod frame;
 mod glass;
+mod history;
 mod input;
 mod key_file;
 mod keys;

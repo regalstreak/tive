@@ -88,6 +88,7 @@ enum Mark: Int { case blocked, working, unseen }
     private(set) var pullProblem: String?
     private(set) var diffs: [String: [DiffLine]] = [:]
     private(set) var gitBusy = false
+    var past: Past?
 
     private(set) var shells: [Shell] = []
     /// What the agent of the open chat started.
@@ -400,7 +401,9 @@ enum Mark: Int { case blocked, working, unseen }
             let next = Standing(frame), turn = frame["scope"].str == "turn"
             return { [self] in
                 guard turn == turnOnly else { return }
-                for old in standing?.files ?? [] where !next.files.contains(old) { diffs[old.path] = nil }
+                for old in standing?.files ?? [] where !next.files.contains(where: { var same = $0; same.staged = old.staged; return same == old }) { diffs[old.path] = nil }
+                // What was done may be in there now.
+                if past != nil { askPast() }
                 standing = next
                 gitBusy = false
                 if let note = frame["note"].text { toast = note }
@@ -424,6 +427,12 @@ enum Mark: Int { case blocked, working, unseen }
             return { [self] in
                 gitBusy = false
                 if let link = WebLink(frame["url"].str) { UIApplication.shared.open(link.url) }
+            }
+        case "git_log":
+            let next = Past(commits: frame["commits"].list.map(Commit.init), stashes: frame["stashes"].list.map(Commit.init), more: frame["more"].flag), skip = frame["skip"].int
+            return { [self] in
+                let before = past?.commits ?? []
+                if skip <= before.count { past = Past(commits: before.prefix(skip) + next.commits, stashes: next.stashes, more: next.more) }
             }
         case "merged": return { [self] in gitBusy = false; toast = "Merged into \(frame["into"].str)"; refreshChanges() }
         default: return { [self] in gitBusy = false }
@@ -631,6 +640,9 @@ enum Mark: Int { case blocked, working, unseen }
             "confirmed": dialog.method == "confirm" ? value.map { $0 == "Allow" } : nil,
         ])
     }
+
+    func askPast(_ skip: Int = 0) { command("git_log", ["skip": skip]) }
+    func conflictTask() { command("conflict_task", [:]); toast = "Handed to the agent" }
 
     func picture(_ blob: String) { if !blob.isEmpty && asked.insert(blob).inserted { command("blob", ["blob": blob, "most": 1100]) } }
 

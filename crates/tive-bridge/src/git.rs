@@ -4,6 +4,9 @@
 //! git tree, through an index of its own, so neither the user's index nor their
 //! branch is touched. That is what "last turn" shows and what undo goes back to.
 
+mod parts;
+mod past;
+
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
@@ -13,6 +16,12 @@ use serde_json::{Value, json};
 const DIFF_CAP: usize = 400 * 1024;
 /// An untracked file larger than this is listed, not counted or shown.
 const LARGE: u64 = 2 * 1024 * 1024;
+/// Files told of at once, and new ones that are read to count their lines. More is a folder
+/// that git should leave out, and nothing anybody reads one by one.
+const LISTED: usize = 2000;
+const COUNTED: usize = 1000;
+/// The tree with nothing in it.
+const EMPTY: &str = "4b825dc642cb6eb9a060e54bf8d69288fbee4904";
 /// Snapshots kept per chat.
 const KEPT: usize = 200;
 
@@ -138,8 +147,7 @@ impl Repo {
 
     /// `HEAD`, or the empty tree in a repository without commits.
     fn head(&self) -> String {
-        self.line(&["rev-parse", "--verify", "-q", "HEAD"])
-            .unwrap_or_else(|| "4b825dc642cb6eb9a060e54bf8d69288fbee4904".into())
+        self.line(&["rev-parse", "--verify", "-q", "HEAD"]).unwrap_or_else(|| EMPTY.into())
     }
 
     // --- looking ---
@@ -147,10 +155,31 @@ impl Repo {
     /// Branch, remote, and the files that differ from the last commit, or from
     /// how the last turn found them.
     pub fn changes(&self, turn: Option<&Turn>) -> Outcome<Value> {
-        let files = match turn {
+        let mut files = match turn {
             Some(turn) => self.of_turn(turn)?,
             None => self.uncommitted()?,
         };
+        if turn.is_none() {
+            let (staged, rest) = self.staged()?;
+            let conflicts = self.conflicts();
+            // One that only the others changed or deleted looks as it was.
+            for path in &conflicts {
+                if !files.iter().any(|file| file["path"] == **path) {
+                    files.push(json!({"path": path, "additions": 0, "deletions": 0, "binary": false}));
+                }
+            }
+            for file in &mut files {
+                let path = file["path"].as_str().unwrap_or_default();
+                if conflicts.iter().any(|one| one == path) {
+                    file["status"] = "conflict".into();
+                } else if staged.contains(path) {
+                    file["staged"] = if rest.contains(path) { "some" } else { "all" }.into();
+                }
+            }
+        }
+        // Of all, before the end is cut off.
+        let count = files.iter().filter(|file| !file["staged"].is_null()).count();
+        let more = shortened(&mut files);
         let branch = self.line(&["symbolic-ref", "--short", "-q", "HEAD"]);
         let upstream = self.line(&["rev-parse", "--abbrev-ref", "@{upstream}"]);
         let ahead = upstream.as_ref().and_then(|_| self.line(&["rev-list", "--count", "@{upstream}..HEAD"]));
@@ -162,7 +191,8 @@ impl Repo {
         });
         Ok(json!({"root": self.root, "branch": branch, "upstream": upstream, "remote": remote,
             "ahead": ahead.and_then(|n| n.parse::<u64>().ok()).unwrap_or(0),
-            "defaultBranch": self.default_branch(), "ownCommits": own.unwrap_or(0), "files": files}))
+            "defaultBranch": self.default_branch(), "ownCommits": own.unwrap_or(0), "files": files,
+            "more": more, "staged": count, "unfinished": self.unfinished()}))
     }
 
     fn default_branch(&self) -> Option<String> {
@@ -189,9 +219,9 @@ impl Repo {
     fn uncommitted(&self) -> Outcome<Vec<Value>> {
         let mut files = self.between(&self.head(), None)?;
         let untracked = self.git(&["ls-files", "--others", "--exclude-standard", "-z"])?;
-        for path in untracked.split('\0').filter(|path| !path.is_empty()) {
+        for (at, path) in untracked.split('\0').filter(|path| !path.is_empty()).enumerate() {
             let file = self.root.join(path);
-            let text = contents(&file);
+            let text = if at < COUNTED { contents(&file) } else { Some(String::new()) };
             files.push(json!({"path": path, "status": "added", "deletions": 0, "binary": text.is_none(),
                 "additions": text.map_or(0, |text| text.lines().count())}));
         }
@@ -448,9 +478,29 @@ impl Repo {
         for path in paths {
             self.inside(path)?;
         }
+        if self.unfinished().is_some() {
+            // Git takes only all of it then.
+            self.stage(None, None, true)?;
+            return self.commit_staged(message);
+        }
         let paths: Vec<_> = if paths.is_empty() { vec!["."] } else { paths.iter().map(String::as_str).collect() };
         self.git(&[&["add", "-A", "--"][..], &paths].concat())?;
         self.git(&[&["commit", "-m", message, "--"][..], &paths].concat())?;
+        self.git(&["rev-parse", "--short", "HEAD"]).map(|commit| commit.trim().to_owned())
+    }
+
+    /// Commits what was chosen, and leaves the rest.
+    pub fn commit_staged(&self, message: &str) -> Outcome<String> {
+        if message.trim().is_empty() {
+            return Err("write a message first".into());
+        }
+        if let Some(file) = self.conflicts().first() {
+            return Err(format!("decide about {file} first"));
+        }
+        if self.staged()?.0.is_empty() && self.unfinished().is_none() {
+            return Err("nothing is chosen".into());
+        }
+        self.git(&["commit", "-q", "-m", message])?;
         self.git(&["rev-parse", "--short", "HEAD"]).map(|commit| commit.trim().to_owned())
     }
 
@@ -488,7 +538,13 @@ fn contents(file: &Path) -> Option<String> {
     (meta.is_file() && meta.len() <= LARGE).then(|| std::fs::read_to_string(file).ok()).flatten()
 }
 
-/// The working tree before and after a turn.
+/// Leaves out what is too much to tell, and says how many that were.
+fn shortened(files: &mut Vec<Value>) -> usize {
+    let more = files.len().saturating_sub(LISTED);
+    files.truncate(LISTED);
+    more
+}
+
 /// Before the number of the prompt that a turn began with.
 const SNAPSHOT: &str = "Tive snapshot ";
 
@@ -503,6 +559,7 @@ pub struct WentBack {
     pub count: usize,
 }
 
+/// The working tree before and after a turn.
 #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Turn {
     pub before: String,
@@ -510,10 +567,10 @@ pub struct Turn {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
 
-    struct Scratch(PathBuf);
+    pub struct Scratch(pub PathBuf);
 
     impl Drop for Scratch {
         fn drop(&mut self) {
@@ -522,7 +579,7 @@ mod tests {
     }
 
     impl Scratch {
-        fn new() -> (Self, Repo) {
+        pub fn new() -> (Self, Repo) {
             let folder = std::env::temp_dir().join(format!("tive-git-{}", uuid::Uuid::new_v4()));
             std::fs::create_dir_all(&folder).unwrap();
             run(&folder, &["init", "-q", "-b", "main"], &[]).unwrap();
@@ -539,13 +596,13 @@ mod tests {
             (scratch, repo)
         }
 
-        fn write(&self, path: &str, text: &str) {
+        pub fn write(&self, path: &str, text: &str) {
             let path = self.0.join(path);
             std::fs::create_dir_all(path.parent().unwrap()).unwrap();
             std::fs::write(path, text).unwrap();
         }
 
-        fn read(&self, path: &str) -> Option<String> {
+        pub fn read(&self, path: &str) -> Option<String> {
             std::fs::read_to_string(self.0.join(path)).ok()
         }
     }

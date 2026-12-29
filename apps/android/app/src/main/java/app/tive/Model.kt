@@ -332,6 +332,8 @@ data class ChangedFile(
     val additions: Int = 0,
     val deletions: Int = 0,
     val binary: Boolean = false,
+    /** Chosen for the next commit: `all` of it, or `some`. */
+    val staged: String? = null,
 )
 
 @Immutable
@@ -345,7 +347,25 @@ data class Standing(
     val ahead: Int = 0,
     val ownCommits: Int = 0,
     val files: List<ChangedFile> = emptyList(),
+    /** How many files are chosen for the next commit. */
+    val staged: Int = 0,
+    /** What git is in the middle of, such as a merge. */
+    val unfinished: String? = null,
+) {
+    val conflicts get() = files.count { it.status == "conflict" }
+}
+
+@Immutable
+@Serializable
+data class Commit(
+    val id: String = "", val short: String = "", val title: String = "", val by: String = "", val at: Double = 0.0,
+    val pushed: Boolean? = null, val branch: String = "",
 )
+
+/** What was committed, and what was put aside. */
+@Immutable
+@Serializable
+data class Past(val commits: List<Commit> = emptyList(), val stashes: List<Commit> = emptyList(), val more: Boolean = false)
 
 @Immutable
 @Serializable

@@ -19,6 +19,7 @@ use tive_core::kind;
 use tive_core::replica::{LineComment as Comment, Pull};
 
 use crate::glass::{Glass, Material as _};
+use crate::history::Past;
 use crate::input::{InputEvent, TextInput};
 use crate::motion::{self, Glide};
 use crate::palette::tidy_title;
@@ -30,14 +31,19 @@ use crate::workspace::Workspace;
 
 #[derive(Clone, Debug, Default, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase", default)]
-struct File {
+pub struct File {
     path: String,
     old_path: Option<String>,
     status: String,
     additions: u32,
     deletions: u32,
     binary: bool,
+    /// Chosen for the next commit: `all` of it, or `some`.
+    staged: Option<String>,
 }
+
+/// A line of a diff: its number, and whether it was removed.
+type Chosen = HashSet<(u32, bool)>;
 
 /// How the repository stands.
 #[derive(Clone, Debug, Default, Deserialize)]
@@ -52,7 +58,19 @@ pub struct Standing {
     ahead: u32,
     /// Commits that are on no other branch.
     own_commits: u32,
-    files: Vec<File>,
+    pub files: Vec<File>,
+    /// Files that are too many to be told.
+    pub more: u32,
+    /// How many files are chosen, or some of them.
+    staged: u32,
+    /// What git is in the middle of, such as a merge.
+    pub unfinished: Option<String>,
+}
+
+impl Standing {
+    pub fn conflicts(&self) -> usize {
+        self.files.iter().filter(|file| file.status == "conflict").count()
+    }
 }
 
 #[derive(Clone)]
@@ -62,6 +80,8 @@ enum Row {
     Line(usize, usize),
     /// Said instead of a diff.
     Note(&'static str),
+    /// How many files are not listed.
+    More(u32),
     /// A comment, below the line it is about.
     Comment(usize),
     /// Where one is being written.
@@ -72,7 +92,7 @@ enum Row {
 }
 
 /// A line of a diff, with what it takes to draw it.
-struct Shown {
+pub struct Shown {
     line: Line,
     text: SharedString,
     colors: OnceCell<Vec<(Range<usize>, Token)>>,
@@ -112,10 +132,14 @@ pub struct Changes {
     /// To choose that from.
     pub strip: ui::Strip,
     /// Nothing has arrived yet.
-    loading: bool,
+    pub loading: bool,
     pub standing: Standing,
-    open: HashSet<String>,
-    diffs: HashMap<String, Rc<Vec<Shown>>>,
+    pub open: HashSet<String>,
+    pub diffs: HashMap<String, Rc<Vec<Shown>>>,
+    /// The lines of those that go into the next commit.
+    chosen: HashMap<String, Chosen>,
+    /// What was committed is shown, or one commit of it.
+    pub past: Option<Past>,
     /// Files whose diff takes so long that it has to be said.
     late: HashSet<String>,
     /// The diff that is opening or closing, and how much of it shows.
@@ -159,7 +183,7 @@ enum Next {
 }
 
 impl Changes {
-    fn rebuild(&mut self) {
+    pub fn rebuild(&mut self) {
         let mut rows = Vec::new();
         for (ix, file) in self.standing.files.iter().enumerate() {
             rows.push(Row::File(ix));
@@ -189,6 +213,9 @@ impl Changes {
                 None if !self.late.contains(&file.path) => {}
                 None => rows.push(Row::Note(LOADING)),
             }
+        }
+        if self.standing.more > 0 {
+            rows.push(Row::More(self.standing.more));
         }
         let at = self.list.logical_scroll_top();
         self.list.reset(rows.len());
@@ -265,7 +292,7 @@ impl Changes {
         let is_side_branch = s.branch.is_some() && s.branch != s.default_branch;
         match () {
             // What the last turn did is not all there is to know for a next step.
-            () if self.turn => None,
+            () if self.turn || self.past.is_some() || s.unfinished.is_some() => None,
             () if !s.files.is_empty() => Some(Next::Commit),
             () if self.copy && s.own_commits == 0 => Some(Next::RemoveCopy),
             () if self.copy => Some(Next::Merge),
@@ -295,6 +322,8 @@ impl Workspace {
             standing: Standing::default(),
             open: HashSet::new(),
             diffs: HashMap::new(),
+            chosen: HashMap::new(),
+            past: None,
             late: HashSet::new(),
             unfolding: None,
             comments: Vec::new(),
@@ -328,6 +357,7 @@ impl Workspace {
             changes.working = false;
             changes.confirming = None;
             (changes.pulls, changes.pull, changes.pull_problem) = (false, None, None);
+            changes.past = None;
             changes.standing = Standing::default();
             changes.open.clear();
             changes.diffs.clear();
@@ -352,13 +382,28 @@ impl Workspace {
                 if (frame["scope"] == "turn") != changes.turn {
                     return;
                 }
+                if let Some(past) = &changes.past {
+                    // Something was done there, or an agent did it.
+                    changes.working = false;
+                    let is_list = past.open.is_none();
+                    if let Some(note) = frame["note"].as_str() {
+                        self.show_toast(note.to_owned(), cx);
+                    }
+                    if is_list {
+                        self.ask_past(0, cx);
+                    }
+                    return cx.notify();
+                }
                 changes.loading = false;
                 let before = std::mem::take(&mut changes.standing);
                 changes.standing = Standing::deserialize(frame).unwrap_or_default();
                 // A diff is only out of date if its file changed.
                 let files = &changes.standing.files;
                 changes.diffs.retain(|path, _| {
-                    let of = |files: &[File]| files.iter().find(|file| file.path == *path).cloned();
+                    // What is chosen of it is told apart from its lines.
+                    let of = |files: &[File]| {
+                        files.iter().find(|file| file.path == *path).map(|file| File { staged: None, ..file.clone() })
+                    };
                     of(files).is_some() && of(files) == of(&before.files)
                 });
                 changes.open.retain(|path| files.iter().any(|file| file.path == *path));
@@ -367,8 +412,13 @@ impl Workspace {
                 {
                     changes.open.extend(files.iter().map(|file| file.path.clone()));
                 }
-                let missing: Vec<_> =
-                    changes.open.iter().filter(|path| !changes.diffs.contains_key(*path)).cloned().collect();
+                let was =
+                    |path: &str| before.files.iter().find(|file| file.path == path).and_then(|f| f.staged.clone());
+                let is_new = |path: &String| {
+                    let file = files.iter().find(|file| file.path == *path);
+                    !changes.diffs.contains_key(path) || file.is_some_and(|file| file.staged != was(path))
+                };
+                let missing: Vec<_> = changes.open.iter().filter(|path| is_new(path)).cloned().collect();
                 if changes.working && !frame["note"].is_null() {
                     changes.message.update(cx, |message, cx| message.set_text("", cx));
                     changes.branch = None;
@@ -383,7 +433,8 @@ impl Workspace {
                 }
             }
             Some("diff") => {
-                if (frame["scope"] == "turn") != changes.turn {
+                let looked_at = changes.past.as_ref().and_then(|past| past.open.as_ref()).map(|one| &*one.id);
+                if (frame["scope"] == "turn") != changes.turn || frame["commit"].as_str() != looked_at {
                     return;
                 }
                 let lines = diff::parse(frame["diff"].as_str().unwrap_or_default());
@@ -392,9 +443,14 @@ impl Workspace {
                     changes.unfold(&path, true);
                 }
                 changes.late.remove(&path);
+                let numbers = |key: &str| Vec::<u32>::deserialize(&frame["staged"][key]).unwrap_or_default();
+                let added = numbers("added").into_iter().map(|line| (line, false));
+                let chosen = added.chain(numbers("removed").into_iter().map(|line| (line, true)));
+                changes.chosen.insert(path.clone(), chosen.collect());
                 changes.diffs.insert(path, Rc::new(lines.into_iter().map(Shown::new).collect()));
                 changes.rebuild();
             }
+            Some("git_log" | "commit_files") => return self.past_told(frame, cx),
             Some("pull") => {
                 (changes.working, changes.pull_loading, changes.pull_problem) = (false, false, None);
                 changes.pull = serde_json::from_value(frame["pull"].clone()).ok();
@@ -426,7 +482,34 @@ impl Workspace {
 
     fn ask_diff(&mut self, path: &str, cx: &mut Context<Self>) {
         let scope = self.changes.as_ref().is_some_and(|c| c.turn).then_some("turn");
-        self.command("diff", json!({"path": path, "scope": scope}), cx);
+        let past = self.changes.as_ref().and_then(|changes| changes.past.as_ref());
+        let commit = past.and_then(|past| past.open.as_ref()).map(|one| one.id.clone());
+        self.command("diff", json!({"path": path, "scope": scope, "commit": commit}), cx);
+    }
+
+    /// Chooses a file for the next commit, or no longer. All of them, without a path.
+    fn choose_file(&mut self, path: Option<&str>, on: bool, cx: &mut Context<Self>) {
+        self.command("stage", json!({"path": path, "on": on}), cx);
+    }
+
+    /// The same for a line and those changed around it, or for that line alone.
+    fn choose_lines(&mut self, path: &str, at: usize, alone: bool, cx: &mut Context<Self>) {
+        let Some(changes) = &mut self.changes else { return };
+        let Some(lines) = changes.diffs.get(path) else { return };
+        let is_change = |at: usize| lines.get(at).is_some_and(|l| matches!(l.line.kind, Kind::Added | Kind::Removed));
+        let first = (0..at).rev().take_while(|at| !alone && is_change(*at)).last().unwrap_or(at);
+        let last = (at + 1..lines.len()).take_while(|at| !alone && is_change(*at)).last().unwrap_or(at);
+        let key = |at: usize| (lines[at].line.number, lines[at].line.kind == Kind::Removed);
+        let block: Vec<_> = (first..=last).map(key).collect();
+        let chosen = changes.chosen.entry(path.to_owned()).or_default();
+        let on = !chosen.contains(&key(at));
+        // It is there at once, not when git says so.
+        for line in &block {
+            if on { drop(chosen.insert(*line)) } else { drop(chosen.remove(line)) }
+        }
+        let block: Vec<_> = block.iter().map(|(line, removed)| json!({"line": line, "removed": removed})).collect();
+        self.command("stage", json!({"path": path, "lines": block, "on": on}), cx);
+        cx.notify();
     }
 
     fn toggle_file(&mut self, path: &str, cx: &mut Context<Self>) {
@@ -468,11 +551,13 @@ impl Workspace {
     }
 
     fn show_scope(&mut self, turn: bool, cx: &mut Context<Self>) {
-        let Some(changes) = self.changes.as_mut().filter(|c| c.turn != turn || c.pulls) else { return };
-        if std::mem::take(&mut changes.pulls) && changes.turn == turn {
+        let Some(changes) = self.changes.as_mut().filter(|c| c.turn != turn || c.pulls || c.past.is_some()) else {
+            return;
+        };
+        if changes.past.take().is_none() && std::mem::take(&mut changes.pulls) && changes.turn == turn {
             return cx.notify();
         }
-        changes.turn = turn;
+        (changes.turn, changes.pulls) = (turn, false);
         changes.loading = true;
         changes.confirming = None;
         changes.standing.files.clear();
@@ -528,7 +613,10 @@ impl Workspace {
         let Some(next) = changes.next() else { return };
         changes.working = true;
         match next {
-            Next::Commit => self.command("commit", json!({"message": message, "branch": branch}), cx),
+            Next::Commit => {
+                let staged = changes.standing.staged > 0;
+                self.command("commit", json!({"message": message, "branch": branch, "staged": staged}), cx);
+            }
             Next::Push => self.command("push", Value::Null, cx),
             Next::Merge => self.command("merge", Value::Null, cx),
             Next::RemoveCopy => self.command("remove_worktree", Value::Null, cx),
@@ -635,32 +723,46 @@ impl Workspace {
             }
         };
         let pulls = changes.pulls;
+        let past = changes.past.as_ref();
+        let is_list = past.is_some_and(|past| past.open.is_none());
+        let looks_at = past.and_then(|past| past.open.as_ref()).map(|one| self.render_past_head(one, theme, cx));
         let summary = standing.is_repo.then(|| self.render_change_summary(theme, window, cx));
         let foot = (standing.is_repo && !pulls).then(|| self.render_change_foot(theme, cx)).flatten();
-        let body = if pulls { self.render_pull(theme, cx) } else { body };
-        let comments = (standing.is_repo && !pulls).then(|| self.render_comment_bar(theme, cx)).flatten();
-        let page = div().size_full().flex().flex_col().children(summary).child(body);
-        page.children(comments).children(foot).into_any_element()
+        let now = standing.is_repo && !pulls && past.is_none();
+        let unfinished = now.then(|| self.render_unfinished(theme, cx)).flatten();
+        let body = match () {
+            () if pulls => self.render_pull(theme, cx),
+            () if is_list => self.render_past(theme, cx),
+            () => body,
+        };
+        let comments = now.then(|| self.render_comment_bar(theme, cx)).flatten();
+        let page = div().size_full().flex().flex_col().children(summary).children(looks_at).child(body);
+        page.children(unfinished).children(comments).children(foot).into_any_element()
     }
 
     fn render_change_summary(&self, theme: Theme, window: &Window, cx: &Context<Self>) -> AnyElement {
         let Some(changes) = &self.changes else { return div().into_any_element() };
         let files = &changes.standing.files;
-        let count = if files.len() == 1 { "1 file".into() } else { format!("{} files", files.len()) };
         let (added, removed) = files.iter().fold((0, 0), |sum, file| (sum.0 + file.additions, sum.1 + file.deletions));
         let confirming = changes.confirming.as_deref() == Some("");
         let scope = |id: &'static str, label: &'static str, turn: bool| {
-            ui::tab(id, label, changes.turn == turn && !changes.pulls, &theme)
+            ui::tab(id, label, changes.turn == turn && !changes.pulls && changes.past.is_none(), &theme)
                 .on_click(cx.listener(move |this, _, _, cx| this.show_scope(turn, cx)))
         };
         let mut scopes = vec![scope("scope-all", "Uncommitted", false), scope("scope-turn", "Last turn", true)];
+        let tab = ui::tab("scope-past", "History", changes.past.is_some(), &theme);
+        scopes.push(tab.on_click(cx.listener(|this, _, _, cx| this.show_past(cx))));
         // Without a remote there is nobody to ask.
         if changes.standing.remote.is_some() {
             let tab = ui::tab("scope-pull", "Pull request", changes.pulls, &theme);
             scopes.push(tab.on_click(cx.listener(|this, _, _, cx| this.show_pull(cx))));
         }
-        let at = if changes.pulls { 2 } else { usize::from(changes.turn) };
-        let files = if changes.pulls { &[][..] } else { &files[..] };
+        let at = match () {
+            () if changes.pulls => 3,
+            () if changes.past.is_some() => 2,
+            () => usize::from(changes.turn),
+        };
+        let files = if at > 1 { &[][..] } else { &files[..] };
         div()
             .flex_none()
             .h(px(32.))
@@ -673,7 +775,7 @@ impl Workspace {
             .text_color(theme.faint)
             .child(ui::tabs("scopes", &changes.strip, at, scopes, &theme, window, cx))
             .child(div().flex_1())
-            .when(!files.is_empty(), |d| d.child(count).children(counts(added, removed, &theme)))
+            .when(!files.is_empty(), |d| d.children(counts(added, removed, &theme)))
             .when(changes.turn && !files.is_empty(), |d| {
                 d.child(
                     div()
@@ -702,6 +804,7 @@ impl Workspace {
                 let is_open = changes.open.contains(&file.path) && !closes;
                 let confirming = changes.confirming.as_deref() == Some(&*file.path);
                 let color = match &*file.status {
+                    "conflict" => theme.working,
                     "added" => theme.added,
                     "deleted" => theme.removed,
                     _ => theme.text,
@@ -709,6 +812,10 @@ impl Workspace {
                 let [toggles, undoes, opens] = [(); 3].map(|()| file.path.clone());
                 let opens_in = if self.is_here() { "Open in editor" } else { "Open" };
                 let exists = file.status != "deleted";
+                let is_now = !changes.turn && changes.past.is_none();
+                let is_conflict = file.status == "conflict";
+                let picks = is_now && !is_conflict;
+                let sides = is_conflict.then(|| self.render_sides(at, &file.path, &theme, cx));
                 let tool = |id: &'static str, icon: &'static str, tip: &'static str| {
                     ui::icon_button((id, at), icon, &theme).size(px(22.)).rounded(px(6.)).tooltip(ui::tip_of(tip))
                 };
@@ -722,25 +829,27 @@ impl Workspace {
                             this.open_in_editor(&opens, None, window, cx);
                         })))
                     })
-                    .child(match confirming {
-                        true => div()
-                            .id(("undo", at))
-                            .cursor_pointer()
-                            .px(px(6.))
-                            .text_size(px(12.))
-                            .text_color(theme.removed)
-                            .child("Click again to undo")
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                cx.stop_propagation();
-                                this.undo_change(&undoes, cx);
-                            })),
-                        false => tool("undo", "undo", "Undo changes to this file").on_click(cx.listener(
-                            move |this, _, _, cx| {
-                                cx.stop_propagation();
-                                this.undo_change(&undoes, cx);
-                            },
-                        )),
-                    });
+                    .children((changes.past.is_none() && !is_conflict).then(|| {
+                        match confirming {
+                            true => div()
+                                .id(("undo", at))
+                                .cursor_pointer()
+                                .px(px(6.))
+                                .text_size(px(12.))
+                                .text_color(theme.removed)
+                                .child("Click again to undo")
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    cx.stop_propagation();
+                                    this.undo_change(&undoes, cx);
+                                })),
+                            false => tool("undo", "undo", "Undo changes to this file").on_click(cx.listener(
+                                move |this, _, _, cx| {
+                                    cx.stop_propagation();
+                                    this.undo_change(&undoes, cx);
+                                },
+                            )),
+                        }
+                    }));
                 let title = match &file.old_path {
                     Some(old) => format!("{} → {name}", old.rsplit('/').next().unwrap_or(old)),
                     None => name.to_owned(),
@@ -761,6 +870,15 @@ impl Workspace {
                     .active(move |s| s.bg(theme.pressed))
                     .on_click(cx.listener(move |this, _, _, cx| this.toggle_file(&toggles, cx)))
                     .child(ui::turning_arrow(("turn", at), is_open, &theme))
+                    .when(picks, |d| {
+                        let (path, on) = (file.path.clone(), file.staged.as_deref() != Some("all"));
+                        d.child(tick(at, file.staged.as_deref(), changes.standing.staged > 0, &theme).on_click(
+                            cx.listener(move |this, _, _, cx| {
+                                cx.stop_propagation();
+                                this.choose_file(Some(&path), on, cx);
+                            }),
+                        ))
+                    })
                     .child(ui::file_icon(&file.path, &theme).size(px(14.)))
                     .child(div().flex_none().max_w(px(220.)).truncate().text_color(color).child(title))
                     .child(
@@ -773,14 +891,23 @@ impl Workspace {
                             .child(folder.to_owned()),
                     )
                     .child(tools)
+                    .children(sides)
                     .children(counts(file.additions, file.deletions, &theme));
                 div().when(at > 0, |d| d.pt(px(2.))).child(line).into_any_element()
             }
             Row::Note(text) => note(text, &theme).into_any_element(),
+            Row::More(count) => div()
+                .px(px(32.))
+                .py(px(10.))
+                .text_size(px(12.5))
+                .text_color(theme.faint)
+                .child(format!("and {count} more. Is there a folder that git should leave out, in .gitignore?"))
+                .into_any_element(),
             Row::Comment(at) => self.render_comment(at, &theme, cx),
             Row::Writing => self.render_writing(&theme, cx),
             Row::Curtain(at) => changes.curtain(at, &theme, cx.global::<Prefs>().code_size()),
-            Row::Line(at, line) => {
+            Row::Line(at, line_ix) => {
+                let line = line_ix;
                 let file = &changes.standing.files[at];
                 let Some(lines) = changes.diffs.get(&file.path) else { return div().into_any_element() };
                 let is_last = line + 1 == lines.len();
@@ -788,6 +915,12 @@ impl Workspace {
                 let language = kind::language(&file.path);
                 let (path, number) = (file.path.clone(), line.line.number);
                 let is_gap = line.line.kind == Kind::Gap;
+                let is_now = !changes.turn && changes.past.is_none();
+                let is_change = matches!(line.line.kind, Kind::Added | Kind::Removed);
+                let picks = is_now && is_change && file.old_path.is_none() && file.status != "conflict";
+                let key = (number, line.line.kind == Kind::Removed);
+                let is_chosen = picks && changes.chosen.get(&file.path).is_some_and(|chosen| chosen.contains(&key));
+                let (picked, line_at) = (file.path.clone(), line_ix);
                 let about = Comment {
                     path: file.path.clone(),
                     line: number,
@@ -797,11 +930,39 @@ impl Workspace {
                 };
                 let line = render_line(line, &language, &theme, cx.global::<Prefs>().code_size())
                     .id(("line", ix))
-                    .when(!is_gap, |d| d.cursor_pointer().hover(move |s| s.bg(theme.hover)))
+                    .relative()
+                    .when(!is_gap && changes.past.is_none(), |d| d.cursor_pointer().hover(move |s| s.bg(theme.hover)))
+                    .when(is_chosen, |d| d.child(div().absolute().left_0().top_0().h_full().w(px(3.)).bg(theme.accent)))
+                    // The sign of a line chooses it, with those changed around it.
+                    .when(picks, |d| {
+                        d.child(
+                            div()
+                                .id(("pick", ix))
+                                .absolute()
+                                .left(px(36.))
+                                .top_0()
+                                .h_full()
+                                .w(px(22.))
+                                .rounded(px(4.))
+                                .hover(move |s| s.bg(theme.accent.opacity(0.35)))
+                                .tooltip(ui::tip_of(if is_chosen {
+                                    "Leave out of the commit"
+                                } else {
+                                    "Into the commit; ⌥ for this line alone"
+                                }))
+                                .on_mouse_down(
+                                    MouseButton::Left,
+                                    cx.listener(move |this, event: &gpui::MouseDownEvent, _, cx| {
+                                        cx.stop_propagation();
+                                        this.choose_lines(&picked, line_at, event.modifiers.alt, cx);
+                                    }),
+                                ),
+                        )
+                    })
                     .on_mouse_down(
                         MouseButton::Left,
                         cx.listener(move |this, event: &gpui::MouseDownEvent, window, cx| {
-                            if is_gap {
+                            if is_gap || this.changes.as_ref().is_some_and(|changes| changes.past.is_some()) {
                                 return;
                             }
                             if event.click_count == 1 {
@@ -1003,6 +1164,7 @@ impl Workspace {
         let ahead = (standing.ahead > 0).then(|| format!("{} to push", standing.ahead));
         let label = match next {
             _ if changes.working => "Working…",
+            Some(Next::Commit) if standing.staged > 0 => "Commit chosen",
             Some(Next::Commit) => "Commit",
             Some(Next::Push) => "Push",
             Some(Next::PullRequest) => "Create pull request",
@@ -1016,6 +1178,13 @@ impl Workspace {
                 .on_click(cx.listener(|this, _, _, cx| this.git_next(cx)))
         });
         let asks = matches!(next, Some(Next::Commit | Next::PullRequest));
+        if changes.standing.unfinished.is_some() || changes.past.is_some() {
+            return None;
+        }
+        let main = standing.default_branch.clone().filter(|main| standing.branch.as_ref().is_some_and(|b| b != main));
+        let main = main.filter(|_| standing.files.is_empty() && !changes.turn && !changes.working);
+        let count = (next == Some(Next::Commit) && standing.staged > 0)
+            .then(|| format!("{} of {}", standing.staged, standing.files.len()));
         Some(
             div()
                 .flex_none()
@@ -1068,8 +1237,21 @@ impl Workspace {
                                 .clone()
                                 .map(|field| div().flex_1().min_w_0().text_color(theme.text).child(field)),
                         )
+                        .children(count.map(|count| div().flex_none().text_color(theme.faint).child(count)))
                         .children(ahead.map(|ahead| div().flex_none().text_color(theme.faint).child(ahead)))
                         .child(div().flex_1())
+                        .children(main.map(|main| {
+                            ui::button("bring-in", format!("Bring in {main}"), &theme)
+                                .tooltip(ui::tip_of("What is new there, into this branch"))
+                                .on_click(cx.listener(move |this, _, _, cx| this.bring_in(&main, cx)))
+                        }))
+                        .when(next == Some(Next::Commit) && !changes.working, |d| {
+                            d.child(
+                                ui::button("put-aside", "Put aside", &theme)
+                                    .tooltip(ui::tip_of("All of it, to have it back later from the history"))
+                                    .on_click(cx.listener(|this, _, _, cx| this.put_aside(cx))),
+                            )
+                        })
                         // The other way out of a copy.
                         .when(next == Some(Next::Merge) && standing.remote.is_some() && !changes.working, |d| {
                             d.child(ui::button("copy-pr", "Pull request", &theme).on_click(cx.listener(
@@ -1083,6 +1265,31 @@ impl Workspace {
                 .into_any_element(),
         )
     }
+}
+
+/// Whether a file goes into the next commit. It only shows on its own once something is chosen.
+fn tick(at: usize, staged: Option<&str>, shows: bool, theme: &Theme) -> gpui::Stateful<gpui::Div> {
+    let theme = *theme;
+    let mark = match staged {
+        Some("all") => Some("check"),
+        Some(_) => Some("minimize"),
+        None => None,
+    };
+    div()
+        .id(("tick", at))
+        .flex_none()
+        .size(px(15.))
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded(px(4.5))
+        .cursor_pointer()
+        .map(|d| match mark {
+            Some(mark) => d.bg(theme.accent).child(ui::icon(mark, &theme).size(px(10.)).text_color(gpui::white())),
+            None => d.border_1().border_color(theme.faint).hover(move |s| s.border_color(theme.accent)),
+        })
+        .when(mark.is_none() && !shows, |d| d.opacity(0.45))
+        .tooltip(ui::tip_of(if mark == Some("check") { "Leave out of the commit" } else { "Into the commit" }))
 }
 
 /// Asked to be sure about all comments. No file is called that.
@@ -1114,7 +1321,7 @@ pub fn counts(added: u32, removed: u32, theme: &Theme) -> Vec<gpui::Div> {
     [count(added, "+", theme.added), count(removed, "−", theme.removed)].into_iter().flatten().collect()
 }
 
-fn note(text: &'static str, theme: &Theme) -> gpui::Div {
+pub fn note(text: &'static str, theme: &Theme) -> gpui::Div {
     div().pl(px(32.)).py(px(6.)).text_size(px(12.5)).text_color(theme.faint).child(text)
 }
 

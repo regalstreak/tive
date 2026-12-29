@@ -511,6 +511,18 @@ shell command, it falls under whatever the agent has to ask for before it runs o
 - **Pages** cannot change what an agent reads: scripts of ours run in a world of their own.
   Only `eval` runs in that of the page.
 
+## 5r. Git beyond a commit (`git/parts.rs`, `git/past.rs`)
+
+Commands: `stage {path?, lines?, on}`, `git_log {skip}`, `commit_files {commit}`, `uncommit`, `put_aside {title?}`,
+`bring_out` and `drop_aside {commit}`, `take_side {path, theirs}`, `git_finish {gives_up?}`, `bring_in {branch}`,
+`conflict_task`; `commit` takes `staged`, `diff` takes `commit`. All but the lists are answered with `changes`.
+
+- **What is chosen** for a commit is git's own index and nothing of ours, so other programs see the same. A line is
+  named as the diff shows it (its number, and whether it was removed); from the last commit, the index and the file it
+  is worked out which are chosen, and the index gets a blob with only those. The file is never touched.
+- **Nothing counts as solved** that still has the marks of a conflict in it, and nothing is committed before.
+- **Large:** at most 2,000 files are told (`more` says how many were left out), and 1,000 new ones read to count lines.
+
 ## 5q. Secrets (`secrets.rs`, `hub/secrets.rs`)
 
 A key of the user that an agent may have used and never sees. The agent asks (`secret_ask {name, host,

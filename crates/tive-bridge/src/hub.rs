@@ -3485,7 +3485,8 @@ impl State {
                 | "issues"
                 | "pull_merge"
                 | "pull_task"
-        );
+                | "conflict_task"
+        ) || GIT_PARTS.contains(&kind);
         let is_block = !text_of(&command, "block").is_empty();
         if (needs_session || is_block && about != sid) && !self.ensure_session(&about) {
             return self.send(conn, &error("no such session"));
@@ -4061,6 +4062,7 @@ impl State {
                 }
                 self.send_all(frames);
             }
+            _ if GIT_PARTS.contains(&kind) => self.git_command(conn, &sid, command),
             "changes" | "diff" | "discard" | "undo_turn" | "commit" | "push" | "pull_request" | "pull"
             | "pull_merge" | "issues" => {
                 self.git_command(conn, &sid, command);
@@ -4107,6 +4109,26 @@ impl State {
                 let prompt = json!({"type": "prompt", "sid": sid, "text": text, "localId": local, "whenDone": true,
                     "from": command["from"]});
                 self.client_prompt(conn, &sid, &prompt);
+            }
+            // The same for what does not fit together.
+            "conflict_task" => {
+                let Some(session) = self.sessions.get(&sid).filter(|_| self.trusts(&sid)) else { return };
+                let (hub, cwd, from) = (self.hub.clone(), session.cwd.clone(), command["from"].clone());
+                tokio::task::spawn_blocking(move || {
+                    let task = Repo::find(&cwd).ok_or("this folder is not a git repository".to_owned());
+                    let message = match task.and_then(|repo| repo.conflict_task()) {
+                        Ok(text) => {
+                            let local = uuid::Uuid::new_v4().to_string();
+                            let command = json!({"type": "prompt", "sid": sid, "text": text, "localId": local,
+                                "whenDone": true, "from": from});
+                            return hub.send(Msg::Command { conn, command });
+                        }
+                        Err(why) => why,
+                    };
+                    let frame =
+                        json!({"type": "error", "cmd": "conflict_task", "id": id, "sid": sid, "message": message});
+                    hub.send(Msg::Reply { conn, frame });
+                });
             }
             "set_access" => {
                 let Some(access) = Access::parse(text_of(&command, "access")) else { return };
@@ -4534,6 +4556,20 @@ impl State {
     }
 }
 
+/// Commands about git that came after the first ones; see `run_git`.
+const GIT_PARTS: [&str; 10] = [
+    "stage",
+    "git_log",
+    "commit_files",
+    "uncommit",
+    "put_aside",
+    "bring_out",
+    "drop_aside",
+    "take_side",
+    "git_finish",
+    "bring_in",
+];
+
 fn run_git(cwd: &Path, sid: &str, kind: &str, command: &Value) -> Result<Value, String> {
     let Some(repo) = Repo::find(cwd) else {
         return match kind {
@@ -4547,12 +4583,46 @@ fn run_git(cwd: &Path, sid: &str, kind: &str, command: &Value) -> Result<Value, 
     match kind {
         "diff" => {
             let path = path.ok_or("which file?")?;
+            if let Some(commit) = string(command, "commit") {
+                let diff = repo.commit_diff(commit, path)?;
+                return Ok(json!({"type": "diff", "path": path, "diff": diff, "commit": commit}));
+            }
+            let staged = if turn.is_none() { repo.staged_lines(path) } else { None };
             let diff = match turn {
                 Some(None) => String::new(),
                 turn => repo.diff(path, turn.flatten().as_ref())?,
             };
-            return Ok(json!({"type": "diff", "path": path, "diff": diff}));
+            return Ok(json!({"type": "diff", "path": path, "diff": diff, "staged": staged}));
         }
+        "stage" => {
+            let line = |line: &Value| Some((line["line"].as_u64()? as usize, line["removed"] == true));
+            let lines = command["lines"].as_array().map(|lines| lines.iter().filter_map(line).collect::<Vec<_>>());
+            repo.stage(path, lines.as_deref(), command["on"] != false)?;
+        }
+        "git_log" => {
+            let mut told = repo.history(command["skip"].as_u64().unwrap_or(0), path)?;
+            (told["type"], told["skip"]) = ("git_log".into(), command["skip"].clone());
+            told["stashes"] = json!(repo.stashes()?);
+            return Ok(told);
+        }
+        "commit_files" => {
+            let mut told = repo.commit_files(text_of(command, "commit"))?;
+            told["type"] = "commit_files".into();
+            return Ok(told);
+        }
+        "uncommit" => note = format!("“{}” is not committed any more", repo.uncommit()?).into(),
+        "put_aside" => {
+            repo.put_aside(text_of(command, "title"))?;
+            note = "Put aside; it is in the history".into();
+        }
+        "bring_out" => {
+            repo.bring_out(text_of(command, "commit"))?;
+            note = "It is back".into();
+        }
+        "drop_aside" => repo.drop_aside(text_of(command, "commit"))?,
+        "take_side" => repo.take_side(path.ok_or("which file?")?, command["theirs"] == true)?,
+        "git_finish" => note = repo.finish(command["gives_up"] == true)?.into(),
+        "bring_in" => note = repo.bring_in(text_of(command, "branch"))?.into(),
         "discard" => repo.discard(path.ok_or("which file?")?)?,
         "undo_turn" => {
             let turn = repo.last_turn(sid).ok_or("nothing to undo")?;
@@ -4567,7 +4637,10 @@ fn run_git(cwd: &Path, sid: &str, kind: &str, command: &Value) -> Result<Value, 
             if let Some(branch) = string(command, "branch").filter(|branch| !branch.is_empty()) {
                 repo.create_branch(branch)?;
             }
-            let commit = repo.commit(text_of(command, "message"), &paths)?;
+            let commit = match command["staged"] == true {
+                true => repo.commit_staged(text_of(command, "message"))?,
+                false => repo.commit(text_of(command, "message"), &paths)?,
+            };
             note = format!("Committed {commit}").into();
             if command["push"] == true {
                 repo.push().map_err(|error| format!("Committed {commit}, but could not push: {error}"))?;

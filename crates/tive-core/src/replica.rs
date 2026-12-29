@@ -1831,7 +1831,9 @@ impl Replica {
             }],
             "matches" if ours => vec![Change::Matches { query: parse(&frame["query"]), at: parse(&frame["at"]) }],
             "files" if ours => vec![Change::Files { query: parse(&frame["query"]), files: parse(&frame["files"]) }],
-            "changes" | "diff" | "pull_request" | "pull" | "merged" if ours => vec![Change::Git(frame)],
+            "changes" | "diff" | "pull_request" | "pull" | "merged" | "git_log" | "commit_files" if ours => {
+                vec![Change::Git(frame)]
+            }
             "agent_registry" => vec![Change::Registry(parse(&frame["agents"]), parse(&frame["problem"]))],
             "agent_added" => vec![Change::AgentAdded(parse(&frame["name"]))],
             "toast" if ours => vec![Change::Toast(parse(&frame["text"]))],
@@ -1840,7 +1842,24 @@ impl Replica {
                 let toast = Change::Toast(parse(&frame["message"]));
                 let is_git = matches!(
                     frame["cmd"].as_str(),
-                    Some("commit" | "push" | "pull_request" | "pull" | "pull_merge" | "undo_turn" | "merge")
+                    Some(
+                        "commit"
+                            | "push"
+                            | "pull_request"
+                            | "pull"
+                            | "pull_merge"
+                            | "undo_turn"
+                            | "merge"
+                            | "stage"
+                            | "uncommit"
+                            | "put_aside"
+                            | "bring_out"
+                            | "drop_aside"
+                            | "take_side"
+                            | "git_finish"
+                            | "bring_in"
+                            | "commit_files"
+                    )
                 );
                 if is_git { vec![toast, Change::Git(frame)] } else { vec![toast] }
             }

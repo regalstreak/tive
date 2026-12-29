@@ -1,7 +1,7 @@
 import SwiftUI
 
 private enum Scope: String, CaseIterable, Identifiable {
-    case all = "Not committed", turn = "Last turn", pull = "Pull request"
+    case all = "Not committed", turn = "Last turn", past = "History", pull = "Pull request"
     var id: Self { self }
 }
 
@@ -21,21 +21,22 @@ struct ChangesPage: View {
     @State private var late = false
     /// Rather than files, the page about the pull request.
     @State private var pulls = false
+    @State private var past = false
     /// The comment that is being written.
     @State private var writing: LineComment?
 
     var body: some View {
-        let files = pulls ? [] : store.standing?.files ?? []
+        let files = pulls || past ? [] : store.standing?.files ?? []
         // Without a remote there is nobody to ask.
-        let scopes = store.standing?.remote != nil || pulls ? Scope.allCases : [.all, .turn]
+        let scopes = store.standing?.remote != nil || pulls ? Scope.allCases : [.all, .turn, .past]
         VStack(spacing: 0) {
-            TabStrip(all: scopes, chosen: pulls ? .pull : store.turnOnly ? .turn : .all, name: \.rawValue, onChoose: { pulls = $0 == .pull; if !pulls { store.showScope($0 == .turn) }; opened = []; moving = nil; wanted = nil; sure = nil })
+            TabStrip(all: scopes, chosen: pulls ? .pull : past ? .past : store.turnOnly ? .turn : .all, name: \.rawValue, onChoose: { pulls = $0 == .pull; past = $0 == .past; store.past = nil; if !pulls && !past { store.showScope($0 == .turn) }; opened = []; moving = nil; wanted = nil; sure = nil })
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .overlay(alignment: .trailing) {
                     // The sum of it belongs to what is chosen beside it.
                     if !files.isEmpty { Counts(added: files.reduce(0) { $0 + $1.additions }, removed: files.reduce(0) { $0 + $1.deletions }).padding(.trailing, 20) }
                 }
-            if pulls { PullPage() } else if files.isEmpty { empty } else {
+            if pulls { PullPage() } else if past { PastPage() } else if files.isEmpty { empty } else {
                 HStack(spacing: 9) {
                     Text(files.count == 1 ? "1 file" : "\(files.count) files").type(13, .muted, .medium)
                     Spacer()
@@ -57,9 +58,11 @@ struct ChangesPage: View {
                 .onChange(of: wanted.map { store.diffs[$0] != nil }) { _, here in if here == true, let path = wanted { move(path, opens: true); wanted = nil } }.scrollDismissesKeyboard(.immediately)
             }
             if !pulls, writing == nil, !store.comments.isEmpty { CommentBar() }
-            if let standing = store.standing, standing.isRepo, !pulls, writing == nil { Foot(standing: standing) }
+            if let standing = store.standing, standing.isRepo, !pulls, !past, writing == nil {
+                if !store.turnOnly, standing.unfinished != nil || standing.conflicts > 0 { Unfinished(standing: standing) } else { Foot(standing: standing) }
+            }
         }.onAppear(perform: store.refreshChanges)
-        .onChange(of: store.open) { pulls = false; writing = nil; store.forgetPull() }
+        .onChange(of: store.open) { pulls = false; past = false; store.past = nil; writing = nil; store.forgetPull() }
         .task(id: store.connected) {
             late = false
             try? await Task.sleep(for: .seconds(3.5))
@@ -101,13 +104,14 @@ struct ChangesPage: View {
     }
 
     private func row(_ file: ChangedFile) -> some View {
-        let isOpen = opened.contains(file.path)
+        let isOpen = opened.contains(file.path), isConflict = file.status == "conflict"
         return HStack(spacing: 10) {
+            if !store.turnOnly && !isConflict { Tick(staged: file.staged) { store.command("stage", ["path": file.path, "on": file.staged != "all"]) } }
             HStack(spacing: 10) {
                 Arrow(open: isOpen, size: 13)
                 FileIcon(file.path)
                 VStack(alignment: .leading, spacing: 1) {
-                    Text(fileName(file.path)).type(15.5, file.status == "added" ? .added : file.status == "deleted" ? .removed : .ink).lineLimit(1)
+                    Text(fileName(file.path)).type(15.5, isConflict ? .working : file.status == "added" ? .added : file.status == "deleted" ? .removed : .ink).lineLimit(1)
                     let folder = file.oldPath.map { "was \(fileName($0))" } ?? folderName(file.path)
                     if !folder.isEmpty { Text(folder).type(12.5, .faint).lineLimit(1) }
                 }.frame(maxWidth: .infinity, alignment: .leading)
@@ -119,7 +123,10 @@ struct ChangesPage: View {
                     if !isOpen { store.loadDiff(file.path) }
                 }
             }
-            if sure == file.path { Text("Tap again to undo").type(14, .removed).padding(10).tap { undo(file.path) } } else {
+            if isConflict && !store.turnOnly {
+                Pill("Ours", height: 32) { store.command("take_side", ["path": file.path, "theirs": false]) }
+                Pill("Theirs", height: 32) { store.command("take_side", ["path": file.path, "theirs": true]) }
+            } else if sure == file.path { Text("Tap again to undo").type(14, .removed).padding(10).tap { undo(file.path) } } else {
                 Counts(added: file.additions, removed: file.deletions)
                 RoundButton("undo", "Undo changes to this file", glyph: 16, color: .faint) { undo(file.path) }
             }
@@ -296,7 +303,7 @@ private struct Foot: View {
     }
 
     var body: some View {
-        let next = next, free = !store.gitBusy
+        let next = next, free = !store.gitBusy, chosen = next == "commit" && standing.staged > 0
         // One thing, as the message box is: what is written, where it goes, and the button.
         VStack(spacing: 6) {
             if next == "commit" || next == "pull_request" { Field(value: $message, hint: next == "commit" ? "Commit message" : "Title", bare: true) }
@@ -305,9 +312,9 @@ private struct Foot: View {
                 Text(standing.branch ?? "No branch").type(14, .muted).lineLimit(1).frame(maxWidth: .infinity, alignment: .leading)
                 if next == "merge" && standing.remote != nil { Pill("Pull request", enabled: free, height: 38, onTap: propose) }
                 if let next {
-                    Pill(free ? steps[next]! : "Working…", primary: true, enabled: free, height: 38) {
+                    Pill(!free ? "Working…" : chosen ? "Commit \(standing.staged)" : steps[next]!, primary: true, enabled: free, height: 38) {
                         switch next {
-                        case "commit": store.git("commit", ["message": text])
+                        case "commit": store.git("commit", ["message": text, "staged": chosen])
                         case "pull_request": propose()
                         case "remove_worktree": store.request(next, ["sid": store.open])
                         default: store.git(next)

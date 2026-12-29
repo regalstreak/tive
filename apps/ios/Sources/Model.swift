@@ -297,11 +297,13 @@ struct DiffLine {
 
 struct ChangedFile: Equatable, Identifiable {
     let path: String, oldPath: String?, status: String, additions: Int, deletions: Int, binary: Bool
+    /// Chosen for the next commit: `all` of it, or `some`.
+    var staged: String?
     var id: String { path }
 
     init(_ j: J) {
         path = j["path"].str; oldPath = j["oldPath"].text; status = j["status"].str; additions = j["additions"].int
-        deletions = j["deletions"].int; binary = j["binary"].flag
+        deletions = j["deletions"].int; binary = j["binary"].flag; staged = j["staged"].text
     }
 }
 
@@ -345,12 +347,28 @@ struct PullRequest: Equatable {
 struct Standing {
     let isRepo: Bool, branch: String?, upstream: String?, defaultBranch: String?, remote: String?, ahead: Int, ownCommits: Int
     let files: [ChangedFile]
+    /// How many files are chosen for the next commit, and what git is in the middle of.
+    let staged: Int, unfinished: String?
+    var conflicts: Int { files.count { $0.status == "conflict" } }
 
     init(_ j: J) {
+        staged = j["staged"].int; unfinished = j["unfinished"].text
         isRepo = j["isRepo"].flag; branch = j["branch"].text; upstream = j["upstream"].text; defaultBranch = j["defaultBranch"].text
         remote = j["remote"].text; ahead = j["ahead"].int; ownCommits = j["ownCommits"].int; files = j["files"].list.map(ChangedFile.init)
     }
 }
+
+/// A commit, or changes that were put aside.
+struct Commit: Identifiable, Equatable {
+    let id: String, short: String, title: String, by: String, at: Double, waits: Bool, branch: String
+
+    init(_ j: J) {
+        id = j["id"].str; short = j["short"].str; title = j["title"].str; by = j["by"].str; at = j["at"].number ?? 0
+        waits = j["pushed"].any as? Bool == false; branch = j["branch"].str
+    }
+}
+
+struct Past { var commits: [Commit], stashes: [Commit], more: Bool }
 
 struct Schedule: Identifiable, Equatable {
     var id = "", name = "", prompt = "", cron = "", cadenceLabel = "", cwd: String?, enabled = true

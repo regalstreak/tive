@@ -105,6 +105,7 @@ class Store(val context: Context) {
     var turnOnly by mutableStateOf(false)
     val diffs = mutableStateMapOf<String, List<DiffLine>>()
     var gitBusy by mutableStateOf(false)
+    var past by mutableStateOf<Past?>(null)
 
     var shells by mutableStateOf(emptyList<Shell>())
     /** What the agent of the open chat started. */
@@ -557,13 +558,20 @@ class Store(val context: Context) {
             val next = json.decodeFromJsonElement<Standing>(frame);
             {
                 if ((frame.text("scope") == "turn") == turnOnly) {
-                    val changed = standing?.files.orEmpty().filter { old -> next.files.none { it == old } }
+                    val changed = standing?.files.orEmpty().filter { old -> next.files.none { it.copy(staged = old.staged) == old } }
                     changed.forEach { diffs.remove(it.path) }
                     standing = next
                     gitBusy = false
                     frame.text("note")?.let { toast = it }
+                    // What was done may be in there now.
+                    if (past != null) askPast()
                 }
             }
+        }
+        "git_log" -> {
+            val next = json.decodeFromJsonElement<Past>(frame)
+            val skip = frame.text("skip")?.toIntOrNull() ?: 0;
+            { if (skip <= (past?.commits?.size ?: 0)) past = next.copy(commits = past?.commits.orEmpty().take(skip) + next.commits) }
         }
         "diff" -> {
             val path = frame.text("path").orEmpty()
@@ -1142,6 +1150,13 @@ class Store(val context: Context) {
     /** For the agent to see to: checks, comments or conflicts. */
     fun pullTask(about: String) {
         command("pull_task", "about" to text(about), "pull" to pullGiven)
+        toast = "Handed to the agent"
+    }
+
+    fun askPast(skip: Int = 0) = command("git_log", "skip" to JsonPrimitive(skip))
+
+    fun conflictTask() {
+        command("conflict_task")
         toast = "Handed to the agent"
     }
 

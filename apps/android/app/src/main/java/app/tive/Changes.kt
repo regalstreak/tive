@@ -3,6 +3,7 @@ package app.tive
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -17,6 +18,8 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.layout.layout
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -52,9 +55,10 @@ fun ChangesPage(store: Store) {
     val files = standing?.files.orEmpty()
     // Rather than files, the page about the pull request.
     var pulls by remember(store.open) { mutableStateOf(false) }
+    var past by remember(store.open) { mutableStateOf(false) }
     // The comment that is being written.
     var writing by remember(store.open) { mutableStateOf<LineComment?>(null) }
-    LaunchedEffect(store.open) { store.pull = null; store.pullAsked = false; store.pullProblem = null }
+    LaunchedEffect(store.open) { store.pull = null; store.pullAsked = false; store.pullProblem = null; store.past = null }
     fun undo(path: String) {
         if (sure != path) {
             sure = path
@@ -68,19 +72,22 @@ fun ChangesPage(store: Store) {
         Row(Modifier.fillMaxWidth().padding(end = 20.dp), verticalAlignment = Alignment.CenterVertically) {
             val choose = { tab: Int ->
                 pulls = tab == 2
+                past = tab == 3
+                store.past = null
                 if (tab < 2) store.showScope(tab == 1)
                 open.clear()
                 sure = null
             }
             // Without a remote there is nobody to ask.
-            val tabs = if (standing?.remote != null || pulls) listOf(0, 1, 2) else listOf(0, 1)
-            val at = if (pulls) 2 else if (store.turnOnly) 1 else 0
-            TabStrip(tabs, at, { it }, { listOf("Not committed", "Last turn", "Pull request")[it] }, null, choose, {}, null)
+            val tabs = if (standing?.remote != null || pulls) listOf(0, 1, 3, 2) else listOf(0, 1, 3)
+            val at = if (pulls) 2 else if (past) 3 else if (store.turnOnly) 1 else 0
+            TabStrip(tabs, at, { it }, { listOf("Not committed", "Last turn", "Pull request", "History")[it] }, null, choose, {}, null)
             Gap()
             // The sum of it belongs to what is chosen beside it.
-            if (files.isNotEmpty() && !pulls) Counts(files.sumOf { it.additions }, files.sumOf { it.deletions })
+            if (files.isNotEmpty() && !pulls && !past) Counts(files.sumOf { it.additions }, files.sumOf { it.deletions })
         }
         if (pulls) return@Column PullPage(store)
+        if (past) return@Column PastPage(store)
         if (files.isEmpty()) {
             Empty(store, standing, Modifier.weight(1f))
         } else {
@@ -104,7 +111,8 @@ fun ChangesPage(store: Store) {
                         FileRow(
                             // What a curtain moves must not be late by a spring of its own.
                             Modifier.animateItem(glide(), if (curtain.path == null) glide() else null, glide()),
-                            file, isOpen, sure == file.path, { undo(file.path) }) {
+                            file, isOpen, sure == file.path, { undo(file.path) },
+                            if (store.turnOnly) null else store) {
                             sure = null
                             if (isOpen) open.remove(file.path) else open[file.path] = true
                             if (file.path in store.diffs || file.binary) scope.launch { curtain.move(file.path, !isOpen) }
@@ -153,7 +161,8 @@ fun ChangesPage(store: Store) {
         }
         if (writing == null && store.comments.isNotEmpty()) CommentBar(store)
         // The keyboard has the room while a comment is written.
-        if (standing?.isRepo == true && writing == null) Foot(store, standing)
+        if (standing != null && !store.turnOnly && writing == null && (standing.unfinished != null || standing.conflicts > 0)) Unfinished(store, standing)
+        else if (standing?.isRepo == true && writing == null) Foot(store, standing)
         else if (writing != null) Spacer(Modifier.navigationBarsPadding().imePadding())
     }
 }
@@ -296,23 +305,41 @@ private fun Note(text: String, modifier: Modifier) =
     Txt(text, modifier.padding(start = 34.dp, top = 6.dp, bottom = 12.dp), size = 14.sp, color = colors.faint)
 
 @Composable
-private fun FileRow(modifier: Modifier, file: ChangedFile, open: Boolean, sure: Boolean, onUndo: () -> Unit, onTap: () -> Unit) = Row(
+private fun FileRow(modifier: Modifier, file: ChangedFile, open: Boolean, sure: Boolean, onUndo: () -> Unit, picks: Store?, onTap: () -> Unit) = Row(
     modifier.fillMaxWidth().press(onTap = onTap).padding(start = 12.dp, end = 4.dp),
     Arrangement.spacedBy(10.dp), Alignment.CenterVertically,
 ) {
     Arrow(open, 13.dp)
+    val isConflict = file.status == "conflict"
+    if (picks != null && !isConflict) Tick(file.staged) {
+        picks.command("stage", "path" to JsonPrimitive(file.path), "on" to JsonPrimitive(file.staged != "all"))
+    }
     FileIcon(file.path)
     Column(Modifier.weight(1f).padding(vertical = 9.dp)) {
-        val color = if (file.status == "added") colors.added else if (file.status == "deleted") colors.removed else colors.text
+        val color = if (isConflict) colors.working else if (file.status == "added") colors.added else if (file.status == "deleted") colors.removed else colors.text
         Txt(file.path.substringAfterLast('/'), size = 15.5.sp, color = color, lines = 1)
         val folder = file.oldPath?.let { "was ${it.substringAfterLast('/')}" } ?: file.path.substringBeforeLast('/', "")
         if (folder.isNotEmpty()) Txt(folder, size = 12.5.sp, color = colors.faint, lines = 1)
     }
-    if (sure) {
+    if (isConflict && picks != null) {
+        listOf("Ours" to false, "Theirs" to true).forEach { (name, theirs) ->
+            Pill(name, height = 32.dp) { picks.command("take_side", "path" to JsonPrimitive(file.path), "theirs" to JsonPrimitive(theirs)) }
+        }
+    } else if (sure) {
         Txt("Tap again to undo", Modifier.tap(onTap = onUndo).padding(10.dp), size = 14.sp, color = colors.removed)
     } else {
         Counts(file.additions, file.deletions)
         RoundButton("undo", "Undo changes to this file", glyph = 16.dp, color = colors.faint, onTap = onUndo)
+    }
+}
+
+/** Whether a file goes into the next commit. */
+@Composable
+private fun Tick(staged: String?, onTap: () -> Unit) = Box(Modifier.tap(onTap = onTap).padding(vertical = 8.dp), Alignment.Center) {
+    val shape = RoundedCornerShape(6.dp)
+    val look = if (staged != null) Modifier.background(colors.accent, shape) else Modifier.border(1.dp, colors.faint, shape)
+    Box(Modifier.size(20.dp).then(look).semantics { contentDescription = if (staged != null) "In the commit" else "Not in the commit" }, Alignment.Center) {
+        if (staged != null) Icon(if (staged == "all") "check" else "minimize", size = 13.dp, color = Color.White)
     }
 }
 
@@ -378,9 +405,10 @@ private fun Foot(store: Store, standing: Standing) {
             val free = !store.gitBusy
             if (next == "merge" && standing.remote != null) Pill("Pull request", enabled = free, height = 38.dp) { propose() }
             if (next != null) {
-                Pill(if (free) STEPS.getValue(next) else "Working…", primary = true, enabled = free, height = 38.dp) {
+                val chosen = next == "commit" && standing.staged > 0
+                Pill(if (!free) "Working…" else if (chosen) "Commit ${standing.staged}" else STEPS.getValue(next), primary = true, enabled = free, height = 38.dp) {
                     when (next) {
-                        "commit" -> store.git("commit", "message" to text)
+                        "commit" -> store.git("commit", "message" to text, "staged" to JsonPrimitive(chosen))
                         "pull_request" -> propose()
                         "remove_worktree" -> store.request(next, "sid" to JsonPrimitive(store.open.orEmpty()))
                         else -> store.git(next)

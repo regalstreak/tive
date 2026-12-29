@@ -244,6 +244,54 @@ fn a_signed_out_agent_says_what_to_do() {
 }
 
 #[test]
+fn parts_are_chosen_and_commits_and_what_was_put_aside_are_seen() {
+    let bridge = Bridge::start_with_acp(&[]);
+    let project = bridge.project("a");
+    let git = |args: &[&str]| {
+        let ran = std::process::Command::new("git").arg("-C").arg(&project).args(args).output().unwrap();
+        assert!(ran.status.success(), "{args:?}: {}", String::from_utf8_lossy(&ran.stderr));
+        String::from_utf8_lossy(&ran.stdout).trim().to_owned()
+    };
+    git(&["init", "-q", "-b", "main"]);
+    for (key, value) in [("user.name", "t"), ("user.email", "t@t"), ("commit.gpgsign", "false")] {
+        git(&["config", key, value]);
+    }
+    std::fs::write(project.join("a.txt"), "1\n2\n3\n").unwrap();
+    git(&["add", "-A"]);
+    git(&["commit", "-qm", "first"]);
+    std::fs::write(project.join("a.txt"), "one\n2\nthree\n").unwrap();
+    let mut app = bridge.connect();
+    let sid = new_chat(&mut app, json!({}));
+    let mut ask = |command: Value, answer: &str| {
+        let from = app.mark();
+        let mut command = command;
+        command["sid"] = sid.clone().into();
+        app.send(command);
+        app.wait_type(from, answer)
+    };
+    let lines = json!([{"line": 1, "removed": true}, {"line": 1, "removed": false}]);
+    let seen = ask(json!({"type": "stage", "path": "a.txt", "lines": lines}), "changes");
+    assert_eq!((&seen["staged"], &seen["files"][0]["staged"]), (&json!(1), &json!("some")));
+    let diff = ask(json!({"type": "diff", "path": "a.txt"}), "diff");
+    assert_eq!(diff["staged"], json!({"added": [1], "removed": [1]}));
+    ask(json!({"type": "commit", "message": "only the first line", "staged": true}), "changes");
+    assert_eq!(git(&["show", "HEAD:a.txt"]), "one\n2\n3");
+    ask(json!({"type": "put_aside", "title": "the rest"}), "changes");
+    let log = ask(json!({"type": "git_log"}), "git_log");
+    assert_eq!(
+        (text(&log["commits"][0], "title"), text(&log["stashes"][0], "title")),
+        ("only the first line", "the rest")
+    );
+    let aside = log["stashes"][0]["id"].clone();
+    let files = ask(json!({"type": "commit_files", "commit": aside}), "commit_files");
+    assert_eq!(files["files"][0]["path"], "a.txt");
+    assert!(text(&ask(json!({"type": "diff", "path": "a.txt", "commit": aside}), "diff"), "diff").contains("+three"));
+    assert!(text(&ask(json!({"type": "bring_out", "commit": aside}), "changes"), "note").contains("back"));
+    ask(json!({"type": "git_finish"}), "error");
+    ask(json!({"type": "diff", "path": "a.txt", "commit": "--output=x"}), "error");
+}
+
+#[test]
 fn changes_of_a_turn_are_shown_undone_and_committed() {
     let bridge = Bridge::start_with_acp(&[]);
     let project = bridge.project("a");
