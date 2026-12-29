@@ -88,7 +88,15 @@ pub fn shown(text: &str) -> String {
 impl Listener {
     pub fn take(&mut self, bytes: &[u8]) -> Vec<Heard> {
         let mut heard = Vec::new();
-        for &byte in bytes {
+        let mut at = 0;
+        while at < bytes.len() {
+            // Most of what is printed is only that.
+            if self.held.is_empty() {
+                let Some(next) = bytes[at..].iter().position(|byte| *byte == 0x1b) else { break };
+                at += next;
+            }
+            let byte = bytes[at];
+            at += 1;
             let is_open = self.held.len() >= 2;
             match (byte, self.held.last()) {
                 // The end of one: BEL, or ESC and a backslash.

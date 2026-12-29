@@ -157,8 +157,10 @@ pub struct Terminal {
     origin: Point<Pixels>,
     cell: Pixels,
     selecting: bool,
-    /// Lines scrolled that do not make a whole one yet.
+    /// Lines scrolled that do not make a whole one yet, for programs that scroll themselves.
     scrolled: f32,
+    /// By this part of a line everything is drawn higher, as fingers scroll by less than one.
+    rise: f32,
     /// Drawn smaller, text and all, while it comes or goes.
     zoom: f32,
     /// The text size, from the settings, set as it is drawn.
@@ -221,6 +223,7 @@ impl Terminal {
             cell: px(7.),
             selecting: false,
             scrolled: 0.,
+            rise: 0.,
             zoom: 1.,
             size: TEXT,
             tall: 1.42,
@@ -438,7 +441,7 @@ impl Terminal {
         let at = position - self.origin;
         let size = self.engine.size();
         let column = (at.x / self.cell).max(0.);
-        let line = ((at.y / px(line(self.size, self.tall))).max(0.) as usize).min(size.lines - 1);
+        let line = ((at.y / px(line(self.size, self.tall)) + self.rise).max(0.) as usize).min(size.lines);
         let side = if column.fract() < 0.5 { Half::Left } else { Half::Right };
         let offset = self.engine.term.grid().display_offset() as i32;
         (Cell::new(Line(line as i32 - offset), Column((column as usize).min(size.columns - 1))), side)
@@ -565,8 +568,19 @@ impl Terminal {
 
     fn scroll(&mut self, event: &ScrollEvent, cx: &mut Context<Self>) {
         cx.stop_propagation();
-        self.scrolled +=
-            f32::from(event.delta.pixel_delta(px(line(self.size, self.tall))).y) / line(self.size, self.tall);
+        let by = f32::from(event.delta.pixel_delta(px(line(self.size, self.tall))).y) / line(self.size, self.tall);
+        if !self.engine.is_full_screen() && (!self.engine.takes_mouse() || event.modifiers.shift) {
+            use alacritty_terminal::grid::Dimensions as _;
+            let grid = self.engine.term.grid();
+            let (now, most) = (grid.display_offset() as i32, grid.history_size() as f32);
+            let to = (now as f32 - self.rise + by).clamp(0., most);
+            // The line that is only partly in sight is the first one.
+            let whole = to.ceil();
+            self.rise = if whole - to < 0.02 { 0. } else { whole - to };
+            self.engine.term.scroll_display(Scroll::Delta(whole as i32 - now));
+            return cx.notify();
+        }
+        self.scrolled += by;
         let lines = self.scrolled.trunc();
         self.scrolled -= lines;
         if lines == 0. {
@@ -582,10 +596,8 @@ impl Terminal {
         // Full-screen programs scroll by themselves, with the arrow keys.
         if self.engine.is_full_screen() {
             let key = if lines > 0. { "\x1bOA" } else { "\x1bOB" };
-            return self.write(key.repeat(lines.abs() as usize).as_bytes(), cx);
+            self.write(key.repeat(lines.abs() as usize).as_bytes(), cx);
         }
-        self.engine.term.scroll_display(Scroll::Delta(lines as i32));
-        cx.notify();
     }
 
     pub fn selected(&self) -> Option<String> {
@@ -712,6 +724,7 @@ impl Terminal {
         };
         if let Some(page) = page.filter(|_| !self.engine.is_full_screen()) {
             self.engine.term.scroll_display(page);
+            self.rise = 0.;
             cx.stop_propagation();
             return cx.notify();
         }
@@ -735,6 +748,7 @@ impl Terminal {
             }
             self.engine.term.selection = None;
             self.engine.term.scroll_display(Scroll::Bottom);
+            self.rise = 0.;
             self.type_in(bytes, cx);
             cx.notify();
         }
@@ -823,7 +837,12 @@ impl Render for Terminal {
         if self.finding.is_some() {
             self.engine.look_again();
         }
-        let mut screen = self.engine.screen();
+        // At the end there is nothing below, and so no part of a line.
+        if self.engine.term.grid().display_offset() == 0 {
+            self.rise = 0.;
+        }
+        let rise = self.rise;
+        let mut screen = self.engine.screen_and_below(usize::from(rise > 0.));
         self.blink(window, cx);
         // What is not here yet is asked for once.
         let pictures: Vec<_> = screen.pictures.iter().map(|one| self.picture(&one.id, cx)).collect();
@@ -939,10 +958,14 @@ impl Render for Terminal {
                     move |bounds, (cell, size), window, cx| {
                         window.handle_input(&focus, gpui::ElementInputHandler::new(bounds, input), cx);
                         let edges = full.then_some(columns_and_lines);
-                        draw(
-                            &screen, &pictures, &composing, bounds, cell, size, zoom, focused, edges, &slides, &theme,
-                            window, cx,
-                        )
+                        // A line that is only partly in sight ends where the terminal does.
+                        let mask = (rise > 0.).then_some(gpui::ContentMask { bounds });
+                        window.with_content_mask(mask, |window| {
+                            draw(
+                                &screen, &pictures, &composing, bounds, cell, size, zoom, rise, focused, edges,
+                                &slides, &theme, window, cx,
+                            )
+                        })
                     },
                 )
                 .size_full(),
@@ -988,6 +1011,7 @@ fn draw(
     cell: Pixels,
     text: f32,
     zoom: f32,
+    rise: f32,
     focused: bool,
     // How many columns and lines a program has that fills it all.
     edges: Option<(usize, usize)>,
@@ -1000,7 +1024,7 @@ fn draw(
     let prefs = cx.global::<crate::prefs::Prefs>().clone();
     let usual = face_of(&prefs);
     let (cell, height, text_size) = (cell * zoom, px(line(text, prefs.terminal_line) * zoom), px(text * zoom));
-    let at = |line: usize, column: usize| bounds.origin + point(cell * column as f32, height * line as f32);
+    let at = |line: usize, column: usize| bounds.origin + point(cell * column as f32, height * (line as f32 - rise));
     for (line, columns, ink) in &screen.fills {
         let mut area = Bounds::new(at(*line, columns.start), size(cell * columns.len() as f32, height));
         // A program that fills the terminal has its color up to the edge.
@@ -1116,7 +1140,7 @@ fn draw(
     window.with_content_mask(Some(gpui::ContentMask { bounds }), |window| {
         for (one, picture) in screen.pictures.iter().zip(pictures) {
             let Some(picture) = picture else { continue };
-            let corner = bounds.origin + point(cell * one.column as f32, height * one.line as f32);
+            let corner = bounds.origin + point(cell * one.column as f32, height * (one.line as f32 - rise));
             let room = size(cell * one.columns as f32, height * one.rows as f32);
             // As large as fits there, without being drawn out.
             let own = picture.size(0).map(|side| side.0 as f32);

@@ -455,10 +455,17 @@ impl Terminal {
     }
 
     pub fn screen(&self) -> Screen {
+        self.screen_and_below(0)
+    }
+
+    /// Also so many lines below the last one, for whoever scrolls by less than a line.
+    pub fn screen_and_below(&self, below: usize) -> Screen {
         let content = self.term.renderable_content();
         let offset = content.display_offset as i32;
+        let last = Line((self.size.lines + below) as i32 - 1 - offset).min(self.term.bottommost_line());
+        let before = Point::new(Line(-offset - 1), self.term.last_column());
         let mut screen = Screen { pictures: self.pictures(), ..Screen::default() };
-        for cell in content.display_iter {
+        for cell in self.term.grid().iter_from(before).take_while(|cell| cell.point.line <= last) {
             let (line, column) = ((cell.point.line.0 + offset) as usize, cell.point.column.0);
             let has = |flags| cell.flags.intersects(flags);
             if has(Flags::WIDE_CHAR_SPACER) {
@@ -634,6 +641,23 @@ mod tests {
             <span style=\"background:#000002;\">ok</span>\n";
         let around = "<pre style=\"font-family:monospace;color:#000000;background:#ffffff\">";
         assert_eq!(html.unwrap(), format!("{around}{inside}</pre>"));
+    }
+
+    #[test]
+    fn a_line_below_is_there_for_scrolling_by_less_than_one() {
+        let mut terminal = Terminal::new(Size { columns: 10, lines: 3 });
+        terminal.output(&json!({"data": BASE64_STANDARD.encode("1\r\n2\r\n3\r\n4\r\n5")}));
+        let shown = |terminal: &Terminal, below| {
+            let screen = terminal.screen_and_below(below);
+            screen.runs.iter().map(|run| (run.line, run.text.clone())).collect::<Vec<_>>()
+        };
+        assert_eq!(shown(&terminal, 1).last().unwrap(), &(2, "5".to_owned()));
+        terminal.term.scroll_display(Scroll::Delta(1));
+        assert_eq!(shown(&terminal, 0).last().unwrap(), &(2, "4".to_owned()));
+        assert_eq!(shown(&terminal, 1).last().unwrap(), &(3, "5".to_owned()));
+        // The oldest line there is.
+        terminal.term.scroll_display(Scroll::Top);
+        assert_eq!(shown(&terminal, 0)[0], (0, "1".to_owned()));
     }
 
     #[test]
