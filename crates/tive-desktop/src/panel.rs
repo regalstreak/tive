@@ -221,7 +221,7 @@ impl Workspace {
         cx.notify();
     }
 
-    fn close_block(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
+    pub fn close_block(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(Block::Chat(column)) = Block::parse(id) {
             self.close_column(column, window, cx);
             return;
@@ -335,6 +335,14 @@ impl Workspace {
                 .when(chosen, |d| d.font_weight(FontWeight::MEDIUM).child(slide.chosen(cx.entity_id())))
                 .tooltip(ui::tip_of(tip))
                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                .on_mouse_down(MouseButton::Right, {
+                    let id = id.clone();
+                    cx.listener(move |this, event: &MouseDownEvent, _, cx| {
+                        if this.blocks.layout.has(&id) {
+                            this.show_block_menu(id.clone(), event.position, cx);
+                        }
+                    })
+                })
                 .child(ui::icon(icon, &theme).size(px(14.)).when(chosen, |d| d.text_color(theme.text)))
                 .when(named || chosen, |d| d.child(div().min_w_0().truncate().child(title)))
                 .children(mark)

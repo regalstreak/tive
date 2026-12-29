@@ -119,6 +119,8 @@ pub struct Prefs {
     pub keeps_even: bool,
     /// A tab stays, empty, when the last block in it is closed.
     pub keeps_tabs: bool,
+    /// A line at the foot of each block says which keys work in it.
+    pub shows_keys: bool,
     pub sidebar_width: f32,
     pub changes_width: f32,
     pub terminal_height: f32,
@@ -197,6 +199,7 @@ impl Default for Prefs {
             focus_follows: false,
             keeps_even: false,
             keeps_tabs: false,
+            shows_keys: false,
             sidebar_width: crate::sidebar::WIDTH,
             changes_width: crate::panel::WIDTH,
             terminal_height: 260.,

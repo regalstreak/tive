@@ -711,9 +711,14 @@ impl Workspace {
     }
 
     pub fn act_on_block(&mut self, action: BlockAction, window: &mut Window, cx: &mut Context<Self>) {
+        let id = self.block_in_use(window, cx);
+        self.act_on(id, action, window, cx);
+    }
+
+    /// The same for one that need not have the keyboard.
+    pub fn act_on(&mut self, id: String, action: BlockAction, window: &mut Window, cx: &mut Context<Self>) {
         use BlockAction as Do;
         self.page = Page::Chat;
-        let id = self.block_in_use(window, cx);
         let room = self.blocks.room();
         let layout = &mut self.blocks.layout;
         match action {
@@ -760,7 +765,7 @@ impl Workspace {
             Do::ToNextTab | Do::ToPreviousTab => {
                 let (at, count) = (layout.active(), layout.tabs().len());
                 if count < 2 {
-                    return self.act_on_block(Do::ToNewTab, window, cx);
+                    return self.act_on(id, Do::ToNewTab, window, cx);
                 }
                 let next = if action == Do::ToNextTab { at + 1 } else { at + count - 1 } % count;
                 // The tab it leaves may go, and then the others move up.

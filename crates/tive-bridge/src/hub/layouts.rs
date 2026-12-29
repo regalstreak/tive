@@ -51,6 +51,11 @@ impl Layouts {
         self.all.iter().map(|(folder, kept)| (folder.clone(), kept.layout.blocks().into_iter().collect())).collect()
     }
 
+    /// The projects that someone arranged.
+    pub fn folders(&self) -> impl Iterator<Item = &Path> {
+        self.all.keys().map(Path::new)
+    }
+
     pub fn frame(folder: &str, kept: &Kept) -> Value {
         json!({"type": "layout", "folder": folder, "rev": kept.rev, "layout": kept.layout})
     }

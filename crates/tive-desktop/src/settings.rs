@@ -659,6 +659,14 @@ impl Workspace {
             )
             .into_any_element(),
             ui::setting(
+                "Say which keys work",
+                Some("In a quiet line at the foot of the block you are in".into()),
+                ui::toggle("shows-keys", prefs.shows_keys, &theme)
+                    .on_click(|_, _, cx| Prefs::change(cx, |p| p.shows_keys = !p.shows_keys)),
+                &theme,
+            )
+            .into_any_element(),
+            ui::setting(
                 "Keep blocks even",
                 Some("Those side by side get the same room whenever one comes or goes".into()),
                 ui::toggle("keeps-even", prefs.keeps_even, &theme)

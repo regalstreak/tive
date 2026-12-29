@@ -7,6 +7,7 @@ mod actions;
 mod agents;
 mod bead;
 mod beside;
+mod block_menu;
 mod blocks;
 mod browser;
 mod changes;

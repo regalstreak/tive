@@ -1601,11 +1601,19 @@ impl State {
         let cwd = crate::config::real(Path::new(string(command, "cwd")?)).ok().filter(|cwd| cwd.is_dir())?;
         let known: BTreeSet<_> =
             self.sessions.values().map(|session| &*session.cwd).chain(self.shells.folders()).collect();
+        // Also those that nothing was opened in since the bridge started.
+        let known: BTreeSet<_> = known.into_iter().chain(self.layouts.folders()).collect();
         // One may be known by a link that leads there, and is called that everywhere.
         let holding = known.into_iter().filter(|folder| {
             cwd.starts_with(folder) || crate::config::real(folder).is_ok_and(|real| cwd.starts_with(real))
         });
-        let innermost = holding.max_by_key(|folder| folder.components().count()).map(Path::to_owned);
+        // If it is known by both names, the one that chats have is that of the project.
+        let has_chat = |folder: &Path| {
+            self.sessions.values().any(|session| session.cwd == folder)
+                || self.layouts.folders().any(|one| one == folder)
+        };
+        let depth = |folder: &Path| crate::config::real(folder).map_or(0, |real| real.components().count());
+        let innermost = holding.max_by_key(|folder| (depth(folder), has_chat(folder))).map(Path::to_owned);
         Some(innermost.unwrap_or(cwd))
     }
 

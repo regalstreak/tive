@@ -160,6 +160,8 @@ pub struct Workspace {
     /// The layout of the bridge that is followed.
     pub followed: crate::tabs::Followed,
     /// The menu of a tab, by its place, and where it was asked for.
+    /// That of a block, by what the layout calls it.
+    pub block_menu: Option<(String, gpui::Point<gpui::Pixels>)>,
     pub tab_menu: Option<(usize, gpui::Point<gpui::Pixels>)>,
     /// Tabs that were picked with the command key.
     pub tabs_picked: std::collections::BTreeSet<usize>,
@@ -378,6 +380,7 @@ impl Workspace {
             put_away: None,
             followed: crate::tabs::Followed::default(),
             tab_menu: None,
+            block_menu: None,
             tabs_picked: Default::default(),
             tab_first: None,
             closed: Vec::new(),
@@ -1250,6 +1253,7 @@ impl Workspace {
             || self.row_menu.take().is_some()
             || self.message_menu.take().is_some()
             || self.tab_menu.take().is_some()
+            || self.block_menu.take().is_some()
             || self.icon_panel.take().is_some()
             || self.form.take().is_some()
         {
@@ -1896,7 +1900,8 @@ impl Render for Workspace {
         self.page_at = (page_left, card_top + 1.);
         let drawn = self.blocks.arrange(whole, gap, window, cx);
         let has_cards = is_chat && gap > 0. && drawn.iter().filter(|one| one.stack.layer.is_none()).count() > 1;
-        let used = (is_chat && (has_cards || dims > 0.)).then(|| self.block_in_use(window, cx));
+        let used = (is_chat && (has_cards || dims > 0. || cx.global::<Prefs>().shows_keys))
+            .then(|| self.block_in_use(window, cx));
         // The chat looked at, unless something else has its place.
         let looked_at = Block::Chat(self.active).id();
         let at = drawn.iter().find(|one| is_chat && one.stack.shown() == looked_at);
@@ -1924,7 +1929,12 @@ impl Render for Workspace {
         self.prepare_pages(window, cx);
         // Views of the system are above all of ours, so they make way.
         let covered = self.palette.is_some() || self.row_menu.is_some() || self.icon_panel.is_some() || self.usage_open;
-        let covered = covered || is_over || self.tab_menu.is_some() || is_held || !self.ssh_asked.is_empty();
+        let covered = covered
+            || is_over
+            || self.tab_menu.is_some()
+            || self.block_menu.is_some()
+            || is_held
+            || !self.ssh_asked.is_empty();
         // A page can leave its picture there.
         let under = covered;
         let covered = covered || !is_chat;
@@ -2213,6 +2223,8 @@ impl Render for Workspace {
                 }
                 None => None,
             };
+            let is_used = used.as_deref() == Some(one.stack.shown());
+            let foot = self.render_foot(one.stack.shown(), is_used, one.stack.bounds.w, theme, cx);
             // One that is alone in its place may do without its head until the mouse is there.
             let hides = heads_hide && one.stack.layer.is_none() && one.stack.blocks.len() < 2 && beside == 0.;
             let hides = hides && !is_tool_block;
@@ -2235,7 +2247,7 @@ impl Render for Workspace {
             let is_dim = dims > 0. && used.as_deref().is_some_and(|used| used != one.stack.shown());
             let to = one.stack.bounds;
             // It is laid out as large as it will be, and shows as much as there is room for.
-            let inner = div().w(px(to.w)).h(px(to.h)).flex().flex_col().children(head).children(content);
+            let inner = div().w(px(to.w)).h(px(to.h)).flex().flex_col().children(head).children(content).children(foot);
             let inner = inner.relative().children(over).when(is_dim, |d| d.opacity(1. - dims));
             let stack = placed(one.now).id(("stack", ix)).overflow_hidden().text_size(px(13.)).text_color(theme.text);
             let stack = stack.when(has_cards && one.stack.layer.is_none(), |d| {
@@ -2322,6 +2334,7 @@ impl Render for Workspace {
             .children(self.render_ssh_question(theme, cx))
             .children(self.render_row_menu(theme, window, cx))
             .children(self.render_tab_menu(theme, window, cx))
+            .children(self.render_block_menu(theme, window, cx))
             .children(self.render_message_menu(theme, window, cx))
             .children(self.render_icon_panel(theme, window, cx))
             .children(has_strip.then(|| crate::frame::strip(card_left, &theme)))

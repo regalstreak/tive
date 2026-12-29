@@ -22,8 +22,8 @@ use objc2_av_kit::{AVPlayerView, AVPlayerViewControlsStyle};
 use objc2_foundation::{
     NSArray, NSBundle, NSData, NSDictionary, NSError, NSHTTPURLResponse, NSPoint, NSRect, NSSize, NSString, NSURL,
     NSURLAuthenticationChallenge, NSURLAuthenticationMethodHTTPBasic, NSURLAuthenticationMethodHTTPDigest,
-    NSURLCredential, NSURLCredentialPersistence, NSURLRequest, NSURLResponse, NSURLSessionAuthChallengeDisposition,
-    NSUUID,
+    NSURLCredential, NSURLCredentialPersistence, NSURLProtectionSpace, NSURLRequest, NSURLResponse,
+    NSURLSessionAuthChallengeDisposition, NSUUID,
 };
 use objc2_pdf_kit::{PDFDocument, PDFView};
 use objc2_web_kit::{
@@ -518,7 +518,11 @@ define_class!(
             decide: &DynBlock<dyn Fn(NSURLSessionAuthChallengeDisposition, *mut NSURLCredential)>,
         ) {
             use NSURLSessionAuthChallengeDisposition as How;
-            let space = challenge.protectionSpace();
+            // WebKit hands on a stand-in for the challenge, which answers but does not say that it
+            // can. A debug build ends when it is asked for that directly.
+            // SAFETY: It answers with such an object, on the main thread.
+            let space: Retained<NSURLProtectionSpace> =
+                unsafe { msg_send![challenge, performSelector: objc2::sel!(protectionSpace)] };
             // SAFETY: Names that the system has, on the main thread.
             let known = unsafe { [NSURLAuthenticationMethodHTTPBasic, NSURLAuthenticationMethodHTTPDigest] };
             let is_ours = known.iter().any(|kind| space.authenticationMethod().isEqualToString(kind));

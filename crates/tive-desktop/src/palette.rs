@@ -9,6 +9,7 @@ use gpui::{
     UniformListScrollHandle, Window, div, prelude::*, px, uniform_list,
 };
 use serde_json::{Value, json};
+use tive_core::layout::{Side, Spot};
 use tive_core::replica::{Issue, Model};
 
 use crate::glass::{Glass, Material as _, more_below};
@@ -71,6 +72,8 @@ pub enum Choice {
     /// One in the layout, in whichever tab.
     Block(String),
     Tab(usize),
+    /// A block that runs and is nowhere yet, by what a layout calls it.
+    Unseen(String),
     File(String),
     SavedTab(String),
     /// A view of a plugin.
@@ -374,6 +377,17 @@ impl Workspace {
                     });
                     all.extend(blocks);
                 }
+                // What runs without being anywhere on the page can be put there.
+                all.extend(self.unseen(cx).into_iter().map(|card| {
+                    let icon = match &*card.kind {
+                        "terminal" => "terminal",
+                        "page" => "globe",
+                        _ => "puzzle",
+                    };
+                    let detail =
+                        if card.state == "open" { "not shown".into() } else { format!("not shown · {}", card.state) };
+                    item(card.title, detail, icon, Choice::Unseen(card.place))
+                }));
                 let chats = replica.sessions.iter().filter(|row| !row.archived && row.by.is_none());
                 let mut chats: Vec<_> = chats.filter(|row| Some(&row.sid) != replica.open.as_ref()).collect();
                 // What needs the user is what they look for most.
@@ -889,9 +903,8 @@ impl Workspace {
             return self.close_palette(window, cx);
         }
         if let Kind::RenameTerminal(id) = &palette.kind {
-            // Without a name, it is numbered again.
-            let rename = json!({"type": "terminal_rename", "terminal": id, "name": typed});
-            self.request(rename, cx);
+            let id = id.clone();
+            self.rename_block(&id, &typed, cx);
             return self.close_palette(window, cx);
         }
         let kind = palette.kind.clone();
@@ -997,6 +1010,13 @@ impl Workspace {
             }
             Choice::Block(id) => {
                 self.page = Page::Chat;
+                self.go_to_block(&id, window, cx);
+                self.tools_shown(window, cx);
+            }
+            Choice::Unseen(id) => {
+                let from = self.blocks.layout.tab().blocks().first().cloned();
+                let spot = from.map_or(Spot::Edge(Side::Left), |from| Spot::Beside(from, Side::Right));
+                self.blocks.layout.place(&id, &spot);
                 self.go_to_block(&id, window, cx);
                 self.tools_shown(window, cx);
             }
