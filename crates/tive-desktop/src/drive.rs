@@ -3,7 +3,7 @@
 //!
 //! `TIVE_KEYS` is a list of steps: a keystroke for GPUI (`cmd-k`), a keystroke
 //! through AppKit (`!cmd-k`), `=text_to_put` in the composer, `+/file/to/attach`,
-//! `scroll@x,y,by`, `rest@x,y`, `pinch@x,y,by`, `swipe@x,y,by`, `wheel@x,y,steps`, `click@x,y` (or `,twice` or `,right`), `drag@x,y,to_x`, `visit@address`, `link@of_another_computer`, `echo@40` and `draw@40` to measure the terminal and the window, `chats@20` to measure opening them, `drop@x,y,/file`, `js@script_for_the_page()`, `tap@x,y` and `type@some_text` by way of the system, `edit@text_of_the_open_file`, `page@/file.png` for a picture of the web page, `wait`, or with the `pictures` feature `shot@/file.png`.
+//! `scroll@x,y,by`, `rest@x,y`, `pinch@x,y,by`, `swipe@x,y,by`, `wheel@x,y,steps`, `click@x,y` (or `,twice` or `,right`), `drag@x,y,to_x`, `glide@x,y,to_x,60` to measure one, `visit@address`, `link@of_another_computer`, `echo@40` and `draw@40` to measure the terminal and the window, `chats@20` to measure opening them, `drop@x,y,/file`, `js@script_for_the_page()`, `tap@x,y` and `type@some_text` by way of the system, `edit@text_of_the_open_file`, `page@/file.png` for a picture of the web page, `wait`, or with the `pictures` feature `shot@/file.png`.
 
 use std::path::PathBuf;
 use std::time::Duration;
@@ -176,6 +176,37 @@ pub fn press_keys(workspace: Entity<Workspace>, window: &Window, cx: &mut App) {
                             times[times.len() / 2],
                             times[times.len() - 1]
                         );
+                    }
+                    // A drag to the side in so many steps, and how long each takes until it is drawn: `glide@x,y,to_x,60`.
+                    _ if step.starts_with("glide@") => {
+                        let at: Vec<f32> = step["glide@".len()..].split(',').filter_map(|n| n.parse().ok()).collect();
+                        let [from, y, to, count] = at[..] else { continue };
+                        let button = MouseButton::Left;
+                        let position = point(px(from), px(y));
+                        let down = MouseDownEvent { button, position, click_count: 1, ..Default::default() };
+                        cx.update(|window, cx| {
+                            window.dispatch_event(PlatformInput::MouseDown(down), cx);
+                            window.draw(cx).clear(cx);
+                        })
+                        .ok();
+                        let mut times: Vec<f32> = Vec::new();
+                        for ix in 1..=count as usize {
+                            cx.background_executor().timer(Duration::from_millis(7)).await;
+                            let position = point(px(from + (to - from) * ix as f32 / count), px(y));
+                            let moved = MouseMoveEvent { position, pressed_button: Some(button), ..Default::default() };
+                            let start = std::time::Instant::now();
+                            // What it changes is only known once the update is over.
+                            cx.update(|window, cx| window.dispatch_event(PlatformInput::MouseMove(moved), cx)).ok();
+                            cx.update(|window, cx| window.draw(cx).clear(cx)).ok();
+                            times.push(start.elapsed().as_micros() as f32 / 1000.);
+                        }
+                        let position = point(px(to), px(y));
+                        let up = MouseUpEvent { button, position, click_count: 1, ..Default::default() };
+                        cx.update(|window, cx| window.dispatch_event(PlatformInput::MouseUp(up), cx)).ok();
+                        times.sort_by(f32::total_cmp);
+                        if let (Some(half), Some(slowest)) = (times.get(times.len() / 2), times.last()) {
+                            eprintln!("dragging: median {half} ms, slowest {slowest} ms");
+                        }
                     }
                     // Types that many letters into the terminal, quickly, and
                     // says how long each took to come back and to be drawn.

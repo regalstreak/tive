@@ -100,7 +100,8 @@ fn app_numbers(bridge: &Bridge, numbers: &mut Numbers) {
     std::fs::create_dir_all(bridge.dir.join("app")).unwrap();
     run("wait cmd-q wait wait wait");
     // From the second start on, what was there is there at once.
-    let said = run("wait chats@20 wait ctrl-` wait wait echo@40 wait draw@60 cmd-q wait wait wait");
+    let said =
+        run("wait chats@20 wait ctrl-` wait wait echo@40 wait draw@60 glide@272,400,380,60 cmd-q wait wait wait");
     let looks = looks_of(&said);
     let (_, place) = *looks.iter().find(|(_, looks)| is_full(looks)).unwrap_or_else(|| panic!("no chat: {said}"));
     // The quickest of a few, as whatever else runs on this computer gets in the way of one start.
@@ -116,6 +117,9 @@ fn app_numbers(bridge: &Bridge, numbers: &mut Numbers) {
     let blocks = |looks: &str| looks.split_once("list=").unwrap().1.to_owned();
     let moved = looks.iter().filter(|(at, looks)| *at > there && *at < 3000. && blocks(looks) != blocks(place)).count();
     numbers.is("what moves after that", moved as f64, 0., "");
+    let widths = looks.iter().filter_map(|(_, looks)| looks.split_once("list=")?.1.split(' ').next());
+    let widths = widths.collect::<std::collections::HashSet<_>>().len();
+    assert!(widths > 30, "the edge of the list was not dragged, it had {widths} widths");
     let of = |what: &str| -> Option<f64> {
         let line = said.lines().find_map(|line| line.strip_prefix(what)?.strip_prefix(": median "))?;
         line.split_whitespace().next()?.parse().ok()
@@ -125,6 +129,7 @@ fn app_numbers(bridge: &Bridge, numbers: &mut Numbers) {
         ("back", "a letter typed into a terminal is back in the app", 12.),
         ("drawn", "and drawn", 12.),
         ("drawing", "the whole window is drawn", 12.),
+        ("dragging", "a step of dragging the edge of the list, until it is drawn", 12.),
     ] {
         numbers.is(name, of(what).unwrap_or_else(|| panic!("no {what}: {said}")), most, "ms");
     }
