@@ -16,3 +16,4 @@ pub mod remote;
 pub mod replica;
 pub mod stream;
 pub mod terminal;
+pub mod trail;

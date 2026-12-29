@@ -33,6 +33,8 @@ use crate::theme::Theme;
 use crate::ui;
 use crate::workspace::{Page, Workspace};
 
+/// More than this many bytes are not pasted without a question.
+const A_LOT: usize = 100_000;
 const TEXT: f32 = 12.;
 const PADDING: f32 = 12.;
 /// Between terminals that share a tab.
@@ -345,7 +347,36 @@ impl Terminal {
         }
     }
 
-    fn paste(&self, cx: &mut Context<Self>) {
+    /// Lines that would run at once, or a lot of text, are asked about first.
+    fn paste_text(&self, text: String, window: &mut Window, cx: &mut Context<Self>) {
+        let lines = text.trim_end_matches(['\r', '\n']).lines().count();
+        let runs = !self.engine.marks_pastes() && (lines > 1 || text.ends_with('\n'));
+        if !runs && text.len() < A_LOT {
+            return self.write(&self.engine.pasted(&text), cx);
+        }
+        let question = match runs {
+            true if lines > 1 => format!("Paste {lines} lines? Each one runs at once"),
+            true => "Paste this line? It runs at once".to_owned(),
+            false => format!("Paste {} KB of text?", text.len() / 1000),
+        };
+        let start: String = text.chars().take(300).collect();
+        let more = if start.len() < text.len() { "…" } else { "" };
+        let answer = window.prompt(
+            gpui::PromptLevel::Warning,
+            &question,
+            Some(&format!("{start}{more}")),
+            &["Paste", "Cancel"],
+            cx,
+        );
+        cx.spawn(async move |this, cx| {
+            if answer.await == Ok(0) {
+                this.update(cx, |this, cx| this.write(&this.engine.pasted(&text), cx)).ok();
+            }
+        })
+        .detach();
+    }
+
+    fn paste(&self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(item) = cx.read_from_clipboard() else { return };
         let files = item.entries().iter().find_map(|entry| match entry {
             ClipboardEntry::ExternalPaths(paths) => Some(paths.paths()),
@@ -360,7 +391,7 @@ impl Terminal {
             return self.write(&self.engine.pasted(&paths), cx);
         }
         if let Some(text) = item.text().filter(|text| !text.is_empty()) {
-            return self.write(&self.engine.pasted(&text), cx);
+            return self.paste_text(text, window, cx);
         }
         for entry in item.into_entries() {
             let ClipboardEntry::Image(image) = entry else { continue };
@@ -454,7 +485,7 @@ impl Render for Terminal {
             .track_focus(&self.focus)
             .on_key_down(cx.listener(|this, event, _, cx| this.key_down(event, cx)))
             .on_action(cx.listener(|this, _: &Copy, _, cx| this.copy(cx)))
-            .on_action(cx.listener(|this, _: &Paste, _, cx| this.paste(cx)))
+            .on_action(cx.listener(|this, _: &Paste, window, cx| this.paste(window, cx)))
             .on_action(cx.listener(|this, _: &crate::keys::SelectAll, _, cx| {
                 this.engine.select_all();
                 cx.notify();

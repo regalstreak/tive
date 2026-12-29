@@ -199,6 +199,8 @@ const GROUPS: [(&str, &[&str]); 5] = [
             "next-tab",
             "previous-tab",
             "undo-close",
+            "back",
+            "forward",
             "go-up",
             "go-down",
             "fill",
@@ -503,6 +505,14 @@ impl Workspace {
                         p.send_with_command = v;
                     },
                 ),
+                &theme,
+            )
+            .into_any_element(),
+            ui::setting(
+                "Type where the mouse is",
+                Some("A block is chosen when you point at it, without a click".into()),
+                ui::toggle("focus-follows", prefs.focus_follows, &theme)
+                    .on_click(|_, _, cx| Prefs::change(cx, |p| p.focus_follows = !p.focus_follows)),
                 &theme,
             )
             .into_any_element(),

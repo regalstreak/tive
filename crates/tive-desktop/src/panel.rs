@@ -555,7 +555,7 @@ impl Workspace {
     }
 
     /// A point of the window, from the corner of the page.
-    fn on_page(&self, at: gpui::Point<gpui::Pixels>) -> (f32, f32) {
+    pub fn on_page(&self, at: gpui::Point<gpui::Pixels>) -> (f32, f32) {
         (f32::from(at.x) - self.page_at.0, f32::from(at.y) - self.page_at.1)
     }
 }

@@ -358,3 +358,24 @@ fn a_terminal_says_which_port_its_program_listens_on() {
     app.send(json!({"type": "terminal_input", "terminal": terminal, "data": BASE64_STANDARD.encode("\u{3}")}));
     app.wait(from, "the port to be gone", has(json!([])));
 }
+
+#[test]
+fn a_large_paste_arrives_whole() {
+    let bridge = Bridge::start();
+    let project = bridge.project("a");
+    let mut app = bridge.connect();
+    let (sid, _) = app.new_chat(&project);
+    let from = app.mark();
+    app.send(json!({"type": "terminal_new", "sid": sid}));
+    let terminal = text(&app.wait_type(from, "terminal_started"), "terminal").to_owned();
+    view(&mut app, &terminal);
+    // A program that is slow to begin with, and reads until a line that ends it.
+    run(&mut app, &terminal, "stty -echo; echo ready$((40+2)); sleep 1; sed '/^END$/q' > big; echo read$((40+2))");
+    read_until(&mut app, &terminal, from, "ready42");
+    let lines: String = (0..20_000).map(|at| format!("line {at} {}\r", "x".repeat(40))).collect();
+    let at = app.mark();
+    app.send(json!({"type": "terminal_input", "terminal": terminal, "data": BASE64_STANDARD.encode(format!("{lines}END\r"))}));
+    read_until(&mut app, &terminal, at, "read42");
+    let arrived = std::fs::read_to_string(std::path::Path::new(&project).join("big")).unwrap();
+    assert!(arrived == format!("{lines}END\r").replace('\r', "\n"), "{} of {} bytes", arrived.len(), lines.len() + 4);
+}

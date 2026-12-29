@@ -151,6 +151,10 @@ pub struct Workspace {
     pub followed: crate::tabs::Followed,
     /// What was closed lately, the last one at the end.
     pub closed: Vec<crate::tabs::Closed>,
+    /// The chats and tabs that were looked at, in order.
+    pub trail: tive_core::trail::Trail<(String, usize)>,
+    /// The block that the mouse was over last.
+    pub pointed: Option<String>,
     /// The corner of the page in the window.
     pub page_at: (f32, f32),
     pub changes: Option<Changes>,
@@ -328,6 +332,8 @@ impl Workspace {
             put_away: None,
             followed: crate::tabs::Followed::default(),
             closed: Vec::new(),
+            trail: Default::default(),
+            pointed: None,
             page_at: (0., 0.),
             changes: None,
             files: None,
@@ -1464,6 +1470,11 @@ impl Workspace {
 
     fn with_actions(&self, root: gpui::Div, cx: &mut Context<Self>) -> gpui::Div {
         root.on_action(cx.listener(|this, _: &NewChat, window, cx| this.new_chat(None, window, cx)))
+            .on_mouse_move(cx.listener(|this, event: &gpui::MouseMoveEvent, window, cx| {
+                if event.pressed_button.is_none() {
+                    this.follow_mouse(event.position, window, cx);
+                }
+            }))
             .on_action(cx.listener(|this, _: &SearchChats, window, cx| this.search_chats(window, cx)))
             .on_action(cx.listener(|this, _: &CommandPalette, window, cx| {
                 this.show_palette(Kind::Commands, window, cx);
@@ -1601,6 +1612,7 @@ impl Workspace {
 
 impl Render for Workspace {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.note_place(cx);
         let theme = Theme::new(window.appearance());
         let prefs = cx.global::<Prefs>();
         let (sidebar_hidden, return_sends) = (prefs.sidebar_hidden, !prefs.send_with_command);

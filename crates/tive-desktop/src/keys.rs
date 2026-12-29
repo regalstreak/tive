@@ -100,6 +100,8 @@ pub enum BlockAction {
     PreviousTab,
     ToNewTab,
     UndoClose,
+    WentBack,
+    WentForward,
     Fill,
     Float,
     Back,
@@ -176,6 +178,8 @@ shortcuts! {
     "split-down", "Split terminal downwards", "cmd-shift-d", None, SplitDown;
     "go-up", "Go to what is above", "alt-cmd-up", None, OnBlock(BlockAction::GoUp);
     "go-down", "Go to what is below", "alt-cmd-down", None, OnBlock(BlockAction::GoDown);
+    "back", "Back to where I was", "cmd-[", None, OnBlock(BlockAction::WentBack);
+    "forward", "Forward again", "cmd-]", None, OnBlock(BlockAction::WentForward);
     "undo-close", "Bring back what was closed", "cmd-shift-t", None, OnBlock(BlockAction::UndoClose);
     "project-tab", "New tab for this project", "alt-cmd-n", None, OnBlock(BlockAction::AddTab);
     "close-project-tab", "Close this tab of the project", "", None, OnBlock(BlockAction::CloseTab);

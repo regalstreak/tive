@@ -348,6 +348,35 @@ impl Workspace {
         }
     }
 
+    /// Remembers which chat and which tab is looked at, for the way back.
+    pub fn note_place(&mut self, cx: &Context<Self>) {
+        if self.page == Page::Chat
+            && let Some(sid) = self.transcript.read(cx).replica.open.clone()
+        {
+            self.trail.note((sid, self.blocks.layout.active()));
+        }
+    }
+
+    fn go_along(&mut self, forward: bool, window: &mut Window, cx: &mut Context<Self>) {
+        if self.page != Page::Chat {
+            self.page = Page::Chat;
+            return self.focus_main(window, cx);
+        }
+        let replica = &self.transcript.read(cx).replica;
+        let place = self.trail.go(forward, |(sid, _)| replica.sessions.iter().any(|row| row.sid == *sid)).cloned();
+        let Some((sid, tab)) = place else {
+            let end = if forward { "There is nothing ahead" } else { "There is nothing before this" };
+            return self.show_toast(end.into(), cx);
+        };
+        if replica.open.as_ref() != Some(&sid) {
+            self.open(&sid, window, cx);
+        }
+        if tab != self.blocks.layout.active() && tab < self.blocks.layout.tabs().len() {
+            self.show_tab(tab, window, cx);
+        }
+        cx.notify();
+    }
+
     /// Brings back what was closed last, or one terminal, to where it was.
     pub fn undo_close(&mut self, shell: Option<&str>, window: &mut Window, cx: &mut Context<Self>) {
         self.closed.retain(|closed| (closed.shell.is_none() && closed.page.is_none()) || closed.at.elapsed() < UNDO);
@@ -424,6 +453,25 @@ impl Workspace {
         }
     }
 
+    /// The mouse moved: the block it is over now is typed in, if the user wants that.
+    pub fn follow_mouse(&mut self, at: gpui::Point<gpui::Pixels>, window: &mut Window, cx: &mut Context<Self>) {
+        let is_busy =
+            self.palette.is_some() || self.icon_panel.is_some() || self.find.is_some() || self.voice.is_some();
+        if !cx.global::<Prefs>().focus_follows || self.page != Page::Chat || is_busy || !window.is_window_active() {
+            return;
+        }
+        let (x, y) = self.on_page(at);
+        // What floats is drawn last, and lies above the others.
+        let (placed, _) = self.blocks.layout.places(self.blocks.room());
+        let over = placed.iter().rev().find(|stack| stack.bounds.has(x, y)).map(|stack| stack.shown().to_owned());
+        if std::mem::replace(&mut self.pointed, over.clone()) == over {
+            return;
+        }
+        if let Some(id) = over.filter(|id| *id != self.block_in_use(window, cx)) {
+            self.go_to_block(&id, window, cx);
+        }
+    }
+
     /// To the block beside this one. False if there is none.
     pub fn go_beside(&mut self, side: Side, window: &mut Window, cx: &mut Context<Self>) -> bool {
         let from = self.block_in_use(window, cx);
@@ -452,6 +500,7 @@ impl Workspace {
                 layout.add_tab("");
                 layout.place(&id, &Spot::Edge(Side::Left));
             }
+            Do::WentBack | Do::WentForward => return self.go_along(action == Do::WentForward, window, cx),
             Do::UndoClose => return self.undo_close(None, window, cx),
             Do::Fill => layout.toggle_zoom(&id),
             Do::Float => return self.toggle_float(&id, cx),
