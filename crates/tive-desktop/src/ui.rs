@@ -11,6 +11,7 @@ use gpui::{
 
 use crate::glass::{Glass, Material as _};
 use crate::input::TextInput;
+use crate::lang::tr;
 use crate::theme::Theme;
 
 /// Outline icons on a 24 point grid.
@@ -355,7 +356,7 @@ pub fn row(height: f32) -> gpui::Pixels {
 /// A few words that show while the mouse rests on it, and that a screen reader says after its name.
 pub trait Hinted: StatefulInteractiveElement + Sized {
     fn hint(self, text: impl Into<SharedString>) -> Self {
-        let text = text.into();
+        let text = tr(text);
         self.aria_description(text.clone()).tooltip(tip_of(text))
     }
 }
@@ -429,7 +430,7 @@ pub fn primary(id: impl Into<ElementId>, label: impl Into<SharedString>, theme: 
 }
 
 fn plain_button(id: impl Into<ElementId>, label: impl Into<SharedString>) -> Stateful<Div> {
-    let label = label.into();
+    let label = tr(label);
     div()
         .id(id)
         .when(!label.is_empty(), |d| d.aria_label(label.clone()))
@@ -449,7 +450,7 @@ pub fn icon_button(id: impl Into<ElementId>, name: &'static str, theme: &Theme) 
     div()
         .id(id)
         .reachable(theme)
-        .aria_label(said(name).to_owned())
+        .aria_label(tr(said(name).to_owned()))
         .flex_none()
         .size(px(28.))
         .flex()
@@ -578,10 +579,10 @@ pub fn page(title: &'static str, theme: &Theme) -> Div {
             .line_height(words(30.))
             .font_weight(FontWeight::SEMIBOLD)
             .id(title)
-            .aria_label(title)
+            .aria_label(tr(title))
             .role(gpui::Role::Heading)
             .aria_level(1)
-            .child(title),
+            .child(tr(title)),
     )
 }
 
@@ -593,10 +594,10 @@ pub fn section(title: &'static str, theme: &Theme) -> Stateful<Div> {
         .font_weight(FontWeight::MEDIUM)
         .text_color(theme.muted)
         .id(title)
-        .aria_label(title)
+        .aria_label(tr(title))
         .role(gpui::Role::Heading)
         .aria_level(2)
-        .child(title)
+        .child(tr(title))
 }
 
 /// A rounded box holding rows separated by lines.
@@ -610,11 +611,12 @@ pub fn card(rows: impl IntoIterator<Item = gpui::AnyElement>, theme: &Theme) -> 
 }
 
 pub fn setting(label: &'static str, detail: Option<String>, control: impl IntoElement, theme: &Theme) -> Stateful<Div> {
+    let (name, label, detail) = (label, tr(label), detail.map(tr));
     // What is in it is announced with these words, as a switch has none of its own.
     div()
-        .id(ElementId::Name(format!("setting {label}").into()))
+        .id(ElementId::Name(format!("setting {name}").into()))
         .role(gpui::Role::Group)
-        .aria_label(label)
+        .aria_label(label.clone())
         .when_some(detail.clone(), |d, detail| d.aria_description(detail))
         .px_4()
         .py(px(10.))

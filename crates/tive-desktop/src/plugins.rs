@@ -14,6 +14,7 @@ use tive_core::parts::{OpenView, Plugin};
 
 use crate::blocks::Block;
 use crate::glass::{Glass, Material as _};
+use crate::lang::tr;
 use crate::panel::EDGE;
 use crate::parts::{Parts, PartsEvent};
 use crate::settings::tile;
@@ -564,7 +565,7 @@ impl Workspace {
                     }
                 }),
             );
-            let words = div().flex_1().min_w_0().truncate().child(format!("Opens {kinds}{more}"));
+            let words = div().flex_1().min_w_0().truncate().child(tr(format!("Opens {kinds}{more}")));
             div().flex().items_center().gap(px(10.)).child(words).child(toggle)
         });
         let problem = plugin.problem.clone().map(|why| div().line_clamp(5).text_color(theme.removed).child(why));

@@ -19,6 +19,7 @@ use tive_core::kind;
 
 use crate::glass::{Glass, Material as _};
 use crate::input::{InputEvent, TextInput};
+use crate::lang::tr;
 use crate::motion::{self, FADE, SHIFT};
 use crate::panel::{EDGE, Tool};
 use crate::panes::{Editor, Viewer};
@@ -683,7 +684,7 @@ impl Workspace {
         });
         let file = files.shown.as_ref().map(|shown| self.render_file(files, shown, !wide, theme, cx));
         let nothing = (wide && !has_file).then(|| {
-            div().flex_1().flex().items_center().justify_center().text_color(theme.faint).child("Choose a file")
+            div().flex_1().flex().items_center().justify_center().text_color(theme.faint).child(tr("Choose a file"))
         });
         div().size_full().flex().children(tree).children(file).children(nothing).into_any_element()
     }
@@ -737,7 +738,7 @@ impl Workspace {
             .flex_col()
             .text_size(ui::words(12.5))
             .child(search)
-            .when(none, |d| d.child(div().p_4().text_color(theme.faint).child("No file fits")))
+            .when(none, |d| d.child(div().p_4().text_color(theme.faint).child(tr("No file fits"))))
             .child(list.flex_1().min_h_0().pb_2())
     }
 
@@ -881,7 +882,7 @@ impl Workspace {
             })
             .when(editing && shown.is_behind, |d| {
                 let says =
-                    div().flex_none().text_size(ui::words(12.)).text_color(theme.accent).child("Changed meanwhile");
+                    div().flex_none().text_size(ui::words(12.)).text_color(theme.accent).child(tr("Changed meanwhile"));
                 d.child(says).child(
                     small("save-anyway", "Save over it")
                         .on_click(cx.listener(|this, _, _, cx| this.save_file_over(true, cx))),
@@ -955,7 +956,7 @@ impl Workspace {
                     .justify_center()
                     .gap(px(12.))
                     .child(ui::file_icon(&shown.path, &theme).size(px(44.)))
-                    .child(div().text_color(theme.muted).child(format!("Cannot be shown here · {}", weight(*size))))
+                    .child(div().text_color(theme.muted).child(tr(format!("Cannot be shown here · {}", weight(*size)))))
                     .child({
                         let path = shown.path.clone();
                         ui::button("inside-file", "Look inside", &theme).on_click(cx.listener(move |this, _, _, cx| {

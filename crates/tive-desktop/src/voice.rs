@@ -14,6 +14,7 @@ use tive_core::replica::SpeechModel;
 
 use crate::glass::{Glass, Material as _};
 use crate::input::{InputEvent, TextInput};
+use crate::lang::tr;
 use crate::mic::Mic;
 use crate::motion;
 use crate::prefs::Prefs;
@@ -513,7 +514,7 @@ impl Workspace {
                         .bg(theme.accent.opacity(0.18))
                         .text_size(ui::words(11.))
                         .text_color(theme.accent)
-                        .child("Recommended"),
+                        .child(tr("Recommended")),
                 )
             });
         let progress = (model.state == "loading").then(|| {
@@ -564,7 +565,7 @@ impl Workspace {
                             .flex_1()
                             .text_size(ui::words(12.))
                             .text_color(theme.muted)
-                            .child("It stays on this computer, readable only by you."),
+                            .child(tr("It stays on this computer, readable only by you.")),
                     )
                     .child(
                         ui::button("get-key", "Get a free key", &theme)
@@ -588,7 +589,7 @@ fn used(is_chosen: bool, id: &str, theme: &Theme) -> gpui::Stateful<gpui::Div> {
             .flex()
             .items_center()
             .gap(px(7.))
-            .child("In use")
+            .child(tr("In use"))
             .child(ui::icon("check", theme).size(px(13.)).text_color(theme.accent)),
         false => ui::button(id, "Use", theme),
     }

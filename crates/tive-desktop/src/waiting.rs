@@ -9,6 +9,7 @@ use serde_json::{Value, json};
 use tive_core::replica::{Block, BlockKind, BlockState, Queued, Usage, summary};
 
 use crate::glass::{Glass, Material as _};
+use crate::lang::tr;
 use crate::motion;
 use crate::palette::tidy_title;
 use crate::theme::Theme;
@@ -251,14 +252,14 @@ impl Workspace {
         let editing = self.editing.is_some().then(|| {
             strip("editing".into())
                 .child(ui::icon("edit", &theme).size(px(13.)))
-                .child(div().flex_1().min_w_0().truncate().child("The replies after it are put aside"))
+                .child(div().flex_1().min_w_0().truncate().child(tr("The replies after it are put aside")))
                 .children((changed > 0).then(|| {
                     let on = self.undoes_files;
                     div()
                         .flex()
                         .items_center()
                         .gap(px(7.))
-                        .child(format!("Also undo {changed} file{}", if changed == 1 { "" } else { "s" }))
+                        .child(tr(format!("Also undo {changed} file{}", if changed == 1 { "" } else { "s" })))
                         .child(ui::toggle("undoes-files", on, &theme).aria_label("Files go back as well").on_click(
                             cx.listener(|this, _, _, cx| {
                                 this.undoes_files = !this.undoes_files;
@@ -688,16 +689,16 @@ impl Workspace {
                         .text_size(ui::words(13.))
                         .font_weight(FontWeight::MEDIUM)
                         .text_color(theme.text)
-                        .child("Context"),
+                        .child(tr("Context")),
                 )
                 .child(bar(share, color, &theme))
                 .child(line("Used", format!("{} of {}", thousands(usage.used), thousands(usage.size))))
                 .child(line("Left", format!("{}%", (left * 100.).round())))
                 .children(usage.cost.filter(|cost| *cost > 0.).map(|cost| line("Cost", dollars(cost))))
                 .child(div().h(px(1.)).bg(theme.hairline))
-                .child(div().text_size(ui::words(13.)).font_weight(FontWeight::MEDIUM).child("Your plan"))
+                .child(div().text_size(ui::words(13.)).font_weight(FontWeight::MEDIUM).child(tr("Your plan")))
                 .when(limits.is_empty(), |d| {
-                    d.child(div().text_color(theme.muted).child(format!("{agent} does not say how much is left")))
+                    d.child(div().text_color(theme.muted).child(tr(format!("{agent} does not say how much is left"))))
                 })
                 .children(limits)
                 .when(!others.is_empty() || month.is_some(), |d| {

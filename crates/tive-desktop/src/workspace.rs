@@ -28,6 +28,7 @@ use crate::find::Find;
 use crate::glass::{Glass, Material as _};
 use crate::input::{InputEvent, TextInput};
 use crate::keys::{self, FocusNext, FocusPrevious, InParallel, *};
+use crate::lang::tr;
 use crate::mac::{self, ComposerEvent, Control, MenuKey};
 use crate::motion::{self, Glide, between};
 use crate::palette::{
@@ -817,6 +818,7 @@ impl Workspace {
     }
 
     fn show_toast_with(&mut self, text: String, act: Option<ToastAct>, cx: &mut Context<Self>) {
+        let text = crate::lang::tr(text).to_string();
         self.toasts += 1;
         let id = self.toasts;
         mac::announce(&text);
@@ -1411,7 +1413,7 @@ impl Workspace {
                         .pr(px(10.))
                         .text_size(ui::words(12.))
                         .text_color(theme.faint)
-                        .child("In terminal"),
+                        .child(tr("In terminal")),
                 )
             })
             .children(self.render_usage_button(theme, cx))
@@ -1432,7 +1434,7 @@ impl Workspace {
                 .flex()
                 .items_center()
                 .gap(px(9.))
-                .child("Go on with")
+                .child(tr("Go on with"))
                 .child(ui::agent_icon(&id, &theme).size(px(22.)).text_color(theme.text))
                 .child(agent);
             let detail = format!("It will be told what was said in “{}”", tidy_title(&from));
@@ -1456,7 +1458,7 @@ impl Workspace {
             div()
                 .id("place")
                 .reachable(&theme)
-                .aria_label(if copies { "Works in its own copy" } else { "Works in the project" })
+                .aria_label(tr(if copies { "Works in its own copy" } else { "Works in the project" }))
                 .occlude()
                 .h(ui::row(26.))
                 .px(px(10.))
@@ -1474,7 +1476,7 @@ impl Workspace {
                 .hint("A copy on its own branch keeps agents out of each other's way")
                 .on_click(cx.listener(move |this, _, _, cx| this.command("set_worktree", json!({"on": !copies}), cx)))
                 .child(ui::icon("branch", &theme).size(px(13.)))
-                .child(if copies { "Works in its own copy" } else { "Works in the project" })
+                .child(tr(if copies { "Works in its own copy" } else { "Works in the project" }))
         });
         let line = div()
             .flex()
@@ -1485,7 +1487,7 @@ impl Workspace {
             .line_height(ui::words(32.))
             .font_weight(FontWeight::MEDIUM)
             .text_color(theme.text)
-            .child("What should we build in")
+            .child(tr("What should we build in"))
             .child(
                 div()
                     .id("headline-folder")
@@ -1563,7 +1565,7 @@ impl Workspace {
                 .pb(px(6.))
                 .text_size(ui::words(12.))
                 .text_color(theme.faint)
-                .child("Pick up where you left off");
+                .child(tr("Pick up where you left off"));
             div().text_size(ui::words(13.)).child(label).children(rows)
         })
     }

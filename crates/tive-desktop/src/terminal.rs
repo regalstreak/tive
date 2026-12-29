@@ -29,6 +29,7 @@ use crate::input::{InputEvent, TextInput};
 use crate::keys::{
     ClearTerminal, Copy, CopyColored, FindInChat, FocusDown, FocusLeft, FocusRight, FocusUp, Paste, ResetTerminal,
 };
+use crate::lang::tr;
 use crate::motion::{Glide, between};
 use crate::palette::Kind;
 use crate::panel::{EDGE, Held, Tool};
@@ -903,7 +904,7 @@ impl Render for Terminal {
                 .glass(Glass::Menu, 9., &theme)
                 .text_size(ui::words(12.))
                 .text_color(theme.accent)
-                .child(format!("Typing in {} terminals", self.together))
+                .child(tr(format!("Typing in {} terminals", self.together)))
         });
         let is_other = !self.glanced_at && self.room.is_some_and(|room| room != self.engine.size());
         let sized = self.sized_for.clone().filter(|_| is_other && self.zoom == 1.).map(|name| {
@@ -919,7 +920,7 @@ impl Render for Terminal {
                 .glass(Glass::Menu, 9., &theme)
                 .text_size(ui::words(12.))
                 .text_color(theme.text)
-                .child(format!("As large as on {name}. Use it here"))
+                .child(tr(format!("As large as on {name}. Use it here")))
                 .on_click(cx.listener(|this, _, _, cx| {
                     cx.emit(Say(json!({"type": "terminal_take", "terminal": this.id})));
                 }))

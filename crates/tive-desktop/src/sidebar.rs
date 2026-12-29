@@ -16,6 +16,7 @@ use crate::beside::Dragged;
 use crate::glass::{Glass, Material as _};
 use crate::input::InputEvent;
 use crate::keys::{NewChat, OpenAgents, OpenSchedules, OpenSettings, ToggleSidebar};
+use crate::lang::tr;
 use crate::motion::{self, FADE, SHIFT};
 use crate::palette::{Kind, folder_name, search, tidy_title};
 use crate::prefs::Prefs;
@@ -214,7 +215,8 @@ fn doing(activity: &str) -> &str {
 pub fn tip(id: &str, cx: &gpui::App) -> String {
     let Some(shortcut) = crate::keys::find(id) else { return String::new() };
     let keys = shortcut.display(cx.global::<Prefs>());
-    if keys.is_empty() { shortcut.label.into() } else { format!("{}  {keys}", shortcut.label) }
+    let label = tr(shortcut.label);
+    if keys.is_empty() { label.to_string() } else { format!("{label}  {keys}") }
 }
 
 /// The sidebar as a view of its own, drawn again only when the workspace has
@@ -542,7 +544,7 @@ impl Workspace {
                     .overflow_y_scroll()
                     .track_scroll(&self.sidebar_scroll)
                     .when(is_empty && searching, |d| {
-                        d.child(div().px_4().pt_2().text_color(theme.muted).child("No chats found"))
+                        d.child(div().px_4().pt_2().text_color(theme.muted).child(tr("No chats found")))
                     })
                     .child(div().relative().w_full().h(px(height)).children(left).children(highlight).children(shown)),
             )
@@ -572,7 +574,7 @@ impl Workspace {
                         Some(computer) => d.child(computer),
                         None if connected => d,
                         None => d.child(
-                            div().pr_2().text_size(ui::words(12.)).text_color(theme.working).child("Connecting…"),
+                            div().pr_2().text_size(ui::words(12.)).text_color(theme.working).child(tr("Connecting…")),
                         ),
                     }),
             )
@@ -771,7 +773,7 @@ impl Workspace {
                     .children(mark.map(|mark| render_mark(mark, &theme)))
                     .children(more.filter(|_| live).map(|more| {
                         let label = if more > 0 { format!("{more} more") } else { "Show less".into() };
-                        quiet(label.clone())
+                        quiet(tr(label.clone()).to_string())
                             .id("more")
                             .reachable(&theme)
                             .aria_label(label.clone())
@@ -793,11 +795,11 @@ impl Workspace {
                 .text_size(ui::words(12.))
                 .font_weight(FontWeight::MEDIUM)
                 .text_color(theme.muted)
-                .child(label)
+                .child(tr(label))
                 .into_any_element(),
             Row::Archived { hidden } => {
                 let label: String = if hidden == 0 { "Hide archived".into() } else { format!("{hidden} archived") };
-                let head = heading(line).aria_label(label.clone()).child(label).when(live, |d| {
+                let head = heading(line).aria_label(tr(label.clone())).child(tr(label)).when(live, |d| {
                     d.on_click(cx.listener(|this, _, _, cx| {
                         this.show_archived = !this.show_archived;
                         cx.notify();
@@ -808,7 +810,7 @@ impl Workspace {
             Row::Later { hidden } => {
                 let label: String =
                     if hidden == 0 { "Hide those for later".into() } else { format!("{hidden} for later") };
-                let head = heading(line).aria_label(label.clone()).child(label).when(live, |d| {
+                let head = heading(line).aria_label(tr(label.clone())).child(tr(label)).when(live, |d| {
                     d.on_click(cx.listener(|this, _, _, cx| {
                         this.show_later = !this.show_later;
                         cx.notify();
@@ -822,7 +824,7 @@ impl Workspace {
                     1 => "1 older project".to_owned(),
                     _ => format!("{hidden} older projects"),
                 };
-                let head = heading(line).aria_label(label.clone()).child(label).when(live, |d| {
+                let head = heading(line).aria_label(tr(label.clone())).child(tr(label)).when(live, |d| {
                     d.on_click(cx.listener(|this, _, _, cx| {
                         this.show_older = !this.show_older;
                         cx.notify();
@@ -925,7 +927,7 @@ impl Workspace {
                 .text_color(if is_on { theme.text } else { theme.muted })
                 .hover(move |s| s.text_color(theme.text))
                 .child(render_mark(mark, &theme))
-                .child(format!("{count} {}", if count == 1 { one } else { many }))
+                .child(tr(format!("{count} {}", if count == 1 { one } else { many })))
                 .on_click(cx.listener(move |this, _, _, cx| {
                     this.filter = (this.filter != Some(mark)).then_some(mark);
                     this.sidebar_scroll.set_offset(Point::default());
@@ -998,7 +1000,7 @@ impl Workspace {
                 // Where the keyboard goes when it is what opened this.
                 .when(id == "pin", |d| d.track_focus(&self.menu_focus))
                 .reachable(&theme)
-                .aria_label(label)
+                .aria_label(tr(label))
                 .px_3()
                 .h(ui::row(30.))
                 .flex()
@@ -1006,7 +1008,7 @@ impl Workspace {
                 .rounded(px(8.))
                 .cursor_pointer()
                 .hover(move |s| s.bg(theme.active))
-                .child(label)
+                .child(tr(label))
         };
         let [rename, copy, put_away, pin] = [(); 4].map(|()| menu.sid.clone());
         let row = self.transcript.read(cx).replica.sessions.iter().find(|s| s.sid == menu.sid);

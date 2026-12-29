@@ -51,6 +51,7 @@ const SETTINGS: &[Setting] = &[
     setting("sidebar-width", "sidebarWidth", "in points", Kind::Number(180., 600.)),
     setting("send-with-command", "sendWithCommand", "Return starts a new line, and with cmd it sends", Kind::Switch),
     setting("focus-follows", "focusFollows", "typing goes to where the mouse is", Kind::Switch),
+    setting("language", "language", "such as Deutsch; empty for English", Kind::Text),
     setting(
         "tabs-at",
         "tabsAt",

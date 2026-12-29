@@ -57,7 +57,7 @@ impl Workspace {
         let prefs = cx.global::<Prefs>();
         let of = |name: &'static str, does: Does| {
             let shortcut = keys::find(name)?;
-            Some((shortcut.label.to_owned(), shortcut.display(prefs), does))
+            Some((crate::lang::tr(shortcut.label).to_string(), shortcut.display(prefs), does))
         };
         let mut all: Vec<_> = own(&block).iter().filter_map(|name| of(name, Does::Action(name))).collect();
         let floats = self.blocks.layout.layer_of(id).is_some();
@@ -162,7 +162,7 @@ impl Workspace {
         let more = ["fill", "chat-left", "chat-right", "anywhere"];
         let all = own(&block).iter().chain(&more).filter_map(|name| {
             let shortcut = keys::find(name)?;
-            Some((shortcut.display(prefs), shortcut.label)).filter(|(key, _)| !key.is_empty())
+            Some((shortcut.display(prefs), crate::lang::tr(shortcut.label))).filter(|(key, _)| !key.is_empty())
         });
         let mut room = width - 20.;
         let all: Vec<_> = all

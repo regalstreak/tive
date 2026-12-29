@@ -7,6 +7,7 @@ use tive_core::replica::{SessionRow, roster};
 
 use crate::changes::counts;
 use crate::glass::{Glass, Material as _};
+use crate::lang::tr;
 use crate::palette::tidy_title;
 use crate::sidebar::{ago, folder_of, project};
 use crate::theme::{MONO, Theme};
@@ -84,12 +85,12 @@ impl Workspace {
                     .text_size(ui::words(22.))
                     .line_height(ui::words(30.))
                     .font_weight(FontWeight::SEMIBOLD)
-                    .child("All agents"),
+                    .child(tr("All agents")),
             );
         if is_empty {
             let nothing = div().flex_1().flex().items_center().justify_center().text_color(theme.muted);
             return page
-                .child(nothing.child("Nothing going on. What agents do in any project shows up here."))
+                .child(nothing.child(tr("Nothing going on. What agents do in any project shows up here.")))
                 .into_any_element();
         }
         page.child(

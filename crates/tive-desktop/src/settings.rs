@@ -7,6 +7,7 @@ use tive_core::replica::Listed;
 use crate::glass::{Glass, Material as _};
 use crate::input::TextInput;
 use crate::keys;
+use crate::lang::tr;
 use crate::mac;
 use crate::prefs::{Appearance, Prefs};
 use crate::sidebar::drag_window;
@@ -45,7 +46,7 @@ pub fn choices<T: Copy + PartialEq + 'static>(
         div()
             .id((id, ix))
             .reachable(&theme)
-            .aria_label(*label)
+            .aria_label(tr(*label))
             .role(gpui::Role::RadioButton)
             .aria_toggled(if value == current { gpui::Toggled::True } else { gpui::Toggled::False })
             .px_3()
@@ -62,7 +63,7 @@ pub fn choices<T: Copy + PartialEq + 'static>(
                 Prefs::change(cx, |prefs| choose(value, prefs));
                 cx.global::<Prefs>().show_appearance();
             })
-            .child(*label)
+            .child(tr(*label))
     });
     div().flex_none().p(px(2.)).flex().glass(Glass::Card, 10., &theme).children(options)
 }
@@ -291,7 +292,7 @@ impl Workspace {
             div()
                 .id(label)
                 .reachable(&theme)
-                .aria_label(label)
+                .aria_label(tr(label))
                 .h(ui::row(32.))
                 .px(px(10.))
                 .flex()
@@ -327,7 +328,7 @@ impl Workspace {
                     cx.notify();
                 }))
                 .child(ui::icon(icon, &theme).text_color(color))
-                .child(label)
+                .child(tr(label))
                 .children((tab == SettingsTab::About && self.has_update(cx)).then(|| ui::dot(theme.accent)))
         });
         let page_shown = self.page;
@@ -347,7 +348,7 @@ impl Workspace {
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .on_click(cx.listener(move |this, _, window, cx| this.show_page(page_shown, window, cx)))
             .child(ui::icon("back", &theme).size(px(14.)))
-            .child("Back");
+            .child(tr("Back"));
         div()
             .w(px(width))
             .h_full()
@@ -393,7 +394,7 @@ impl Workspace {
             div()
                 .id(label)
                 .reachable(&theme)
-                .aria_label(label)
+                .aria_label(tr(label))
                 .px_3()
                 .h(ui::row(24.))
                 .flex()
@@ -406,7 +407,7 @@ impl Workspace {
                 .on_click(cx.listener(move |this, _, _, cx| {
                     this.request(json!({"type": "settings_set", "steers": !value}), cx);
                 }))
-                .child(label)
+                .child(tr(label))
         });
         div().flex_none().p(px(2.)).flex().glass(Glass::Card, 10., &theme).children(options)
     }
@@ -416,7 +417,7 @@ impl Workspace {
         let now = self.transcript.read(cx).replica.undo_for.unwrap_or(60);
         let times = [("15 s", 15), ("A minute", 60), ("10 minutes", 600), ("An hour", 3600)];
         let times = times.into_iter().map(|(label, seconds)| {
-            ui::tab(("undo-for", seconds as usize), label, seconds == now, &theme)
+            ui::tab(("undo-for", seconds as usize), tr(label), seconds == now, &theme)
                 .when(seconds == now, |d| d.glass(Glass::Chosen, 8., &theme))
                 .on_click(cx.listener(move |this, _, _, cx| {
                     this.request(json!({"type": "settings_set", "undoFor": seconds}), cx);
@@ -901,7 +902,7 @@ impl Workspace {
             let under = [one.runs.clone(), one.license.clone()].into_iter().flatten().collect::<Vec<_>>().join("  ·  ");
             let name = |what: &str| gpui::ElementId::Name(format!("{what} {}", one.id).into());
             let control = match (&one.runs, &one.site) {
-                _ if one.added && !one.newer => div().text_color(theme.muted).child("Added").into_any_element(),
+                _ if one.added && !one.newer => div().text_color(theme.muted).child(tr("Added")).into_any_element(),
                 (Some(_), _) => {
                     let entry = one.entry.clone();
                     let add = cx
@@ -948,9 +949,7 @@ impl Workspace {
         });
         let computer = if self.is_here() { "this computer".to_owned() } else { self.computer_name(cx).to_string() };
         ui::page("Add an agent", &theme)
-            .child(div().mt(px(-8.)).mb(px(14.)).text_color(theme.muted).child(
-                format!("Any agent that speaks the Agent Client Protocol works here. They are made by others, and can do on {computer} what you can."),
-            ))
+            .child(div().mt(px(-8.)).mb(px(14.)).text_color(theme.muted).child(tr(format!("Any agent that speaks the Agent Client Protocol works here. They are made by others, and can do on {computer} what you can."))))
             .child(
                 div()
                     .flex()
@@ -997,14 +996,14 @@ impl Workspace {
                     true => div()
                         .id(gpui::ElementId::Name(format!("use {id}").into()))
                         .reachable(&theme)
-                        .aria_label(if is_chosen { "For new chats" } else { "Use for new chats" })
+                        .aria_label(tr(if is_chosen { "For new chats" } else { "Use for new chats" }))
                         .flex()
                         .items_center()
                         .gap(px(7.))
                         .cursor_pointer()
                         .text_color(if is_chosen { theme.text } else { theme.muted })
                         .on_click(move |_, _, cx| Prefs::change(cx, |prefs| prefs.agent = id.clone()))
-                        .child(if is_chosen { "For new chats" } else { "Use for new chats" })
+                        .child(tr(if is_chosen { "For new chats" } else { "Use for new chats" }))
                         .when(is_chosen, |d| d.child(ui::icon("check", &theme).size(px(13.)).text_color(theme.accent)))
                         .into_any_element(),
                     false if login.is_empty() => div().into_any_element(),
@@ -1152,17 +1151,17 @@ impl Workspace {
                     .flex()
                     .flex_col()
                     .gap(px(8.))
-                    .child(div().text_size(ui::words(15.)).font_weight(FontWeight::MEDIUM).child("Scan this with Tive"))
+                    .child(div().text_size(ui::words(15.)).font_weight(FontWeight::MEDIUM).child(tr("Scan this with Tive")))
                     .child(
                         div()
                             .text_color(theme.muted)
-                            .child("Open Tive on your phone and point it here, or copy the link for another computer. It works once, for five minutes. Whatever is connected can do everything you can do on this computer, so only connect your own."),
+                            .child(tr("Open Tive on your phone and point it here, or copy the link for another computer. It works once, for five minutes. Whatever is connected can do everything you can do on this computer, so only connect your own.")),
                     )
                     .children(key_start(&link).map(|start| {
                         div()
                             .text_size(ui::words(12.))
                             .text_color(theme.faint)
-                            .child(format!("The other one should show {start}"))
+                            .child(tr(format!("The other one should show {start}")))
                     }))
                     .child(
                         div()
@@ -1232,7 +1231,7 @@ impl Workspace {
     fn render_shortcuts(&self, theme: Theme, cx: &mut Context<Self>) -> gpui::Div {
         let prefs = cx.global::<Prefs>().clone();
         let mut page = ui::page("Shortcuts", &theme)
-            .child(div().mt(px(-8.)).text_color(theme.muted).child("Click one, then press the new keys."));
+            .child(div().mt(px(-8.)).text_color(theme.muted).child(tr("Click one, then press the new keys.")));
         let file = cx.try_global::<crate::key_file::KeyFile>().cloned().unwrap_or_default();
         let detail = match (file.lines.len(), file.problems.is_empty()) {
             (_, false) => file.problems.join("\n"),
@@ -1436,9 +1435,9 @@ impl Workspace {
         });
         let rows = rows.into_iter().chain(protected);
         ui::page("Bridge", &theme)
-            .child(div().mt(px(-8.)).mb(px(14.)).text_color(theme.muted).child(
+            .child(div().mt(px(-8.)).mb(px(14.)).text_color(theme.muted).child(tr(
                 "The helper that runs your agents, also while this window is closed. It starts with your computer.",
-            ))
+            )))
             .child(ui::card(rows, &theme))
     }
 
@@ -1456,7 +1455,7 @@ impl Workspace {
                             .text_size(ui::words(20.))
                             .line_height(ui::words(28.))
                             .font_weight(FontWeight::SEMIBOLD)
-                            .child("Tive"),
+                            .child(tr("Tive")),
                     )
                     .child(div().text_color(theme.muted).child(concat!("Version ", env!("CARGO_PKG_VERSION")))),
             );
@@ -1538,7 +1537,7 @@ impl Workspace {
             .h(px(42.))
             .flex()
             .items_center()
-            .child(div().flex_1().child(shortcut.label))
+            .child(div().flex_1().child(tr(shortcut.label)))
             .child(control)
             .into_any_element()
     }

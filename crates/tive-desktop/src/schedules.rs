@@ -7,6 +7,7 @@ use tive_core::replica::{Model, Schedule};
 
 use crate::glass::{Glass, Material as _};
 use crate::input::TextInput;
+use crate::lang::tr;
 use crate::palette::{Kind, short_path};
 use crate::sidebar::ago;
 use crate::theme::Theme;
@@ -151,9 +152,9 @@ impl Workspace {
                             .text_size(ui::words(22.))
                             .line_height(ui::words(30.))
                             .font_weight(FontWeight::SEMIBOLD)
-                            .child("Schedules"),
+                            .child(tr("Schedules")),
                     )
-                    .child(div().text_color(theme.muted).child("Each run starts a new chat with your prompt")),
+                    .child(div().text_color(theme.muted).child(tr("Each run starts a new chat with your prompt"))),
             )
             .when(!empty, |d| {
                 d.child(
@@ -182,14 +183,14 @@ impl Workspace {
                     div()
                         .text_size(ui::words(15.))
                         .font_weight(FontWeight::MEDIUM)
-                        .child("Let an agent work on its own"),
+                        .child(tr("Let an agent work on its own")),
                 )
                 .child(
                     div()
                         .max_w(px(340.))
                         .text_center()
                         .text_color(theme.muted)
-                        .child("A summary of last night's changes every morning, or a check that runs every hour."),
+                        .child(tr("A summary of last night's changes every morning, or a check that runs every hour.")),
                 )
                 .child(
                     ui::primary("new-schedule", "New schedule", &theme)
@@ -253,7 +254,7 @@ impl Workspace {
                     .px(px(8.))
                     .text_size(ui::words(12.))
                     .text_color(theme.removed)
-                    .child("Click again to delete")
+                    .child(tr("Click again to delete"))
                     .on_click(cx.listener(move |this, _, _, cx| {
                         cx.stop_propagation();
                         this.deleting = None;

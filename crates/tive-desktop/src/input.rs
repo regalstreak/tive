@@ -205,7 +205,7 @@ impl TextInput {
         Self {
             focus: cx.focus_handle(),
             text: text.to_owned(),
-            placeholder: placeholder.to_owned().into(),
+            placeholder: crate::lang::tr(placeholder.to_owned()),
             multiline: false,
             secret: false,
             selected: text.len()..text.len(),

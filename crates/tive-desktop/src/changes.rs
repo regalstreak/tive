@@ -21,6 +21,7 @@ use tive_core::replica::{LineComment as Comment, Pull, PullRow};
 use crate::glass::{Glass, Material as _};
 use crate::history::Past;
 use crate::input::{InputEvent, TextInput};
+use crate::lang::tr;
 use crate::motion::{self, Glide};
 use crate::palette::tidy_title;
 use crate::panel::{EDGE, Tool};
@@ -727,7 +728,7 @@ impl Workspace {
                 .text_size(ui::words(12.5))
                 .text_color(theme.muted)
                 .child(ui::working("changes-loading", &theme))
-                .child("Reading the repository…")
+                .child(tr("Reading the repository…"))
                 .into_any_element()
         } else {
             match empty {
@@ -808,11 +809,11 @@ impl Workspace {
                     div()
                         .id("undo-turn")
                         .reachable(&theme)
-                        .aria_label(if confirming { "Click again to undo all" } else { "Undo turn" })
+                        .aria_label(tr(if confirming { "Click again to undo all" } else { "Undo turn" }))
                         .cursor_pointer()
                         .text_color(if confirming { theme.removed } else { theme.muted })
                         .hover(move |s| s.text_color(if confirming { theme.removed } else { theme.text }))
-                        .child(if confirming { "Click again to undo all" } else { "Undo turn" })
+                        .child(tr(if confirming { "Click again to undo all" } else { "Undo turn" }))
                         .on_click(cx.listener(|this, _, _, cx| this.undo_change("", cx))),
                 )
             })
@@ -865,7 +866,7 @@ impl Workspace {
                                 .px(px(6.))
                                 .text_size(ui::words(12.))
                                 .text_color(theme.removed)
-                                .child("Click again to undo")
+                                .child(tr("Click again to undo"))
                                 .on_click(cx.listener(move |this, _, _, cx| {
                                     cx.stop_propagation();
                                     this.undo_change(&undoes, cx);
@@ -930,7 +931,7 @@ impl Workspace {
                 .py(px(10.))
                 .text_size(ui::words(12.5))
                 .text_color(theme.faint)
-                .child(format!("and {count} more. Is there a folder that git should leave out, in .gitignore?"))
+                .child(tr(format!("and {count} more. Is there a folder that git should leave out, in .gitignore?")))
                 .into_any_element(),
             Row::Comment(at) => self.render_comment(at, &theme, cx),
             Row::Writing => self.render_writing(&theme, cx),

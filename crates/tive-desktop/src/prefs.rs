@@ -36,6 +36,8 @@ pub struct Prefs {
     /// Which of `theme::ACCENTS`.
     pub accent: usize,
     pub text_size: f32,
+    /// What the app speaks; empty is English.
+    pub language: String,
     pub notifications: bool,
     /// What is heard when an agent needs the user, and when one is done. Of `sound::ALL`.
     pub sound_needs: String,
@@ -156,6 +158,7 @@ impl Default for Prefs {
             appearance: Appearance::Dark,
             accent: 0,
             text_size: 14.,
+            language: String::new(),
             notifications: true,
             sound_needs: String::new(),
             sound_done: String::new(),
@@ -264,6 +267,7 @@ impl Prefs {
         self.show_appearance();
         crate::theme::set_accent(self.accent);
         crate::ui::set_text_size(self.text_size);
+        crate::lang::follow(&self.language);
         crate::theme::set_glass(self.see_through, self.high_contrast || crate::mac::wants_contrast());
         crate::motion::set_quick(self.motion == "quick");
     }

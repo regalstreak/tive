@@ -5,6 +5,7 @@ use std::time::{Duration, Instant};
 use gpui::{AnimationExt as _, AnyElement, Context, FontWeight, Window, div, prelude::*, px};
 
 use crate::glass::{Glass, Material as _};
+use crate::lang::tr;
 use crate::motion;
 use crate::service::{self, Service};
 use crate::theme::Theme;
@@ -174,8 +175,8 @@ impl Workspace {
                 .child(
                     div()
                         .min_w_0()
-                        .child(div().font_weight(FontWeight::MEDIUM).text_color(theme.text).child(title))
-                        .child(div().text_color(theme.muted).child(detail)),
+                        .child(div().font_weight(FontWeight::MEDIUM).text_color(theme.text).child(tr(title)))
+                        .child(div().text_color(theme.muted).child(tr(detail))),
                 )
                 .when(!self.is_here(), |d| {
                     let again = self.is_by_ssh(cx);

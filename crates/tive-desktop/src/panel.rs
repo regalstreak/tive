@@ -10,6 +10,7 @@ use tive_core::layout::{Edge, Rect, Side, Spot};
 use crate::beside::Dragged;
 use crate::blocks::{Block, Drawn, HEAD};
 use crate::glass::{Glass, Material as _};
+use crate::lang::tr;
 use crate::prefs::Prefs;
 use crate::theme::Theme;
 use crate::ui::{self, Hinted as _, Reachable as _};
@@ -250,10 +251,10 @@ impl Workspace {
         match Block::parse(id) {
             Some(Block::Tool(tool)) => {
                 let (.., icon, name) = TOOLS[tool as usize];
-                (name.to_owned(), icon)
+                (tr(name).to_string(), icon)
             }
             Some(Block::Chat(column)) => (self.title_of(column, cx), "chat"),
-            Some(Block::List) => ("Chats".into(), "sidebar"),
+            Some(Block::List) => (tr("Chats").to_string(), "sidebar"),
             Some(Block::View(id)) => {
                 let Some(view) = self.view(&id, cx) else { return ("Closed".into(), "puzzle") };
                 (view.title, ui::known_icon(&view.icon))

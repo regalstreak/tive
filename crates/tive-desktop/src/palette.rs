@@ -15,6 +15,7 @@ use tive_core::replica::{Issue, Model};
 use crate::glass::{Glass, Material as _, more_below};
 use crate::input::{InputEvent, TextInput};
 use crate::keys::{self, SHORTCUTS};
+use crate::lang::tr;
 use crate::mac::Control;
 use crate::motion::{self, Glide, SHIFT};
 use crate::prefs::{Choices, Prefs};
@@ -476,7 +477,7 @@ impl Workspace {
             Kind::Blocks => self.offers(cx),
             Kind::Commands => {
                 let own = SHORTCUTS.iter().filter(|s| s.id != "commands").map(|s| Item {
-                    label: s.label.into(),
+                    label: crate::lang::tr(s.label).to_string(),
                     detail: s.display(prefs),
                     icon: Some(s.icon()),
                     current: false,
@@ -1490,7 +1491,9 @@ impl Workspace {
                 .border_b_1()
                 .border_color(if renames { gpui::transparent_black() } else { theme.hairline })
                 .child(div().flex_1().min_w_0().child(input))
-                .when(renames, |d| d.child(div().text_size(ui::words(12.)).text_color(theme.faint).child("↩ to save"))),
+                .when(renames, |d| {
+                    d.child(div().text_size(ui::words(12.)).text_color(theme.faint).child(tr("↩ to save")))
+                }),
             // Out of sight, but it still takes the arrow keys.
             false => div().absolute().size(px(1.)).overflow_hidden().opacity(0.).child(input),
         };

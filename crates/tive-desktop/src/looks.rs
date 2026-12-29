@@ -232,6 +232,29 @@ impl Workspace {
             .child(step("more", "plus", 1.))
     }
 
+    fn render_languages(&self, theme: Theme, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let now = cx.global::<Prefs>().language.clone();
+        let choose = |name: String, cx: &mut App| {
+            Prefs::change(cx, |prefs| prefs.language = if name == "English" { String::new() } else { name });
+            crate::lang::choose(&cx.global::<Prefs>().language);
+            // The menu bar is made of words as well.
+            crate::keys::apply(cx);
+        };
+        let all = crate::lang::all().into_iter().enumerate().map(|(ix, name)| {
+            let is_now = name == now || now.is_empty() && name == "English";
+            ui::tab(("language", ix), name.clone(), is_now, &theme)
+                .when(is_now, |d| d.glass(Glass::Chosen, 8., &theme))
+                .on_click(move |_, _, cx| choose(name.clone(), cx))
+        });
+        let more = ui::icon_button("own-language", "plus", &theme)
+            .hint("Make another language: a file with all there is to say")
+            .on_click(cx.listener(|this, _, _, cx| match crate::lang::begin() {
+                Ok(path) => crate::changes::open_file(&path, None, cx),
+                Err(error) => this.show_toast(format!("Could not make the file: {error}"), cx),
+            }));
+        div().flex().items_center().gap(px(4.)).children(all.collect::<Vec<_>>()).child(more)
+    }
+
     pub fn render_looks(&self, theme: Theme, window: &mut Window, cx: &mut Context<Self>) -> gpui::Div {
         let _ = window;
         let prefs = cx.global::<Prefs>().clone();
@@ -261,6 +284,7 @@ impl Workspace {
                 "",
                 choices("size", &sizes, prefs.text_size, theme, |v, p| p.text_size = v).into_any_element(),
             ),
+            row("Language", "", self.render_languages(theme, cx).into_any_element()),
             row(
                 "Movement",
                 "It is off as well if your system is set to reduce motion",

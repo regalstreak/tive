@@ -24,6 +24,7 @@ use tive_proto::Role;
 use crate::glass::{Glass, Material as _};
 use crate::input::{InputEvent, TextInput};
 use crate::keys::{Copy, SelectAll};
+use crate::lang::tr;
 use crate::motion::{self, Glide};
 use crate::prefs::Prefs;
 use crate::theme::{COLUMN, MONO, Theme};
@@ -830,7 +831,7 @@ impl Transcript {
                         cx.write_to_clipboard(ClipboardItem::new_string(copied.clone()));
                         cx.emit(Asked::Copied);
                     }))
-                    .child("Copy");
+                    .child(tr("Copy"));
                 let labelled = !language.is_empty();
                 div()
                     .relative()

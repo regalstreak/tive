@@ -11,6 +11,7 @@ use tive_core::layout::{Layout, Rect, Side, Spot};
 use crate::blocks::Block;
 use crate::glass::Material as _;
 use crate::keys::BlockAction;
+use crate::lang::tr;
 use crate::motion;
 use crate::palette::Kind;
 use crate::panel::{Held, Tool};
@@ -326,7 +327,7 @@ impl Workspace {
                 .id(("tab-menu", ix))
                 .when(ix == 0, |d| d.track_focus(&self.menu_focus))
                 .reachable(&theme)
-                .aria_label(label.clone())
+                .aria_label(tr(label.clone()))
                 .px(px(9.))
                 .h(ui::row(30.))
                 .flex()
@@ -334,7 +335,7 @@ impl Workspace {
                 .rounded(px(8.))
                 .cursor_pointer()
                 .hover(move |s| s.bg(theme.active))
-                .child(div().min_w_0().truncate().child(label))
+                .child(div().min_w_0().truncate().child(tr(label)))
                 .on_click(cx.listener(move |this, _, window, cx| this.do_to_tab(at, &does, window, cx)))
         });
         Some(menu.children(items).into_any_element())

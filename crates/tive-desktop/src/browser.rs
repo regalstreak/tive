@@ -18,6 +18,7 @@ use crate::blocks::Block;
 use crate::computers::Forwards;
 use crate::glass::{Glass, Material as _};
 use crate::input::{InputEvent, TextInput};
+use crate::lang::tr;
 use crate::motion::Glide;
 use crate::panel::{EDGE, Held, Tool};
 use crate::panes::{Visit, Web, Wish};
@@ -1394,7 +1395,7 @@ impl Workspace {
                 .justify_center()
                 .gap(px(4.))
                 .p_6()
-                .child(div().font_weight(FontWeight::MEDIUM).text_color(theme.soft).child("This page did not load"))
+                .child(div().font_weight(FontWeight::MEDIUM).text_color(theme.soft).child(tr("This page did not load")))
                 .child(div().text_size(ui::words(12.5)).text_center().text_color(theme.faint).child(why.clone()))
                 .child(ui::button("load-again", "Try again", &theme).mt_3().on_click(cx.listener(
                     move |this, _, window, cx| {
@@ -1421,13 +1422,13 @@ impl Workspace {
         let page = div().flex_1().flex().flex_col().items_center().justify_center().gap(px(4.)).p_6();
         if browser.servers.is_empty() {
             return page
-                .child(div().font_weight(FontWeight::MEDIUM).text_color(theme.soft).child("Nothing is running yet"))
+                .child(div().font_weight(FontWeight::MEDIUM).text_color(theme.soft).child(tr("Nothing is running yet")))
                 .child(
                     div()
                         .text_size(ui::words(12.5))
                         .text_center()
                         .text_color(theme.faint)
-                        .child("Start your app, in the terminal or by asking the agent, and it shows up here"),
+                        .child(tr("Start your app, in the terminal or by asking the agent, and it shows up here")),
                 )
                 .child(
                     ui::button("look-again", "Look again", &theme)
@@ -1451,7 +1452,7 @@ impl Workspace {
                 .hover(move |s| s.bg(theme.hover))
                 .active(move |s| s.bg(theme.pressed))
                 .child(ui::dot(if server.ours { theme.added } else { theme.faint }))
-                .child(div().font_weight(FontWeight::MEDIUM).child(format!("localhost:{}", server.port)))
+                .child(div().font_weight(FontWeight::MEDIUM).child(tr(format!("localhost:{}", server.port))))
                 .child(
                     div()
                         .flex_1()
@@ -1465,7 +1466,7 @@ impl Workspace {
                 .on_click(cx.listener(move |this, _, window, cx| this.visit_in(id, &address, window, cx)))
                 .into_any_element()
         });
-        page.child(div().pb_2().text_color(theme.muted).child("Running on this computer"))
+        page.child(div().pb_2().text_color(theme.muted).child(tr("Running on this computer")))
             .child(div().w_full().max_w(px(380.)).child(ui::card(rows.collect::<Vec<_>>(), &theme)))
             .into_any_element()
     }

@@ -654,7 +654,7 @@ impl Composer {
         // SAFETY: `initWithFrame:` is `NSTextView`'s initializer.
         let text_view: Retained<ComposerText> = unsafe { msg_send![super(text_view), initWithFrame: NSRect::ZERO] };
         text_view.setFont(Some(&font));
-        text_view.setAccessibilityLabel(Some(&NSString::from_str("Message")));
+        text_view.setAccessibilityLabel(Some(&NSString::from_str(&crate::lang::tr("Message"))));
         text_view.setDrawsBackground(false);
         text_view.setRichText(false);
         text_view.setAllowsUndo(true);
@@ -673,7 +673,7 @@ impl Composer {
         scroll.setAutohidesScrollers(true);
         scroll.setDocumentView(Some(&text_view));
 
-        let placeholder = NSTextField::labelWithString(&NSString::from_str("Message Tive"), mtm);
+        let placeholder = NSTextField::labelWithString(&NSString::from_str(&crate::lang::tr("Message Tive")), mtm);
         placeholder.setFont(Some(&font));
         placeholder.setTextColor(Some(&NSColor::placeholderTextColor()));
 

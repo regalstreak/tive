@@ -15,6 +15,7 @@ use unicode_segmentation::UnicodeSegmentation as _;
 
 use crate::glass::{Glass, Material as _};
 use crate::input::{InputEvent, TextInput};
+use crate::lang::tr;
 use crate::prefs::Prefs;
 use crate::sidebar::project;
 use crate::theme::Theme;
@@ -520,7 +521,7 @@ impl Workspace {
                     .min_w_0()
                     .flex_1()
                     .child(div().truncate().font_weight(FontWeight::MEDIUM).child(project(&panel.path).to_owned()))
-                    .child(div().text_size(ui::words(12.)).text_color(theme.faint).child("Project icon")),
+                    .child(div().text_size(ui::words(12.)).text_color(theme.faint).child(tr("Project icon"))),
             );
         Some(
             div()

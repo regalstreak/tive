@@ -7,6 +7,7 @@ use tive_core::replica::{Check, Comment, DEVICE, Pull, PullRow};
 
 use crate::changes::{Changes, counts};
 use crate::glass::{Glass, Material as _};
+use crate::lang::tr;
 use crate::theme::{MONO, Theme};
 use crate::ui::{self, Hinted as _};
 use crate::workspace::Workspace;
@@ -189,7 +190,7 @@ impl Workspace {
                     .text_color(theme.muted)
                     .child(ui::dot(color))
                     .child(div().text_color(theme.soft).child(format!("{state} · #{}", pull.number)))
-                    .child(div().min_w_0().truncate().child(format!("{} into {}", pull.head, pull.base)))
+                    .child(div().min_w_0().truncate().child(tr(format!("{} into {}", pull.head, pull.base))))
                     .children(counts(pull.additions, pull.deletions, &theme)),
             );
         let is_open = matches!(&*pull.state, "open" | "draft");
@@ -245,7 +246,9 @@ impl Workspace {
                     div()
                         .flex_1()
                         .min_w_0()
-                        .child(div().font_weight(FontWeight::MEDIUM).text_color(theme.text).child("Keep an eye on it"))
+                        .child(
+                            div().font_weight(FontWeight::MEDIUM).text_color(theme.text).child(tr("Keep an eye on it")),
+                        )
                         .child(div().text_size(ui::words(12.)).text_color(theme.muted).child(what)),
                 )
                 .child(toggle)

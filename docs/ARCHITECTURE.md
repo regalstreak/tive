@@ -474,6 +474,10 @@ with the bridge, and are the same on every device. The bridge keeps the last
   drawn meanwhile, so none has two sizes. Pages show a picture, chats their last words. The card of a tab is there as well.
 - **The hand anywhere in the window** (`Workspace::listen_to_hand`): the background of the window takes the mouse from what is below it, and
   the window itself is that, so moves, pinches and swipes are listened to from a canvas, before anyone else.
+- **Languages** (`lang.rs`). Words are written in English where they are said, and `tr` finds the translation by them; `{name}` stands for what
+  differs. Buttons, hints, settings, fields and toasts go through it by themselves (`ui.rs`), other words need it. German is in
+  `assets/languages`, others and one's own changes in `~/.tivecode/languages`. A test fails when a translated word is said no more, or
+  an action has none. What the user or an agent wrote is never looked up. Large text is `ui::words` and `ui::row`, not `px`.
 - **Screen readers and the keyboard.** Whatever is `reachable` (`ui.rs`) can be tabbed to and is a button to a screen reader; it needs
   `aria_label`, as GPUI does not take the words inside for its name. `hint` is what shows under the mouse and is said after the name.
   A message is one article with all of its text, a terminal has what is in sight, and both are only made while someone listens

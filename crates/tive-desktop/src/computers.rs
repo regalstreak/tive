@@ -21,6 +21,7 @@ use tokio::sync::mpsc::UnboundedSender;
 use tokio::task::JoinHandle;
 
 use crate::input::{InputEvent, TextInput};
+use crate::lang::tr;
 use crate::theme::Theme;
 use crate::ui::{self, Hinted as _, Reachable as _};
 use crate::welcome::Progress;
@@ -573,7 +574,7 @@ impl Workspace {
                     .flex()
                     .items_center()
                     .gap(px(7.))
-                    .child("In use")
+                    .child(tr("In use"))
                     .child(ui::icon("check", &theme).size(px(13.)).text_color(theme.accent))
                     .into_any_element(),
                 false => ui::button(gpui::ElementId::Name(format!("switch to {key}").into()), "Switch", &theme)
@@ -607,15 +608,13 @@ impl Workspace {
         });
         let rows: Vec<_> = rows.collect();
         let page = ui::page("Devices", &theme)
-            .child(div().mt(px(-8.)).mb(px(18.)).text_color(theme.muted).child(
-                "Work on your other computers from this one, and on this one from your phone. They talk to each other directly where they can, and always encrypted.",
-            ))
+            .child(div().mt(px(-8.)).mb(px(18.)).text_color(theme.muted).child(tr("Work on your other computers from this one, and on this one from your phone. They talk to each other directly where they can, and always encrypted.")))
             .child(ui::card(rows.into_iter().chain([self.render_adding(theme, cx)]).collect::<Vec<_>>(), &theme));
         let phones = match self.is_here() {
             true => self.render_paired(theme, cx),
             false => div()
                 .text_color(theme.muted)
-                .child(format!("That is decided on {}, in its own settings.", self.computer_name(cx))),
+                .child(tr(format!("That is decided on {}, in its own settings.", self.computer_name(cx)))),
         };
         page.child(ui::section(
             if self.is_here() { "What can connect to this computer" } else { "What can connect to it" },
@@ -664,7 +663,7 @@ impl Workspace {
             .flex()
             .flex_col()
             .gap(px(9.))
-            .child(div().font_weight(gpui::FontWeight::MEDIUM).child("Connect another computer"))
+            .child(div().font_weight(gpui::FontWeight::MEDIUM).child(tr("Connect another computer")))
             .child(ui::field(&adding.input, &theme))
             .when(!near.is_empty(), |d| d.child(div().flex().flex_wrap().gap(px(6.)).children(near)))
             .child(
