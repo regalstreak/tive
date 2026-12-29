@@ -606,9 +606,9 @@ fn an_agent_keeps_the_name_it_was_given_over_a_restart() {
     let child = text(&app.wait_type(from, "started_beside"), "block").to_owned();
     app.wait(from, "it to be done", |f| f["type"] == "status" && f["sid"] == *child && f["done"] == true);
     // Nothing is left of the running agent, only its own file, which has no name in it.
-    bridge.stop();
+    bridge.kill();
     std::fs::remove_dir_all(bridge.dir.join("state/live")).ok();
-    bridge.restart();
+    bridge.launch();
     let mut app = bridge.connect();
     let is_named = |f: &Value| {
         f["sessions"].as_array().into_iter().flatten().any(|row| row["sid"] == *child && row["name"] == "Short")

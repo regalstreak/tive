@@ -359,7 +359,7 @@ fn agents_elsewhere_are_told_of_tive_by_the_user_alone() {
 fn a_guest_sees_its_project_and_acts_only_if_it_may() {
     let (bridge, project) = ready();
     // As a project is known: by what runs there.
-    tive(&bridge, &project, &["run", "--name", "server", "--", "echo", "listening"]);
+    tive(&bridge, &project, &["run", "--name", "server", "--wait", "--", "echo", "listening"]);
     let elsewhere = bridge.project("b");
     tive(&bridge, &elsewhere, &["run", "--name", "hidden-one", "--", "echo", "secret words"]);
     let let_in = |words: &[&str]| -> String {
