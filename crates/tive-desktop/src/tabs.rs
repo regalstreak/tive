@@ -659,7 +659,7 @@ impl Workspace {
             self.request(json!({"type": "terminal_reopen", "terminal": shell}), cx);
         }
         if let Some(page) = &closed.page {
-            self.reopen_page(page, cx);
+            self.reopen_page(page);
         }
         for id in closed.before.blocks() {
             if let Some(Block::View(view)) = Block::parse(&id).filter(|_| !closed.after.has(&id)) {
@@ -693,7 +693,6 @@ impl Workspace {
         }
         let in_tool = |tool| self.shows_tool(tool);
         let block = match () {
-            () if self.is_in_browser(window, cx) => Block::Tool(Tool::Browser),
             () if in_tool(Tool::Files) && self.files.as_ref().is_some_and(|files| files.is_typing(window, cx)) => {
                 Block::Tool(Tool::Files)
             }
@@ -711,8 +710,7 @@ impl Workspace {
     pub fn go_to_block(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
         self.choose_block(id, window, cx);
         match Block::parse(id) {
-            Some(Block::Shell(_) | Block::Page(_) | Block::Tool(Tool::Terminal)) => {}
-            Some(Block::Tool(Tool::Browser)) => self.focus_address(window, cx),
+            Some(Block::Shell(_) | Block::Page(_) | Block::Tool(Tool::Terminal | Tool::Browser)) => {}
             _ => self.focus_main(window, cx),
         }
     }

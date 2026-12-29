@@ -12,7 +12,7 @@ use tive_proto::Role;
 use crate::blocks::Block;
 use crate::glass::{Glass, Material as _};
 use crate::motion;
-use crate::panel::{Tool, placed};
+use crate::panel::placed;
 use crate::prefs::Prefs;
 use crate::theme::Theme;
 use crate::ui;
@@ -348,10 +348,6 @@ impl Workspace {
             Some(Block::Page(page)) => match self.still_of(page) {
                 Some(picture) => body.child(img(picture).size_full().object_fit(ObjectFit::Cover)),
                 None => body.child(large_icon("globe", small, &theme)),
-            },
-            Some(Block::Tool(Tool::Browser)) => match self.still_of_browser() {
-                Some(picture) => body.child(img(picture).size_full().object_fit(ObjectFit::Cover)),
-                None => body.child(large_icon(icon, small, &theme)),
             },
             _ => body.child(large_icon(icon, small, &theme)),
         };

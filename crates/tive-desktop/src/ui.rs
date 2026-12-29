@@ -728,21 +728,6 @@ pub fn project_tab(
         .child(div().flex_none().when(!chosen, |d| d.invisible().group_hover("tab", |s| s.visible())).child(close))
 }
 
-/// One of several things open in a tool, with a button to close it.
-pub fn open_tab(
-    id: impl Into<ElementId>,
-    name: impl Into<SharedString>,
-    chosen: bool,
-    tip: &'static str,
-    on_close: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
-    theme: &Theme,
-) -> Stateful<Div> {
-    let close = icon_button("close-tab", "close", theme).size(px(18.)).rounded(px(5.)).hint(tip).on_click(on_close);
-    tab(id, name, chosen, theme)
-        .pr(px(3.))
-        .child(div().flex_none().when(!chosen, |d| d.invisible().group_hover("tab", |s| s.visible())).child(close))
-}
-
 /// The mark behind the chosen one of a few tabs, which glides over to the next.
 /// The row they are in is `relative`, and so is each tab.
 #[derive(Default)]

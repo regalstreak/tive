@@ -174,9 +174,9 @@ impl Workspace {
     ) -> Result<usize, String> {
         let id = self.agent_tab(folder, tab, address, window, cx).ok_or("there is no such tab")?;
         let is_here = self.transcript.read(cx).replica.meta.cwd.as_deref() == Some(folder);
-        let is_out = self.browser.as_ref().is_some_and(|browser| browser.is_out(id));
-        if is_here && !is_out && !self.shows_tool(Tool::Browser) && !self.is_typing_somewhere(window, cx) {
-            self.show_tool(Tool::Browser, window, cx);
+        // Beside a page that is in sight already, or where the user types nothing.
+        if is_here && (self.shows_tool(Tool::Browser) || !self.is_typing_somewhere(window, cx)) {
+            self.show_page_in(id, window, cx);
         }
         cx.notify();
         Ok(id)

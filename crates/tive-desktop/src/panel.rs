@@ -75,9 +75,13 @@ pub fn placed(at: Rect) -> gpui::Div {
 
 impl Workspace {
     pub fn shows_tool(&self, tool: Tool) -> bool {
-        // Each terminal is a block of its own; the tool is all of them.
-        let has_shells = tool == Tool::Terminal && !self.shells_in_sight().is_empty();
-        self.page == Page::Chat && (has_shells || self.blocks.shows(&Block::Tool(tool)))
+        // Each terminal and each web page is a block of its own; the tool is all of them.
+        let has_own = match tool {
+            Tool::Terminal => !self.shells_in_sight().is_empty(),
+            Tool::Browser => !self.pages_in_sight().is_empty(),
+            _ => false,
+        };
+        self.page == Page::Chat && (has_own || self.blocks.shows(&Block::Tool(tool)))
     }
 
     pub fn shows_a_tool(&self) -> bool {
@@ -95,12 +99,12 @@ impl Workspace {
     pub fn show_tool(&mut self, tool: Tool, window: &mut Window, cx: &mut Context<Self>) {
         self.page = Page::Chat;
         let had_terminal = self.shows_tool(Tool::Terminal) && self.has_terminal_focus(window, cx);
-        if tool == Tool::Terminal && self.terminals_back(cx) {
+        if self.tool_back(tool, cx) {
             return self.tools_shown(window, cx);
         }
-        if let Some(shell) = self.last_shell().filter(|_| tool == Tool::Terminal) {
+        if let Some(own) = &self.nearest_of(tool, cx) {
             self.last_tool = tool;
-            return self.choose_block(&Block::Shell(shell).id(), window, cx);
+            return self.choose_block(own, window, cx);
         }
         let share = cx.global::<Prefs>().changes_width / self.blocks.room().w.max(1.);
         self.blocks.show_tool(tool, self.active, share.clamp(0.2, 0.6));
@@ -128,23 +132,81 @@ impl Workspace {
     /// Puts away a tool and those behind its other tabs.
     pub fn hide_tool(&mut self, tool: Tool, window: &mut Window, cx: &mut Context<Self>) {
         let before = self.blocks.kept(self.active);
-        // All terminals of the tab go, wherever they are in it. They go on, and come back together.
-        let stack = match tool {
-            Tool::Terminal => self.shells_here().into_iter().map(|id| Block::Shell(id).id()).collect(),
-            _ => self.blocks.stack_of(&Block::Tool(tool).id()),
-        };
+        // All terminals or pages of the tab go, wherever they are in it. They go on, and come back together.
+        let own = self.own_of(tool);
+        let stack = if own.is_empty() { self.blocks.stack_of(&Block::Tool(tool).id()) } else { own.clone() };
         for block in stack.iter().filter(|block| !matches!(Block::parse(block), Some(Block::Chat(_)))) {
             self.blocks.layout.remove(block);
         }
         self.leave_empty(cx);
-        if tool == Tool::Terminal {
-            self.terminals.put_away = Some((before.clone(), self.blocks.kept(self.active)));
+        if !own.is_empty() {
+            self.tool_away = Some((tool, before.clone(), self.blocks.kept(self.active)));
         }
         self.remember_closed(before, None, cx);
         self.tools_shown(window, cx);
         self.focus_main(window, cx);
         self.keep_layout(cx);
         cx.notify();
+    }
+
+    /// The terminals or the pages of this tab, the one used last first. The other tools are one block.
+    fn own_of(&self, tool: Tool) -> Vec<String> {
+        let (last, mut all): (_, Vec<_>) = match tool {
+            Tool::Terminal => (
+                self.last_shell().map(|id| Block::Shell(id).id()),
+                self.shells_here().into_iter().map(|id| Block::Shell(id).id()).collect(),
+            ),
+            Tool::Browser => (
+                self.last_page().map(|id| Block::Page(id).id()),
+                self.pages_here().into_iter().map(|id| Block::Page(id).id()).collect(),
+            ),
+            _ => return Vec::new(),
+        };
+        all.retain(|id| Some(id) != last.as_ref());
+        last.into_iter().chain(all).collect()
+    }
+
+    /// The terminal or page to go to: one of this tab, or of another one if none is without a place.
+    pub fn nearest_of(&self, tool: Tool, cx: &gpui::App) -> Option<String> {
+        if let Some(own) = self.own_of(tool).into_iter().next() {
+            return Some(own);
+        }
+        let layout = &self.blocks.layout;
+        let is_one = |id: &String| match Block::parse(id) {
+            Some(Block::Shell(_)) => tool == Tool::Terminal,
+            Some(Block::Page(_)) => tool == Tool::Browser,
+            _ => false,
+        };
+        let waits = match tool {
+            Tool::Terminal => {
+                let mut shells = self.transcript.read(cx).replica.shells();
+                shells.any(|shell| !layout.has(&Block::Shell(shell.id.clone()).id()))
+            }
+            _ => !self.pages_unseen().is_empty(),
+        };
+        layout.blocks().into_iter().find(is_one).filter(|_| !waits)
+    }
+
+    /// What was put away comes back as it lay, if nothing else was moved since.
+    pub fn tool_back(&mut self, tool: Tool, cx: &mut Context<Self>) -> bool {
+        let here = self.blocks.kept(self.active);
+        let Some((_, before, _)) = self.tool_away.take().filter(|(of, _, after)| *of == tool && *after == here) else {
+            return false;
+        };
+        let running = |id: &String| match Block::parse(id) {
+            Some(Block::Shell(shell)) => self.transcript.read(cx).replica.terminals.iter().any(|one| one.id == shell),
+            _ => true,
+        };
+        if !before.blocks().iter().all(running) {
+            return false;
+        }
+        self.blocks.bring_back(before, self.active);
+        self.keep_layout(cx);
+        if tool == Tool::Terminal {
+            self.show_terminal();
+        }
+        cx.notify();
+        true
     }
 
     pub fn render_panel_button(&self, theme: Theme, cx: &Context<Self>) -> impl IntoElement + use<> {
@@ -196,10 +258,9 @@ impl Workspace {
             let is_new = match tool {
                 Tool::Changes => self.changes.is_none(),
                 Tool::Files => self.files.is_none(),
-                Tool::Browser => self.browser.is_none(),
                 Tool::Plugins => true,
                 // They fetch what they show once they are drawn.
-                Tool::Terminal => false,
+                Tool::Terminal | Tool::Browser => false,
             };
             if is_new && self.shows_tool(tool) {
                 let last = self.last_tool;
@@ -319,7 +380,7 @@ impl Workspace {
             offers
                 && *tool != Tool::Plugins
                 && !everywhere.contains(&Block::Tool(*tool).id())
-                && !(*tool == Tool::Terminal && !self.shells_here().is_empty())
+                && self.own_of(*tool).is_empty()
         };
         let tools = tools.filter(|tool| stack.blocks.contains(&Block::Tool(*tool).id()) || is_offered(tool));
         ids.extend(tools.map(|tool| Block::Tool(tool).id()));
@@ -516,8 +577,8 @@ impl Workspace {
         match tool {
             Tool::Changes => self.render_changes(theme, window, cx),
             Tool::Files => self.render_files(width, theme, cx),
-            Tool::Browser => self.render_browser(theme, window, cx),
-            Tool::Terminal => Self::render_terminal_starts(&theme),
+            // Terminals and pages are blocks a moment later.
+            Tool::Terminal | Tool::Browser => Self::render_terminal_starts(&theme),
             Tool::Plugins => self.render_launcher(&theme, cx),
         }
     }

@@ -864,7 +864,8 @@ atomically. Every change has a number (`rev`) that goes up with it.
 - **Terminals** are blocks, each of them (`terminal:ID`), behind the same tabs or side by side like any other. `terminal` in a
   layout, from before or from whoever asks for “terminal”, means all of the project that are nowhere yet: the app puts them
   there (`unfold_terminals`) and starts the first one if there is none. In commands it means the one in sight (`stands_for`).
-- **Web pages** are tabs of the browser, or blocks of their own: `page:KEY` in the layout (`browser.rs`). The
+- **Web pages** are blocks as well: `page:KEY` in the layout (`browser.rs`); `browser` stands for them as `terminal` does
+  (`unfold_pages`). One that another page or an agent opens comes behind the one used last. The
   desktop app keeps the page itself; its address is with the bridge (§5l), so it comes back after a restart and on
   other devices. With an older bridge it is in `desktop.json`. A closed page stays loaded and quiet for a minute (`parked`),
   so undo brings it back as it was, with what was typed in it.

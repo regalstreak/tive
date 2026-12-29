@@ -1188,8 +1188,6 @@ pub struct Terminals {
     wants_shell: Option<String>,
     /// One to go to as soon as the layout of its project is here: the folder and its id.
     goes_to: Option<(String, String)>,
-    /// The layout before and after they were put away.
-    pub put_away: Option<(Layout, Layout)>,
     /// The next one that starts goes beside or behind another, if any.
     place_next: Option<(Option<String>, Option<Side>)>,
     /// And floats there at once.
@@ -1251,35 +1249,15 @@ impl Workspace {
         if self.has_terminal_focus(window, cx) {
             return self.hide_tool(Tool::Terminal, window, cx);
         }
-        match self.last_shell() {
-            Some(shell) => self.choose_block(&Block::Shell(shell).id(), window, cx),
-            None if self.terminals_back(cx) => self.tools_shown(window, cx),
+        match self.nearest_of(Tool::Terminal, cx) {
+            Some(shell) => self.choose_block(&shell, window, cx),
+            None if self.tool_back(Tool::Terminal, cx) => self.tools_shown(window, cx),
             None => {
                 self.show_below(&Block::Tool(Tool::Terminal).id(), cx);
                 self.show_terminal();
             }
         }
         cx.notify();
-    }
-
-    /// Those that were put away come back as they lay, if nothing else was moved since.
-    pub fn terminals_back(&mut self, cx: &mut Context<Self>) -> bool {
-        let here = self.blocks.kept(self.active);
-        let Some((before, _)) = self.terminals.put_away.take().filter(|(_, after)| *after == here) else {
-            return false;
-        };
-        let running = |id: &String| match Block::parse(id) {
-            Some(Block::Shell(shell)) => self.transcript.read(cx).replica.terminals.iter().any(|one| one.id == shell),
-            _ => true,
-        };
-        if !before.blocks().iter().all(running) {
-            return false;
-        }
-        self.blocks.bring_back(before, self.active);
-        self.keep_layout(cx);
-        self.show_terminal();
-        cx.notify();
-        true
     }
 
     /// Below the chat, unless it is somewhere already.

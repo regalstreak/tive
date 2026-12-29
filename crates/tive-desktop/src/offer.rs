@@ -118,6 +118,10 @@ impl Workspace {
             all.push(item(name, "Runs, but is not in sight".into(), icon, Offer::Again(id)));
         }
 
+        for (id, name) in self.pages_unseen() {
+            all.push(item(name, "Runs, but is not in sight".into(), "globe", Offer::Again(id)));
+        }
+
         for kind in &kinds {
             let icon = ui::known_icon(&kind.icon);
             match &*kind.state {
@@ -164,7 +168,7 @@ impl Workspace {
             },
             Offer::Page => match self.offered_place() {
                 Some(beside) => self.new_page_with(&beside, window, cx),
-                None => self.new_page(window, cx),
+                None => drop(self.new_page(window, cx)),
             },
             Offer::Tool(tool) => {
                 let id = Block::Tool(tool).id();
@@ -188,6 +192,7 @@ impl Workspace {
             Offer::Again(id) => match Block::parse(&id) {
                 Some(Block::View(view)) => self.show_view(&view, window, cx),
                 Some(Block::Shell(shell)) => self.show_shell(&shell, window, cx),
+                Some(Block::Page(page)) => self.show_web_page(&page, window, cx),
                 _ => {}
             },
             Offer::Allow(kind) => self.ask_to_allow(&kind, window, cx),

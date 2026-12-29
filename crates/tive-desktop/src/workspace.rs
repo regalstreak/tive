@@ -161,6 +161,8 @@ pub struct Workspace {
     pub last_tool: Tool,
     /// What was beside the chats until the panel was closed.
     pub put_away: Option<tive_core::layout::Layout>,
+    /// The layout before and after all terminals or all pages were put away.
+    pub tool_away: Option<(Tool, tive_core::layout::Layout, tive_core::layout::Layout)>,
     /// The layout of the bridge that is followed.
     pub followed: crate::tabs::Followed,
     /// The menu of a tab, by its place, and where it was asked for.
@@ -410,6 +412,7 @@ impl Workspace {
             blocks: Blocks::default(),
             last_tool: Tool::Changes,
             put_away: None,
+            tool_away: None,
             followed: crate::tabs::Followed::default(),
             tab_menu: None,
             block_menu: None,
@@ -579,7 +582,6 @@ impl Workspace {
                     self.show_files(&query, files, cx);
                 }
                 Change::Site(address) => {
-                    self.show_tool(Tool::Browser, window, cx);
                     self.new_page(window, cx);
                     self.visit(&address, window, cx);
                 }
@@ -1282,7 +1284,6 @@ impl Workspace {
             || self.find.is_some()
             || self.changes.as_ref().is_some_and(|changes| changes.is_typing(window, cx))
             || self.files.as_ref().is_some_and(|files| files.is_typing(window, cx))
-            || self.browser.as_ref().is_some_and(|browser| browser.is_typing(window, cx))
             || self.page_in_use(window, cx).is_some()
             || self.is_finding_in_terminal(window, cx)
             || self.is_typing_in_view(window, cx)
@@ -1683,8 +1684,7 @@ impl Workspace {
     }
 
     pub fn is_in_browser(&self, window: &Window, cx: &Context<Self>) -> bool {
-        let in_tool = self.browser.as_ref().is_some_and(|browser| browser.is_typing(window, cx));
-        (in_tool && self.shows_tool(Tool::Browser)) || self.page_in_use(window, cx).is_some()
+        self.page_in_use(window, cx).is_some()
     }
 
     /// Of the tool that has the keyboard, or else of the one in sight.
@@ -1721,7 +1721,7 @@ impl Workspace {
         if self.has_terminal_focus(window, cx) {
             self.step_terminal(by, window, cx);
         } else if self.is_in_browser(window, cx) {
-            self.step_page(by, cx);
+            self.step_page(by, window, cx);
         } else if self.is_in_view(window, cx) {
             self.step_view(by, window, cx);
         } else {
@@ -2102,11 +2102,10 @@ impl Render for Workspace {
                 Some(Block::Page(page)) => Some(page),
                 _ => None,
             });
-            let tool = is_chat && sight(Tool::Browser).is_some_and(|one| one.rests && !one.covered);
             let views = drawn.iter().filter(|one| is_chat && one.rests && !one.covered);
             let views = views.filter_map(|one| one.stack.shown().strip_prefix("view:")).map(str::to_owned);
             let own = own.chain(self.held.whole_pages(views.collect()));
-            browser.show(tool, &own.collect::<Vec<_>>(), under);
+            browser.show(&own.collect::<Vec<_>>(), under);
         }
         if let Some(files) = &self.files {
             files.show_editor(shows(Tool::Files));
