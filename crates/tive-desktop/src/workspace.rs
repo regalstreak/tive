@@ -241,6 +241,8 @@ pub struct Workspace {
     sidebar_shown: Glide,
     welcoming: Glide,
     pub sidebar_glass: Option<gpui::NativeView>,
+    /// How much that blurs.
+    blur: String,
     /// The one whose chats these are; none for the one this runs on.
     pub computer: Option<String>,
     /// Why it does not let this app in.
@@ -431,7 +433,8 @@ impl Workspace {
             composer_at: ComposerAt::default(),
             sidebar_shown: Glide::default(),
             welcoming: Glide::default(),
-            sidebar_glass: mac::sidebar_glass(window, cx),
+            sidebar_glass: None,
+            blur: String::new(),
             computer,
             refused: None,
             forwards: Default::default(),
@@ -1876,6 +1879,10 @@ impl Render for Workspace {
         let gap = prefs.block_gap;
         let at_right = prefs.sidebar_right;
         let prefs = prefs.clone();
+        if self.blur != prefs.blur {
+            self.blur.clone_from(&prefs.blur);
+            self.sidebar_glass = mac::sidebar_glass(&prefs.blur, window, cx);
+        }
         let is_list_block = self.page == Page::Chat && self.has_list_block();
         let peeks_list = self.peeks == Some(crate::tabs::Peek::List);
         let (sidebar_hidden, return_sends) = (prefs.sidebar_hidden, !prefs.send_with_command);

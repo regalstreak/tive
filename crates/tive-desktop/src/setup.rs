@@ -87,6 +87,12 @@ const SETTINGS: &[Setting] = &[
     setting("looks-everywhere", "looksEverywhere", "all of Tive has the colours of the terminals", Kind::Switch),
     setting("see-through", "seeThrough", "how much shows through the frame, from 0 to 1", Kind::Number(0., 1.)),
     setting("page-see-through", "pageSeeThrough", "the same for the page", Kind::Number(0., 0.9)),
+    setting(
+        "blur",
+        "blur",
+        "of what shows through",
+        Kind::One(&[("none", "none"), ("little", "little"), ("usual", "usual"), ("strong", "strong")]),
+    ),
     setting("high-contrast", "highContrast", "text and lines stand out more", Kind::Switch),
     setting(
         "motion",

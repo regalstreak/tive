@@ -132,7 +132,7 @@ Env: `PORT`, `PI_TOKEN` (comma-separated allowlist), `PI_CWD`, `PI_BIN`,
   Siri by way of it, use those or run `tive action`. On a Mac there is also a mark in the menu bar with what waits, the start at login
   (`SMAppService`) and the titles of chats in Spotlight, each off until the user wants it.
 - **Go to anything on all computers** (`everywhere.rs`): when it opens, each other computer is asked once for its chats, over a connection
-  that ends with the answer. Those by ssh are not, as that may ask for a password.
+  that ends with the answer. By ssh nobody is asked for a password (`connect_quietly`): one that wants one is only offered to switch to.
 - **Actions by name** (`actions.rs`; `hub/apps.rs` passes them on). What a key or a menu does has a name, and some take a word more
   (`tab 2`, `run npm test`, `set text-size 15`). The list of commands, `keys.conf` and `tive action NAME` go by the same ones.
   A window says `app_host` when it comes to the front; `action {action?}` reaches the last one as `app_ask`, and `app_answer` comes

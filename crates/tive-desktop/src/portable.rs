@@ -63,7 +63,7 @@ pub fn take_keyboard(_: &Window) {}
 
 pub fn deselect(_: &Window) {}
 
-pub fn sidebar_glass(_: &mut Window, _: &mut App) -> Option<NativeView> {
+pub fn sidebar_glass(_: &str, _: &mut Window, _: &mut App) -> Option<NativeView> {
     None
 }
 

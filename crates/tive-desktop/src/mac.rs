@@ -18,11 +18,11 @@ use objc2::{AnyThread, DefinedClass, MainThreadMarker, MainThreadOnly, Message, 
 use objc2_app_kit::{
     NSAppearance, NSApplication, NSApplicationActivationPolicy, NSAutoresizingMaskOptions, NSButton,
     NSCellImagePosition, NSColor, NSCursor, NSEvent, NSEventMask, NSEventModifierFlags, NSEventType, NSFont,
-    NSGlassEffectView, NSHapticFeedbackManager, NSHapticFeedbackPattern, NSHapticFeedbackPerformanceTime,
-    NSHapticFeedbackPerformer, NSImage, NSImageView, NSPasteboard, NSScrollView, NSScroller,
-    NSStandardKeyBindingResponding, NSTextDelegate, NSTextField, NSTextInputClient, NSTextView, NSTextViewDelegate,
-    NSView, NSVisualEffectBlendingMode, NSVisualEffectMaterial, NSVisualEffectState, NSVisualEffectView,
-    NSWindowOrderingMode, NSWorkspace,
+    NSGlassEffectView, NSGlassEffectViewStyle, NSHapticFeedbackManager, NSHapticFeedbackPattern,
+    NSHapticFeedbackPerformanceTime, NSHapticFeedbackPerformer, NSImage, NSImageView, NSPasteboard, NSScrollView,
+    NSScroller, NSStandardKeyBindingResponding, NSTextDelegate, NSTextField, NSTextInputClient, NSTextView,
+    NSTextViewDelegate, NSView, NSVisualEffectBlendingMode, NSVisualEffectMaterial, NSVisualEffectState,
+    NSVisualEffectView, NSWindowOrderingMode, NSWorkspace,
 };
 use objc2_foundation::{NSData, NSNotification, NSObject, NSPoint, NSRange, NSRect, NSSize, NSString};
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
@@ -303,14 +303,8 @@ fn glass(
         view.setCornerRadius(radius);
         return (view.clone().into_super(), Some(view));
     }
-    let view = NSVisualEffectView::initWithFrame(NSVisualEffectView::alloc(mtm), NSRect::ZERO);
-    view.setMaterial(if behind_window { NSVisualEffectMaterial::Sidebar } else { NSVisualEffectMaterial::Popover });
-    view.setBlendingMode(if behind_window {
-        NSVisualEffectBlendingMode::BehindWindow
-    } else {
-        NSVisualEffectBlendingMode::WithinWindow
-    });
-    view.setState(NSVisualEffectState::FollowsWindowActiveState);
+    let material = if behind_window { NSVisualEffectMaterial::Sidebar } else { NSVisualEffectMaterial::Popover };
+    let view = blurred(mtm, material, behind_window);
     view.setWantsLayer(true);
     if let Some(layer) = view.layer() {
         // SAFETY: `CALayer` has these properties.
@@ -320,6 +314,22 @@ fn glass(
         }
     }
     (view.into_super(), None)
+}
+
+fn blurred(
+    mtm: MainThreadMarker,
+    material: NSVisualEffectMaterial,
+    behind_window: bool,
+) -> Retained<NSVisualEffectView> {
+    let view = NSVisualEffectView::initWithFrame(NSVisualEffectView::alloc(mtm), NSRect::ZERO);
+    view.setMaterial(material);
+    view.setBlendingMode(if behind_window {
+        NSVisualEffectBlendingMode::BehindWindow
+    } else {
+        NSVisualEffectBlendingMode::WithinWindow
+    });
+    view.setState(NSVisualEffectState::FollowsWindowActiveState);
+    view
 }
 
 /// For tests: a window that whoever is working cannot click, and that is
@@ -336,9 +346,26 @@ pub fn stay_out_of_the_way(window: &Window) {
     }
 }
 
-/// Glass drawn beneath GPUI's content, for use as an element.
-pub fn sidebar_glass(window: &mut Window, cx: &mut App) -> Option<NativeView> {
-    let (view, _) = glass(main_thread(), 0., true);
+/// Glass drawn beneath GPUI's content, for use as an element. `blur` is `none`, `little`,
+/// `usual` or `strong`: how much is left to see of what is behind the window.
+pub fn sidebar_glass(blur: &str, window: &mut Window, cx: &mut App) -> Option<NativeView> {
+    let view = match blur {
+        // Then the window itself is seen through.
+        "none" => return None,
+        "strong" => {
+            let view = blurred(main_thread(), NSVisualEffectMaterial::UnderWindowBackground, true);
+            // The same when another window is in front, or it would turn gray.
+            view.setState(NSVisualEffectState::Active);
+            view.into_super()
+        }
+        _ => {
+            let (view, glass) = glass(main_thread(), 0., true);
+            if let Some(glass) = glass.filter(|_| blur == "little") {
+                glass.setStyle(NSGlassEffectViewStyle::Clear);
+            }
+            view
+        }
+    };
     // SAFETY: The view is new, so it has no superview, and nothing else keeps it.
     unsafe { NativeView::new(NonNull::from(&*view).cast(), window, cx) }.ok()
 }

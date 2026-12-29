@@ -305,8 +305,15 @@ impl Workspace {
             ),
         ];
         let percent = |share: f32| format!("{}%", (share * 100.).round());
+        let blurs = [("None", "none"), ("Little", "little"), ("Usual", "usual"), ("Strong", "strong")];
         let glass = crate::mac::HAS_GLASS.then(|| {
             [
+                row(
+                    "Blur",
+                    "Of what is behind the window. It shows once something can be seen through",
+                    choices("blur", &blurs, one_of(&blurs, &prefs.blur), theme, |v, p| p.blur = v.to_owned())
+                        .into_any_element(),
+                ),
                 row(
                     "See through the frame",
                     "How much of what is behind the window shows around the page",

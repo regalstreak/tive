@@ -1,5 +1,6 @@
 //! The chats of the other computers, for “go to anything”: each is asked once when
-//! that opens, over a connection of its own that ends with the answer.
+//! that opens, over a connection of its own that ends with the answer. One that is
+//! reached by ssh and wants a password says nothing, and can still be switched to.
 
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
@@ -8,7 +9,7 @@ use gpui::{Context, Global};
 use tive_core::client::Event;
 use tive_core::replica::{Change, Replica, SessionRow};
 
-use crate::computers::{Computers, connect};
+use crate::computers::{Computers, connect_quietly};
 use crate::workspace::Workspace;
 
 /// How long one may take, and how long its answer is good for.
@@ -35,8 +36,7 @@ impl Workspace {
     /// Asks all but the one looked at, unless they said it a moment ago.
     pub fn ask_everywhere(&mut self, cx: &mut Context<Self>) {
         let known = cx.global::<Computers>().all().iter();
-        // One that is reached by ssh may ask for a password, which nobody wants to be asked just now.
-        let known = known.filter(|computer| computer.ssh().is_none()).map(|computer| Some(computer.id.clone()));
+        let known = known.map(|computer| Some(computer.id.clone()));
         let others: Vec<_> = known.chain([None]).filter(|computer| *computer != self.computer).collect();
         if !cx.has_global::<Everywhere>() {
             cx.set_global(Everywhere::default());
@@ -50,7 +50,7 @@ impl Workspace {
                 continue;
             }
             asked.insert(computer.clone(), Instant::now());
-            let mut connected = connect(computer.as_deref(), cx);
+            let mut connected = connect_quietly(computer.as_deref(), cx);
             cx.spawn(async move |this, cx| {
                 let timer = cx.background_executor().timer(PATIENCE);
                 let answer = async {

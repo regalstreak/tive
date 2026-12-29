@@ -422,6 +422,14 @@ impl Workspace {
                         item(tidy_title(row.title()), detail, "laptop", choice)
                     }));
                 }
+                let computers = cx.global::<crate::computers::Computers>().all().iter();
+                let computers = computers.map(|computer| (Some(computer.id.clone()), computer.name.clone()));
+                let computers = [(None, crate::computers::own_name())].into_iter().chain(computers);
+                all.extend(
+                    computers
+                        .filter(|(id, _)| *id != self.computer)
+                        .map(|(id, name)| item(name, "Switch to this computer".into(), "laptop", Choice::Computer(id))),
+                );
                 all.extend(self.found_files.iter().map(|path| {
                     let (folder, name) = path.rsplit_once('/').unwrap_or(("", path));
                     item(name.to_owned(), folder.to_owned(), "file", Choice::File(path.clone()))

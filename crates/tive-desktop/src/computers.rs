@@ -90,6 +90,15 @@ pub struct Connected {
 }
 
 pub fn connect(computer: Option<&str>, cx: &mut App) -> Connected {
+    connect_as(computer, false, cx)
+}
+
+/// The same for something that nobody asked for right now: what `ssh` would have to ask fails.
+pub fn connect_quietly(computer: Option<&str>, cx: &mut App) -> Connected {
+    connect_as(computer, true, cx)
+}
+
+fn connect_as(computer: Option<&str>, quietly: bool, cx: &mut App) -> Connected {
     let _inside = crate::runtime().enter();
     let computers = cx.global_mut::<Computers>();
     let Some(computer) = computers.find(computer).cloned() else {
@@ -97,7 +106,10 @@ pub fn connect(computer: Option<&str>, cx: &mut App) -> Connected {
     };
     if let Some(place) = computer.ssh() {
         let shared = computers.by_ssh.entry(computer.id.clone()).or_default().clone();
-        let (client, wake, tunnels) = ssh::connect(place, own_name(), &shared, crate::ssh_asks::asker(cx));
+        // One that does not answer must not keep whoever really wants to go there waiting.
+        let shared = if quietly && !shared.is_open() { ssh::Shared::default() } else { shared };
+        let asker = if quietly { ssh::Asker::Nobody } else { crate::ssh_asks::asker(cx) };
+        let (client, wake, tunnels) = ssh::connect(place, own_name(), &shared, asker);
         return Connected { client, wake: Some(wake), tunnels: Some(tunnels) };
     }
     if computers.stored.key.is_none() {

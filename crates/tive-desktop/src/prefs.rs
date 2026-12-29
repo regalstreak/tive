@@ -85,6 +85,8 @@ pub struct Prefs {
     /// How much of what is behind the window shows through its frame, and through the page.
     pub see_through: f32,
     pub page_see_through: f32,
+    /// Of what shows through: `none`, `little`, `usual` or `strong`.
+    pub blur: String,
     pub high_contrast: bool,
     /// `natural`, `quick` or `off`. The system may turn it off as well.
     pub motion: String,
@@ -181,6 +183,7 @@ impl Default for Prefs {
             looks_everywhere: false,
             see_through: 0.07,
             page_see_through: 0.,
+            blur: "usual".into(),
             high_contrast: false,
             motion: "natural".into(),
             block_gap: 0.,

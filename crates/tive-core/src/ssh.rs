@@ -446,6 +446,11 @@ pub async fn reach(place: &Place, asker: &Asker) -> std::result::Result<(Mux, Va
 pub struct Shared(Arc<tokio::sync::Mutex<Option<WeakMux>>>);
 
 impl Shared {
+    /// Whether one is there already, so that nobody would be asked anything.
+    pub fn is_open(&self) -> bool {
+        self.0.try_lock().is_ok_and(|open| open.as_ref().and_then(WeakMux::get).is_some())
+    }
+
     async fn get(&self, place: &Place, asker: &Asker) -> std::result::Result<Mux, Trouble> {
         let mut open = self.0.lock().await;
         if let Some(mux) = open.as_ref().and_then(WeakMux::get) {
