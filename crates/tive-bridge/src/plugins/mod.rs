@@ -5,6 +5,7 @@ mod health;
 mod host;
 mod kit;
 mod manifest;
+mod may;
 mod parts;
 mod shared;
 

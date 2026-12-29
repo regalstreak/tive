@@ -1,0 +1,21 @@
+(version 1)
+(deny default)
+; What a program needs to be one. Whatever it starts is held to the same.
+(allow process-exec process-fork)
+(allow process-info* (target same-sandbox))
+(allow signal (target same-sandbox))
+(allow sysctl-read)
+(allow mach-lookup
+  (global-name "com.apple.system.opendirectoryd.libinfo")
+  (global-name "com.apple.system.logger")
+  (global-name "com.apple.logd")
+  (global-name "com.apple.bsd.dirhelper")
+  (global-name "com.apple.system.notification_center"))
+(allow ipc-posix-shm-read-data (ipc-posix-name "apple.shm.notification_center"))
+(allow file-ioctl (subpath "/dev"))
+; The system can be read, but nothing of people.
+(allow file-read*)
+(deny file-read* (subpath "/Users") (subpath "/Volumes") (subpath "/private/tmp") (subpath "/private/var/folders"))
+(allow file-read* file-write* (literal "/dev/null") (literal "/dev/zero") (literal "/dev/tty"))
+; Where Xcode remembers which git and python there are.
+(allow file-read* (regex #"^/private/var/folders/[^/]+/[^/]+/T/xcrun_db"))

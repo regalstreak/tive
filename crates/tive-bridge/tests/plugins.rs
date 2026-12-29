@@ -432,3 +432,140 @@ fn views_devices_and_agents_share_what_the_bridge_keeps() {
     let mut other = Seen::look(&mut app, view.as_str().unwrap());
     other.until(&mut app, "undone after a restart", |tree| says(tree, "Also 2"));
 }
+
+const HELD: &str = r#"import { serve, ui } from "tive";
+import fs from "node:fs";
+import net from "node:net";
+import { execFileSync } from "node:child_process";
+
+const tried = (work) => { try { return work() ?? "done"; } catch (why) { return `no: ${why.code ?? why.message}`; } };
+const reaches = (port) => new Promise((done) => {
+  const line = net.connect(port, "127.0.0.1", () => done("done"));
+  line.on("error", (why) => done(`no: ${why.code}`));
+});
+serve({
+  render: (view) => ui.text(`In ${view.project}`),
+  methods: {
+    files: ({ secret }, { project }) => ({
+      secret: tried(() => fs.readFileSync(secret, "utf8")),
+      child: tried(() => execFileSync("cat", [secret], { stdio: "pipe" }).toString()),
+      read: tried(() => fs.readFileSync(`${project}/a.txt`, "utf8")),
+      write: tried(() => fs.writeFileSync(`${project}/b.txt`, "b")),
+      hook: tried(() => fs.writeFileSync(`${project}/.git/hooks/pre-commit`, "b")),
+      own: tried(() => fs.writeFileSync(new URL("./x", import.meta.url), "b")),
+      data: tried(() => fs.writeFileSync(`${process.env.TIVE_DATA}/x`, "b")),
+      env: process.env.CARGO_MANIFEST_DIR ?? "none",
+    }),
+    network: ({ port }) => reaches(port),
+    run: (_, { view }) => view.run("echo hi").then(() => "done", (why) => `no: ${why.message}`),
+    blocks: (_, { view }) => view.blocks().then(() => "done", (why) => `no: ${why.message}`),
+  },
+});
+"#;
+
+#[test]
+fn a_plugin_can_do_what_was_agreed_to_and_no_more() {
+    if !has("node") {
+        return eprintln!("no Node here");
+    }
+    let mut bridge = Bridge::start();
+    let (folder, second) = (bridge.project("a"), bridge.project("b"));
+    for folder in [&folder, &second] {
+        std::fs::write(Path::new(folder).join("a.txt"), folder.to_string_lossy().as_bytes()).unwrap();
+        std::fs::create_dir_all(Path::new(folder).join(".git/hooks")).unwrap();
+    }
+    let mut app = bridge.connect();
+    let (sid, other) = (app.new_chat(&folder).0, app.new_chat(&second).0);
+    let from = app.mark();
+    app.send(json!({"type": "plugin_new", "id": 1, "sid": sid, "name": "Held"}));
+    let place = app.wait_type(from, "plugin_made");
+    let place = Path::new(text(&place, "folder")).to_owned();
+    // Beside it lies what is nobody's business.
+    let secret = place.parent().unwrap().parent().unwrap().join("secret.txt");
+    std::fs::write(&secret, "secret").unwrap();
+    std::fs::write(place.join("main.ts"), HELD).unwrap();
+    let write = |may: Value| {
+        let methods = ["files", "network", "run", "blocks"].map(|name| json!({"name": name}));
+        let mut manifest = json!({"name": "Held", "run": "main.ts", "methods": methods});
+        if !may.is_null() {
+            manifest["may"] = may;
+        }
+        std::fs::write(place.join("plugin.json"), manifest.to_string()).unwrap();
+    };
+    let about = |app: &mut Client| {
+        let mark = app.mark();
+        app.send(json!({"type": "plugins", "id": "about", "sid": sid}));
+        let all = app.wait(mark, "all", |frame| frame["type"] == "plugins" && frame["id"] == "about");
+        all["plugins"].as_array().unwrap().iter().find(|one| one["id"] == "held").unwrap().clone()
+    };
+    let allow = |app: &mut Client, may: Value| {
+        app.send(json!({"type": "plugin_set", "sid": sid, "plugin": "held", "allowed": true, "may": may}));
+    };
+    let mut asked = 10;
+    let mut call = |app: &mut Client, sid: &str, method: &str, params: Value| {
+        asked += 1;
+        let (mark, id) = (app.mark(), asked);
+        app.send(
+            json!({"type": "plugin_call", "id": id, "sid": sid, "plugin": "held", "method": method, "params": params}),
+        );
+        app.wait(mark, method, |frame| frame["id"] == id)
+    };
+
+    write(json!(["project"]));
+    let asks = about(&mut app);
+    let is_held = !text(&asks, "asks").contains("cannot hold");
+    assert!(text(&asks, "asks").contains("files of projects") && asks["state"] == "new", "{asks}");
+    assert!(!cfg!(target_os = "macos") || is_held);
+    // What the user saw is what counts, also if it was changed meanwhile.
+    allow(&mut app, json!([]));
+    assert_eq!(about(&mut app)["state"], "new");
+    allow(&mut app, json!(["project"]));
+    assert_eq!(about(&mut app)["state"], "on");
+
+    let said = call(&mut app, &sid, "files", json!({"secret": secret}));
+    println!("{said}");
+    let files = &said["result"];
+    assert_eq!((&files["read"], &files["write"], &files["data"]), (&json!(folder), &json!("done"), &json!("done")));
+    assert_eq!(files["env"], "none");
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = json!({"port": listener.local_addr().unwrap().port()});
+    let network = call(&mut app, &sid, "network", port.clone());
+    if is_held {
+        for refused in [&files["secret"], &files["child"], &files["hook"], &files["own"], &network["result"]] {
+            assert!(refused.as_str().unwrap().starts_with("no: "), "{said} {network}");
+        }
+    }
+    // In another project as well, where it was not open before.
+    let said = call(&mut app, &other, "files", json!({"secret": secret}));
+    assert_eq!(said["result"]["read"], json!(second), "{said}");
+    app.send(json!({"type": "view_open", "id": 2, "sid": sid, "plugin": "held"}));
+    app.wait(from, "the view", |frame| frame["id"] == 2);
+    for (method, missing) in [("run", "terminals"), ("blocks", "blocks")] {
+        let said = call(&mut app, &sid, method, json!({}));
+        assert!(text(&said, "result").contains(missing), "{said}");
+    }
+
+    // It wants more: nothing of it runs until the user agrees again.
+    write(json!(["project", "network", "blocks"]));
+    let asks = about(&mut app);
+    assert!(asks["state"] == "new" && text(&asks, "asks").starts_with("It wants more than before."), "{asks}");
+    let said = call(&mut app, &sid, "blocks", json!({}));
+    assert!(text(&said, "message").contains("not allowed"), "{said}");
+    allow(&mut app, asks["may"].clone());
+    assert_eq!(call(&mut app, &sid, "blocks", json!({}))["result"], "done");
+    assert_eq!(call(&mut app, &sid, "network", port)["result"], "done");
+
+    // And so for one that says nothing any more, which can do everything.
+    write(Value::Null);
+    let asks = about(&mut app);
+    assert!(asks["state"] == "new" && text(&asks, "asks").contains("all that you can"), "{asks}");
+    allow(&mut app, Value::Null);
+    let said = call(&mut app, &sid, "files", json!({"secret": secret}));
+    assert_eq!((&said["result"]["secret"], &said["result"]["child"]), (&json!("secret"), &json!("secret")));
+    bridge.restart();
+    let mut app = bridge.connect();
+    assert_eq!(
+        app.wait_type(0, "plugins")["plugins"].as_array().unwrap().iter().find(|one| one["id"] == "held").unwrap()["state"],
+        "on"
+    );
+}

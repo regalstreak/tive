@@ -87,14 +87,17 @@ pub fn memory(pids: &[u32]) -> Vec<(u32, u64)> {
     if pids.is_empty() || cfg!(windows) {
         return Vec::new();
     }
-    let pids = pids.iter().map(u32::to_string).collect::<Vec<_>>().join(",");
-    let asked = std::process::Command::new("ps").args(["-o", "pid=,rss=", "-p", &pids]).output();
+    // Each has a group of its own, with whatever it started and what holds it.
+    let asked = std::process::Command::new("ps").args(["-A", "-o", "pgid=,rss="]).output();
     let said = asked.map(|asked| String::from_utf8_lossy(&asked.stdout).into_owned()).unwrap_or_default();
-    let of = |line: &str| {
+    let mut sizes: Vec<_> = pids.iter().map(|pid| (*pid, 0)).collect();
+    for line in said.lines() {
         let mut numbers = line.split_whitespace().map(str::parse::<u64>);
-        Some((numbers.next()?.ok()? as u32, numbers.next()?.ok()? << 10))
-    };
-    said.lines().filter_map(of).collect()
+        let (Some(Ok(group)), Some(Ok(size))) = (numbers.next(), numbers.next()) else { continue };
+        sizes.iter_mut().filter(|(pid, _)| u64::from(*pid) == group).for_each(|(_, all)| *all += size << 10);
+    }
+    sizes.retain(|(_, size)| *size > 0);
+    sizes
 }
 
 #[cfg(test)]
@@ -117,7 +120,8 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn memory_is_known() {
-        let own = std::process::id();
+        // SAFETY: Only asks for a number.
+        let own = unsafe { libc::getpgrp() } as u32;
         assert!(memory(&[own]).iter().any(|(pid, size)| *pid == own && *size > 1 << 20));
     }
 }

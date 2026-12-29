@@ -20,7 +20,7 @@ use tokio::sync::oneshot;
 
 use super::health::{self, Health};
 use super::shared::{How, Shelf};
-use super::{kit, manifest, own, parts, shared};
+use super::{kit, manifest, may, own, parts, shared};
 use crate::config::{private_folder, write_private};
 use crate::hub::{Hub, Msg};
 use crate::log;
@@ -63,6 +63,8 @@ struct Program {
     knows: HashSet<String>,
     /// The projects of which it hears what happens to blocks.
     follows: HashSet<String>,
+    /// The projects whose files it can reach, if it is held to that.
+    reaches: Option<HashSet<String>>,
     /// How often it shared something, so that it can tell what is older than its own.
     shares: u64,
 }
@@ -138,6 +140,8 @@ struct Kept {
 struct Settings {
     /// Plugins the user let run, by id, and where they were then: another in its place asks again.
     allowed: BTreeMap<String, PathBuf>,
+    /// What they agreed to then, where a plugin said what it may do.
+    granted: BTreeMap<String, Vec<String>>,
     off: BTreeSet<String>,
     /// By ending. `tive` is what the apps show by themselves.
     openers: BTreeMap<String, String>,
@@ -254,7 +258,37 @@ impl Plugin {
 
 impl State {
     fn is_allowed(&self, id: &str, plugin: &Plugin) -> bool {
-        plugin.place == Place::Own || self.settings.allowed.get(id) == plugin.folder.as_ref()
+        plugin.place == Place::Own || (self.was_allowed(id, plugin) && self.covers(id, plugin))
+    }
+
+    fn was_allowed(&self, id: &str, plugin: &Plugin) -> bool {
+        plugin.folder.is_some() && self.settings.allowed.get(id) == plugin.folder.as_ref()
+    }
+
+    /// It does not want more now than what the user agreed to.
+    fn covers(&self, id: &str, plugin: &Plugin) -> bool {
+        let granted = self.settings.granted.get(id).map(Vec::as_slice);
+        plugin.manifest.as_ref().is_ok_and(|manifest| may::covers(granted, manifest.wants()))
+    }
+
+    fn may(&self, id: &str) -> Option<&[String]> {
+        self.plugins.get(id)?.manifest.as_ref().ok()?.wants()
+    }
+
+    /// The user agreed: to `shown`, if the app says what that was.
+    fn allow(&mut self, id: &str, folder: PathBuf, shown: Option<Vec<String>>) {
+        let granted = shown.or_else(|| self.may(id).map(<[_]>::to_vec));
+        self.settings.allowed.insert(id.to_owned(), folder);
+        match granted {
+            Some(granted) => drop(self.settings.granted.insert(id.to_owned(), granted)),
+            None => drop(self.settings.granted.remove(id)),
+        }
+    }
+
+    /// The projects in which a plugin is open, and `folder`.
+    fn projects_of(&self, id: &str, folder: &str) -> HashSet<String> {
+        let open = self.views.values().filter(|view| view.plugin == id).map(|view| view.folder.clone());
+        open.chain([folder.to_owned()]).filter(|folder| Path::new(folder).is_absolute()).collect()
     }
 
     fn standing(&self, id: &str, plugin: &Plugin) -> &'static str {
@@ -272,6 +306,10 @@ impl State {
                 plugin.manifest.as_ref().map(Manifest::wire).unwrap_or_else(|_| json!({"name": id, "icon": "puzzle"}));
             wire["id"] = id.as_str().into();
             wire["state"] = self.standing(id, plugin).into();
+            // It was changed, and wants more than before.
+            if self.was_allowed(id, plugin) && !self.covers(id, plugin) && plugin.manifest.is_ok() {
+                wire["asks"] = format!("It wants more than before. {}", text(&wire, "asks")).into();
+            }
             wire["problem"] = json!(plugin.manifest.as_ref().err().or(plugin.problem.as_ref()));
             wire["folder"] = json!(plugin.folder);
             wire["place"] = match &plugin.place {
@@ -638,10 +676,18 @@ impl Plugins {
 
     // --- programs ---
 
-    /// Starts the program of a plugin, unless it runs. Says why if it cannot.
-    fn ensure(&self, id: &str) -> Result<u64, String> {
+    /// Starts the program of a plugin, unless it runs. Says why if it cannot. One that is held to
+    /// the files of its projects starts again where it is used in another, as it cannot be given more.
+    fn ensure(&self, id: &str, folder: &str) -> Result<u64, String> {
         let mut state = self.lock();
         let run = state.last + 1;
+        let projects = state.projects_of(id, folder);
+        if let Some(plugin) = state.plugins.get_mut(id) {
+            let program = plugin.program.as_ref().and_then(|program| program.reaches.as_ref());
+            if program.is_some_and(|reaches| !projects.is_subset(reaches)) {
+                plugin.stop();
+            }
+        }
         let plugin = state.plugins.get(id).ok_or("the plugin is not there any more")?;
         let standing = state.standing(id, plugin);
         let manifest = plugin.manifest.clone()?;
@@ -653,7 +699,7 @@ impl Plugins {
         if let Some(program) = &plugin.program {
             return Ok(program.run);
         }
-        let started = self.start(id, plugin, &manifest, run);
+        let started = self.start(id, plugin, &manifest, run, projects);
         state.last = run;
         let Some(plugin) = state.plugins.get_mut(id) else { return Err("the plugin is not there any more".into()) };
         plugin.used = Instant::now();
@@ -675,20 +721,49 @@ impl Plugins {
         }
     }
 
-    fn start(&self, id: &str, plugin: &Plugin, manifest: &Manifest, run: u64) -> Result<Program, String> {
+    fn start(
+        &self,
+        id: &str,
+        plugin: &Plugin,
+        manifest: &Manifest,
+        run: u64,
+        projects: HashSet<String>,
+    ) -> Result<Program, String> {
         let data = self.data(id);
         private_folder(&data).map_err(|why| why.to_string())?;
-        let mut command = match (&plugin.folder, &manifest.run) {
-            (Some(folder), Some(how)) => {
-                let start = manifest::start(how, folder, &self.kit()).map_err(|why| format!("{why:#}"))?;
-                let mut command = tokio::process::Command::new(start.program);
-                command.args(start.arguments).envs(start.env).current_dir(folder);
-                command
-            }
-            _ => {
-                let mut command = tokio::process::Command::new(std::env::current_exe().map_err(|why| why.to_string())?);
-                command.args(["plugin", "own", id]).current_dir(&data);
-                command
+        let mut reaches = None;
+        let mut command = 'made: {
+            match (&plugin.folder, &manifest.run) {
+                (Some(folder), Some(how)) => {
+                    let start = manifest::start(how, folder, &self.kit()).map_err(|why| format!("{why:#}"))?;
+                    let Some(may) = manifest.wants() else {
+                        let mut command = tokio::process::Command::new(start.program);
+                        command.args(start.arguments).envs(start.env).current_dir(folder);
+                        break 'made command;
+                    };
+                    let (temporary, folders) =
+                        (data.join("tmp"), projects.iter().map(PathBuf::from).collect::<Vec<_>>());
+                    private_folder(&temporary).map_err(|why| why.to_string())?;
+                    let places = may::Places {
+                        home: &self.0.home,
+                        own: folder,
+                        kit: &self.kit(),
+                        data: &data,
+                        projects: &folders,
+                    };
+                    let (start, env) = may::hold(start, may, &places);
+                    reaches = may.iter().any(|one| one == "project").then_some(projects);
+                    let mut command = tokio::process::Command::new(start.program);
+                    command.env_clear().envs(env).env("TMPDIR", temporary);
+                    command.args(start.arguments).envs(start.env).current_dir(folder);
+                    command
+                }
+                _ => {
+                    let mut command =
+                        tokio::process::Command::new(std::env::current_exe().map_err(|why| why.to_string())?);
+                    command.args(["plugin", "own", id]).current_dir(&data);
+                    command
+                }
             }
         };
         command
@@ -760,6 +835,7 @@ impl Plugins {
             since: Instant::now(),
             knows: HashSet::new(),
             follows: HashSet::new(),
+            reaches,
             shares: 0,
         })
     }
@@ -879,7 +955,7 @@ impl Plugins {
             let start = Instant::now();
             let view =
                 self.pose(&id, &kind.name, if params.is_null() { json!({}) } else { params.clone() }, folder, wide);
-            let shown = match self.ensure(&id) {
+            let shown = match self.ensure(&id, "") {
                 Err(why) => Err(why),
                 Ok(_) => {
                     self.wake(&view);
@@ -918,7 +994,7 @@ impl Plugins {
 
     /// A question to a program. It is started if need be.
     async fn question(&self, id: &str, method: &str, params: Value, patience: Duration) -> Answer {
-        let run = self.ensure(id)?;
+        let run = self.ensure(id, "")?;
         let (send, answer) = oneshot::channel();
         let number = {
             let mut state = self.lock();
@@ -1105,6 +1181,13 @@ impl Plugins {
             lookers.iter().for_each(|conn| self.tell(*conn, frame.clone()));
             Ok(json!({"seen": !lookers.is_empty()}))
         };
+        let is_held = {
+            let state = self.lock();
+            if let Some(why) = may::refuses(state.may(id), method, &params, id) {
+                return Err(why);
+            }
+            state.may(id).is_some()
+        };
         match method {
             // Little things that the app does for whoever looks.
             "toast" | "compose" | "link" | "copy" => {
@@ -1131,7 +1214,7 @@ impl Plugins {
                 if !command.is_object() {
                     command = json!({});
                 }
-                if command["cwd"].is_null() {
+                if is_held || command["cwd"].is_null() {
                     command["cwd"] = folder.into();
                 }
                 command["type"] = name.into();
@@ -1211,6 +1294,14 @@ impl Plugins {
             }
             "trash" => {
                 let path = crate::media::place(text(&params, "path")).map_err(|why| why.to_string())?;
+                let reaches = {
+                    let state = self.lock();
+                    let projects: Vec<_> = state.projects_of(id, &folder).into_iter().map(PathBuf::from).collect();
+                    may::reaches(state.may(id), &path, &projects)
+                };
+                if !reaches {
+                    return Err("it may not change that file: see “may” in tive block guide".into());
+                }
                 tokio::task::spawn_blocking(move || own::trash(&path)).await.map_err(|why| why.to_string())??;
                 Ok(json!({}))
             }
@@ -1455,7 +1546,7 @@ impl Plugins {
             id
         };
         let plugin = self.lock().views[&id].plugin.clone();
-        let made = match self.ensure(&plugin) {
+        let made = match self.ensure(&plugin, "") {
             Err(why) => Err(why),
             Ok(_) => {
                 self.wake(&id);
@@ -1481,9 +1572,9 @@ impl Plugins {
 
     /// Makes sure that the program runs and knows of this view.
     fn wake(&self, id: &str) {
-        let Some(plugin) = self.lock().views.get(id).map(|view| view.plugin.clone()) else { return };
-        let Ok(run) = self.ensure(&plugin) else { return };
-        let Some(folder) = self.lock().views.get(id).map(|view| view.folder.clone()) else { return };
+        let about = self.lock().views.get(id).map(|view| (view.plugin.clone(), view.folder.clone()));
+        let Some((plugin, folder)) = about else { return };
+        let Ok(run) = self.ensure(&plugin, &folder) else { return };
         self.introduce(&plugin, &folder);
         let mut state = self.lock();
         let Some(view) = state.views.get_mut(id).filter(|view| view.opened != Some(run)) else { return };
@@ -1610,7 +1701,7 @@ impl Plugins {
             self.wake(view);
         }
         let params = if params.is_null() { json!({}) } else { params };
-        self.ensure(id)?;
+        self.ensure(id, folder)?;
         self.introduce(id, folder);
         let asked = json!({"method": method, "params": params, "view": view, "project": folder});
         self.question(id, "call", asked, CALL).await
@@ -1728,16 +1819,19 @@ impl Plugins {
                 let place = place.ok_or("it is part of Tive, but can be switched off")?;
                 tokio::task::spawn_blocking(move || own::trash(&place)).await.map_err(|why| why.to_string())??;
                 self.lock().settings.allowed.remove(&plugin);
+                self.lock().settings.granted.remove(&plugin);
                 self.save_settings();
                 self.scan();
                 Ok(self.wire())
             }
             "plugin_get" => {
                 let made = kit::get(&self.folder(), &wanted_plugin).map_err(|why| why.to_string())?;
-                // Whoever asks for one of ours has decided.
-                self.lock().settings.allowed.insert(wanted_plugin.clone(), made);
-                self.save_settings();
                 self.scan();
+                // Whoever asks for one of ours has decided.
+                self.lock().allow(&wanted_plugin, made, None);
+                self.save_settings();
+                let wire = self.wire();
+                self.tell_all(wire);
                 Ok(self.wire())
             }
             "plugin_new" => {
@@ -1897,8 +1991,14 @@ impl Plugins {
         let folder = state.plugins.get(id).and_then(|plugin| plugin.folder.clone());
         if let Some(allowed) = command["allowed"].as_bool() {
             match folder.filter(|_| allowed) {
-                Some(folder) => drop(state.settings.allowed.insert(id.to_owned(), folder)),
-                None => drop(state.settings.allowed.remove(id)),
+                Some(folder) => {
+                    let shown = serde_json::from_value(command["may"].clone()).unwrap_or_default();
+                    state.allow(id, folder, shown);
+                }
+                None => {
+                    state.settings.allowed.remove(id);
+                    state.settings.granted.remove(id);
+                }
             }
         }
         if let Some(on) = command["on"].as_bool() {
@@ -1933,7 +2033,7 @@ impl Plugins {
         drop(state);
         self.tell_all(wire);
         if views.is_empty() {
-            self.ensure(id).ok();
+            self.ensure(id, "").ok();
         }
         views.iter().for_each(|view| self.wake(view));
     }

@@ -72,6 +72,8 @@ pub struct Manifest {
     pub commands: Vec<Command>,
     /// Goes on while nobody looks.
     pub background: bool,
+    /// What it may do. Without it, all that the user can.
+    pub may: Option<Vec<String>>,
 }
 
 impl Manifest {
@@ -86,6 +88,9 @@ impl Manifest {
             manifest.name = id.to_owned();
         }
         ensure!(manifest.run.is_some(), "plugin.json does not say what to run");
+        if let Some(problem) = manifest.may.as_deref().and_then(super::may::problem) {
+            anyhow::bail!(problem);
+        }
         if manifest.icon.is_empty() {
             manifest.icon = "puzzle".into();
         }
@@ -118,7 +123,7 @@ impl Manifest {
     pub fn wire(&self) -> Value {
         json!({"name": self.name, "description": self.description, "icon": self.icon, "by": self.by,
             "version": self.version, "views": self.views, "opens": self.opens, "methods": self.methods,
-            "commands": self.commands})
+            "commands": self.commands, "may": self.may, "asks": super::may::says(self.wants())})
     }
 }
 
