@@ -147,7 +147,8 @@ pub async fn lead(lead: crate::opener::Lead) -> anyhow::Result<Option<String>> {
             page["address"].as_str().unwrap_or_default().to_owned()
         }
     };
-    let answer = bridge.ask("browser", json!({"action": "open", "address": address})).await?["answer"].take();
+    let answer =
+        bridge.ask("browser", json!({"action": "open", "address": address, "show": true})).await?["answer"].take();
     Ok(Some(bridge::plain(answer["address"].as_str().filter(|at| !at.is_empty()).unwrap_or("a page"))))
 }
 

@@ -23,6 +23,12 @@ pub(super) struct Who {
     since: i64,
 }
 
+impl Who {
+    pub(super) fn does(&self, what: &str) -> bool {
+        self.can.iter().any(|can| can.strip_prefix("do:") == Some(what))
+    }
+}
+
 /// What can be asked of a device.
 const DOES: [&str; 3] = ["show", "open", "tell"];
 
@@ -100,7 +106,7 @@ impl State {
             };
             rows.push(json!({"device": device, "name": name, "kind": if guest.is_some() && rights.is_none() { "app" } else { &*who.kind },
                 "version": who.version, "here": connection.local, "since": who.since, "windows": 1,
-                "does": DOES.iter().filter(|does| who.can.iter().any(|can| can.strip_prefix("do:") == Some(**does))).collect::<Vec<_>>(),
+                "does": DOES.iter().filter(|does| who.does(does)).collect::<Vec<_>>(),
                 "lacks": lacks, "rights": rights,
                 "guest": guest.filter(|_| rights.is_none()).map(|guest| guest.wire())}));
         }
@@ -125,7 +131,7 @@ impl State {
         let folder =
             string(command, "path").filter(|path| std::path::Path::new(path).is_dir()).ok_or("no such folder")?;
         let apps = self.connections.iter().filter(|(_, one)| {
-            let can = |who: &Who| who.kind == "computer" && who.can.iter().any(|can| can == "do:open");
+            let can = |who: &Who| who.kind == "computer" && who.does("open");
             one.local && one.guest.is_none() && one.who.as_ref().is_some_and(can)
         });
         let front = apps.max_by_key(|(conn, one)| (one.app, **conn)).map(|(conn, _)| *conn);
@@ -146,7 +152,7 @@ impl State {
             let Some(who) = &connection.who else { continue };
             let is_it =
                 who.device.to_lowercase() == wanted || who.name.to_lowercase().contains(&wanted) || who.kind == wanted;
-            if is_it && who.can.iter().any(|can| can.strip_prefix("do:") == Some(does)) {
+            if is_it && who.does(does) {
                 found.push((*conn, who.device.clone(), who.name.clone()));
             }
         }

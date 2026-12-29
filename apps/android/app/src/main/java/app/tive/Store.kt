@@ -150,6 +150,7 @@ class Store(val context: Context) {
     /** How often something wanted to be on screen. */
     var viewsCalled by mutableIntStateOf(0)
     var filesCalled by mutableIntStateOf(0)
+    var pagesCalled by mutableIntStateOf(0)
     var composeCalled by mutableIntStateOf(0)
     var screen by mutableStateOf<Screen?>(null)
     val chosenShell = mutableStateMapOf<String, String>()
@@ -573,6 +574,7 @@ class Store(val context: Context) {
         "transcribed" -> ({ voice.written(update.text("id"), update.text("text"), update.text("problem"), sendDraft) })
         // What was asked there can be asked in another way.
         "went_back" -> ({ if (draft.text.isBlank()) draft.put(update.text("text").orEmpty()) })
+        "shown" -> ({ shown(update) })
         "toast" -> ({ toast = update.text("text"); gitBusy = false })
         "files" -> {
             val list = update.read<List<String>>("files").orEmpty();
@@ -1066,6 +1068,17 @@ class Store(val context: Context) {
         if (look(path)) return
         readFile(path)
         filesCalled++
+    }
+
+    /** Something was opened on the computer, or by its command, for whoever is at this phone. */
+    private fun shown(update: JsonObject) {
+        // What an agent shows goes to its own chat, and not over another one.
+        if (!update.text("sid").isNullOrEmpty() && update.text("sid") != open) return
+        update.text("address")?.let {
+            wantsPage = it
+            pagesCalled++
+        }
+        update.text("path")?.let(::showFile)
     }
 
     private fun pluginSaid(frame: JsonObject) {

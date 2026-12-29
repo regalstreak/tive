@@ -5,7 +5,7 @@
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
-use serde_json::Value;
+use serde_json::{Value, json};
 
 use super::{Msg, State, frame, text_of};
 
@@ -75,6 +75,22 @@ impl State {
         };
         if is_open && !self.marks.muted.contains(sid) {
             self.wake_phones(needs, &notice);
+        }
+    }
+
+    /// An address that is there for the user to see opens on the phone as well while they are at that.
+    /// Files are told to every device anyway.
+    pub(super) fn show_on_phone(&self, command: &Value) {
+        let is_shown = command["show"] == true && text_of(command, "action") == "open";
+        let Some(phone) = self.attention.now().filter(|used| used.phone && is_shown) else { return };
+        let knows = |who: &super::clients::Who| who.does("open");
+        if self.connections.get(&phone.conn).and_then(|one| one.who.as_ref()).is_some_and(knows)
+            && let Some(address) = tive_proto::address::of(text_of(command, "address"))
+        {
+            self.send(
+                phone.conn,
+                &json!({"type": "device_asked", "do": "open", "address": address, "sid": command["sid"]}),
+            );
         }
     }
 

@@ -137,6 +137,7 @@ enum Mark: Int { case blocked, working, unseen }
     /// How often something wanted to be on screen.
     private(set) var viewsCalled = 0
     private(set) var filesCalled = 0
+    private(set) var pagesCalled = 0
     private(set) var composeCalled = 0
     /// For other apps, from a list.
     var sharing: URL?
@@ -413,6 +414,7 @@ enum Mark: Int { case blocked, working, unseen }
         case "matches": return { [self] in matches = (u["query"].str, u["at"].list.map(\.int)) }
         // What was asked there can be asked in another way.
         case "went_back": return { [self] in if draft.text.allSatisfy(\.isWhitespace) { draft.put(u["text"].str) } }
+        case "shown": return { [self] in shown(u) }
         case "toast": return { [self] in toast = u["text"].text; gitBusy = false }
         case "files": return { [self] in files = (u["query"].str, u["files"].list.map(\.str)) }
         case "found":
@@ -820,6 +822,14 @@ enum Mark: Int { case blocked, working, unseen }
     func compose(_ text: String) {
         let before = draft.text
         draft.put((before.isEmpty || before.last?.isWhitespace == true ? before : before + "\n") + text)
+    }
+
+    /// Something was opened on the computer, or by its command, for whoever is at this phone.
+    private func shown(_ update: J) {
+        // What an agent shows goes to its own chat, and not over another one.
+        if let sid = update["sid"].text, !sid.isEmpty, sid != open { return }
+        if let address = update["address"].text { wantsPage = address; pagesCalled += 1 }
+        if let path = update["path"].text, !look(path) { readFile(path); filesCalled += 1 }
     }
 
     private func pluginSaid(_ frame: J) {

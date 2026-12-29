@@ -71,6 +71,9 @@ pub fn changes(replica: &Replica, live: Option<&Live>, changes: Vec<Change>, out
             Change::Removed(at) => json!({"t": "remove", "at": at}),
             Change::Toast(text) => json!({"t": "toast", "text": text}),
             // The only thing a phone says it can be asked for.
+            Change::Asked(frame) if frame["do"] == "open" => {
+                json!({"t": "shown", "address": frame["address"], "path": frame["path"], "sid": frame["sid"]})
+            }
             Change::Asked(frame) => json!({"t": "toast", "text": frame["text"]}),
             Change::Returns => json!({"t": "returns", "returns": replica.returns}),
             Change::Clients => json!({"t": "clients", "clients": replica.clients}),

@@ -4258,6 +4258,7 @@ impl State {
                 if self.marks.no_browsing {
                     return self.send(conn, &error("the settings of Tive do not let agents use the browser"));
                 }
+                self.show_on_phone(&command);
                 let folder = self.project_of(&sid, &command);
                 let Some(host) = host else {
                     // No app has one: ours does it.

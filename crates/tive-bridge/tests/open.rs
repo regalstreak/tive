@@ -161,6 +161,29 @@ fn open_leads_into_tive() {
     let ran = ran.wait_with_output().unwrap();
     assert!(ran.status.success() && String::from_utf8_lossy(&ran.stderr).contains("Opened in Tive"));
 
+    // While the user is at the phone, it opens there as well; where the agent merely looks, it does not.
+    let mut phone = bridge.connect();
+    phone.send(json!({"type": "introduce", "device": "p", "name": "Pixel", "kind": "phone", "can": ["do:open"]}));
+    phone.send(json!({"type": "used", "phone": true}));
+    phone.listen(Duration::from_millis(200));
+    let from = app.mark();
+    let ran = run("http://localhost:1234/z");
+    assert_eq!(answers(&mut app, from), "http://localhost:1234/z");
+    assert!(ran.wait_with_output().unwrap().status.success());
+    let asked = phone.wait(0, "what to show", |f| f["type"] == "device_asked");
+    assert_eq!((&asked["address"], text(&asked, "sid")), (&json!("http://localhost:1234/z"), &*sid));
+    let (from, seen) = (app.mark(), phone.mark());
+    app.send(json!({"type": "browser", "id": 8, "sid": sid, "action": "open", "address": "http://localhost:1234/w"}));
+    answers(&mut app, from);
+    app.send(json!({"type": "used"}));
+    app.listen(Duration::from_millis(200));
+    let from = app.mark();
+    let ran = run("http://localhost:1234/v");
+    answers(&mut app, from);
+    assert!(ran.wait_with_output().unwrap().status.success());
+    phone.listen(Duration::from_millis(300));
+    assert_eq!(phone.count(seen, |f| f["type"] == "device_asked"), 0);
+
     let from = app.mark();
     let ran = run("page.html");
     let address = answers(&mut app, from);
@@ -182,4 +205,13 @@ fn open_leads_into_tive() {
         app.send(json!({"type": "terminal_new", "id": 9, "cwd": project, "run": command}));
         assert_eq!(answers(&mut app, from), wanted, "{command}");
     }
+
+    // In a shell of the user only once they want that.
+    app.send(json!({"type": "settings_set", "terminals": {"program": "/bin/sh", "opens": true}}));
+    let from = app.mark();
+    app.send(json!({"type": "terminal_new", "id": 10, "cwd": project}));
+    let made = app.wait(from, "the terminal", |f| f["id"] == 10);
+    let typed = json!({"type": "terminal_type", "terminal": made["terminal"], "text": "\"$BROWSER\" http://localhost:1234/u\r"});
+    app.send(typed);
+    assert_eq!(answers(&mut app, from), "http://localhost:1234/u");
 }

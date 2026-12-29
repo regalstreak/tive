@@ -1195,6 +1195,8 @@ pub struct UsualTerminal {
     pub env: Vec<(String, String)>,
     /// They begin where the last one is, rather than in the project.
     pub follows: bool,
+    /// Pages that programs open lead to Tive.
+    pub opens: bool,
 }
 
 impl UsualTerminal {

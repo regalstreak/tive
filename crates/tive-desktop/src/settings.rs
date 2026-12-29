@@ -634,7 +634,7 @@ impl Workspace {
             [(name, _)] => name.clone(),
             [(name, _), more @ ..] => format!("{name} and {} more", more.len()),
         };
-        let follows = usual.follows;
+        let (follows, opens) = (usual.follows, usual.opens);
         let starts = [
             ui::setting(
                 "Shell",
@@ -655,6 +655,15 @@ impl Workspace {
                 Some("Instead of in the folder of the project".into()),
                 ui::toggle("terminal-follows", follows, &theme).on_click(cx.listener(move |this, _, _, cx| {
                     this.request(json!({"type": "settings_set", "terminals": {"follows": !follows}}), cx);
+                })),
+                &theme,
+            )
+            .into_any_element(),
+            ui::setting(
+                "Programs open their pages in Tive",
+                Some("In new terminals, for those that go by BROWSER; agents always do".into()),
+                ui::toggle("terminal-opens", opens, &theme).on_click(cx.listener(move |this, _, _, cx| {
+                    this.request(json!({"type": "settings_set", "terminals": {"opens": !opens}}), cx);
                 })),
                 &theme,
             )

@@ -113,7 +113,8 @@ pub async fn open(mut bridge: Bridge, mut words: Words, out: &Out) -> anyhow::Re
     let is_address =
         wanted.starts_with("http://") || wanted.starts_with("https://") || wanted.starts_with("localhost:");
     if is_address && !std::path::Path::new(&wanted).exists() {
-        let opened = bridge.ask("browser", json!({"action": "open", "address": wanted})).await?["answer"].take();
+        let opened =
+            bridge.ask("browser", json!({"action": "open", "address": wanted, "show": true})).await?["answer"].take();
         out.value(&json!({"address": wanted, "shown": "browser"}));
         out.line(plain(opened["address"].as_str().unwrap_or(&wanted)));
         return Ok(());

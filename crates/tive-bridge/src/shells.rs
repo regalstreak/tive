@@ -269,6 +269,8 @@ pub struct Usual {
     pub env: Vec<(String, String)>,
     /// They begin where the last one that was typed in is, rather than in the project.
     pub follows: bool,
+    /// Pages that programs open by `BROWSER` lead to Tive, as those of agents always do.
+    pub opens: bool,
 }
 
 impl Usual {
@@ -299,6 +301,7 @@ impl Usual {
                 .map_err(|word| format!("write NAME=value, not “{word}”"))?;
         }
         usual.follows = command["follows"].as_bool().unwrap_or(usual.follows);
+        usual.opens = command["opens"].as_bool().unwrap_or(usual.opens);
         Ok(usual)
     }
 
@@ -665,6 +668,9 @@ impl Shells {
         let mut env = crate::held::environment();
         for (name, value) in [("TERM", "xterm-256color"), ("COLORTERM", "truecolor"), ("TERM_PROGRAM", "Tive")] {
             env.insert(name.into(), value.into());
+        }
+        if let Some(name) = crate::opener::NAME.filter(|_| self.usual.opens) {
+            env.insert("BROWSER".into(), json!(crate::cli::folder(&self.state).join(name)));
         }
         env.extend(self.usual.env.iter().map(|(name, value)| (name.clone(), value.as_str().into())));
         env.insert("PATH".into(), crate::cli::path(&self.state).into());

@@ -562,7 +562,9 @@ shell command, it falls under whatever the agent has to ask for before it runs o
   With options (`open -a Safari`), for folders, installers and other schemes, or without a bridge, it
   is the one of the system. `BROWSER` says the same to programs that go by that. It is first on the
   `PATH` of agents and of `tive run`, whose login shell would put the system's first; terminals that
-  the user types in are left as they are. A program that asks macOS directly still gets past it.
+  the user types in are left as they are, but for `BROWSER` if they turn that on in the settings. A program that asks macOS directly still gets past it.
+  While the user is at a phone (§5u), an address opened that way, or with `tive open`, also opens there, in the
+  chat it came from (`device_asked`); pages that an agent opens for itself do not.
 - **Pages of the project** (`site.rs`): the browser takes no `file://`. `page_file` gives a page an
   address on a port of its project, with a secret that becomes a cookie. Nothing outside the project
   and nothing hidden is given, except from a hidden folder that a page was opened from.
