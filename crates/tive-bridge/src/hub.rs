@@ -1515,15 +1515,21 @@ impl State {
         session.told = session.doing();
         let (blocked, activity) = session.told.clone();
         let has_news = done || blocked && !was_blocked;
+        let mut asks = Value::Null;
         if has_news && !self.marks.muted.contains(sid) {
             let text = if blocked { activity.clone() } else { session.outcome() };
             let title = session.title().unwrap_or("Chat").chars().take(120).collect::<String>();
             let notice = notice::waking(sid, &title, &text, blocked, &session.dialog);
             self.tell_phones(blocked, &notice);
+            asks = notice["dialog"].clone();
         }
         let Some(session) = self.sessions.get(sid) else { return };
         let mut status = json!({"type": "status", "sid": sid, "busy": session.busy, "blocked": blocked, "activity": activity,
                 "muted": self.marks.muted.contains(sid)});
+        if !asks.is_null() {
+            // For a notice of the system that can be answered where it is.
+            status["asks"] = asks;
+        }
         self.about_child(sid, &mut status);
         let Some(session) = self.sessions.get(sid) else { return };
         if done {

@@ -128,6 +128,8 @@ pub enum Change {
         sid: String,
         title: String,
         what: String,
+        /// What can be answered without opening the chat.
+        asks: Option<Dialog>,
     },
     /// A turn finished somewhere: chat id, title, last words.
     Done {
@@ -1772,6 +1774,9 @@ impl Replica {
                 );
                 if is_git { vec![toast, Change::Git(frame)] } else { vec![toast] }
             }
+            "answered" if frame["ok"] == false => {
+                vec![Change::Toast(format!("Not answered: {}", frame["why"].as_str().unwrap_or("it was refused")))]
+            }
             _ => Vec::new(),
         }
     }
@@ -1786,7 +1791,12 @@ impl Replica {
             row.blocked = frame["blocked"] == true;
             if needs {
                 let what = parse(&frame["activity"]);
-                changes.push(Change::Needs { sid: sid.clone(), title: row.title().to_owned(), what });
+                changes.push(Change::Needs {
+                    sid: sid.clone(),
+                    title: row.title().to_owned(),
+                    what,
+                    asks: parse(&frame["asks"]),
+                });
             }
             row.activity = parse(&frame["activity"]);
             row.dialog = parse(&frame["dialog"]);

@@ -15,7 +15,7 @@ use gpui::{
 };
 use serde_json::{Value, json};
 use tive_core::client::Event;
-use tive_core::replica::{Change, Found, Model, Replica, Start, Totals};
+use tive_core::replica::{Change, Dialog, Found, Model, Replica, Start, Totals};
 
 use crate::beside::{Column, fades};
 use crate::beside::{chat_handle, stand_in};
@@ -262,10 +262,16 @@ impl Workspace {
         Self::listen(received, window, cx, Self::composer_event);
         let (tapped, taps) = futures::channel::mpsc::unbounded();
         cx.on_system_notification_response(move |response, cx| {
-            cx.activate(true);
-            tapped.unbounded_send(response.tag.to_string()).ok();
+            // An answer needs no window; the notice itself leads to the chat.
+            if response.action_id.is_none() {
+                cx.activate(true);
+            }
+            tapped.unbounded_send((response.tag.to_string(), response.action_id.map(|id| id.to_string()))).ok();
         });
-        Self::listen(taps, window, cx, |this, sid: String, window, cx| this.open(&sid, window, cx));
+        Self::listen(taps, window, cx, |this, (sid, answer): (String, Option<String>), window, cx| match answer {
+            Some(answer) => this.answer_notice(&sid, &answer),
+            None => this.open(&sid, window, cx),
+        });
 
         let this = cx.weak_entity();
         let ours = window.window_handle();
@@ -497,8 +503,8 @@ impl Workspace {
                 Change::Reset => stale = true,
                 Change::ScheduleSaved => self.schedule_saved(cx),
                 Change::Done { sid, title, snippet } => self.finished(sid, title, snippet, window, cx),
-                Change::Needs { sid, title, what } if !self.is_looked_at(&sid, window, cx) => {
-                    self.tell(true, sid, format!("{title} needs you"), what, cx);
+                Change::Needs { sid, title, what, asks } if !self.is_looked_at(&sid, window, cx) => {
+                    self.tell(true, sid, format!("{title} needs you"), what, asks, cx);
                 }
                 _ => {}
             }
@@ -574,11 +580,19 @@ impl Workspace {
         }
         self.unseen.insert(sid.clone());
         let title = title.lines().next().filter(|t| !t.is_empty()).unwrap_or("Chat finished").to_owned();
-        self.tell(false, sid, title, snippet, cx);
+        self.tell(false, sid, title, snippet, None, cx);
     }
 
     /// A notice of the system, unless the user wants to hear nothing of that now.
-    fn tell(&self, needs: bool, sid: String, title: String, body: String, cx: &mut Context<Self>) {
+    fn tell(
+        &self,
+        needs: bool,
+        sid: String,
+        title: String,
+        body: String,
+        asks: Option<Dialog>,
+        cx: &mut Context<Self>,
+    ) {
         let replica = &self.transcript.read(cx).replica;
         let now = chrono::Timelike::num_seconds_from_midnight(&chrono::Local::now()) / 60;
         let mutes = if needs { replica.mutes_needs } else { replica.mutes_done };
@@ -596,9 +610,17 @@ impl Workspace {
                 tag: sid.into(),
                 title: title.into(),
                 body: body.into(),
-                actions: Vec::new(),
+                actions: asks.map(|asks| notice_buttons(&asks)).unwrap_or_default(),
             });
         }
+    }
+
+    /// What was pressed in a notice. The bridge takes it only while that question is open.
+    fn answer_notice(&self, sid: &str, answer: &str) {
+        let Some((dialog, value)) = answer.split_once('\n') else { return };
+        let id = uuid::Uuid::new_v4().to_string();
+        let command = json!({"type": "notice_answer", "id": id, "sid": sid, "dialog": dialog, "value": value});
+        self.request_home(command);
     }
 
     /// The number on the icon in the Dock: chats that wait for the user.
@@ -2011,4 +2033,13 @@ fn read_attachment(path: &std::path::Path) -> Result<Attachment, &'static str> {
             Ok(Attachment { name, mime: "text/plain", data, preview: None })
         }
     }
+}
+
+/// The answers of a question as buttons, each of which says which question it is about.
+fn notice_buttons(asks: &Dialog) -> Vec<gpui::SystemNotificationAction> {
+    let button = |option: &String| gpui::SystemNotificationAction {
+        id: format!("{}\n{option}", asks.id).into(),
+        label: option.clone().into(),
+    };
+    asks.options.iter().map(button).collect()
 }

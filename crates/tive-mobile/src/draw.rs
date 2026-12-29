@@ -69,7 +69,7 @@ pub fn changes(replica: &Replica, live: Option<&Live>, changes: Vec<Change>, out
             Change::Removed(at) => json!({"t": "remove", "at": at}),
             Change::Toast(text) => json!({"t": "toast", "text": text}),
             Change::WentBack(text) => json!({"t": "went_back", "text": text}),
-            Change::Needs { sid, title, what } => json!({"t": "needs", "sid": sid, "title": title, "what": what}),
+            Change::Needs { sid, title, what, .. } => json!({"t": "needs", "sid": sid, "title": title, "what": what}),
             Change::Done { sid, title, snippet } => {
                 json!({"t": "done", "sid": sid, "title": title, "snippet": snippet})
             }

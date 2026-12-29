@@ -21,6 +21,9 @@ fn an_answer_on_a_notification_is_the_one_that_was_tapped() {
     let (sid, _) = app.new_chat(&bridge.project("a"));
     let from = app.prompt(&sid, "ASK", "L1");
     let dialog = asked(&mut app, &sid, from);
+    // What a computer shows in its notice.
+    let status = app.wait(from, "the notice", |f| f["type"] == "status" && !f["asks"].is_null());
+    assert_eq!((&status["asks"]["id"], &status["asks"]["options"]), (&dialog["id"], &dialog["options"]));
     let others = dialog["options"].as_array().map(Vec::as_slice).unwrap_or_default();
     assert_eq!(others.len(), 2, "the fake asks with two: {dialog:?}");
 

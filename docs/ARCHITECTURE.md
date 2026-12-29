@@ -401,6 +401,9 @@ with the bridge, and are the same on every device. The bridge keeps the last
 - **Ports of a terminal** (`servers::by_terminal`). Every program in a terminal has `TIVE_TERMINAL` in its environment, by which what
   listens is told apart. It is only looked for once a terminal prints something like “localhost” or “port”, and then every
   10 s until all are gone. Not on Windows, and not for programs of the system on a Mac, which hide their environment.
+- **Notices of the desktop** carry the answers of a question as buttons. A `status` that starts a question has `asks` (its id and up to
+  three answers); a button sends `notice_answer`, as on phones, which the bridge takes only while that question is open. Sounds are
+  made in `sound.rs`.
 - **Links** (`links.rs` in the core, `follow.rs` on the desktop). ⌘ and a click opens an address or a file that a program printed, or a
   link it made (`OSC 8`). A link that says another place than it leads to, one with letters that look like others, and one that
   opens another app are asked about first, in terminals, chats and plugins. The phones do the same in `Ask.kt` and `Ask.swift`.
