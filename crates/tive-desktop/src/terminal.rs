@@ -4,6 +4,7 @@
 use std::cell::Cell as Slot;
 use std::collections::HashMap;
 use std::rc::Rc;
+use std::sync::Arc;
 use std::time::Instant;
 
 use alacritty_terminal::grid::Scroll;
@@ -12,8 +13,8 @@ use alacritty_terminal::selection::{Selection, SelectionType};
 use gpui::{
     AnyElement, App, Bounds, ClipboardEntry, ClipboardItem, Context, Entity, EventEmitter, FocusHandle, Focusable,
     FontStyle, FontWeight, Hsla, KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, Pixels, Point, Render,
-    ScrollEvent, SharedString, TextAlign, TextRun, UnderlineStyle, Window, canvas, div, fill, font, point, prelude::*,
-    px, rgb, size,
+    RenderImage, ScrollEvent, SharedString, TextAlign, TextRun, UnderlineStyle, Window, canvas, div, fill, font, point,
+    prelude::*, px, rgb, size,
 };
 use serde_json::{Value, json};
 use tive_core::layout::{Side, Spot};
@@ -31,6 +32,7 @@ use crate::palette::Kind;
 use crate::panel::{EDGE, Held, Tool};
 use crate::prefs::Prefs;
 use crate::theme::Theme;
+use crate::transcript::decode_picture;
 use crate::ui;
 use crate::workspace::{Page, Workspace};
 
@@ -162,6 +164,10 @@ pub struct Terminal {
     /// The cursor blinks, and is not there right now.
     is_dark: bool,
     blinks: bool,
+    /// Pictures that programs show here. None if one was asked for, or is gone.
+    pictures: HashMap<String, Option<Arc<RenderImage>>>,
+    /// What a cell measures on the screen itself, for programs that ask.
+    pixels: (u32, u32),
     /// Pieces of output so far, for measuring.
     pub pieces: usize,
     /// The field for what is looked for.
@@ -191,6 +197,8 @@ impl Terminal {
             tall: 1.42,
             is_dark: false,
             blinks: false,
+            pictures: HashMap::new(),
+            pixels: (0, 0),
             pieces: 0,
             finding: None,
             together: 0,
@@ -203,6 +211,20 @@ impl Terminal {
             if let Some((columns, lines)) = read("columns").zip(read("lines")) {
                 self.engine.resize(Size { columns, lines });
             }
+        } else if frame["type"] == "terminal_image" {
+            let picture = frame["picture"].as_str().unwrap_or_default().to_owned();
+            let data = frame["data"].as_str().unwrap_or_default().to_owned();
+            let ready = cx.background_executor().spawn(async move { decode_picture(&data, (1600., 1600.)) });
+            return cx
+                .spawn(async move |this, cx| {
+                    let ready = ready.await;
+                    this.update(cx, |this, cx| {
+                        this.pictures.insert(picture, ready);
+                        cx.notify();
+                    })
+                    .ok();
+                })
+                .detach();
         } else {
             self.pieces += 1;
             if let Some(text) = self.engine.output(frame) {
@@ -241,6 +263,26 @@ impl Terminal {
 
     fn has_keyboard(&self, window: &Window, cx: &App) -> bool {
         self.focus.is_focused(window) || self.is_finding(window, cx)
+    }
+
+    fn picture(&mut self, id: &str, cx: &mut Context<Self>) -> Option<Arc<RenderImage>> {
+        if let Some(known) = self.pictures.get(id) {
+            return known.clone();
+        }
+        self.pictures.insert(id.to_owned(), None);
+        cx.emit(Say(json!({"type": "terminal_image", "terminal": self.id, "picture": id})));
+        None
+    }
+
+    /// Many come and go when a program shows films; those out of sight are asked for again.
+    fn drop_pictures(&mut self, screen: &Screen, window: &mut Window, cx: &mut Context<Self>) {
+        const KEPT: usize = 24;
+        if self.pictures.len() > KEPT.max(screen.pictures.len() * 2) {
+            let gone = self.pictures.extract_if(|id, _| !screen.pictures.iter().any(|one| one.id == *id));
+            for picture in gone.filter_map(|(_, picture)| picture).collect::<Vec<_>>() {
+                cx.drop_image(picture, Some(window));
+            }
+        }
     }
 
     fn show_find(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -341,7 +383,8 @@ impl Terminal {
         let Some(room) = self.room else { return };
         self.engine.resize(room);
         let (columns, lines) = (room.columns, room.lines);
-        cx.emit(Say(json!({"type": kind, "terminal": self.id, "columns": columns, "lines": lines})));
+        let cell = [self.pixels.0, self.pixels.1];
+        cx.emit(Say(json!({"type": kind, "terminal": self.id, "columns": columns, "lines": lines, "cell": cell})));
     }
 
     fn cell_at(&self, position: Point<Pixels>) -> (Cell, Half) {
@@ -577,6 +620,9 @@ impl Render for Terminal {
         }
         let mut screen = self.engine.screen();
         self.blink(window, cx);
+        // What is not here yet is asked for once.
+        let pictures: Vec<_> = screen.pictures.iter().map(|one| self.picture(&one.id, cx)).collect();
+        self.drop_pictures(&screen, window, cx);
         if self.is_dark {
             screen.cursor = None;
         }
@@ -630,14 +676,17 @@ impl Render for Terminal {
                         let (size, tall) = (prefs.terminal_size(), prefs.terminal_line);
                         let id = system.resolve_font(&font(SharedString::from(prefs.terminal_family().to_owned())));
                         let cell = system.advance(id, px(size), 'm').map_or(px(7.), |advance| advance.width);
+                        let scale = window.scale_factor();
                         entity.update(cx, |this, cx| {
                             (this.size, this.tall) = (size, tall);
+                            let pixels = |n: f32| (n * scale).round() as u32;
+                            this.pixels = (pixels(f32::from(cell)), pixels(line(size, tall)));
                             this.fit(bounds, cell, cx);
                         });
                         (cell, size)
                     },
                     move |bounds, (cell, size), window, cx| {
-                        draw(&screen, bounds, cell, size, zoom, focused, &theme, window, cx)
+                        draw(&screen, &pictures, bounds, cell, size, zoom, focused, &theme, window, cx)
                     },
                 )
                 .size_full(),
@@ -664,6 +713,7 @@ impl Render for Terminal {
 #[allow(clippy::too_many_arguments)]
 fn draw(
     screen: &Screen,
+    pictures: &[Option<Arc<RenderImage>>],
     bounds: Bounds<Pixels>,
     cell: Pixels,
     text: f32,
@@ -724,6 +774,18 @@ fn draw(
         let line = window.text_system().shape_line(text, text_size, &[style], Some(cell));
         line.paint(at(run.line, run.column), height, TextAlign::Left, None, window, cx).ok();
     }
+    window.with_content_mask(Some(gpui::ContentMask { bounds }), |window| {
+        for (one, picture) in screen.pictures.iter().zip(pictures) {
+            let Some(picture) = picture else { continue };
+            let corner = bounds.origin + point(cell * one.column as f32, height * one.line as f32);
+            let room = size(cell * one.columns as f32, height * one.rows as f32);
+            // As large as fits there, without being drawn out.
+            let own = picture.size(0).map(|side| side.0 as f32);
+            let scale = (f32::from(room.width) / own.width).min(f32::from(room.height) / own.height);
+            let place = Bounds::new(corner, size(px(own.width * scale), px(own.height * scale)));
+            window.paint_image(place, place, gpui::Corners::default(), picture.clone(), 0, false).ok();
+        }
+    });
 }
 
 /// The colors that the user chose for terminals, made readable. The same for all windows.

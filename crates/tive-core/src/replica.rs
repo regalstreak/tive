@@ -1796,7 +1796,9 @@ impl Replica {
                 }
                 vec![Change::Layout(frame)]
             }
-            "terminal_started" | "terminal_output" | "terminal_size" => vec![Change::Terminal(frame)],
+            "terminal_started" | "terminal_output" | "terminal_size" | "terminal_image" => {
+                vec![Change::Terminal(frame)]
+            }
             "terminal_notice" => vec![Change::TerminalNotice(frame)],
             "terminal_closed" => vec![Change::TerminalClosed(parse(&frame["terminal"]), parse(&frame["name"]))],
             "browser_ask" => vec![Change::BrowserAsk(frame)],

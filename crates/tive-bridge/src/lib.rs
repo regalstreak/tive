@@ -31,6 +31,7 @@ mod mcp;
 mod media;
 pub mod opener;
 mod pages;
+mod pictures;
 mod plugins;
 mod problems;
 mod pulls;

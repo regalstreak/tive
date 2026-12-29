@@ -146,7 +146,7 @@ pub const COMMANDS: &[Command] = &[
         usage: &["say working|waiting|done|failed|none [--progress N] [MESSAGE...]"],
         example: "tive say working --progress 40 Copying pictures",
         more: &["It is about the terminal it runs in; --terminal ID says it of another one."],
-        actions: &["working", "waiting", "done", "failed", "none"],
+        actions: &[],
     },
     Command {
         tool: "notice",

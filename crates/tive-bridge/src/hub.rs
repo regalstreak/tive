@@ -4015,6 +4015,15 @@ impl State {
                     Err(why) => self.send(conn, &error(&format!("Could not start a terminal: {why}"))),
                 }
             }
+            "terminal_image" => {
+                let picture = self.shells.picture(text_of(&command, "terminal"), text_of(&command, "picture"));
+                // Without `data`, it is gone.
+                self.send(
+                    conn,
+                    &json!({"type": "terminal_image", "id": id, "terminal": command["terminal"], "picture": command["picture"],
+                        "data": picture.map(|picture| base64::Engine::encode(&base64::prelude::BASE64_STANDARD, picture))}),
+                );
+            }
             "terminal_says" | "terminal_notice" => {
                 if let Err(why) = self.program_command(conn, &command) {
                     self.send(conn, &error(&why));

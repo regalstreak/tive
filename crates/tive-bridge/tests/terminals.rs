@@ -471,3 +471,43 @@ fn programs_say_how_they_stand_and_tell_what_they_have_to_say() {
     run(&mut app, &terminal, "");
     app.wait(from, "nothing more", says(Value::Null));
 }
+
+#[test]
+fn a_picture_in_a_terminal_is_a_mark_that_leads_to_it() {
+    let bridge = Bridge::start();
+    let project = bridge.project("pictures");
+    std::fs::create_dir_all(&project).unwrap();
+    let red = BASE64_STANDARD.encode([255, 0, 0].repeat(40 * 40));
+    std::fs::write(project.join("red"), format!("\x1b_Ga=T,f=24,s=40,v=40,q=1;{red}\x1b\\")).unwrap();
+    let mut app = bridge.connect();
+    let (sid, _) = app.new_chat(&project);
+    let from = app.mark();
+    // It asks how large a cell is, as programs do that show pictures.
+    let line =
+        "stty raw -echo; read a; printf '\\033[16t'; dd bs=1 count=10 2>/dev/null | tr -d '\\033'; cat red; sleep 9";
+    app.send(json!({"type": "terminal_new", "sid": sid, "run": format!("sh -c {}", shell_words(line))}));
+    let terminal = text(&app.wait_type(from, "terminal_started"), "terminal").to_owned();
+    app.send(json!({"type": "terminal_view", "terminal": terminal, "columns": 80, "lines": 30, "cell": [10, 20]}));
+    app.send(json!({"type": "terminal_input", "terminal": terminal, "data": BASE64_STANDARD.encode("\n")}));
+    let all = read_until(&mut app, &terminal, from, "\x1b[4C");
+    assert!(all.contains("[6;20;10t") && !all.contains(&red[..40]), "{all}");
+    let mark = all.split("\x1b]5113;picture;").nth(1).expect("a mark");
+    let (id, size) = mark.split_once(';').unwrap();
+    assert!(size.starts_with("4;2\x07"), "{size}");
+    app.send(json!({"type": "terminal_image", "terminal": terminal, "picture": id}));
+    let picture = app.wait_type(from, "terminal_image");
+    let picture = image::load_from_memory(&BASE64_STANDARD.decode(text(&picture, "data")).unwrap()).unwrap();
+    assert_eq!((picture.width(), picture.height()), (40, 40));
+    // Nothing else can be had that way, and it goes with its terminal.
+    let from = app.mark();
+    app.send(json!({"type": "terminal_image", "terminal": "..", "picture": "config.json"}));
+    assert!(app.wait_type(from, "terminal_image")["data"].is_null());
+    let from = app.mark();
+    app.send(json!({"type": "terminal_close", "terminal": terminal}));
+    app.wait(from, "no terminals", |f| f["type"] == "terminals" && f["terminals"] == json!([]));
+    assert!(!bridge.dir.join("state/terminal-pictures").join(&terminal).exists());
+}
+
+fn shell_words(line: &str) -> String {
+    format!("'{}'", line.replace('\'', "'\\''"))
+}

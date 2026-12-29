@@ -146,7 +146,9 @@ fn text<'a>(frame: &'a Value, key: &str) -> &'a str {
 
 fn size(frame: &Value) -> Option<PtySize> {
     let read = |key: &str| frame[key].as_u64().map(|n| n.clamp(2, 1000) as u16);
-    Some(PtySize { cols: read("columns")?, rows: read("lines")?, pixel_width: 0, pixel_height: 0 })
+    let pixels = |key: &str| frame[key].as_u64().unwrap_or(0).min(u64::from(u16::MAX)) as u16;
+    let (pixel_width, pixel_height) = (pixels("width"), pixels("height"));
+    Some(PtySize { cols: read("columns")?, rows: read("lines")?, pixel_width, pixel_height })
 }
 
 fn start(frame: &Value, events: &Events) -> anyhow::Result<Held> {

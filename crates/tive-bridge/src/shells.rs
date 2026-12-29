@@ -9,7 +9,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
-use alacritty_terminal::event::{Event, EventListener};
+use alacritty_terminal::event::{Event, EventListener, WindowSize};
 use alacritty_terminal::grid::Dimensions;
 use alacritty_terminal::index::{Column, Point};
 use alacritty_terminal::term::{Config, Term, TermMode};
@@ -20,6 +20,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use crate::held::Link;
+use crate::pictures::{Pictures, Piece};
 use crate::says::{Heard, Listener, Says, Stand};
 
 /// Output kept for whoever looks next.
@@ -48,6 +49,7 @@ struct Answers {
     at: Arc<AtomicU64>,
     answered: u64,
     told: Arc<Mutex<Told>>,
+    window: Arc<Mutex<Size>>,
 }
 
 /// The same folder, whatever links lead there.
@@ -113,6 +115,20 @@ impl EventListener for Answers {
             Event::Bell => told().rang = self.at.load(Ordering::Relaxed) > self.answered,
             _ => {}
         }
+        let event = match event {
+            Event::TextAreaSizeRequest(answer) => {
+                let size = *self.window.lock().unwrap_or_else(PoisonError::into_inner);
+                Event::PtyWrite(answer(WindowSize {
+                    num_lines: size.lines,
+                    num_cols: size.columns,
+                    cell_width: size.cell.0,
+                    cell_height: size.cell.1,
+                }))
+            }
+            // What we are: with 4, one that shows Sixel.
+            Event::PtyWrite(text) if text == "\x1b[?6c" => Event::PtyWrite("\x1b[?62;4c".into()),
+            other => other,
+        };
         if let Event::PtyWrite(text) = event {
             let at = self.at.load(Ordering::Relaxed);
             if at > self.answered {
@@ -126,6 +142,8 @@ impl EventListener for Answers {
 struct Size {
     columns: u16,
     lines: u16,
+    /// Pixels of a cell, across and down; 0 if no app has said so.
+    cell: (u16, u16),
 }
 
 struct Cells(Size);
@@ -179,6 +197,9 @@ struct Shell {
     /// Where what runs in it can be reached.
     ports: Vec<u16>,
     listener: Listener,
+    pictures: Pictures,
+    /// In pixels, for what programs ask.
+    window: Arc<Mutex<Size>>,
     /// When the command that runs in its shell began.
     began: Option<Instant>,
     noticed: Option<Instant>,
@@ -315,7 +336,14 @@ pub struct Shells {
 
 fn size(command: &Value) -> Size {
     let read = |key: &str, usual: u16| command[key].as_u64().map_or(usual, |n| n.clamp(2, 1000) as u16);
-    Size { columns: read("columns", 80), lines: read("lines", 24) }
+    let cell = |ix: usize| command["cell"][ix].as_u64().unwrap_or(0).min(200) as u16;
+    Size { columns: read("columns", 80), lines: read("lines", 24), cell: (cell(0), cell(1)) }
+}
+
+/// A size as the holder takes it, with the pixels of all of it.
+fn wire_size(size: Size) -> Value {
+    json!({"columns": size.columns, "lines": size.lines,
+        "width": u32::from(size.columns) * u32::from(size.cell.0), "height": u32::from(size.lines) * u32::from(size.cell.1)})
 }
 
 impl Shell {
@@ -530,15 +558,33 @@ impl Shells {
         }
         // By which it is known what a port belongs to.
         env.insert(crate::servers::TERMINAL.into(), id.into());
-        self.link.say(json!({"type": "start", "id": id, "program": words[0], "args": words[1..], "env": env,
-            "cwd": folder, "columns": size.columns, "lines": size.lines, "note": {"kind": "terminal"}}));
+        let mut frame = wire_size(size);
+        for (key, value) in [
+            ("type", json!("start")),
+            ("id", json!(id)),
+            ("program", json!(words[0])),
+            ("args", json!(words[1..])),
+            ("env", json!(env)),
+            ("cwd", json!(folder)),
+            ("note", json!({"kind": "terminal"})),
+        ] {
+            frame[key] = value;
+        }
+        self.link.say(frame);
     }
 
     fn add(&mut self, id: &str, folder: &Path, number: usize, name: Option<String>, size: Size, answered: u64) {
         let at = Arc::new(AtomicU64::new(0));
         let told = Arc::<Mutex<Told>>::default();
-        let answers =
-            Answers { id: id.to_owned(), link: self.link.clone(), at: at.clone(), answered, told: told.clone() };
+        let window = Arc::new(Mutex::new(size));
+        let answers = Answers {
+            id: id.to_owned(),
+            link: self.link.clone(),
+            at: at.clone(),
+            answered,
+            told: told.clone(),
+            window: window.clone(),
+        };
         let shell = Shell {
             folder: folder.to_owned(),
             number,
@@ -557,10 +603,22 @@ impl Shells {
             said: Told::default(),
             ports: Vec::new(),
             listener: Listener::default(),
+            pictures: Pictures::new(self.pictures_of(id)),
+            window,
             began: None,
             noticed: None,
         };
         self.all.insert(id.to_owned(), shell);
+    }
+
+    fn pictures_of(&self, id: &str) -> PathBuf {
+        self.state.join("terminal-pictures").join(id)
+    }
+
+    /// A picture that is shown in a terminal, by the mark that is in its place.
+    pub fn picture(&self, id: &str, picture: &str) -> Option<Vec<u8>> {
+        let is_id = |text: &str| !text.is_empty() && text.chars().all(|c| c.is_ascii_hexdigit() || c == '-');
+        (is_id(id) && is_id(picture)).then(|| std::fs::read(self.pictures_of(id).join(picture)).ok()).flatten()
     }
 
     fn file(&self) -> PathBuf {
@@ -706,8 +764,16 @@ impl Shells {
         for (part, end) in [(&bytes[..old], reached + old as u64), (&bytes[old..], at)] {
             if !part.is_empty() {
                 count.store(end, Ordering::Relaxed);
-                self.listen(id, part, end > reached + old as u64);
-                out.extend(self.show(id, part));
+                let is_new = end > reached + old as u64;
+                self.listen(id, part, is_new);
+                let pieces = self.all.get_mut(id).map(|shell| shell.pictures.take(part)).unwrap_or_default();
+                for piece in pieces {
+                    match piece {
+                        Piece::Plain(bytes) => out.extend(self.show(id, &bytes)),
+                        Piece::Answer(answer) if is_new => drop(self.write(id, answer.as_bytes())),
+                        Piece::Answer(_) => {}
+                    }
+                }
             }
         }
         self.link.say(json!({"type": "got", "id": id, "at": at}));
@@ -870,10 +936,22 @@ impl Shells {
 
     /// The last app to say so decides; there is only one size.
     pub fn resize(&mut self, id: &str, command: &Value) -> Outgoing {
-        let size = size(command);
-        let Some(shell) = self.all.get_mut(id).filter(|shell| shell.size != size) else { return Vec::new() };
+        let mut size = size(command);
+        let Some(shell) = self.all.get_mut(id) else { return Vec::new() };
+        if size.cell.0 == 0 || size.cell.1 == 0 {
+            size.cell = shell.size.cell;
+        }
+        if shell.size == size {
+            return Vec::new();
+        }
         shell.size = size;
-        self.link.say(json!({"type": "resize", "id": id, "columns": size.columns, "lines": size.lines}));
+        *shell.window.lock().unwrap_or_else(PoisonError::into_inner) = size;
+        if size.cell.0 > 0 {
+            shell.pictures.cell = size.cell;
+        }
+        let mut frame = wire_size(size);
+        (frame["type"], frame["id"]) = ("resize".into(), id.into());
+        self.link.say(frame);
         shell.term.resize(Cells(size));
         let frame = json!({"type": "terminal_size", "terminal": id, "columns": size.columns, "lines": size.lines});
         shell.viewers.keys().map(|conn| (*conn, frame.clone())).collect()
@@ -933,6 +1011,7 @@ impl Shells {
     pub fn ended(&mut self, id: &str) {
         self.link.say(json!({"type": "kill", "id": id}));
         std::fs::remove_file(self.folder().join(id)).ok();
+        std::fs::remove_dir_all(self.pictures_of(id)).ok();
         self.all.remove(id);
         self.closed.remove(id);
         self.tabs = std::mem::take(&mut self.tabs).into_iter().filter_map(|tab| tab.without(id)).collect();

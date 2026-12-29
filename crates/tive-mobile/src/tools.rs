@@ -51,7 +51,7 @@ fn number(ink: Ink) -> i64 {
 }
 
 fn screen(id: &str, terminal: &Terminal) -> Value {
-    let Screen { runs, fills, cursor } = terminal.screen();
+    let Screen { runs, fills, cursor, .. } = terminal.screen();
     let runs = runs.into_iter().map(|run| {
         let looks = [(run.bold, 1), (run.italic, 2), (run.underlined, 4), (run.dim, 8)];
         let looks: u8 = looks.into_iter().filter(|(on, _)| *on).map(|(_, bit)| bit).sum();

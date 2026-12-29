@@ -21,6 +21,12 @@ use crate::links::{self, Lead};
 /// What a shell prints before the output of a command, and what marks the line of that command.
 const OUTPUT: &[u8] = b"\x1b]133;C";
 const COMMAND: &str = "tive-command";
+/// What the bridge puts in the place of a picture: `picture;ID;COLUMNS;ROWS`, or `gone;ID`.
+const PICTURE: &[u8] = b"\x1b]5113;";
+/// The first cell of one, in the grid.
+const SHOWN: &str = "tive-picture";
+/// How far above the screen one may begin and still be seen.
+const TALLEST: i32 = 400;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Size {
@@ -95,6 +101,17 @@ pub struct Screen {
     /// Line, columns and color of backgrounds.
     pub fills: Vec<(usize, Range<usize>, Ink)>,
     pub cursor: Option<(usize, usize, Cursor)>,
+    pub pictures: Vec<Picture>,
+}
+
+/// A picture that a program shows, by the cells it takes. It may begin above the screen.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Picture {
+    pub id: String,
+    pub line: i32,
+    pub column: usize,
+    pub columns: usize,
+    pub rows: usize,
 }
 
 pub struct Terminal {
@@ -104,6 +121,9 @@ pub struct Terminal {
     size: Size,
     pub(crate) copy_mode: CopyMode,
     pub(crate) finding: Finding,
+    /// The start of a mark that has not all come yet.
+    held: Vec<u8>,
+    has_pictures: bool,
 }
 
 impl Terminal {
@@ -117,6 +137,8 @@ impl Terminal {
             size,
             copy_mode: CopyMode::default(),
             finding: Finding::default(),
+            held: Vec::new(),
+            has_pictures: false,
         }
     }
 
@@ -142,8 +164,31 @@ impl Terminal {
     /// lines move or fold later.
     fn advance(&mut self, bytes: &[u8]) {
         self.finding.is_stale = true;
-        let mut rest = bytes;
-        while let Some(at) = rest.windows(OUTPUT.len()).position(|part| part == OUTPUT) {
+        let mut all = std::mem::take(&mut self.held);
+        all.extend_from_slice(bytes);
+        let mut rest = &all[..];
+        loop {
+            // The next that means something here, whichever it is.
+            let next = rest.iter().enumerate().filter(|(_, byte)| **byte == 0x1b).find_map(|(at, _)| {
+                let part = &rest[at..];
+                (part.starts_with(OUTPUT) || part.starts_with(PICTURE)).then_some((at, part.starts_with(PICTURE)))
+            });
+            let Some((at, is_picture)) = next else { break };
+            if is_picture {
+                self.parser.advance(&mut self.term, &rest[..at]);
+                let part = &rest[at + PICTURE.len()..];
+                let Some(end) = part.iter().take(200).position(|byte| *byte == 7) else {
+                    if part.len() < 200 {
+                        self.held = rest[at..].to_vec();
+                        return;
+                    }
+                    rest = part;
+                    continue;
+                };
+                self.picture_said(&String::from_utf8_lossy(&part[..end]).into_owned());
+                rest = &part[end + 1..];
+                continue;
+            }
             let (before, after) = rest.split_at(at + OUTPUT.len());
             self.parser.advance(&mut self.term, before);
             let above = self.term.grid().cursor.point.line - 1i32;
@@ -153,7 +198,61 @@ impl Terminal {
             }
             rest = after;
         }
-        self.parser.advance(&mut self.term, rest);
+        // The very start of a mark may be all that came. One byte alone is something else more often.
+        let cut = (2..PICTURE.len()).rev().find(|n| rest.ends_with(&PICTURE[..*n])).unwrap_or(0);
+        let (now, later) = rest.split_at(rest.len() - cut);
+        self.parser.advance(&mut self.term, now);
+        self.held = later.to_vec();
+    }
+
+    fn picture_said(&mut self, said: &str) {
+        let (what, about) = said.split_once(';').unwrap_or((said, ""));
+        if what == "picture" {
+            let at = self.term.grid().cursor.point;
+            let mark = Hyperlink::new(Some(SHOWN), about.to_owned());
+            self.term.grid_mut()[at.line][at.column].set_hyperlink(Some(mark));
+            self.has_pictures = true;
+        }
+        if what == "gone" && self.has_pictures {
+            let last = self.term.last_column().0;
+            for line in self.first_line_for_pictures()..=self.term.bottommost_line().0 {
+                for column in 0..=last {
+                    let cell = &mut self.term.grid_mut()[Line(line)][Column(column)];
+                    let is_it = |link: Hyperlink| link.id() == SHOWN && link.uri().starts_with(about);
+                    if cell.hyperlink().is_some_and(is_it) {
+                        cell.set_hyperlink(None);
+                    }
+                }
+            }
+        }
+    }
+
+    fn first_line_for_pictures(&self) -> i32 {
+        let top = -(self.term.grid().display_offset() as i32);
+        (top - TALLEST).max(self.term.topmost_line().0)
+    }
+
+    fn pictures(&self) -> Vec<Picture> {
+        let mut all = Vec::new();
+        if !self.has_pictures {
+            return all;
+        }
+        let offset = self.term.grid().display_offset() as i32;
+        for line in self.first_line_for_pictures()..self.size.lines as i32 - offset {
+            for column in 0..self.size.columns {
+                let link = self.term.grid()[Line(line)][Column(column)].hyperlink();
+                let Some(link) = link.filter(|link| link.id() == SHOWN) else { continue };
+                let mut about = link.uri().split(';');
+                let id = about.next().unwrap_or_default().to_owned();
+                let mut size = || about.next().and_then(|n| n.parse::<usize>().ok());
+                if let (Some(columns), Some(rows)) = (size(), size())
+                    && line + offset + rows as i32 > 0
+                {
+                    all.push(Picture { id, line: line + offset, column, columns, rows });
+                }
+            }
+        }
+        all
     }
 
     /// What leads somewhere in a cell of the screen: what is shown there, and where it leads.
@@ -171,7 +270,10 @@ impl Terminal {
         }
         // A program can say itself where a text leads.
         let link = |line: Line, column: Column| {
-            grid[line][column].hyperlink().filter(|link| link.id() != COMMAND).map(|link| link.uri().to_owned())
+            grid[line][column]
+                .hyperlink()
+                .filter(|link| ![COMMAND, SHOWN].contains(&link.id()))
+                .map(|link| link.uri().to_owned())
         };
         let (mut text, mut column, mut own) = (String::new(), 0, String::new());
         let target = link(point.line, point.column);
@@ -263,7 +365,7 @@ impl Terminal {
     pub fn screen(&self) -> Screen {
         let content = self.term.renderable_content();
         let offset = content.display_offset as i32;
-        let mut screen = Screen::default();
+        let mut screen = Screen { pictures: self.pictures(), ..Screen::default() };
         for cell in content.display_iter {
             let (line, column) = ((cell.point.line.0 + offset) as usize, cell.point.column.0);
             let has = |flags| cell.flags.intersects(flags);
@@ -503,6 +605,38 @@ mod tests {
         assert_eq!((at(0, 5).unwrap().1, at(1, 2).unwrap().1), (long.clone(), long));
         assert_eq!(at(2, 3), Some(("github.com".into(), Lead::Web("https://evil.example".into()))));
         assert_eq!((at(0, 0), at(2, 11)), (None, None));
+    }
+
+    #[test]
+    fn pictures_move_with_the_text_and_go_with_it() {
+        let mut terminal = Terminal::new(Size { columns: 20, lines: 5 });
+        let say = |terminal: &mut Terminal, text: &str| {
+            terminal.output(&json!({"data": BASE64_STANDARD.encode(text)}));
+        };
+        let at = |terminal: &Terminal| {
+            let all = terminal.screen().pictures;
+            all.iter().map(|one| (one.id.clone(), one.line, one.column, one.columns, one.rows)).collect::<Vec<_>>()
+        };
+        // Also when the mark comes in pieces.
+        for part in ["a \x1b]51", "13;picture;ab;", "6;3\x07\n\n", "\x1b[6Cb"] {
+            say(&mut terminal, part);
+        }
+        assert_eq!(at(&terminal), [("ab".into(), 0, 2, 6, 3)]);
+        assert_eq!(terminal.screen().runs.last().unwrap().text, "b");
+        assert_eq!(terminal.lead_at(Point::new(Line(0), Column(2))), None);
+        say(&mut terminal, "\r\n1\r\n2\r\n3\r\n4");
+        assert_eq!(at(&terminal), [("ab".into(), -2, 2, 6, 3)], "one line of it is in sight");
+        say(&mut terminal, "\r\n5");
+        assert!(at(&terminal).is_empty());
+        terminal.term.scroll_display(Scroll::Top);
+        assert_eq!(at(&terminal)[0].1, 0);
+        terminal.term.scroll_display(Scroll::Bottom);
+        say(&mut terminal, "\x1b[H\x1b]5113;picture;cd;2;2\x07\x1b]5113;gone;xy\x07");
+        assert_eq!(at(&terminal).len(), 1);
+        say(&mut terminal, "\x1b]5113;gone;cd\x07");
+        assert!(at(&terminal).is_empty());
+        say(&mut terminal, "\x1b]5113;picture;cd;2;2\x07\x1b[2J");
+        assert!(at(&terminal).is_empty(), "what clears the screen takes it along");
     }
 
     #[test]
