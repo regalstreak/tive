@@ -194,7 +194,8 @@ Env: `PORT`, `PI_TOKEN` (comma-separated allowlist), `PI_CWD`, `PI_BIN`,
   it is a script in the Startup folder, as only those start a program without a window.
 - **Keys** are written as on a Mac; `keys::here` makes Ctrl of ⌘. In a terminal, Ctrl and a
   letter belong to the program there, and copying takes Shift as well.
-- **The window** is not see-through. Where the system draws no buttons (Windows, GNOME),
+- **The window** has Mica behind it on Windows 11 and a blur on KDE (`sidebar_glass` in `portable.rs`), and its own color
+  elsewhere. Where the system draws no buttons (Windows, GNOME),
   `frame.rs` does. Linux gets our font, as none is always there.
 - **Agents** that npm installs on Windows are scripts that cannot be given text of several
   lines, so `agent.rs` starts what they would start.

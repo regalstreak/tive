@@ -62,6 +62,15 @@ pub fn set_looks(dark: Option<Look>, light: Option<Look>) {
 #[cfg(not(mac))]
 static CHOSEN: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
 
+/// Whether the system puts something behind the window that may shine through.
+#[cfg(not(mac))]
+static GLASS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+#[cfg(not(mac))]
+pub fn set_backdrop(is_there: bool) {
+    GLASS.store(is_there, Ordering::Relaxed);
+}
+
 #[cfg(not(mac))]
 pub fn choose(dark: Option<bool>) {
     CHOSEN.store(dark.map_or(0, |dark| 1 + u8::from(dark)), Ordering::Relaxed);
@@ -110,8 +119,9 @@ impl Theme {
     #[cfg(not(mac))]
     pub fn new(appearance: WindowAppearance) -> Self {
         let theme = Self::of(chosen(appearance));
-        // There is no glass behind it to let through.
-        Self { frame: Hsla { a: 1., ..theme.frame }, ..theme }
+        // What the system puts behind the window is light or dark as the system is.
+        let is_glass = GLASS.load(Ordering::Relaxed) && Self::of(appearance).dark == theme.dark;
+        if is_glass { theme } else { Self { frame: Hsla { a: 1., ..theme.frame }, ..theme } }
     }
 
     #[cfg(mac)]

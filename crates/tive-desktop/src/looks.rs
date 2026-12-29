@@ -330,13 +330,13 @@ impl Workspace {
             ),
         ];
         let percent = |share: f32| format!("{}%", (share * 100.).round());
-        let blurs = [("None", "none"), ("Little", "little"), ("Usual", "usual"), ("Strong", "strong")];
-        let glass = crate::mac::HAS_GLASS.then(|| {
+        let blurs = crate::mac::BLURS;
+        let glass = crate::mac::has_glass().then(|| {
             [
                 row(
                     "Blur",
                     "Of what is behind the window. It shows once something can be seen through",
-                    choices("blur", &blurs, one_of(&blurs, &prefs.blur), theme, |v, p| p.blur = v.to_owned())
+                    choices("blur", blurs, one_of(blurs, &prefs.blur), theme, |v, p| p.blur = v.to_owned())
                         .into_any_element(),
                 ),
                 row(
@@ -358,7 +358,7 @@ impl Workspace {
             ]
         });
         let icons = [("Usual", "usual"), ("Light", "light"), ("My colour", "colour")];
-        let icon = crate::mac::HAS_GLASS.then(|| {
+        let icon = cfg!(mac).then(|| {
             row(
                 "Icon in the Dock",
                 "While Tive runs",

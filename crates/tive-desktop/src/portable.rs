@@ -64,8 +64,43 @@ pub fn take_keyboard(_: &Window) {}
 
 pub fn deselect(_: &Window) {}
 
-pub fn sidebar_glass(_: &str, _: &mut Window, _: &mut App) -> Option<NativeView> {
+/// Mica on Windows 11, and what is behind the window, blurred, on KDE. Others do not blur, and what is
+/// only seen through is hard to read upon, so there the frame has its color.
+pub fn sidebar_glass(blur: &str, window: &mut Window, _: &mut App) -> Option<NativeView> {
+    let material = backdrop().filter(|_| blur != "none");
+    window.set_background_appearance(material.unwrap_or(gpui::WindowBackgroundAppearance::Opaque));
+    crate::theme::set_backdrop(material.is_some());
     None
+}
+
+fn backdrop() -> Option<gpui::WindowBackgroundAppearance> {
+    use gpui::WindowBackgroundAppearance::{Blurred, MicaAltBackdrop};
+    static FOUND: std::sync::LazyLock<Option<gpui::WindowBackgroundAppearance>> = std::sync::LazyLock::new(|| {
+        if cfg!(windows) {
+            return is_new_windows(&tive_core::service::said_by("cmd", &["/c", "ver"])?).then_some(MicaAltBackdrop);
+        }
+        let desktop = std::env::var("XDG_CURRENT_DESKTOP").unwrap_or_default();
+        let is_kde = desktop.split(':').any(|name| name == "KDE") && std::env::var_os("WAYLAND_DISPLAY").is_some();
+        is_kde.then_some(Blurred)
+    });
+    *FOUND
+}
+
+/// "Microsoft Windows [Version 10.0.22631.4460]": from 22621 on, a window can have Mica.
+fn is_new_windows(version: &str) -> bool {
+    let build =
+        version.split(['[', ']', ' ']).find_map(|word| word.strip_prefix("10.0.")?.split('.').next()?.parse().ok());
+    build.is_some_and(|build: u32| build >= 22621)
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn mica_is_only_where_windows_has_it() {
+        assert!(super::is_new_windows("\r\nMicrosoft Windows [Version 10.0.22631.4460]\r\n"));
+        assert!(!super::is_new_windows("Microsoft Windows [Version 10.0.19045.5131]"));
+        assert!(!super::is_new_windows(""));
+    }
 }
 
 /// The clipboard here only takes text.
@@ -75,7 +110,11 @@ pub fn copy_html(_: &str, _: &str) -> bool {
 
 pub fn tick() {}
 
-pub const HAS_GLASS: bool = false;
+pub const BLURS: &[(&str, &str)] = &[("None", "none"), ("Usual", "usual")];
+
+pub fn has_glass() -> bool {
+    backdrop().is_some()
+}
 
 /// Screen readers here hear of what changes by the tree of the window alone.
 pub fn announce(_: &str) {}

@@ -362,6 +362,16 @@ fn systemctl(args: &[&str]) -> Outcome<()> {
     }
 }
 
+/// What a program of the system says, without a window for it.
+pub fn said_by(program: &str, args: &[&str]) -> Option<String> {
+    #[cfg(windows)]
+    let mut command = hidden(program);
+    #[cfg(not(windows))]
+    let mut command = Command::new(program);
+    let ran = command.args(args).stdin(std::process::Stdio::null()).output().ok()?;
+    ran.status.success().then(|| String::from_utf8_lossy(&ran.stdout).into_owned())
+}
+
 /// Programs of the console would show one.
 #[cfg(windows)]
 fn hidden(program: &str) -> Command {

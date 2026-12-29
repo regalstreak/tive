@@ -1181,7 +1181,11 @@ pub fn tick() {
 }
 
 /// The window is glass, and there is a Dock.
-pub const HAS_GLASS: bool = true;
+pub const BLURS: &[(&str, &str)] = &[("None", "none"), ("Little", "little"), ("Usual", "usual"), ("Strong", "strong")];
+
+pub fn has_glass() -> bool {
+    true
+}
 
 /// Said by a screen reader now, if one runs: what appears by itself, wherever one is.
 pub fn announce(text: &str) {
