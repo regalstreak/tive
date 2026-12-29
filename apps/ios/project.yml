@@ -14,7 +14,11 @@ targets:
   Tive:
     type: application
     platform: iOS
-    sources: [Sources, Assets.xcassets]
+    sources: [Sources, Common, Assets.xcassets]
+    dependencies: [{ target: Share }]
+    entitlements:
+      path: Tive.entitlements
+      properties: { com.apple.security.application-groups: ["group.${TIVE_BUNDLE}"] }
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: ${TIVE_BUNDLE}
@@ -43,11 +47,42 @@ targets:
         NSAppTransportSecurity: { NSAllowsLocalNetworking: true, NSAllowsArbitraryLoadsInWebContent: true }
         NSLocalNetworkUsageDescription: Tive connects straight to your computer when both are on the same network.
         NSMicrophoneUsageDescription: So that you can say a message instead of typing it.
+        NSPhotoLibraryUsageDescription: To show your latest pictures and screenshots beside the message. They stay on this phone until you tap one.
         NSCameraUsageDescription: To scan the code your computer shows, and to add photos to a message.
         NSFaceIDUsageDescription: To make sure that it is you before Tive opens.
         # Files saved from the computer show up in the Files app.
         UIFileSharingEnabled: true
         LSSupportsOpeningDocumentsInPlace: true
+  # In the share sheet of other apps.
+  Share:
+    type: app-extension
+    platform: iOS
+    sources: [Share, Common]
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: ${TIVE_BUNDLE}.Share
+        DEVELOPMENT_TEAM: ${TIVE_TEAM}
+        CODE_SIGN_STYLE: Automatic
+        "EXCLUDED_ARCHS[sdk=iphonesimulator*]": x86_64
+    entitlements:
+      path: Share.entitlements
+      properties: { com.apple.security.application-groups: ["group.${TIVE_BUNDLE}"] }
+    info:
+      path: Share/Info.plist
+      properties:
+        CFBundleDisplayName: Tive
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.share-services
+          NSExtensionPrincipalClass: ShareController
+          NSExtensionAttributes:
+            NSExtensionActivationRule:
+              NSExtensionActivationSupportsText: true
+              NSExtensionActivationSupportsWebURLWithMaxCount: 5
+              NSExtensionActivationSupportsImageWithMaxCount: 10
+              NSExtensionActivationSupportsFileWithMaxCount: 10
+              NSExtensionActivationSupportsMovieWithMaxCount: 3
   # Hands for whoever works on the app: see `Drive/Drive.swift`.
   Drive:
     type: bundle.ui-testing

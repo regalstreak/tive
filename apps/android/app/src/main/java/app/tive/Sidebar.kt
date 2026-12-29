@@ -77,6 +77,11 @@ private sealed interface Row {
         override val key get() = session.sid
     }
 
+    /** A chat of a computer that is not looked at. */
+    data class There(val computer: OtherComputer, val session: Session) : Row {
+        override val key get() = "there ${session.sid}"
+    }
+
     data class Rest(val name: String, val count: Int) : Row {
         override val key get() = "rest $name"
     }
@@ -103,8 +108,9 @@ fun Sidebar(store: Store, nav: Navigator, onOpened: () -> Unit) {
         derivedStateOf { rows(store, query.trim(), filter, older, archived, later, unfolded) }
     }
     // Those that a chat started show in that one.
-    val waiting = store.sessions.count { it.by == null && store.markOf(it) == Mark.Blocked }
-    val working = store.sessions.count { it.by == null && store.markOf(it) == Mark.Working }
+    val away = store.others.flatMap { it.sessions }
+    val waiting = store.sessions.count { it.by == null && store.markOf(it) == Mark.Blocked } + away.count { it.blocked }
+    val working = store.sessions.count { it.by == null && store.markOf(it) == Mark.Working } + away.count { it.busy && !it.blocked }
     if (filter == Mark.Blocked && waiting == 0 || filter == Mark.Working && working == 0) filter = null
 
     Column(Modifier.fillMaxHeight().statusBarsPadding().navigationBarsPadding()) {
@@ -143,6 +149,12 @@ fun Sidebar(store: Store, nav: Navigator, onOpened: () -> Unit) {
                         )
                         is Row.Project -> ProjectRow(store, nav, row, row == rows.first(), unfolded) { store.newChat(row.folder); onOpened() }
                         is Row.Chat -> ChatRow(store, nav, row) { focus.clearFocus(); store.open(row.session.sid); query = ""; onOpened() }
+                        is Row.There -> ChatRow(store, nav, Row.Chat(row.session, true), onHold = {}) {
+                            focus.clearFocus()
+                            query = ""
+                            store.open(row.session.sid, row.computer.id)
+                            onOpened()
+                        }
                         is Row.Rest -> Txt(
                             when {
                                 row.name == "later" -> if (later) "Hide those for later" else "${row.count} for later"
@@ -188,7 +200,7 @@ fun Sidebar(store: Store, nav: Navigator, onOpened: () -> Unit) {
             val computer = store.computers.firstOrNull { it.id == store.current }?.name
             if (computer != null) {
                 Row(
-                    Modifier.tap { nav.place = Place.Settings }.padding(8.dp),
+                    Modifier.tap(label = "$computer, all computers") { nav.sheet = Sheet.Computers }.padding(8.dp),
                     Arrangement.spacedBy(7.dp), Alignment.CenterVertically,
                 ) {
                     Dot(if (store.connected) colors.added else colors.working)
@@ -237,7 +249,12 @@ private fun rows(
         return named.take(60).map { Row.Chat(it, true) } +
             if (heard.isEmpty()) emptyList() else listOf(Row.Label("In messages")) + heard
     }
-    if (filter != null) return all.filter { store.markOf(it) == filter }.map { Row.Chat(it, true) }
+    // What the other computers have to say, by computer.
+    fun there(keep: (Session) -> Boolean) = store.others.flatMap { computer ->
+        val some = computer.sessions.filter(keep)
+        if (some.isEmpty()) emptyList() else listOf(Row.Label("On ${computer.name}")) + some.map { Row.There(computer, it) }
+    }
+    if (filter != null) return all.filter { store.markOf(it) == filter }.map { Row.Chat(it, true) } + there { (filter == Mark.Blocked) == it.blocked }
     fun matters(session: Session) = session.sid == store.open || store.markOf(session) != null
     val (put, stays) = all.partition { it.later != null && it.sid != store.open && !it.blocked }
     val (away, here) = stays.partition { it.archived && !matters(it) }
@@ -247,6 +264,7 @@ private fun rows(
         rows += Row.Label("Pinned")
         rows += pinned.map { Row.Chat(it, true) }
     }
+    rows += there { true }
     val now = System.currentTimeMillis()
     fun recent(session: Session) = now - session.mtime < RECENT
     var hidden = 0
@@ -344,7 +362,7 @@ private fun ProjectRow(
 }
 
 @Composable
-private fun ChatRow(store: Store, nav: Navigator, row: Row.Chat, onTap: () -> Unit) {
+private fun ChatRow(store: Store, nav: Navigator, row: Row.Chat, onHold: () -> Unit = { nav.sheet = Sheet.Chat(row.session) }, onTap: () -> Unit) {
     val session = row.session
     val mark = store.markOf(session)
     val isOpen = store.open == session.sid
@@ -352,7 +370,7 @@ private fun ChatRow(store: Store, nav: Navigator, row: Row.Chat, onTap: () -> Un
     Row(
         Modifier.fillMaxWidth()
             .then(if (isOpen) Modifier.lit(Lit.Row, shape) else Modifier)
-            .press(shape, onHold = { nav.sheet = Sheet.Chat(session) }, onTap = onTap)
+            .press(shape, onHold = onHold, onTap = onTap)
             .heightIn(min = 42.dp)
             .padding(horizontal = 14.dp, vertical = 8.dp),
         Arrangement.spacedBy(10.dp), Alignment.CenterVertically,
@@ -383,6 +401,28 @@ fun MarkView(mark: Mark) = when (mark) {
     Mark.Blocked -> Dot(colors.working, label = "Needs you")
     Mark.Working -> Working(dot = 4.dp)
     Mark.Unseen -> Dot(colors.accent, label = "New")
+}
+
+/** The computers of this phone: which one is looked at, and what the others have to say. */
+@Composable
+fun ComputersSheet(store: Store, nav: Navigator, close: () -> Unit) = Column(Modifier.padding(horizontal = 8.dp)) {
+    SheetTitle("Computers")
+    store.computers.forEach { computer ->
+        val other = store.others.firstOrNull { it.id == computer.id }
+        val isHere = computer.id == store.current
+        val waits = other?.sessions.orEmpty().count { it.blocked }
+        val works = other?.sessions.orEmpty().count { it.busy && !it.blocked }
+        val says = listOfNotNull(
+            if (isHere) (if (store.connected) "Connected" else "Connecting…") else if (other?.connected != true) "Cannot be reached right now" else null,
+            if (waits > 0) "$waits need${if (waits == 1) "s" else ""} you" else null, if (works > 0) "$works working" else null,
+        ).joinToString(" · ").ifEmpty { "Nothing to do there" }
+        Option(computer.name, says, "laptop", isHere) {
+            if (!isHere) store.select(computer.id)
+            close()
+        }
+    }
+    Option("Connect another computer", icon = "plus") { close(); nav.place = Place.Pair }
+    Option("Settings", icon = "settings") { close(); nav.place = Place.Settings }
 }
 
 /** Commands tend to start by going somewhere, which says nothing about what they do. */

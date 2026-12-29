@@ -18,6 +18,31 @@ final class TerminalView: UIView, UIKeyInput, UITextInputTraits {
     var onKey: (_ name: String, _ text: String?, _ held: UIKeyModifierFlags) -> Void = { _, _, _ in }
     var onText: (String) -> Void = { _ in }
     var onScroll: (Int) -> Void = { _ in }
+    /// What is at a place: true if a tap there did something else than to ask for the keyboard.
+    var onTapped: (Int, Int) -> Bool = { _, _ in false }
+    var onPick: (Int, Int) -> Void = { _, _ in }
+    /// An end of what is picked is pulled there; whether it is the first one, before and after.
+    var onStretch: (Int, Int, Bool) -> Bool = { _, _, first in first }
+    var onPulled: (Bool) -> Void = { _ in }
+    /// How long a held key waits before it goes on, and how fast it does.
+    var wait = 0.42, every = 0.06
+
+    /// `block`, `beam` or `line`, whatever the program wants, or nothing.
+    var cursor = "" { didSet { if cursor != oldValue { setNeedsDisplay() } } }
+    var blinks = false { didSet { if blinks != oldValue { blink() } } }
+    private var isDark = false
+    private var blinking: Timer?
+
+    private func blink() {
+        blinking?.invalidate()
+        blinking = nil
+        if isDark { isDark = false; setNeedsDisplay() }
+        if blinks && isFirstResponder && window != nil {
+            blinking = .scheduledTimer(withTimeInterval: 0.56, repeats: true) { [weak self] _ in self?.isDark.toggle(); self?.setNeedsDisplay() }
+        }
+    }
+
+    override func didMoveToWindow() { super.didMoveToWindow(); blink(); if window == nil { letGoOfKey() } }
 
     // Nothing to suggest, correct or learn from.
     var autocorrectionType = UITextAutocorrectionType.no
@@ -34,14 +59,21 @@ final class TerminalView: UIView, UIKeyInput, UITextInputTraits {
     /// Of the text, by which everything else goes.
     var size: CGFloat = 12.5 {
         didSet {
-            if size == oldValue { return }
-            font = .monospacedSystemFont(ofSize: size, weight: .regular)
-            bold = .monospacedSystemFont(ofSize: size, weight: .bold)
-            cell = Self.wide(font)
-            line = (size * 1.32).rounded()
-            setNeedsLayout()
-            setNeedsDisplay()
+            if size != oldValue { measure() }
         }
+    }
+    /// By its name; the usual one if empty. And how far lines are apart, by the size of the text.
+    var family = "" { didSet { if family != oldValue { measure() } } }
+    var spread: CGFloat = 1.32 { didSet { if spread != oldValue { measure() } } }
+
+    private func measure() {
+        font = terminalFont(family, size)
+        bold = font.fontDescriptor.withSymbolicTraits(.traitBold).map { UIFont(descriptor: $0, size: size) } ?? font
+        if family.isEmpty { bold = .monospacedSystemFont(ofSize: size, weight: .bold) }
+        cell = Self.wide(font)
+        line = (size * spread).rounded()
+        setNeedsLayout()
+        setNeedsDisplay()
     }
     var onPinched: (CGFloat) -> Void = { _ in }
     private var font = UIFont.monospacedSystemFont(ofSize: 12.5, weight: .regular), bold = UIFont.monospacedSystemFont(ofSize: 12.5, weight: .bold)
@@ -62,6 +94,9 @@ final class TerminalView: UIView, UIKeyInput, UITextInputTraits {
         accessibilityLabel = "Terminal"
         addGestureRecognizer(UITapGestureRecognizer(target: self, action: #selector(tapped)))
         addGestureRecognizer(UIPinchGestureRecognizer(target: self, action: #selector(pinched)))
+        let hold = UILongPressGestureRecognizer(target: self, action: #selector(holding))
+        hold.minimumPressDuration = 0.4
+        addGestureRecognizer(hold)
         let pan = UIPanGestureRecognizer(target: self, action: #selector(panned))
         pan.maximumNumberOfTouches = 1
         pan.delegate = self
@@ -76,7 +111,61 @@ final class TerminalView: UIView, UIKeyInput, UITextInputTraits {
         if size != told && bounds.height > 20 { told = size; onSize(size.0, size.1) }
     }
 
-    @objc private func tapped() { _ = becomeFirstResponder() }
+    @objc private func tapped(_ tap: UITapGestureRecognizer) {
+        let (at, column) = cell(at: tap.location(in: self))
+        if !onTapped(at, column) { _ = becomeFirstResponder() }
+    }
+
+    private func cell(at spot: CGPoint) -> (Int, Int) { (Int((spot.y / line).rounded(.down)), max(Int((spot.x - edge) / cell), 0)) }
+
+    // MARK: Picking text
+
+    /// The end that a finger has, if any: whether it is the first.
+    private var held: Bool? { didSet { if (held == nil) != (oldValue == nil) { onPulled(held != nil) } } }
+    private var pulled = CGPoint.zero
+    private var goingOn: Timer?
+    private let knob: CGFloat = 7
+
+    private func pull(_ spot: CGPoint) {
+        pulled = spot
+        let (at, column) = cell(at: spot)
+        held = onStretch(at, column, held ?? false)
+        // Beyond the edge, what is out of sight comes along for as long as the finger stays there.
+        let isBeyond = spot.y < 0 || spot.y >= bounds.height
+        if !isBeyond { goingOn?.invalidate(); goingOn = nil } else if goingOn == nil {
+            goingOn = .scheduledTimer(withTimeInterval: 0.07, repeats: true) { [weak self] _ in if let self { self.pull(self.pulled) } }
+        }
+    }
+
+    private func letGo() {
+        goingOn?.invalidate()
+        goingOn = nil
+        held = nil
+    }
+
+    /// The end of what is picked that is near enough to be meant.
+    private func end(near spot: CGPoint) -> Bool? {
+        guard let picked = screen?.picked else { return nil }
+        func far(_ end: Screen.Cell, _ more: Int) -> CGFloat {
+            hypot(spot.x - (edge + CGFloat(end.column + more) * cell), spot.y - (CGFloat(end.line + 1) * line + knob))
+        }
+        let one = far(picked.first, 0), other = far(picked.last, 1)
+        return min(one, other) > 30 ? nil : one < other
+    }
+
+    @objc private func holding(_ hold: UILongPressGestureRecognizer) {
+        let spot = hold.location(in: self)
+        switch hold.state {
+        case .began:
+            let (at, column) = cell(at: spot)
+            onPick(at, column)
+            UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+            // The same finger goes on to pick more.
+            held = false
+        case .changed: pull(spot)
+        default: letGo()
+        }
+    }
 
     @objc private func pinched(_ pinch: UIPinchGestureRecognizer) {
         if pinch.state == .began { pinchedFrom = size }
@@ -86,6 +175,13 @@ final class TerminalView: UIView, UIKeyInput, UITextInputTraits {
     }
 
     @objc private func panned(_ pan: UIPanGestureRecognizer) {
+        if pan.state == .began, let first = end(near: pan.location(in: self)) { held = first }
+        if held != nil {
+            // By a handle, the text above the finger is meant, not what the finger covers.
+            let spot = pan.location(in: self)
+            if pan.state == .changed { pull(CGPoint(x: spot.x, y: spot.y - line)) } else if pan.state != .began { letGo() }
+            return
+        }
         scrolled += pan.translation(in: self).y / line
         pan.setTranslation(.zero, in: self)
         let whole = Int(scrolled)
@@ -96,17 +192,21 @@ final class TerminalView: UIView, UIKeyInput, UITextInputTraits {
     override func gestureRecognizerShouldBegin(_ recognizer: UIGestureRecognizer) -> Bool {
         // Asked as well for those of the pages around it, which go sideways.
         guard let pan = recognizer as? UIPanGestureRecognizer, pan.view === self else { return true }
+        if end(near: pan.location(in: self)) != nil { return true }
         let speed = pan.velocity(in: self)
         return abs(speed.y) > abs(speed.x)
     }
 
-    @discardableResult override func becomeFirstResponder() -> Bool { defer { setNeedsDisplay() }; return super.becomeFirstResponder() }
-    @discardableResult override func resignFirstResponder() -> Bool { defer { setNeedsDisplay() }; return super.resignFirstResponder() }
+    @discardableResult override func becomeFirstResponder() -> Bool { defer { setNeedsDisplay(); blink() }; return super.becomeFirstResponder() }
+    @discardableResult override func resignFirstResponder() -> Bool { defer { setNeedsDisplay(); blink(); letGoOfKey() }; return super.resignFirstResponder() }
 
     private func color(_ number: Int) -> UIColor {
         switch number {
         case -1: look.map { UIColor(Color($0.foreground)) } ?? UIColor(.ink).resolvedColor(with: traitCollection)
         case -2: look.map { UIColor(Color($0.background)) } ?? UIColor(.canvas).resolvedColor(with: traitCollection)
+        case -3: look.flatMap { $0.selection == 0 ? nil : UIColor(Color($0.selection)) } ?? UIColor(.accent).resolvedColor(with: traitCollection).withAlphaComponent(0.35)
+        // Found, and the one of them that is looked at.
+        case -4, -5: UIColor(red: 0.88, green: 0.64, blue: 0.41, alpha: number == -5 ? 0.8 : 0.32)
         case 0..<16: look.map { UIColor(Color($0.ansi[number])) } ?? UIColor(Color((traitCollection.userInterfaceStyle == .light ? lightInks : darkInks)[number]))
         default: UIColor(Color(UInt32(number & 0xFFFFFF)))
         }
@@ -119,9 +219,10 @@ final class TerminalView: UIView, UIKeyInput, UITextInputTraits {
             canvas.setFillColor(color(fill.ink).cgColor)
             canvas.fill(box(fill.line, fill.from, fill.to))
         }
-        if let cursor = screen.cursor {
+        if let cursor = screen.cursor, !isDark || !isFirstResponder {
+            let shape = ["block": 0, "beam": 1, "line": 2][self.cursor] ?? cursor.shape
             var spot = box(cursor.line, cursor.column, cursor.column + 1)
-            if cursor.shape == 1 { spot.size.width = 2 } else if cursor.shape == 2 { spot = CGRect(x: spot.minX, y: spot.maxY - 2, width: spot.width, height: 2) }
+            if shape == 1 { spot.size.width = 2 } else if shape == 2 { spot = CGRect(x: spot.minX, y: spot.maxY - 2, width: spot.width, height: 2) }
             canvas.setFillColor(UIColor(.accent).resolvedColor(with: traitCollection).withAlphaComponent(isFirstResponder ? 1 : 0.43).cgColor)
             canvas.fill(spot)
         }
@@ -134,9 +235,18 @@ final class TerminalView: UIView, UIKeyInput, UITextInputTraits {
             if run.looks & 4 != 0 { looks[.underlineStyle] = NSUnderlineStyle.single.rawValue }
             (run.text as NSString).draw(at: CGPoint(x: edge + CGFloat(run.column) * cell, y: CGFloat(run.line) * line + up), withAttributes: looks)
         }
+        if let picked = screen.picked {
+            canvas.setFillColor(UIColor(.accent).resolvedColor(with: traitCollection).cgColor)
+            for (end, more) in [(picked.first, 0), (picked.last, 1)] where end.line >= 0 && CGFloat(end.line) * line < bounds.height {
+                let x = edge + CGFloat(end.column + more) * cell, y = CGFloat(end.line + 1) * line
+                canvas.fill(CGRect(x: x - 1, y: y - line, width: 2, height: line))
+                canvas.fillEllipse(in: CGRect(x: x - knob, y: y - 1, width: 2 * knob, height: 2 * knob))
+            }
+        }
     }
 
     func insertText(_ text: String) {
+        blink()
         for (ix, part) in text.split(separator: "\n", omittingEmptySubsequences: false).enumerated() {
             if ix > 0 { onKey("enter", nil, []) }
             // One letter can go with Ctrl; more are what a keyboard made of a word.
@@ -161,16 +271,47 @@ final class TerminalView: UIView, UIKeyInput, UITextInputTraits {
         let names: [UIKeyboardHIDUsage: String] = [
             .keyboardTab: "tab", .keyboardEscape: "escape", .keyboardUpArrow: "up", .keyboardDownArrow: "down", .keyboardLeftArrow: "left",
             .keyboardRightArrow: "right", .keyboardHome: "home", .keyboardEnd: "end", .keyboardPageUp: "pageup", .keyboardPageDown: "pagedown", .keyboardDeleteForward: "delete",
+            .keyboardInsert: "insert", .keyboardF1: "f1", .keyboardF2: "f2", .keyboardF3: "f3", .keyboardF4: "f4", .keyboardF5: "f5", .keyboardF6: "f6",
+            .keyboardF7: "f7", .keyboardF8: "f8", .keyboardF9: "f9", .keyboardF10: "f10", .keyboardF11: "f11", .keyboardF12: "f12",
         ]
         var rest = presses
         for press in presses {
             guard let key = press.key, !key.modifierFlags.contains(.command) else { continue }
-            if let name = names[key.keyCode] { onKey(name, nil, key.modifierFlags) } else if key.modifierFlags.contains(.control) || key.modifierFlags.contains(.alternate) {
-                onKey(key.charactersIgnoringModifiers.lowercased(), key.charactersIgnoringModifiers, key.modifierFlags)
+            if let name = names[key.keyCode] { hold(press) { [weak self] in self?.onKey(name, nil, key.modifierFlags) } } else if key.modifierFlags.contains(.control) || key.modifierFlags.contains(.alternate) {
+                hold(press) { [weak self] in self?.onKey(key.charactersIgnoringModifiers.lowercased(), key.charactersIgnoringModifiers, key.modifierFlags) }
             } else { continue }
             rest.remove(press)
         }
         if !rest.isEmpty { super.pressesBegan(rest, with: event) }
+    }
+
+    /// The system repeats letters by itself, but not the keys we take from it.
+    private var down: UIPress?, again: Timer?
+
+    private func hold(_ press: UIPress, _ act: @escaping () -> Void) {
+        letGoOfKey()
+        blink()
+        act()
+        down = press
+        again = .scheduledTimer(withTimeInterval: wait, repeats: false) { [weak self] _ in
+            guard let self else { return }
+            self.again = .scheduledTimer(withTimeInterval: self.every, repeats: true) { _ in act() }
+        }
+    }
+
+    private func letGoOfKey() {
+        again?.invalidate()
+        (again, down) = (nil, nil)
+    }
+
+    override func pressesEnded(_ presses: Set<UIPress>, with event: UIPressesEvent?) {
+        if let down, presses.contains(down) { letGoOfKey() }
+        super.pressesEnded(presses, with: event)
+    }
+
+    override func pressesCancelled(_ presses: Set<UIPress>, with event: UIPressesEvent?) {
+        letGoOfKey()
+        super.pressesCancelled(presses, with: event)
     }
 }
 
@@ -194,48 +335,48 @@ struct TerminalPage: View {
     private var look: Look? { scheme == .dark ? store.lookDark : store.lookLight }
     @Environment(Navigator.self) private var nav
     @State private var asked: String?
-    @State private var control = false
+    @State private var held = HeldKeys()
     @State private var view: TerminalView?
     @State private var room: [Int] = []
-    @AppStorage("terminal text") private var size = 12.5
+    @State private var finding = false
+    @State private var pulls = false
 
     var body: some View {
-        let shell = store.shell
+        let shell = store.shell, prefs = store.prefs
+        let screen = store.screen?.terminal == shell?.id ? store.screen : nil
         VStack(spacing: 0) {
             HStack(spacing: 0) {
-                TabStrip(all: store.ownShells, chosen: shell?.id, name: \.title, closing: "End this terminal", onChoose: { store.chosenShell[$0.folder] = $0.id }, onClose: close) { store.command("terminal_new") }
+                TabStrip(all: store.ownShells, chosen: shell?.id, name: \.title, closing: "End this terminal", onChoose: { store.chosenShell[$0.folder] = $0.id }, onClose: { store.closeShell($0.id) }) { store.command("terminal_new") }
                 Spacer(minLength: 0)
-            }.padding(.trailing, 8)
+                if shell != nil { RoundButton("search", "Find in the terminal", size: 38, glyph: 16) { finding.toggle() } }
+            }.padding(.trailing, 4)
             VStack(spacing: 0) {
-            ZStack {
-                TerminalScreen(screen: store.screen?.terminal == shell?.id ? store.screen : nil, look: look, onMade: { view = $0 }) { view in
-                    view.onSize = { columns, lines in DispatchQueue.main.async { room = [columns, lines] } }
-                    view.onKey = { name, text, held in key(name, text, hold: control || held.contains(.control), shift: held.contains(.shift), alt: held.contains(.alternate)) }
-                    view.onText = { store.terminal("key", ["key": "", "text": $0]) }
-                    view.size = size
-                    view.onPinched = { size = $0 }
-                    view.onScroll = { store.terminal("scroll", ["lines": $0]) }
+                if finding { SeekBar { finding = false }.id(shell?.id) }
+                ZStack {
+                    TerminalScreen(screen: screen, look: look, onMade: { view = $0; if prefs.keyboardOpens { _ = $0.becomeFirstResponder() } }) { view in
+                        view.onSize = { columns, lines in DispatchQueue.main.async { room = [columns, lines] } }
+                        view.onKey = { name, text, flags in key(name, text, control: flags.contains(.control), shift: flags.contains(.shift), alt: flags.contains(.alternate)) }
+                        view.onText = { store.terminal("key", ["key": "", "text": $0]) }
+                        (view.family, view.spread, view.cursor, view.blinks) = (prefs.terminalFont, prefs.terminalLine, prefs.terminalCursor, prefs.terminalBlinks)
+                        (view.wait, view.every) = (store.bar.wait, store.bar.every)
+                        view.size = prefs.terminalText
+                        view.onPinched = { prefs.terminalText = $0 }
+                        view.onScroll = { store.terminal("scroll", ["lines": $0]) }
+                        view.onTapped = tapped
+                        view.onPick = { store.pick($0, $1) }
+                        view.onStretch = { store.stretch($0, $1, $2) }
+                        view.onPulled = { pulls = $0 }
+                    }
+                    if shell == nil { Working() }
+                }.padding(.top, 4)
+                    // What was picked, once the finger is off it.
+                    .overlay(alignment: .top) { if screen?.picked != nil && !pulls { picked } }
+                    .overlay(alignment: .bottomTrailing) {
+                        if (screen?.back ?? 0) > 0 { RoundButton("arrow-down", "To the end", lit: .menu) { store.terminal("go", ["to": "end"]) }.padding(6).transition(.opacity) }
+                    }
+                KeyRow(held: held, press: { key($0, $1, control: $2, shift: $3, alt: $4) }) {
+                    if let view { if view.isFirstResponder { view.resignFirstResponder() } else { view.becomeFirstResponder() } }
                 }
-                if shell == nil { Working() }
-            }.padding(.top, 4)
-            HStack(spacing: 0) {
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 6) {
-                    button("esc") { key("escape") }
-                    button("tab") { key("tab") }
-                    button("ctrl", on: control) { control.toggle() }
-                    button("^C") { key("c", hold: true) }
-                    ForEach([("left", "←"), ("up", "↑"), ("down", "↓"), ("right", "→")], id: \.0) { name, sign in button(sign) { key(name) } }
-                    ForEach(["/", "-", "|", "~"], id: \.self) { sign in button(sign) { key(sign, sign) } }
-                    PasteKey { text in paste(text) } onPicture: { picture in
-                        guard let picture, let file = outgoing("picture", picture) else { store.toast = "That picture could not be read"; return }
-                        store.terminal("picture", ["mimeType": file.mime, "data": file.data])
-                    }.frame(width: 62, height: 40)
-                }.padding(.horizontal, 8).padding(.vertical, 7)
-            }
-            // Beside the keys, which scroll, so that it is always there.
-            RoundButton("chat", "Add to message", lit: .quiet) { store.draft.quote("From the terminal:", "", store.terminalText()); nav.leave() }.padding(.trailing, 6)
-            }
             }.background((look.map { Color($0.background) } ?? .canvas).ignoresSafeArea(edges: .bottom))
         }
         // The first terminal of a project starts when someone looks for it.
@@ -249,78 +390,71 @@ struct TerminalPage: View {
         .onDisappear { store.terminal("leave") }
     }
 
-    private func paste(_ text: String) {
-        let lines = text.trimmingCharacters(in: .newlines).split(separator: "\n", omittingEmptySubsequences: false).count
-        if lines < 2 { return store.terminal("paste", ["text": text]) }
-        let detail = "A terminal may run each of them at once.\n\n" + text.prefix(300)
-        store.questions.append(Question(title: "Paste \(lines) lines?", detail: detail, yes: "Paste", kind: .link) { store.terminal("paste", ["text": text]) })
-    }
-
-    private func close(_ one: Shell) {
-        let own = store.ownShells, at = own.firstIndex(of: one) ?? 0
-        if let next = own.indices.contains(at + 1) ? own[at + 1] : at > 0 ? own[at - 1] : nil { store.chosenShell[one.folder] = next.id }
-        store.request("terminal_close", ["terminal": one.id, "undo": true])
-    }
-
-    private func key(_ name: String, _ text: String? = nil, hold: Bool? = nil, shift: Bool = false, alt: Bool = false) {
-        store.terminal("key", ["key": name, "text": text, "control": hold ?? control, "shift": shift, "alt": alt])
-        control = false
-    }
-
-    private func button(_ name: String, on: Bool = false, onTap: @escaping () -> Void) -> some View {
-        Text(name).type(14, on ? .white : .soft, .medium).padding(.horizontal, 11).frame(minWidth: 44).frame(height: 40)
-            .background { if on { Color.clear.lit(Color.accent, 12) } else { Pane(lit: .quiet, corner: 12) } }.tap(name, shrink: 0.92, onTap: onTap)
-    }
-}
-
-/// The system's own button, as only that may look at the clipboard without asking each time.
-private struct PasteKey: UIViewRepresentable {
-    let onText: (String) -> Void
-    /// Nothing if it could not be read.
-    let onPicture: (Data?) -> Void
-
-    func makeCoordinator() -> Target { Target() }
-
-    func makeUIView(context: Context) -> UIPasteControl {
-        let look = UIPasteControl.Configuration()
-        look.displayMode = .labelOnly
-        look.cornerStyle = .fixed
-        look.cornerRadius = 11
-        look.baseBackgroundColor = UIColor(Color.raised)
-        look.baseForegroundColor = UIColor(Color.soft)
-        let button = UIPasteControl(configuration: look)
-        button.target = context.coordinator
-        return button
-    }
-
-    func updateUIView(_ button: UIPasteControl, context: Context) {
-        context.coordinator.onText = onText
-        context.coordinator.onPicture = onPicture
-    }
-
-    final class Target: UIResponder {
-        var onText: (String) -> Void = { _ in }
-        var onPicture: (Data?) -> Void = { _ in }
-
-        override var pasteConfiguration: UIPasteConfiguration? {
-            get { UIPasteConfiguration(acceptableTypeIdentifiers: [UTType.image.identifier, UTType.text.identifier]) }
-            set {}
+    /// Goes where what was tapped leads. False if it leads nowhere.
+    private func tapped(_ line: Int, _ column: Int) -> Bool {
+        // A tap beside what is picked lets go of it, and does no more.
+        if store.screen?.picked != nil { store.terminal("let_go"); return true }
+        let lead = store.lead(line, column)
+        if let to = lead["to"].text {
+            // Of the computer, not of this phone.
+            if to.wholeMatch(of: /(https?:\/\/)?(localhost|127\.0\.0\.1|\[::1\])([:\/].*)?/) != nil {
+                store.wantsPage = to.contains("://") ? to : "http://" + to
+                nav.show(.browser)
+            } else { store.follow(to, said: lead["shown"].str) }
+            return true
         }
+        guard let file = lead["file"].text else { return false }
+        if !store.look(file) {
+            var path = file
+            for start in [store.meta.cwd ?? "", "/", "./"] where !start.isEmpty && path.hasPrefix(start) { path.removeFirst(start.count) }
+            store.readFile(path, line: lead["line"].number.map { Int($0) })
+            nav.show(.files)
+        }
+        return true
+    }
 
-        override func canPaste(_ providers: [NSItemProvider]) -> Bool { true }
+    private func act(_ name: String, _ onTap: @escaping () -> Void) -> some View {
+        Text(name).type(14.5, .ink, .medium).lineLimit(1).padding(.horizontal, 13).frame(height: 40).tap(onTap: onTap)
+    }
 
-        override func paste(itemProviders: [NSItemProvider]) {
-            for one in itemProviders {
-                if one.canLoadObject(ofClass: String.self) {
-                    _ = one.loadObject(ofClass: String.self) { text, _ in
-                        DispatchQueue.main.async { if let text { self.onText(text) } }
-                    }
-                } else {
-                    one.loadDataRepresentation(forTypeIdentifier: UTType.image.identifier) { picture, _ in
-                        DispatchQueue.main.async { self.onPicture(picture) }
-                    }
-                }
+    /// What one can do with the text that is picked.
+    private var picked: some View {
+        HStack(spacing: 2) {
+            act("Copy") { if let text = store.picked { store.copy(text) }; store.terminal("let_go") }
+            act("Add to message") {
+                if let text = store.picked { store.draft.quote("From the terminal:", "", text) }
+                store.terminal("let_go")
+                nav.leave()
             }
-        }
+            act("All") { store.terminal("pick_all") }
+        }.padding(5).lit(.menu, 16).padding(8).transition(.opacity)
+    }
+
+    private func key(_ name: String, _ text: String? = nil, control: Bool = false, shift: Bool = false, alt: Bool = false) {
+        store.terminal("key", ["key": name, "text": text, "control": control || held.control > 0, "shift": shift || held.shift > 0, "alt": alt || held.alt > 0])
+        held.used()
     }
 }
+
+/// Looks for words in all that a terminal still has, latest first.
+private struct SeekBar: View {
+    @Environment(Store.self) private var store
+    let close: () -> Void
+    @State private var query = ""
+    @State private var found = ""
+    @FocusState private var typing: Bool
+
+    var body: some View {
+        HStack(spacing: 0) {
+            Search(query: $query, hint: "Find in the terminal", focus: $typing)
+            if !found.isEmpty { Text(found).type(13, .muted).padding(.leading, 10).fixedSize() }
+            RoundButton("up", "Earlier", size: 38, glyph: 17) { found = store.seekOn(back: true) }
+            RoundButton("down", "Later", size: 38, glyph: 17) { found = store.seekOn(back: false) }
+            RoundButton("close", "Close", size: 38, glyph: 16, onTap: close)
+        }.padding(6).lit(.menu, 18).padding(.horizontal, 10).padding(.vertical, 4)
+            .onAppear { typing = true }
+            .onDisappear { _ = store.seek("") }
+            .task(id: query) { if (try? await Task.sleep(for: .milliseconds(150))) != nil { found = store.seek(query) } }
+    }
+}
+

@@ -15,7 +15,7 @@ struct Pickers: ViewModifier {
         return content
             .photosPicker(isPresented: on(.photos), selection: $photos, maxSelectionCount: 6, matching: .images)
             .fileImporter(isPresented: on(.files), allowedContentTypes: [.item], allowsMultipleSelection: true) { result in
-                for url in (try? result.get()) ?? [] { add { read(url) } }
+                for url in (try? result.get()) ?? [] { store.attach(url) }
             }
             .fullScreenCover(isPresented: on(.camera)) { Camera { image in if let bytes = image.jpegData(compressionQuality: 0.95) { add { outgoing("photo.jpg", bytes) } } }.ignoresSafeArea() }
             .onChange(of: photos) {
@@ -40,7 +40,7 @@ struct Pickers: ViewModifier {
     }
 }
 
-private func read(_ url: URL) -> Outgoing? {
+func outgoingFile(at url: URL) -> Outgoing? {
     let opened = url.startAccessingSecurityScopedResource()
     defer { if opened { url.stopAccessingSecurityScopedResource() } }
     guard let bytes = try? Data(contentsOf: url, options: .mappedIfSafe) else { return nil }

@@ -90,10 +90,11 @@ val draft = Draft()
 
 @OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
-fun Composer(store: Store, nav: Navigator, shared: Intent?, onShared: () -> Unit) {
+fun Composer(store: Store, nav: Navigator) {
     val context = LocalContext.current
     val meta = store.meta
 
+    val focus = LocalFocusManager.current
     // Every chat keeps what was typed in it.
     var sid by remember { mutableStateOf<String?>(null) }
     LaunchedEffect(store.open) {
@@ -109,14 +110,12 @@ fun Composer(store: Store, nav: Navigator, shared: Intent?, onShared: () -> Unit
         delay(700)
         if (sid == store.open) store.prefs.keepDraft(sid, draft.text)
     }
-    LaunchedEffect(shared) {
-        val intent = shared ?: return@LaunchedEffect
-        intent.getStringExtra(Intent.EXTRA_TEXT)?.let { draft.put((draft.text + "\n" + it).trim()) }
-        intent.picture()?.let { uri ->
-            val file = attach(context, uri)
-            if (file != null) draft.files += file else store.toast = "That file could not be read"
-        }
-        onShared()
+    // From another app, once the chat it is for is the one on screen.
+    LaunchedEffect(sid, store.open, store.handed) {
+        val text = store.handed ?: return@LaunchedEffect
+        if (store.open == null || sid != store.open) return@LaunchedEffect
+        store.handed = null
+        if (text.isNotEmpty()) draft.put((draft.text + "\n" + text).trim())
     }
     val dictate = rememberDictation(store, nav)
     val word = draft.word
@@ -142,6 +141,7 @@ fun Composer(store: Store, nav: Navigator, shared: Intent?, onShared: () -> Unit
         store.prefs.keepDraft(sid, "")
         draft.put("")
         draft.files.clear()
+        if (!store.prefs.keyboardStays) focus.clearFocus()
     }
 
     SideEffect { store.sendDraft = { send() } }
@@ -154,13 +154,19 @@ fun Composer(store: Store, nav: Navigator, shared: Intent?, onShared: () -> Unit
         }
     }
     var focused by remember { mutableStateOf(false) }
-    val focus = LocalFocusManager.current
     val field = remember { FocusRequester() }
     val keyboard = LocalSoftwareKeyboardController.current
     // Editing an earlier message puts the text in, the caret at its end and the keyboard up.
     LaunchedEffect(nav.editing) {
         nav.editing?.let {
             draft.put(it.text)
+            field.requestFocus()
+            keyboard?.show()
+        }
+    }
+    LaunchedEffect(store.newCalled) {
+        if (store.newCalled > 0 && store.prefs.keyboardOpens) {
+            delay(250)
             field.requestFocus()
             keyboard?.show()
         }
@@ -232,7 +238,7 @@ fun Composer(store: Store, nav: Navigator, shared: Intent?, onShared: () -> Unit
                             Modifier.fillMaxWidth().contentReceiver(pasted).focusRequester(field)
                                 .onFocusChanged { focused = it.isFocused }.semantics { contentDescription = "Message" },
                             textStyle = style, cursorBrush = SolidColor(colors.accent),
-                            keyboardOptions = KeyboardOptions(KeyboardCapitalization.Sentences),
+                            keyboardOptions = KeyboardOptions(KeyboardCapitalization.Sentences, autoCorrectEnabled = store.prefs.corrects),
                         )
                     }
                 },

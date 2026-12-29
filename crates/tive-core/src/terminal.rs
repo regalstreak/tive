@@ -366,6 +366,10 @@ pub fn input(terminal: &str, bytes: &[u8]) -> Value {
     json!({"type": "terminal_input", "terminal": terminal, "data": BASE64_STANDARD.encode(bytes)})
 }
 
+/// The numbers of the function keys after the fourth, which leave some out.
+const FUNCTIONS: [(&str, u8); 8] =
+    [("f5", 15), ("f6", 17), ("f7", 18), ("f8", 19), ("f9", 20), ("f10", 21), ("f11", 23), ("f12", 24)];
+
 /// A key that was pressed: its name, such as `up` or `a`, and what it types.
 #[derive(Clone, Debug, Default)]
 pub struct Key {
@@ -410,6 +414,15 @@ impl Key {
             "pageup" => tilde(5),
             "pagedown" => tilde(6),
             "delete" => tilde(3),
+            "insert" => tilde(2),
+            // The first four are older than the others.
+            name @ ("f1" | "f2" | "f3" | "f4") => {
+                let letter = char::from(b'P' + name.as_bytes()[1] - b'1');
+                if modifier == 1 { format!("\x1bO{letter}") } else { format!("\x1b[1;{modifier}{letter}") }
+            }
+            name if FUNCTIONS.iter().any(|(key, _)| *key == name) => {
+                tilde(FUNCTIONS.iter().find(|(key, _)| *key == name).map_or(15, |(_, number)| *number))
+            }
             "enter" => "\r".into(),
             "tab" if self.shift => "\x1b[Z".into(),
             "tab" if self.control => return None,
@@ -442,6 +455,8 @@ mod tests {
         assert_eq!(plain(Key { command: true, ..key("backspace") }), [0x15]);
         assert_eq!(Key { command: true, ..key("k") }.bytes(false), None);
         assert_eq!(key("up").bytes(true).unwrap(), b"\x1bOA");
+        assert_eq!((plain(key("f1")), plain(key("f12"))), (b"\x1bOP".to_vec(), b"\x1b[24~".to_vec()));
+        assert_eq!(plain(Key { shift: true, ..key("f5") }), b"\x1b[15;2~");
     }
 
     #[test]

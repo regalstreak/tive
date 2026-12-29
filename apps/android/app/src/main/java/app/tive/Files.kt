@@ -136,7 +136,8 @@ private fun FilePage(store: Store, nav: Navigator, file: Opened) {
     var chosen by remember(file.path) { mutableStateOf<Pair<Int, Int>?>(null) }
     // As it was when the writing began: what is on disk may move on.
     var before by remember(file.path) { mutableStateOf(file) }
-    var source by remember(file.path) { mutableStateOf(false) }
+    // A line that is named is one of the source.
+    var source by remember(file.path) { mutableStateOf(store.wantedLine != null) }
     val isPage = file.blocks.isNotEmpty() && !source
     val context = LocalContext.current
     val thing = store.thing(file.path)
@@ -243,7 +244,7 @@ private fun FilePage(store: Store, nav: Navigator, file: Opened) {
                     verticalArrangement = Arrangement.spacedBy(12.dp),
                 ) { items(file.blocks) { BlockView(it) } }
             }
-            file.text != null -> Code(file) { line, extends ->
+            file.text != null -> Code(file, store.wantedLine?.minus(1), { store.wantedLine = null; chosen = it to it }) { line, extends ->
                 store.feel(Feel.Step)
                 val now = chosen
                 chosen = if (extends && now != null) now.first to line else if (now == line to line) null else line to line
@@ -271,7 +272,7 @@ private fun Note(text: String) = Box(Modifier.fillMaxSize().padding(32.dp), Alig
 
 /** Tap a line to choose it, and hold another to choose all between. */
 @Composable
-private fun Code(file: Opened, onChoose: (Int, Boolean) -> Unit) {
+private fun Code(file: Opened, wanted: Int?, onFound: (Int) -> Unit, onChoose: (Int, Boolean) -> Unit) {
     val side = rememberScrollState()
     // All lines go sideways together, so each has room for the longest: with room
     // of its own, a short one would stop before the others.
@@ -287,7 +288,15 @@ private fun Code(file: Opened, onChoose: (Int, Boolean) -> Unit) {
     }
     val gutter = (file.lines.size.toString().length.coerceAtLeast(2) * 8 + 18).dp
     val lit = Chosen.value?.let { (a, b) -> minOf(a, b)..maxOf(a, b) }
-    LazyColumn(Modifier.fillMaxSize().appears(), contentPadding = PaddingValues(top = 6.dp, bottom = 60.dp)) {
+    val list = rememberLazyListState()
+    // Such as the line that an error in a terminal names.
+    LaunchedEffect(wanted, file.lines.size) {
+        if (wanted == null || file.lines.isEmpty()) return@LaunchedEffect
+        val line = wanted.coerceIn(file.lines.indices)
+        list.scrollToItem((line - 6).coerceAtLeast(0))
+        onFound(line)
+    }
+    LazyColumn(Modifier.fillMaxSize().appears(), list, contentPadding = PaddingValues(top = 6.dp, bottom = 60.dp)) {
         items(file.lines.size, { it }) { ix ->
             val (text, tokens) = file.lines[ix].jsonArray
             Row(

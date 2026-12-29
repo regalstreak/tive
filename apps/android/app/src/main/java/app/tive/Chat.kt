@@ -88,7 +88,7 @@ private fun items(messages: List<Message>, busy: Boolean, started: Map<String, L
 }
 
 @Composable
-fun ChatPage(store: Store, nav: Navigator, shared: Intent?, onShared: () -> Unit, onSidebar: () -> Unit) {
+fun ChatPage(store: Store, nav: Navigator, onSidebar: () -> Unit) {
     val list = rememberLazyListState()
     val scope = rememberCoroutineScope()
     val density = LocalDensity.current
@@ -169,7 +169,7 @@ fun ChatPage(store: Store, nav: Navigator, shared: Intent?, onShared: () -> Unit
                     }
                 }
                 // Only this makes room below the chat: the button comes and goes.
-                Box(Modifier.onSizeChanged { below = it.height }) { Composer(store, nav, shared, onShared) }
+                Box(Modifier.onSizeChanged { below = it.height }) { Composer(store, nav) }
             }
         }
     }

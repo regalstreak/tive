@@ -130,6 +130,13 @@ fun SettingsPage(store: Store, nav: Navigator, askToNotify: () -> Unit, onBack: 
                     }
                 }
                 Rule(16.dp)
+                Line("Show what works", "One quiet line on the lock screen while an agent works, with a way to stop it. Stays connected for that long.") {
+                    Toggle(store.prefs.progress, "Show what works") {
+                        store.prefs.progress = it
+                        if (it) askToNotify()
+                    }
+                }
+                Rule(16.dp)
                 val context = LocalContext.current
                 Line("Lock Tive", "Asks for your fingerprint, face or code. Whoever opens Tive can use your computer. Notifications then leave out what was said.") {
                     Toggle(store.prefs.lock, "Lock Tive") { on ->
@@ -159,20 +166,40 @@ fun SettingsPage(store: Store, nav: Navigator, askToNotify: () -> Unit, onBack: 
                     }
                 }
                 Rule(16.dp)
-                Line("Programs in the terminal may copy", "Lets what runs in a terminal change your clipboard. Otherwise Tive shows it and you decide.") {
-                    Toggle(store.prefs.programsCopy, "Programs in the terminal may copy") { store.prefs.programsCopy = it }
-                }
-                Rule(16.dp)
                 val looks = listOf("system", "light", "dark")
                 Line("Appearance") {
                     Choices(listOf("Auto", "Light", "Dark"), looks.indexOf(store.prefs.appearance).coerceAtLeast(0)) {
                         store.prefs.appearance = looks[it]
                     }
                 }
+            }
+        }
+
+        Heading("Keyboard")
+        Card(Modifier.fillMaxWidth()) {
+            Column {
+                Line("Correct what I write", "Suggestions and corrections in the message box") { Toggle(store.prefs.corrects, "Correct what I write") { store.prefs.corrects = it } }
                 Rule(16.dp)
-                Line("Terminal in the dark", store.lookDark?.name ?: "The usual colours", onTap = { nav.sheet = Sheet.Looks(true) }) { Icon("right", size = 15.dp, color = colors.faint) }
+                Line("Opens by itself", "With a new chat, and with a terminal") { Toggle(store.prefs.keyboardOpens, "Opens by itself") { store.prefs.keyboardOpens = it } }
                 Rule(16.dp)
-                Line("Terminal in the light", store.lookLight?.name ?: "The usual colours", onTap = { nav.sheet = Sheet.Looks(false) }) { Icon("right", size = 15.dp, color = colors.faint) }
+                Line("Stays after sending") { Toggle(store.prefs.keyboardStays, "Stays after sending") { store.prefs.keyboardStays = it } }
+                Rule(16.dp)
+                Line("Keys above it, in terminals", "Which there are, their order, and your own", onTap = { nav.sheet = Sheet.Keys }) { Icon("right", size = 15.dp, color = colors.faint) }
+            }
+        }
+
+        Heading("Terminal")
+        Card(Modifier.fillMaxWidth()) {
+            Column {
+                Line("Text and cursor", "Font, size, lines and the cursor, on this phone", onTap = { nav.sheet = Sheet.TerminalText }) { Icon("right", size = 15.dp, color = colors.faint) }
+                Rule(16.dp)
+                Line("Colours in the dark", store.lookDark?.name ?: "The usual colours", onTap = { nav.sheet = Sheet.Looks(true) }) { Icon("right", size = 15.dp, color = colors.faint) }
+                Rule(16.dp)
+                Line("Colours in the light", store.lookLight?.name ?: "The usual colours", onTap = { nav.sheet = Sheet.Looks(false) }) { Icon("right", size = 15.dp, color = colors.faint) }
+                Rule(16.dp)
+                Line("Programs may copy", "Lets what runs in a terminal change your clipboard. Otherwise Tive shows it and you decide.") {
+                    Toggle(store.prefs.programsCopy, "Programs in the terminal may copy") { store.prefs.programsCopy = it }
+                }
             }
         }
         val context = androidx.compose.ui.platform.LocalContext.current

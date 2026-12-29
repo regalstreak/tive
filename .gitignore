@@ -24,3 +24,5 @@ apps/android/app/src/main/jniLibs/
 .pi/
 apps/ios/Tive.xcodeproj/
 apps/ios/Info.plist
+apps/ios/Share/Info.plist
+apps/ios/*.entitlements

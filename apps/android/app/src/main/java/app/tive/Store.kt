@@ -15,6 +15,7 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -47,7 +48,7 @@ class Outgoing(val name: String, val mime: String, val data: String, val isText:
 class Offer(val text: String)
 
 /** Everything on screen, kept by what the core tells. Only touched on the main thread. */
-class Store(private val context: Context) {
+class Store(val context: Context) {
     var computers by mutableStateOf(emptyList<Computer>())
     var current by mutableStateOf<String?>(null)
     var connected by mutableStateOf(false)
@@ -57,6 +58,8 @@ class Store(private val context: Context) {
 
     /** Why this phone was turned away, until something else is tried. */
     var refused by mutableStateOf<String?>(null)
+    /** The computers that are not looked at, and what needs the user there. */
+    var others by mutableStateOf(emptyList<OtherComputer>())
     var agents by mutableStateOf(emptyList<Agent>())
     var defaultCwd by mutableStateOf("")
     var sessions by mutableStateOf(emptyList<Session>())
@@ -78,6 +81,9 @@ class Store(private val context: Context) {
     /** How often a notification led to a chat, which is then what should be on screen. */
     var called by mutableIntStateOf(0)
     var toast by mutableStateOf<String?>(null)
+
+    /** Text of another app, for the message of the chat that was chosen for it. */
+    var handed by mutableStateOf<String?>(null)
 
     /** What can be undone, for as long as `toast` still says it. */
     var undo by mutableStateOf<Undo?>(null)
@@ -109,6 +115,8 @@ class Store(private val context: Context) {
     /** The agents that a message of the open chat started, by its id. */
     var started by mutableStateOf(emptyMap<String, List<Started>>())
     var parent by mutableStateOf<Parent?>(null)
+    var openNow by mutableStateOf(OpenNow())
+    var savedTabs by mutableStateOf(emptyList<SavedTab>())
     var pages by mutableStateOf(emptyList<LivePage>())
     var sight by mutableStateOf<Sight?>(null)
     var plugins by mutableStateOf(emptyList<Plugin>())
@@ -198,6 +206,7 @@ class Store(private val context: Context) {
             val parsed = json.parseToJsonElement(updates).jsonArray.mapNotNull { prepare(it.jsonObject) }
             main.post { Snapshot.withMutableSnapshot { parsed.forEach { it() } } }
         }
+        changeBar()
     }
 
     private inline fun <reified T> JsonObject.read(key: String): T? =
@@ -227,6 +236,13 @@ class Store(private val context: Context) {
                 knowsComputers = true
                 computers = list
                 current = update.text("current")
+            }
+        }
+        "others" -> {
+            val list = update.read<List<OtherComputer>>("computers").orEmpty();
+            {
+                others = list
+                prefs.giveColors(list.flatMap { it.sessions }.map { it.folder })
             }
         }
         "status" -> {
@@ -267,8 +283,10 @@ class Store(private val context: Context) {
                 }
                 sessions = list
                 prefs.giveColors(list.map { it.folder })
+                offerChats(context, list)
                 openFirst()
                 answeredWhileAway(list)
+                followWork()
                 list.filter { it.blocked }.forEach(::waited)
             }
         }
@@ -390,6 +408,14 @@ class Store(private val context: Context) {
                 shells = list
                 blocks = started
             }
+        }
+        "layout" -> {
+            val next = json.decodeFromJsonElement<OpenNow>(update);
+            { openNow = next }
+        }
+        "saved_tabs" -> {
+            val list = update.read<List<SavedTab>>("tabs").orEmpty();
+            { savedTabs = list }
         }
         "terminal_closed" -> {
             val (id, name) = update.text("terminal").orEmpty() to update.text("name").orEmpty();
@@ -619,6 +645,38 @@ class Store(private val context: Context) {
         notices.finished(row.sid, row.title, row.activity.ifBlank { "Needs you" }, prefs.lock, null, row.dialog)
     }
 
+    /** Since when each chat works, as far as this phone knows. */
+    private val workingSince = mutableMapOf<String, Long>()
+
+    private fun works() = sessions.filter { it.busy && !it.blocked && it.by == null }
+
+    fun workingNotice(): android.app.Notification? =
+        if (!prefs.progress) null else notices.working(works(), { workingSince[it.sid] ?: System.currentTimeMillis() }, prefs.lock)
+
+    private var workTold = 0L
+    private val tellWork = Runnable {
+        workTold = SystemClock.elapsedRealtime()
+        if (visible || !Keep.runs) return@Runnable
+        val notice = workingNotice()
+        // It only stayed connected to say what works.
+        if (notice == null && (!prefs.stay || prefs.pushes)) return@Runnable Keep.stop(context)
+        notices.keeps(notice)
+    }
+
+    /** What works changed; said at most once a second. */
+    private fun followWork() {
+        val now = System.currentTimeMillis()
+        val busy = works().map { it.sid }.toSet()
+        workingSince.keys.retainAll(busy)
+        busy.forEach { workingSince.getOrPut(it) { now } }
+        if (visible || !Keep.runs) return
+        main.removeCallbacks(tellWork)
+        main.postDelayed(tellWork, (1_000 - (SystemClock.elapsedRealtime() - workTold)).coerceAtLeast(0))
+    }
+
+    /** Whether the connection is to stay once the app leaves the screen. */
+    val keeps get() = computers.isNotEmpty() && ((prefs.stay && !prefs.pushes) || (prefs.progress && works().isNotEmpty()))
+
     /** The app left the screen: what waits there now is told of. */
     fun away() {
         sessions.filter { it.blocked }.forEach { row ->
@@ -629,7 +687,7 @@ class Store(private val context: Context) {
 
     /** An answer that was given on a notification, which no screen waits for. */
     fun answerOnNotice(said: Said): String? {
-        val asked = call("answer", "sid" to text(said.sid), "dialog" to text(said.dialog), "value" to text(said.value), "text" to text(said.text))
+        val asked = call("answer", "sid" to text(said.sid), "dialog" to text(said.dialog), "value" to text(said.value), "text" to text(said.text), "computer" to text(said.computer))
         val answer = json.parseToJsonElement(Native.call(asked)) as? JsonObject
         return if (answer?.get("ok")?.jsonPrimitive?.booleanOrNull == true) null else answer?.text("why").orEmpty()
     }
@@ -733,7 +791,7 @@ class Store(private val context: Context) {
     fun wake() {
         savesPower = context.getSystemService(android.os.PowerManager::class.java).isPowerSaveMode
         tell("calm", "on" to JsonPrimitive(savesPower))
-        tell("wake")
+        tell("wake", "seen" to JsonPrimitive(visible))
     }
 
     /** Remembers what is on screen for the next start. */
@@ -746,7 +804,11 @@ class Store(private val context: Context) {
         tell("open", "sid" to text(sid))
     }
 
+    /** How often a new chat was asked for here. */
+    var newCalled by mutableIntStateOf(0)
+
     fun newChat(folder: String? = null) {
+        newCalled++
         val agent = agents.firstOrNull { it.id == prefs.agent && it.problem == null }?.id ?: "pi"
         val choices = prefs.choices(agent)
         tell(
@@ -988,6 +1050,17 @@ class Store(private val context: Context) {
 
     // --- next to the chat ---
 
+    /** Changes where a block is on the computers; every device follows. */
+    fun arrange(what: String, block: String? = null, vararg more: Pair<String, JsonElement?>) =
+        command("layout_op", "op" to text(what), "block" to text(block), *more)
+
+    fun closeShell(id: String) {
+        val own = ownShells
+        val at = own.indexOfFirst { it.id == id }
+        if (id == shell?.id) (own.getOrNull(at + 1) ?: own.getOrNull(at - 1))?.let { chosenShell[it.folder] = it.id }
+        request("terminal_close", "terminal" to JsonPrimitive(id), "undo" to JsonPrimitive(true))
+    }
+
     /** Terminals of the open chat's folder, and the one to show. */
     /** The projects in which a terminal is open, also those whose terminal is in a copy. */
     val withTerminal by derivedStateOf {
@@ -1000,11 +1073,40 @@ class Store(private val context: Context) {
 
     fun terminal(what: String, vararg fields: Pair<String, JsonElement?>) = tell("terminal_$what", *fields)
 
+    /** What a finger does there, and what came of it. */
+    private fun touch(what: String, vararg fields: Pair<String, JsonElement?>) = Native.call(call("terminal_$what", *fields))
+    private fun at(line: Int, column: Int) = arrayOf<Pair<String, JsonElement?>>("line" to JsonPrimitive(line), "column" to JsonPrimitive(column.coerceAtLeast(0)))
+
+    fun pick(line: Int, column: Int) = touch("pick", *at(line, column)) == "true"
+
+    /** Whether the end that is held is the first one now. */
+    fun stretch(line: Int, column: Int, first: Boolean) = touch("stretch", *at(line, column), "first" to JsonPrimitive(first)) == "true"
+
+    val picked: String? get() = json.decodeFromString<String?>(touch("picked"))
+
+    /** What came of a search, such as "3 of 12". */
+    fun seek(query: String) = json.decodeFromString<String?>(touch("seek", "query" to text(query))).orEmpty()
+    fun seekOn(back: Boolean) = json.decodeFromString<String?>(touch("seek_on", "back" to JsonPrimitive(back))).orEmpty()
+    fun leadAt(line: Int, column: Int): Lead? = json.decodeFromString<Lead?>(touch("lead", *at(line, column)))
+
+    private var barState by mutableStateOf<KeyBar?>(null)
+
+    /** The keys above the keyboard. */
+    val bar: KeyBar get() = barState ?: KeyBar()
+
+    fun changeBar(change: JsonObject? = null) {
+        barState = json.decodeFromString(Native.call(call("keys", "change" to change)))
+    }
+
     fun terminalText(): String = json.decodeFromString(Native.call(call("terminal_text")))
 
     fun listFolder(path: String) = command("list_files", "path" to text(path))
 
-    fun readFile(path: String) {
+    /** The line to go to in the file that is opened, from 1. */
+    var wantedLine by mutableStateOf<Int?>(null)
+
+    fun readFile(path: String, line: Int? = null) {
+        if (line != null || file?.path != path) wantedLine = line
         if (file?.path != path) file = Opened(path)
         command("read_file", "path" to text(path), "byAddress" to JsonPrimitive(true))
     }
@@ -1107,6 +1209,81 @@ class Prefs(context: Context) {
             stored.edit { putFloat("terminal text", value) }
         }
 
+    private var shareState by mutableFloatStateOf(stored.getFloat("chat share", 0.46f))
+
+    /** How much of a wide screen the chat has, with something beside it. */
+    var chatShare: Float
+        get() = shareState
+        set(value) {
+            shareState = value.coerceIn(0.3f, 0.7f)
+            stored.edit { putFloat("chat share", shareState) }
+        }
+
+    /** A font of the phone, or a file that was brought; the usual one if empty. */
+    private var fontState by mutableStateOf(stored.getString("terminal font", "")!!)
+    var terminalFont: String
+        get() = fontState
+        set(value) {
+            fontState = value
+            stored.edit { putString("terminal font", value) }
+        }
+
+    /** How far lines are apart, by the size of the text. */
+    private var lineState by mutableFloatStateOf(stored.getFloat("terminal line", 1.32f))
+    var terminalLine: Float
+        get() = lineState
+        set(value) {
+            lineState = value.coerceIn(1f, 2f)
+            stored.edit { putFloat("terminal line", lineState) }
+        }
+
+    /** `block`, `beam` or `line`; as the program wants it if empty. */
+    private var cursorState by mutableStateOf(stored.getString("terminal cursor", "")!!)
+    var terminalCursor: String
+        get() = cursorState
+        set(value) {
+            cursorState = value
+            stored.edit { putString("terminal cursor", value) }
+        }
+
+    private var blinksState by mutableStateOf(stored.getBoolean("terminal blinks", false))
+    var terminalBlinks: Boolean
+        get() = blinksState
+        set(value) {
+            blinksState = value
+            stored.edit { putBoolean("terminal blinks", value) }
+        }
+
+    private var correctsState by mutableStateOf(stored.getBoolean("corrects", true))
+
+    /** The keyboard corrects what is written to an agent. */
+    var corrects: Boolean
+        get() = correctsState
+        set(value) {
+            correctsState = value
+            stored.edit { putBoolean("corrects", value) }
+        }
+
+    private var opensState by mutableStateOf(stored.getBoolean("keyboard opens", false))
+
+    /** The keyboard comes by itself with a new chat and with a terminal. */
+    var keyboardOpens: Boolean
+        get() = opensState
+        set(value) {
+            opensState = value
+            stored.edit { putBoolean("keyboard opens", value) }
+        }
+
+    private var staysState by mutableStateOf(stored.getBoolean("keyboard stays", true))
+
+    /** The keyboard stays once something was sent. */
+    var keyboardStays: Boolean
+        get() = staysState
+        set(value) {
+            staysState = value
+            stored.edit { putBoolean("keyboard stays", value) }
+        }
+
     private var stayState by mutableStateOf(stored.getBoolean("stay", false))
 
     /** Says when an agent is done while the app is in the background. */
@@ -1115,6 +1292,16 @@ class Prefs(context: Context) {
         set(value) {
             stayState = value
             stored.edit { putBoolean("stay", value) }
+        }
+
+    private var progressState by mutableStateOf(stored.getBoolean("progress", false))
+
+    /** One quiet line says what works, for as long as something does. */
+    var progress: Boolean
+        get() = progressState
+        set(value) {
+            progressState = value
+            stored.edit { putBoolean("progress", value) }
         }
 
     /** Google wakes this phone for that. Otherwise it has to stay connected. */

@@ -32,7 +32,9 @@ val picking = MainScope()
 
 suspend fun add(context: Context, store: Store, uri: Uri) {
     val file = attach(context, uri)
-    if (file != null) draft.files += file else store.toast = "That file could not be read"
+    if (file != null) draft.files += file
+    // What an agent cannot be shown goes to the computer as it is, for it to work with.
+    else store.sendFiles(listOf(uri)) { paths -> draft.put((draft.text.trimEnd() + " " + paths.joinToString(" ") { "`$it`" }).trimStart() + " ") }
 }
 
 /** Has to live as long as the screen: the sheet that asks is gone by the time something is picked. */

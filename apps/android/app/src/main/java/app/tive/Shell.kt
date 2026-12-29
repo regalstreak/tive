@@ -17,7 +17,9 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.offset
@@ -47,7 +49,9 @@ import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.lerp
 import androidx.compose.ui.unit.min
 import androidx.compose.ui.unit.sp
 import kotlin.coroutines.cancellation.CancellationException
@@ -70,6 +74,17 @@ sealed interface Sheet {
     /** The ways to say something while the agent works: `now`, `later` or `beside`. */
     data class Sending(val pick: (String) -> Unit) : Sheet
     data class Prompts(val fresh: String? = null) : Sheet
+    /** The keys above the keyboard, and what text in a terminal looks like. */
+    data object Keys : Sheet
+    /** Something of another app, for a chat to be chosen. */
+    data class Share(val intent: Intent) : Sheet
+    /** Those one can go to. */
+    data object Computers : Sheet
+    data object TerminalText : Sheet
+    /** Everything that is open in the project. */
+    data object Open : Sheet
+    data class Arrange(val block: OpenBlock) : Sheet
+    data class Tab(val at: Int) : Sheet
     data object Issues : Sheet
     /** Agents to give the same task to. */
     data object Compare : Sheet
@@ -143,8 +158,21 @@ fun Shell(store: Store, shared: Intent?, onShared: () -> Unit, askToNotify: () -
             nav.sheet = null
             show(false)
         }
+        LaunchedEffect(shared, store.sessions.isEmpty()) {
+            val intent = shared ?: return@LaunchedEffect
+            // From a chat that the system offered, it is clear where it goes.
+            val chosen = intent.getStringExtra(Intent.EXTRA_SHORTCUT_ID)
+            if (store.sessions.isEmpty()) return@LaunchedEffect
+            nav.place = null
+            show(false)
+            if (chosen != null && store.sessions.any { it.sid == chosen }) store.share(intent, chosen) else nav.sheet = Sheet.Share(intent)
+            onShared()
+        }
         val side = remember { Side(nav.place) }
         val wide = constraints.maxWidth.toFloat()
+        // On a tablet or an unfolded phone there is room for the chat and something beside it.
+        val isPair = maxWidth >= 640.dp && maxHeight >= 480.dp
+        val chatWide = if (isPair) maxWidth * store.prefs.chatShare else 0.dp
         // From 1, the sidebar, by way of 0, the chat, to -1, the tools: where a finger has it.
         var spot by remember { mutableFloatStateOf(0f) }
         var least by remember { mutableFloatStateOf(0f) }
@@ -244,13 +272,13 @@ fun Shell(store: Store, shared: Intent?, onShared: () -> Unit, askToNotify: () -
                 },
             ) { Sidebar(store, nav) { show(false) } }
             // Another computer is connected from the settings.
-            Aside(side, side.shown is Place.Tools, back, content = page)
+            Aside(side, side.shown is Place.Tools, back, chatWide, { nav.step(store, 1) }, page)
             val away = if (side.shown is Place.Tools) 1f - side.at.value else 0f
             val canvas = colors.canvas
             Box(
                 Modifier
-                    .offset { IntOffset((travel * open.value - (wide + 1f) * away).roundToInt(), 0) }
-                    .fillMaxSize()
+                    .offset { IntOffset((travel * open.value - if (isPair) 0f else (wide + 1f) * away).roundToInt(), 0) }
+                    .then(if (isPair) Modifier.width(lerp(this@BoxWithConstraints.maxWidth, chatWide, away)).fillMaxHeight() else Modifier.fillMaxSize())
                     .drawBehind {
                         // It has no edge: what it slides over goes dark towards it. At rest there is nothing of that.
                         val share = if (away > 0f) away else open.value
@@ -271,7 +299,7 @@ fun Shell(store: Store, shared: Intent?, onShared: () -> Unit, askToNotify: () -
                     }
                 }
                 CompositionLocalProvider(LocalOpenFile provides openFile) {
-                    ChatPage(store, nav, shared, onShared) { show(true) }
+                    ChatPage(store, nav) { show(true) }
                 }
                 // Beside the open sidebar, the chat only brings itself back.
                 if (open.value > 0f) {
@@ -281,6 +309,7 @@ fun Shell(store: Store, shared: Intent?, onShared: () -> Unit, askToNotify: () -
                     )
                 }
             }
+            if (isPair && side.shown is Place.Tools) Between(chatWide, side.at.value) { by -> store.prefs.chatShare += by / wide }
         }
         SideMoves(side, nav.place, back)
         Aside(side, side.shown != null && side.shown !is Place.Tools, back, content = page)
@@ -337,14 +366,21 @@ private fun SideMoves(side: Side, place: Place?, onClose: () -> Unit) {
  * barely move while the chat slides off them. What is opened from the sidebar comes over everything.
  */
 @Composable
-private fun Aside(side: Side, isHere: Boolean, onClose: () -> Unit, content: @Composable (Place) -> Unit) {
+private fun Aside(
+    side: Side, isHere: Boolean, onClose: () -> Unit, start: Dp = 0.dp, onNext: () -> Unit = {}, content: @Composable (Place) -> Unit,
+) {
     val scope = rememberCoroutineScope()
     val at = side.at
     val page = side.shown?.takeIf { isHere } ?: return
     val beneath = page is Place.Tools
-    BoxWithConstraints(Modifier.fillMaxSize()) {
+    BoxWithConstraints(Modifier.padding(start = start).fillMaxSize()) {
         val width = constraints.maxWidth.toFloat()
-        val drag = rememberDraggableState { by -> scope.launch { at.snapTo((at.value + by / width).coerceIn(0f, 1f)) } }
+        // Pulled on from where it is in place, it makes way for the next thing that is open.
+        var over by remember { mutableFloatStateOf(0f) }
+        val drag = rememberDraggableState { by ->
+            over = if (at.value > 0f || !beneath) 0f else (over + by).coerceAtMost(0f)
+            if (over == 0f) scope.launch { at.snapTo((at.value + by / width).coerceIn(0f, 1f)) }
+        }
         if (!beneath) Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.4f * (1f - at.value))))
         Box(
             Modifier
@@ -358,10 +394,25 @@ private fun Aside(side: Side, isHere: Boolean, onClose: () -> Unit, content: @Co
                 .draggable(
                     drag, Orientation.Horizontal,
                     // Not in the scope of the drag, which ends with the next touch.
-                    onDragStopped = { speed -> scope.launch { side.letGo(speed / width, 600f / width, onClose) } },
+                    onDragStopped = { speed ->
+                        val goesOn = over < -width * 0.22f || (over < 0f && speed < -600f)
+                        over = 0f
+                        if (goesOn) onNext() else scope.launch { side.letGo(speed / width, 600f / width, onClose) }
+                    },
                 ),
         ) { content(page) }
     }
+}
+
+/** The line between the chat and what is beside it, to be dragged. */
+@Composable
+private fun Between(at: Dp, away: Float, onDrag: (Float) -> Unit) = Box(
+    Modifier.offset(x = at - 14.dp).width(28.dp).fillMaxHeight().graphicsLayer { alpha = 1f - away }
+        .draggable(rememberDraggableState(onDrag), Orientation.Horizontal),
+    Alignment.Center,
+) {
+    Box(Modifier.width(1.dp).fillMaxHeight().background(colors.hairline))
+    Box(Modifier.width(4.dp).height(36.dp).background(colors.faint, RoundedCornerShape(2.dp)))
 }
 
 @Composable

@@ -39,6 +39,8 @@ final class Delegate: NSObject, UIApplicationDelegate, UNUserNotificationCenterD
         switch phase {
         case .active:
             nav.covered = false
+            // What was kept from the share sheet of another app.
+            if nav.sheet == nil, let shared = Shared.waiting().first { nav.sheet = .share(shared) }
             if store.visible { return }
             store.visible = true
             // A look at another app does not lock it.

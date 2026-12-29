@@ -8,6 +8,8 @@ private enum Row: Identifiable {
     case project(String, folded: Bool, more: Int?, mark: Mark?)
     /// With its project in front when it stands away from it.
     case chat(Session, away: Bool, snippet: String?)
+    /// Of a computer that is not looked at.
+    case there(OtherComputer, Session)
     case rest(String, Int)
 
     var id: String {
@@ -15,6 +17,7 @@ private enum Row: Identifiable {
         case .label(let text): "label " + text
         case .project(let folder, _, _, _): "project " + folder
         case .chat(let session, _, _): session.sid
+        case .there(_, let session): "there " + session.sid
         case .rest(let name, _): "rest " + name
         }
     }
@@ -34,8 +37,9 @@ struct Sidebar: View {
     var body: some View {
         let rows = rows()
         // Those that a chat started show in that one.
-        let waiting = store.sessions.count { $0.by == nil && store.markOf($0) == .blocked }
-        let working = store.sessions.count { $0.by == nil && store.markOf($0) == .working }
+        let elsewhere = store.others.flatMap(\.sessions)
+        let waiting = store.sessions.count { $0.by == nil && store.markOf($0) == .blocked } + elsewhere.count(where: \.blocked)
+        let working = store.sessions.count { $0.by == nil && store.markOf($0) == .working } + elsewhere.count { $0.busy && !$0.blocked }
         VStack(spacing: 0) {
             HStack {
                 Text("Tive").type(24, .ink, .semibold)
@@ -74,7 +78,7 @@ struct Sidebar: View {
                     HStack(spacing: 7) {
                         Dot(store.connected ? .added : .working)
                         Text(computer.name).type(13, .muted).lineLimit(1).frame(maxWidth: 150, alignment: .leading).fixedSize()
-                    }.padding(8).tap { show(.settings) }
+                    }.padding(8).tap("\(computer.name), all computers") { nav.sheet = .computers }
                 }
             }.padding(.horizontal, 10).padding(.vertical, 4)
         }
@@ -108,6 +112,8 @@ struct Sidebar: View {
         case .project(let folder, let folded, let more, let mark): project(folder, folded, more, mark).padding(.top, isFirst ? 0 : 10)
         case .chat(let session, let away, let snippet):
             ChatRow(session: session, away: away, snippet: snippet) { store.open(session.sid); query = ""; nav.showSidebar(false) }
+        case .there(let computer, let session):
+            ChatRow(session: session, away: true, snippet: nil, holds: false) { store.show(session.sid, of: computer.id); query = "" }
         case .rest(let name, let count):
             Text(name == "later" ? later ? "Hide those for later" : "\(count) for later" : name == "older" ? older ? "Hide older projects" : "\(count) older projects" : archived ? "Hide archived" : "\(count) archived")
                 .type(13, .muted, .medium).padding(12).frame(maxWidth: .infinity, alignment: .leading)
@@ -138,7 +144,14 @@ struct Sidebar: View {
         let all = store.sessions.filter { $0.by == nil && (!$0.isDraft || $0.sid == store.open) }
         let query = query.trimmingCharacters(in: .whitespaces)
         if !query.isEmpty { return search(query, all) }
-        if let filter { return all.filter { store.markOf($0) == filter }.map { .chat($0, away: true, snippet: nil) } }
+        // What the other computers have to say, by computer.
+        func there(_ keep: (Session) -> Bool) -> [Row] {
+            store.others.flatMap { computer -> [Row] in
+                let some = computer.sessions.filter(keep)
+                return some.isEmpty ? [] : [.label("On \(computer.name)")] + some.map { .there(computer, $0) }
+            }
+        }
+        if let filter { return all.filter { store.markOf($0) == filter }.map { .chat($0, away: true, snippet: nil) } + there { (filter == .blocked) == $0.blocked } }
         func matters(_ session: Session) -> Bool { session.sid == store.open || store.markOf(session) != nil }
         let now = Date.now.timeIntervalSince1970 * 1000
         func recent(_ session: Session) -> Bool { now - session.mtime < recentTime }
@@ -150,6 +163,7 @@ struct Sidebar: View {
         let pinned = here.filter(\.pinned)
         if !pinned.isEmpty { rows.append(.label("Pinned")) }
         rows += pinned.map { .chat($0, away: true, snippet: nil) }
+        rows += there { _ in true }
         var order: [String] = [], groups: [String: [Session]] = [:]
         for session in here where !session.pinned {
             let folder = projectName(session.folder) == "Scratch" ? "" : session.folder
@@ -209,7 +223,10 @@ struct Sidebar: View {
 private struct ChatRow: View {
     @Environment(Store.self) private var store
     @Environment(Navigator.self) private var nav
-    let session: Session, away: Bool, snippet: String?, onTap: () -> Void
+    let session: Session, away: Bool, snippet: String?
+    /// Whether there is a menu for it.
+    var holds = true
+    let onTap: () -> Void
 
     var body: some View {
         let mark = store.markOf(session), isOpen = store.open == session.sid
@@ -229,7 +246,7 @@ private struct ChatRow: View {
         }
         .padding(.horizontal, 14).padding(.vertical, 8).frame(minHeight: 44)
         .background { if isOpen { Pane(lit: .row, corner: 12) } }
-        .press(12, onHold: { nav.sheet = .chat(session) }, onTap: onTap)
+        .press(12, onHold: holds ? { nav.sheet = .chat(session) } : nil, onTap: onTap)
         .accessibilityHint("Hold for pin, rename, archive or remove")
     }
 
@@ -241,6 +258,39 @@ private struct ChatRow: View {
             rest = rest[cut.upperBound...].trimmingCharacters(in: .whitespacesAndNewlines)
         }
         return rest.isEmpty ? "Working" : rest
+    }
+}
+
+/// The computers of this phone: which one is looked at, and what the others have to say.
+struct ComputersSheet: View {
+    @Environment(Store.self) private var store
+    @Environment(Navigator.self) private var nav
+
+    var body: some View {
+        VStack(spacing: 0) {
+            SheetTitle("Computers")
+            ForEach(store.computers) { computer in
+                Option(computer.name, says(computer), icon: "laptop", chosen: computer.id == store.current) {
+                    if computer.id != store.current { store.select(computer.id) }
+                    nav.sheet = nil
+                }
+            }
+            Option("Connect another computer", icon: "plus") { go(.pair) }
+            Option("Settings", icon: "settings") { go(.settings) }
+        }.padding(.horizontal, 8)
+    }
+
+    private func go(_ place: Place) {
+        nav.sheet = nil
+        withAnimation(nav.still ? nil : .glide) { nav.place = place }
+    }
+
+    private func says(_ computer: Computer) -> String {
+        if computer.id == store.current { return store.connected ? "Connected" : "Connecting…" }
+        guard let other = store.others.first(where: { $0.id == computer.id }), other.connected else { return "Cannot be reached right now" }
+        let waits = other.sessions.count(where: \.blocked), works = other.sessions.count { $0.busy && !$0.blocked }
+        let said = [waits > 0 ? "\(waits) need\(waits == 1 ? "s" : "") you" : nil, works > 0 ? "\(works) working" : nil].compactMap(\.self)
+        return said.isEmpty ? "Nothing to do there" : said.joined(separator: " · ")
     }
 }
 

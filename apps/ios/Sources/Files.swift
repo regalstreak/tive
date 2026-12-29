@@ -119,7 +119,7 @@ private struct FilePage: View {
                     LazyVStack(alignment: .leading, spacing: 12) { ForEach(file.blocks.indices, id: \.self) { BlockView(block: file.blocks[$0]) } }
                         .padding(.horizontal, 20).padding(.top, 10).padding(.bottom, 60)
                 }.appears()
-            } else if file.text != nil { Code(lines: file.lines, chosen: chosen, onChoose: choose) } else if file.modified == 0 {
+            } else if file.text != nil { Code(lines: file.lines, chosen: chosen, wanted: store.wantedLine.map { $0 - 1 }, onFound: { store.wantedLine = nil; chosen = ($0, $0) }, onChoose: choose) } else if file.modified == 0 {
                 Working().frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
                 VStack(spacing: 14) {
@@ -205,7 +205,9 @@ private struct FilePage: View {
 
 /// Tap a line to choose it, and hold another to choose all between.
 private struct Code: View {
-    let lines: [Opened.Line], chosen: (Int, Int)?, onChoose: (Int, Bool) -> Void
+    let lines: [Opened.Line], chosen: (Int, Int)?
+    /// Such as the line that an error in a terminal names.
+    let wanted: Int?, onFound: (Int) -> Void, onChoose: (Int, Bool) -> Void
     @ScaledMetric(relativeTo: .body) private var scale = 1.0
 
     var body: some View {
@@ -214,6 +216,7 @@ private struct Code: View {
         // All lines go sideways together, so there has to be room for the longest.
         let longest = CGFloat(min(lines.map(\.text.count).max() ?? 0, 2000)) * 7.8 * scale + 40
         GeometryReader { room in
+            ScrollViewReader { reader in
             ScrollView([.vertical, .horizontal]) {
                 LazyVStack(alignment: .leading, spacing: 0) {
                     ForEach(lines.indices, id: \.self) { ix in
@@ -227,6 +230,12 @@ private struct Code: View {
                     }
                 }.frame(width: max(longest + gutter, room.size.width), alignment: .leading).frame(minHeight: room.size.height, alignment: .top).padding(.top, 6).padding(.bottom, 60)
             }.defaultScrollAnchor(.topLeading)
+                .onChange(of: wanted, initial: true) {
+                    guard let wanted, !lines.isEmpty else { return }
+                    let line = min(max(wanted, 0), lines.count - 1)
+                    DispatchQueue.main.async { reader.scrollTo(line, anchor: UnitPoint(x: 0, y: 0.3)); onFound(line) }
+                }
+            }
         }
     }
 }

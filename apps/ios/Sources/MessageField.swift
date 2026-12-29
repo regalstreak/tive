@@ -11,6 +11,7 @@ func copiedPictures() -> [Data] {
 struct MessageField: UIViewRepresentable {
     let draft: Draft
     @Binding var focused: Bool
+    let corrects: Bool
     let onPictures: ([Data]) -> Void
 
     static let font = UIFontMetrics(forTextStyle: .body).scaledFont(for: .systemFont(ofSize: 16.5))
@@ -41,6 +42,11 @@ struct MessageField: UIViewRepresentable {
     func updateUIView(_ field: Field, context: Context) {
         context.coordinator.parent = self
         field.onPictures = onPictures
+        let wanted: UITextAutocorrectionType = corrects ? .default : .no
+        if field.autocorrectionType != wanted {
+            (field.autocorrectionType, field.spellCheckingType) = (wanted, corrects ? .default : .no)
+            if field.isFirstResponder { field.reloadInputViews() }
+        }
         field.tintColor = UIColor(Color.accent)
         // While a keyboard composes a letter, the text is its own.
         if field.text != draft.text && field.markedTextRange == nil {

@@ -19,10 +19,17 @@ struct Sheets: ViewModifier {
                 case .looks(let dark): LooksSheet(dark: dark).presentationDetents([.large])
                 case .skills: SkillsSheet().presentationDetents([.medium, .large])
                 case .compare: Compare().modifier(Fitted())
+                case .share(let shared): ShareSheet(shared: shared).presentationDetents([.fraction(0.8), .large])
+                case .computers: ComputersSheet().modifier(Fitted())
+                case .keys: KeysSheet().presentationDetents([.large])
+                case .terminalText: TerminalTextSheet().presentationDetents([.large])
+                case .open: OpenSheet().presentationDetents([.medium, .large])
+                case .arrange(let block): ArrangeSheet(asked: block).modifier(Fitted())
+                case .tab(let at): TabSheet(at: at).modifier(Fitted())
                 case .issues: IssuesSheet().presentationDetents([.medium, .large])
                 case .prompts(let fresh): PromptsSheet(fresh: fresh).presentationDetents([.medium, .large])
                 case .folders: Folders().presentationDetents([.fraction(0.7), .large])
-                case .add: Add().presentationDetents(store.agent?.commands.isEmpty == false ? [.fraction(0.72), .large] : [.height(340)])
+                case .add: Add().presentationDetents(store.agent?.commands.isEmpty == false ? [.fraction(0.8), .large] : [.height(460)])
                 case .usage: UsageSheet().modifier(Fitted())
                 case .dictation: DictationSheet().modifier(Fitted())
                 case .chat(let session): ChatMenu(session: session).modifier(Fitted())
@@ -276,6 +283,7 @@ private struct Add: View {
     var body: some View {
         let draft = store.draft, commands = store.agent?.commands ?? []
         VStack(spacing: 0) {
+            Recents { dismiss() }
             HStack(spacing: 10) {
                 way("Photos", "image", .photos)
                 way("Camera", "camera", .camera)

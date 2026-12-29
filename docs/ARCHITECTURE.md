@@ -346,9 +346,25 @@ goes to everyone, and content ops go to that session's viewers.
 - **Waking.** A phone that sleeps loses connections without hearing of it. When the app
   is back on screen the core sends a `ping`; without an answer within a second and a
   half it connects anew at once, to the direct address it had before if there was one.
-- **Start.** When the app leaves the screen, the core writes the lists and the end
-  of the open chat to `kept-<computer>.json`, which is shown until the bridge
-  answers.
+- **Start, and a bad connection.** When the app leaves the screen, the core writes the lists, the end
+  of the open chat and what was said but not confirmed to `kept-<computer>.json`. It is shown until the
+  bridge answers, and what was said is then sent. The ends of the last 40 chats are in
+  `chats-<computer>/`, so each opens at once, also without a connection (`Replica::show_kept`).
+- **What is open** (`blocks.rs` in `tive-mobile`). `layout` tells the app the tabs of the project with their blocks, and
+  what is in none (`loose`). A phone shows one at a time: the number in the tools opens the list, holding a tool does
+  too, and swiping on goes to the next. From 640 points on, the chat and a tool are side by side. Arranging is
+  `layout_op`, so it changes what the computers show; the phone keeps for itself which one it looks at.
+- **Several computers** (`others.rs`). The ones not looked at are followed over small connections of their own, all over
+  one endpoint (`Shared`), only while the app is on screen and not when it saves power. `others` has their chats that
+  need the user, work or have news. An answer on a notification goes to the computer it came from.
+- **Terminals by hand** (`hand.rs` in the core, `keys.rs` in `tive-mobile`). Holding picks a word and its two ends can be
+  pulled; `terminal_seek` marks what is found; `terminal_lead` says where a tap leads. The row of keys is kept by the
+  phone in `keys.json`: order, own keys, signs, how fast held ones go on. Font, size, lines and cursor are each phone's own.
+- **From other apps.** Android takes any files (`Share.kt`), and offers the last chats in the system's share sheet unless Tive
+  is locked. On an iPhone an extension (`Share/`) keeps them in the folder of the app group until Tive opens. What an
+  agent cannot be shown is put on the computer, and the message names where.
+- **What works, on the lock screen** (Android, off by default). One quiet notification for as long as something works, with Stop;
+  the connection stays for that long. On an iPhone it would need a push from Apple.
 - **Notifications** ("Tell me when an agent is done") reach a phone whose app is
   closed. The phone sends `register_push {token, key}` on every connection, without a
   token to stop; `remote.rs` handles it and keeps both in `devices.json`. When a chat

@@ -346,6 +346,16 @@ impl Tab {
         &self.layers
     }
 
+    /// Whether a block is above the others rather than beside them.
+    pub fn floats(&self, block: &str) -> bool {
+        self.layer_of(block).is_some()
+    }
+
+    /// The block that has all of the window for now.
+    pub fn zoomed(&self) -> Option<&str> {
+        self.zoomed.as_deref()
+    }
+
     fn nodes(&mut self) -> impl Iterator<Item = &mut Node> {
         self.tiled.iter_mut().chain(self.layers.iter_mut().map(|layer| &mut layer.node))
     }
@@ -735,7 +745,7 @@ impl Layout {
     }
 
     pub fn zoomed(&self) -> Option<&str> {
-        self.tab().zoomed.as_deref()
+        self.tab().zoomed()
     }
 
     /// Drops what fills the window, whatever it is.

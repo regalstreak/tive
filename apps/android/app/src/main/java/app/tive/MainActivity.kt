@@ -52,7 +52,7 @@ class MainActivity : ComponentActivity() {
      */
     private val network = object : ConnectivityManager.NetworkCallback() {
         override fun onAvailable(network: Network) {
-            if (store.visible || store.prefs.stay && !store.prefs.pushes) store.wake()
+            if (store.visible || Keep.runs) store.wake()
         }
     }
 
@@ -100,7 +100,7 @@ class MainActivity : ComponentActivity() {
         when (intent.action) {
             // From any website or app, and so only a question.
             Intent.ACTION_VIEW -> intent.dataString?.let { link -> store.askToPair(link)?.let { store.toast = it } }
-            Intent.ACTION_SEND -> shared = intent
+            Intent.ACTION_SEND, Intent.ACTION_SEND_MULTIPLE -> shared = intent
             else -> intent.getStringExtra("sid")?.let {
                 store.open(it, intent.getStringExtra("computer"))
                 store.called++
@@ -156,7 +156,7 @@ class MainActivity : ComponentActivity() {
         store.keep()
         // What waits for an answer there is worth a notification.
         store.away()
-        if (store.prefs.stay && !store.prefs.pushes && store.computers.isNotEmpty()) Keep.start(this)
+        if (store.keeps) Keep.start(this)
     }
 
     override fun onDestroy() {
@@ -167,5 +167,7 @@ class MainActivity : ComponentActivity() {
     }
 }
 
-/** The picture in a share, if there is one. */
-fun Intent.picture(): Uri? = IntentCompat.getParcelableExtra(this, Intent.EXTRA_STREAM, Uri::class.java)
+/** The files in a share. */
+fun Intent.files(): List<Uri> =
+    if (action == Intent.ACTION_SEND_MULTIPLE) IntentCompat.getParcelableArrayListExtra(this, Intent.EXTRA_STREAM, Uri::class.java).orEmpty()
+    else listOfNotNull(IntentCompat.getParcelableExtra(this, Intent.EXTRA_STREAM, Uri::class.java))

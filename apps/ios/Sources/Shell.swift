@@ -14,6 +14,14 @@ enum Place: Equatable { case tools, settings, schedules, pair }
 /// What rises from the bottom.
 enum Sheet: Identifiable {
     case models, sending, prompts(String?), issues, compare, server(String?), skills, looks(Bool), add, folders, usage, dictation, chat(Session), said(Message), project(String), queued(Queued), live(String), menu(ItemMenu)
+    /// Everything that is open in the project, what one can do with a block, and with a tab.
+    case open, arrange(OpenBlock), tab(Int)
+    /// The keys above the keyboard, and what text in a terminal looks like.
+    case keys, terminalText
+    /// Those one can go to.
+    case computers
+    /// Something of another app, for a chat to be chosen.
+    case share(Shared)
 
     var id: String {
         switch self {
@@ -23,6 +31,8 @@ enum Sheet: Identifiable {
         case .queued(let message): "queued " + message.id
         case .live(let page): "live " + page
         case .menu(let menu): "menu " + menu.id
+        case .share(let shared): "share " + shared.id
+        case .arrange(let block): "arrange " + block.id
         default: "\(self)"
         }
     }
@@ -85,6 +95,9 @@ struct Main: View {
         GeometryReader { room in
             let wide = room.size.width
             let travel = min(wide * 0.84, 360)
+            // On a tablet there is room for the chat and something beside it.
+            let isPair = wide >= 640 && room.size.height >= 480
+            let chatWide = isPair ? (wide * store.prefs.chatShare).rounded() : 0
             if store.computers.isEmpty {
                 PairPage(isFirst: true) {}.background(Color.canvas.ignoresSafeArea())
             } else {
@@ -99,10 +112,12 @@ struct Main: View {
                     if beneath && away < 1 {
                         // It barely moves while the chat slides off it.
                         ToolsPage().frame(maxWidth: .infinity, maxHeight: .infinity).background(Color.canvas.ignoresSafeArea())
-                            .offset(x: wide * 0.22 * away).opacity(1.0 - 0.7 * Double(away))
+                            .padding(.leading, chatWide).offset(x: (wide - chatWide) * 0.22 * away).opacity(1.0 - 0.7 * Double(away))
                             .transition(nav.still ? .opacity : .offset(x: wide * 0.22).combined(with: .opacity))
                     }
-                    chat(open, under).offset(x: travel * open - wide * under).accessibilityHidden(nav.sidebar || nav.place != nil)
+                    chat(open, isPair ? 0 : under).frame(width: isPair ? wide + (chatWide - wide) * under : wide)
+                        .offset(x: travel * open - (isPair ? 0 : wide * under)).accessibilityHidden(nav.sidebar || (nav.place != nil && !(isPair && nav.place == .tools)))
+                    if isPair && nav.place == .tools { between(chatWide, wide).opacity(1 - away) }
                     if !beneath {
                         Color.black.opacity(0.4 * (1 - away)).ignoresSafeArea().allowsHitTesting(false)
                         page.frame(maxWidth: .infinity, maxHeight: .infinity).background(Color.canvas.ignoresSafeArea())
@@ -130,6 +145,17 @@ struct Main: View {
         .onChange(of: store.composeCalled) { nav.leave() }
         .onChange(of: nav.sidebar) { if nav.sidebar { putKeyboardAway() } }
         .onChange(of: nav.place) { putKeyboardAway() }
+    }
+
+    /// The line between the chat and what is beside it, to be dragged.
+    private func between(_ at: CGFloat, _ wide: CGFloat) -> some View {
+        ZStack {
+            Color.hairline.frame(width: 1).ignoresSafeArea()
+            Capsule().fill(Color.faint).frame(width: 4, height: 36)
+        }
+        .frame(width: 28).frame(maxHeight: .infinity).contentShape(Rectangle()).offset(x: at - 14)
+        .highPriorityGesture(DragGesture(minimumDistance: 1, coordinateSpace: .global).onChanged { store.prefs.chatShare = min(max($0.location.x / wide, 0.3), 0.7) })
+        .accessibilityLabel("Width of the chat")
     }
 
     private func chat(_ open: CGFloat, _ under: CGFloat) -> some View {
@@ -179,6 +205,8 @@ struct Main: View {
     }
 
     private func letGo(_ end: HorizontalPan.End, _ travel: CGFloat, _ wide: CGFloat) {
+        // Pushed on from where it is in place, it makes way for the next thing that is open.
+        if nav.place == .tools && !end.isCancelled && end.by < 0 && (end.by < -wide * 0.22 || end.speed < -600) { moved = 0; return nav.step(store, 1) }
         let at = spot(end.by, travel, wide)
         let goes = abs(end.speed) > 600 ? (end.speed > 0) == (at > 0) && at != 0 : isFar(at)
         withAnimation(nav.still ? nil : .glide) {

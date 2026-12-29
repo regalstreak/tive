@@ -951,7 +951,7 @@ impl Block {
         }
     }
 
-    fn of_shell(shell: &Shell) -> Self {
+    pub fn of_shell(shell: &Shell) -> Self {
         let state = match &shell.job {
             Some(job) if !job.has_ended => BlockState::Working,
             Some(job) if job.code == Some(0) => BlockState::Done,
@@ -1175,12 +1175,45 @@ impl Replica {
 
     /// What to show the next time, until the bridge answers.
     pub fn keep(&self) -> Value {
+        let mut kept = self.keep_chat();
+        for (key, value) in [
+            ("agents", json!(self.agents)),
+            ("missing", json!(self.missing)),
+            ("defaultCwd", json!(self.default_cwd)),
+            ("sessions", json!(self.sessions)),
+            ("schedules", json!(self.schedules)),
+            // Said without a connection, and still to be sent.
+            ("unsent", json!(self.unsent.iter().filter(|prompt| prompt["sid"].is_string()).collect::<Vec<_>>())),
+        ] {
+            kept[key] = value;
+        }
+        kept
+    }
+
+    /// The end of the open chat, to be shown until the bridge has answered.
+    pub fn keep_chat(&self) -> Value {
         let from = self.messages.len().saturating_sub(KEPT);
         let mut messages = self.messages[from..].to_vec();
         messages.iter_mut().flat_map(|message| &mut message.attachments).for_each(|file| file.data.clear());
-        json!({"agents": self.agents, "missing": self.missing, "defaultCwd": self.default_cwd,
-            "sessions": self.sessions, "schedules": self.schedules, "sid": self.open, "meta": self.meta,
-            "start": self.earlier + from, "messages": messages})
+        json!({"sid": self.open, "meta": self.meta, "start": self.earlier + from, "messages": messages})
+    }
+
+    /// Shows what was kept of the open chat, while the real one is on its way.
+    pub fn show_kept(&mut self, kept: Value) -> Vec<Change> {
+        let is_wanted = self.loading && self.messages.is_empty() && kept["sid"].as_str() == self.open.as_deref();
+        if !is_wanted || self.open.is_none() {
+            return Vec::new();
+        }
+        let changes = self.snapshot(kept);
+        (self.loading, self.seq) = (true, 0);
+        self.at_rest();
+        changes
+    }
+
+    /// Nothing of what was kept is happening any more.
+    fn at_rest(&mut self) {
+        self.meta = Meta { busy: false, dialog: None, queue: Vec::new(), ..std::mem::take(&mut self.meta) };
+        self.messages.iter_mut().for_each(|message| message.is_streaming = false);
     }
 
     /// Takes back what was kept. Nothing in it is happening any more.
@@ -1192,8 +1225,9 @@ impl Replica {
         self.sessions.iter_mut().for_each(|session| session.busy = false);
         self.schedules = parse(&kept["schedules"]);
         self.open = parse(&kept["sid"]);
+        self.unsent = parse::<Vec<Value>>(&kept["unsent"]).into();
         self.snapshot(kept);
-        self.meta = Meta { busy: false, dialog: None, queue: Vec::new(), ..std::mem::take(&mut self.meta) };
+        self.at_rest();
     }
 
     // --- what the user does ---
@@ -1961,6 +1995,30 @@ mod tests {
         assert!(!replica.keep().to_string().contains("0123456789"));
         replica.meta.dialog = Some(Dialog { method: "input".into(), ..Dialog::default() });
         assert!(!replica.give_secret("0123456789"));
+    }
+
+    #[test]
+    fn a_chat_shows_what_was_kept_and_what_was_said_offline_is_sent_later() {
+        let mut replica = Replica::default();
+        replica.open("s");
+        let messages = json!([{"id": "a", "role": "assistant", "text": "Hi", "isStreaming": true}]);
+        replica.apply(json!({"type": "session", "sid": "s", "seq": 4, "meta": {"busy": true}, "messages": messages}));
+        let kept = replica.keep_chat();
+        replica.open("other");
+        assert!(replica.show_kept(kept.clone()).is_empty(), "that is another chat");
+        replica.open("s");
+        assert!(!replica.show_kept(kept).is_empty());
+        assert_eq!((replica.messages.len(), replica.is_loading(), replica.meta.busy), (1, true, false));
+        assert!(!replica.messages[0].is_streaming);
+        // Said without a connection, and the app ends before there is one.
+        replica.send("And now?", Vec::new());
+        let kept = replica.keep();
+        let mut next = Replica::default();
+        next.restore(kept);
+        assert_eq!(next.messages.last().unwrap().text, "And now?");
+        next.set_connected(true);
+        let sent = next.take_outbox();
+        assert_eq!(sent.iter().filter(|command| command["type"] == "prompt").count(), 1);
     }
 
     #[test]

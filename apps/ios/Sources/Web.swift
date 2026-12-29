@@ -411,6 +411,7 @@ struct WebPage: View {
         .onChange(of: [store.meta.cwd ?? "", "\(store.connected)"], initial: true) { store.command("servers") }
         // A tab from before loads again once it is looked at.
         .onChange(of: [tab.id.uuidString, "\(store.connected)"], initial: true) { if store.connected && tab.web == nil && !tab.address.isEmpty && tab.problem == nil { tab.visit(tab.address) } }
+        .modifier(Wanted(tabs: tabs))
         .onDisappear { tabs.leave() }
     }
 
@@ -463,6 +464,21 @@ struct WebPage: View {
                 Spacer()
                 Text(server.name).type(13.5, .faint).lineLimit(1)
             }.padding(.horizontal, 12).frame(height: 48).press { tab.visit("http://localhost:\(server.port)") }
+        }
+    }
+}
+
+/// Opens a page that was asked for elsewhere, such as in a terminal.
+private struct Wanted: ViewModifier {
+    @Environment(Store.self) private var store
+    let tabs: WebTabs
+
+    func body(content: Content) -> some View {
+        content.onChange(of: store.wantsPage, initial: true) {
+            guard let page = store.wantsPage else { return }
+            store.wantsPage = nil
+            if !tabs.tab.address.isEmpty { tabs.add() }
+            tabs.tab.visit(page)
         }
     }
 }

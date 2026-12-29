@@ -74,7 +74,7 @@ struct Composer: View {
                 }
                 if store.voice.stage != nil { VoiceBar().transition(.opacity) } else {
                 Box(tall: focused || !draft.files.isEmpty || !draft.text.isEmpty ? 1 : 0) {
-                    MessageField(draft: draft, focused: $focused) { pictures in
+                    MessageField(draft: draft, focused: $focused, corrects: store.prefs.corrects) { pictures in
                         for picture in pictures { add { outgoing("Pasted image", picture) } }
                     }
                     RoundButton("plus", "Add to the message", size: 42, glyph: 21) { nav.sheet = .add }
@@ -111,6 +111,7 @@ struct Composer: View {
             draft.put(store.prefs.draft(next))
             sid = next
         }
+        .modifier(Handed(sid: sid, focused: $focused))
         .onChange(of: draft.text) { before, now in if before.isEmpty && now.count == 1 { store.command("warm") } }
         .task(id: draft.text) {
             guard (try? await Task.sleep(for: .seconds(0.7))) != nil, let sid, sid == store.open else { return }
@@ -157,6 +158,27 @@ struct Composer: View {
         if let sid { store.prefs.keepDraft(sid, "") }
         draft.put("")
         draft.files = []
+        if !store.prefs.keyboardStays { focused = false }
+    }
+}
+
+/// What the message box takes from elsewhere: text of another app, and the keyboard with a new chat.
+private struct Handed: ViewModifier {
+    @Environment(Store.self) private var store
+    let sid: String?
+    @Binding var focused: Bool
+
+    func body(content: Content) -> some View {
+        content
+            // Once the chat it is for is the one on screen.
+            .onChange(of: [sid, store.open, store.handed], initial: true) {
+                guard let text = store.handed, let open = store.open, open == sid else { return }
+                store.handed = nil
+                if !text.isEmpty { store.draft.put((store.draft.text + "\n" + text).trimmingCharacters(in: .whitespacesAndNewlines)) }
+            }
+            .onChange(of: store.newCalled) {
+                if store.prefs.keyboardOpens { DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { focused = true } }
+            }
     }
 }
 

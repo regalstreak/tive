@@ -54,6 +54,13 @@ fun Sheets(store: Store, nav: Navigator, pickers: Pickers, sheet: Sheet) {
             Option("Give it to another agent", "Both work at once", "parallel") { close(); sheet.pick("beside") }
             if (draft.files.isEmpty()) Option("Give it to several agents", "Each in a copy; you keep the best", "board") { sheet.pick("compare") }
         }
+        Sheet.Keys -> KeysSheet(store)
+        is Sheet.Share -> ShareSheet(store, sheet.intent, close)
+        Sheet.Computers -> ComputersSheet(store, nav, close)
+        Sheet.TerminalText -> TerminalTextSheet(store)
+        Sheet.Open -> OpenSheet(store, nav, close)
+        is Sheet.Arrange -> ArrangeSheet(store, nav, sheet.block, close)
+        is Sheet.Tab -> TabSheet(store, sheet.at, close)
         Sheet.Issues -> IssuesSheet(store, close)
         Sheet.Compare -> CompareSheet(store, close)
         is Sheet.Server -> ServerSheet(store, sheet.name, close)
@@ -207,6 +214,7 @@ private fun Add(store: Store, nav: Navigator, pickers: Pickers, close: () -> Uni
     var query by remember { mutableStateOf("") }
     val commands = store.agents.firstOrNull { it.id == store.meta.agent }?.commands.orEmpty()
     Column(Modifier.padding(horizontal = 8.dp)) {
+        Recents(store, close)
         Row(Modifier.padding(6.dp).fillMaxWidth(), Arrangement.spacedBy(10.dp)) {
             val ways = listOf(
                 Triple("Photos", "image", pickers.photos),

@@ -117,15 +117,10 @@ struct SettingsPage: View {
                         Rule(inset: 16)
                         Switch(title: "Vibration", detail: "When an agent is done or asks, and for what you send, answer and swipe", on: Binding { prefs.vibrates } set: { prefs.vibrates = $0; store.feel(.yes) })
                         Rule(inset: 16)
-                        Switch(title: "Programs in the terminal may copy", detail: "Lets what runs in a terminal change your clipboard. Otherwise Tive shows it and you decide.", on: $prefs.programsCopy)
-                        Rule(inset: 16)
                         let looks = ["system", "light", "dark"]
                         Line(title: "Appearance") { Choices(names: ["Auto", "Light", "Dark"], chosen: looks.firstIndex(of: prefs.appearance) ?? 0) { prefs.appearance = looks[$0] } }
-                        Rule(inset: 16)
-                        Line(title: "Terminal in the dark", detail: store.lookDark?.name ?? "The usual colours", onTap: { nav.sheet = .looks(true) }) { Icon("right", 15, .faint) }
-                        Rule(inset: 16)
-                        Line(title: "Terminal in the light", detail: store.lookLight?.name ?? "The usual colours", onTap: { nav.sheet = .looks(false) }) { Icon("right", 15, .faint) }
                     }
+                    KeyboardSettings()
                     Card { Line(title: "Something is wrong?", detail: "Copy a report: no keys, and nothing from your chats", onTap: { store.request("report") }) {} }.padding(.top, 18)
                     let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? ""
                     Text("Tive \(version). Connects straight to your computer when it can, and is always encrypted.").type(13, .faint).padding(.horizontal, 6).padding(.vertical, 18)
@@ -148,6 +143,36 @@ struct SettingsPage: View {
                 Rule(inset: 65)
             }
             Line(title: "Connect another computer", icon: "plus", onTap: { withAnimation(nav.still ? nil : .glide) { nav.place = .pair } }) {}
+        }
+    }
+}
+
+/// How one writes on this phone, and what terminals look like.
+private struct KeyboardSettings: View {
+    @Environment(Store.self) private var store
+    @Environment(Navigator.self) private var nav
+
+    var body: some View {
+        @Bindable var prefs = store.prefs
+        Heading(text: "Keyboard")
+        Card {
+            Switch(title: "Correct what I write", detail: "Suggestions and corrections in the message box", on: $prefs.corrects)
+            Rule(inset: 16)
+            Switch(title: "Opens by itself", detail: "With a new chat, and with a terminal", on: $prefs.keyboardOpens)
+            Rule(inset: 16)
+            Switch(title: "Stays after sending", detail: "To say the next thing at once", on: $prefs.keyboardStays)
+            Rule(inset: 16)
+            Line(title: "Keys above it, in terminals", detail: "Which there are, their order, and your own", onTap: { nav.sheet = .keys }) { Icon("right", 15, .faint) }
+        }
+        Heading(text: "Terminal")
+        Card {
+            Line(title: "Text and cursor", detail: "Font, size, lines and the cursor, on this phone", onTap: { nav.sheet = .terminalText }) { Icon("right", 15, .faint) }
+            Rule(inset: 16)
+            Line(title: "Colours in the dark", detail: store.lookDark?.name ?? "The usual colours", onTap: { nav.sheet = .looks(true) }) { Icon("right", 15, .faint) }
+            Rule(inset: 16)
+            Line(title: "Colours in the light", detail: store.lookLight?.name ?? "The usual colours", onTap: { nav.sheet = .looks(false) }) { Icon("right", 15, .faint) }
+            Rule(inset: 16)
+            Switch(title: "Programs may copy", detail: "Lets what runs in a terminal change your clipboard. Otherwise Tive shows it and you decide.", on: $prefs.programsCopy)
         }
     }
 }

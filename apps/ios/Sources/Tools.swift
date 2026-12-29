@@ -7,8 +7,9 @@ struct ToolsPage: View {
         VStack(spacing: 0) {
             HStack(spacing: 0) {
                 RoundButton("back", "Back to the chat", size: 44, onTap: nav.leave)
-                MarkTabs(all: Tool.allCases, chosen: nav.tool.id, icon: \.icon, name: \.title) { one in withAnimation(nav.still ? nil : .glide) { nav.tool = one } }
-                Spacer()
+                MarkTabs(all: Tool.allCases, chosen: nav.tool.id, icon: \.icon, name: \.title, onHold: { nav.sheet = .open }) { one in withAnimation(nav.still ? nil : .glide) { nav.tool = one } }
+                Spacer(minLength: 0)
+                OpenCount()
             }.padding(.horizontal, 6)
             Group {
                 switch nav.tool {
@@ -27,6 +28,7 @@ struct ToolsPage: View {
 struct MarkTabs<Tab: Identifiable>: View {
     let all: [Tab], chosen: Tab.ID?, icon: (Tab) -> String, name: (Tab) -> String
     var faint: (Tab) -> Bool = { _ in false }
+    var onHold: (() -> Void)?
     let onChoose: (Tab) -> Void
     @Namespace private var room
 
@@ -40,7 +42,7 @@ struct MarkTabs<Tab: Identifiable>: View {
                 }.padding(.horizontal, on ? 12 : 13).frame(height: 34)
                     .background { if on { Pane(lit: .row, corner: 11).matchedGeometryEffect(id: "chosen", in: room) } }
                     // Touched over more than is drawn.
-                    .frame(height: 46).tap(name(one)) { onChoose(one) }.accessibilityAddTraits(on ? .isSelected : [])
+                    .frame(height: 46).tap(name(one), onHold: onHold) { onChoose(one) }.accessibilityAddTraits(on ? .isSelected : [])
             }
         }.animation(.glide, value: chosen)
     }

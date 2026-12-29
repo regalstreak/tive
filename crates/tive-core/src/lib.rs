@@ -5,6 +5,7 @@ pub mod copy_mode;
 pub mod diff;
 mod find_in_terminal;
 pub mod gate;
+pub mod hand;
 pub mod highlight;
 pub mod kind;
 pub mod layout;

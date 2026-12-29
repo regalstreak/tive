@@ -16,6 +16,10 @@ import androidx.core.content.ContextCompat
 
 private const val DONE = "done"
 private const val STAY = "stay"
+private const val WORK = "work"
+
+/** The one that keeps the connection, which says what works meanwhile. */
+private const val KEEPING = 1
 
 /** Says when an agent is done or waits, and takes the answer where it is. */
 class Notices(private val context: Context) {
@@ -28,6 +32,12 @@ class Notices(private val context: Context) {
         )
         manager.createNotificationChannel(
             NotificationChannel(STAY, "Staying connected", NotificationManager.IMPORTANCE_MIN).apply { setShowBadge(false) },
+        )
+        manager.createNotificationChannel(
+            NotificationChannel(WORK, "What works right now", NotificationManager.IMPORTANCE_LOW).apply {
+                description = "One quiet line for as long as an agent works"
+                setShowBadge(false)
+            },
         )
     }
 
@@ -81,6 +91,36 @@ class Notices(private val context: Context) {
     fun clearAll() = manager.cancelAll()
 
     fun clear(sid: String) = manager.cancel(sid.hashCode())
+
+    /** What works right now, since when, and a way to stop it. Null when nothing does. */
+    fun working(all: List<Session>, since: (Session) -> Long, locked: Boolean): Notification? {
+        val first = all.minByOrNull(since) ?: return null
+        val alone = all.size == 1
+        val builder = Notification.Builder(context, WORK)
+            .setSmallIcon(R.drawable.ic_notification)
+            .setContentTitle(if (locked) "Tive" else if (alone) first.title else "${all.size} agents work")
+            .setContentText(if (locked) (if (alone) "An agent works" else "${all.size} agents work") else if (alone) first.activity.lineSequence().firstOrNull().orEmpty().ifBlank { "Working" } else all.joinToString(", ") { it.title })
+            .setContentIntent(opening(first.sid.takeIf { alone }))
+            .setOngoing(true).setOnlyAlertOnce(true).setShowWhen(true).setUsesChronometer(true).setWhen(since(first))
+            .setCategory(Notification.CATEGORY_PROGRESS)
+            .setVisibility(if (locked) Notification.VISIBILITY_PRIVATE else Notification.VISIBILITY_PUBLIC)
+        if (!alone && !locked) builder.setStyle(Notification.InboxStyle().also { style -> all.take(6).forEach { style.addLine("${it.title}: ${it.activity.lineSequence().firstOrNull().orEmpty().ifBlank { "working" }}") } })
+        // Newer phones show such a one in the status bar and on the lock screen while it goes on.
+        if (Build.VERSION.SDK_INT >= 36) {
+            builder.style = Notification.ProgressStyle().setProgressIndeterminate(true).takeIf { alone } ?: builder.style
+            builder.setShortCriticalText(if (alone) "Works" else "${all.size} work")
+            builder.addExtras(android.os.Bundle().apply { putBoolean("android.requestPromotedOngoing", true) })
+        }
+        if (alone) {
+            val stop = Intent(context, StopGave::class.java).putExtra("sid", first.sid)
+            val intent = PendingIntent.getBroadcast(context, first.sid.hashCode() + 3, stop, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+            builder.addAction(Notification.Action.Builder(icon(), "Stop", intent).onlyIfUnlocked(locked))
+        }
+        return builder.build()
+    }
+
+    /** Says the same in the one that keeps the connection. */
+    fun keeps(notice: Notification?) = manager.notify(KEEPING, notice ?: staying())
 
     fun staying(): Notification = Notification.Builder(context, STAY)
         .setSmallIcon(R.drawable.ic_notification)
@@ -169,21 +209,40 @@ class Notices(private val context: Context) {
     }
 }
 
+/** The tap on Stop, in the notification that says what works. */
+class StopGave : android.content.BroadcastReceiver() {
+    override fun onReceive(context: Context, intent: Intent) {
+        val sid = intent.getStringExtra("sid") ?: return
+        (context.applicationContext as TiveApp).store.request("abort", "sid" to kotlinx.serialization.json.JsonPrimitive(sid))
+    }
+}
+
 /** Keeps the connection while the app is in the background, for whoever turned that on. */
 class Keep : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        val notice = (application as TiveApp).store.notices.staying()
+        val store = (application as TiveApp).store
+        val notice = store.workingNotice() ?: store.notices.staying()
         if (Build.VERSION.SDK_INT >= 34) {
-            startForeground(1, notice, ServiceInfo.FOREGROUND_SERVICE_TYPE_REMOTE_MESSAGING)
+            startForeground(KEEPING, notice, ServiceInfo.FOREGROUND_SERVICE_TYPE_REMOTE_MESSAGING)
         } else {
-            startForeground(1, notice)
+            startForeground(KEEPING, notice)
         }
+        runs = true
         return START_STICKY
     }
 
+    override fun onDestroy() {
+        super.onDestroy()
+        runs = false
+    }
+
     companion object {
+        /** It is there, so what it says can change. */
+        var runs = false
+            private set
+
         fun start(context: Context) {
             // Refused when the system thinks the app is not in front any more.
             runCatching { ContextCompat.startForegroundService(context, Intent(context, Keep::class.java)) }

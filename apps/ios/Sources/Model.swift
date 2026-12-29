@@ -6,6 +6,13 @@ struct Computer: Identifiable, Equatable {
     init(_ j: J) { id = j["id"].str; name = j["name"].str }
 }
 
+/// One that is not looked at, with the chats there that need the user, work, or have news.
+struct OtherComputer: Identifiable, Equatable {
+    let id: String, name: String, connected: Bool, sessions: [Session]
+
+    init(_ j: J) { id = j["id"].str; name = j["name"].str; connected = j["connected"].flag; sessions = j["sessions"].list.map(Session.init) }
+}
+
 struct Session: Identifiable, Equatable {
     var sid: String, name: String?, preview: String?, mtime: Double, cwd: String?, busy: Bool, blocked: Bool
     var activity: String, agent: String, pinned: Bool, archived: Bool, project: String?, worktree: String?
@@ -424,6 +431,37 @@ struct LivePage: Identifiable, Equatable {
 /// What such a page looks like now, and the size it has for itself.
 struct Sight { let page: String, image: UIImage, size: CGSize }
 
+/// One thing that is open in the project: the chat, a tool, a terminal, a view, a page or another chat.
+struct OpenBlock: Identifiable, Equatable {
+    /// As a layout calls it; `live:` and `sid:` are in none.
+    let id: String, kind: String, title: String, icon: String, state: String, rang: Bool, floats: Bool, fills: Bool
+    var key: String { id.firstIndex(of: ":").map { String(id[id.index(after: $0)...]) } ?? id }
+
+    init(_ j: J) {
+        id = j["id"].str; kind = j["kind"].str; title = j["title"].str; icon = j["icon"].str; state = j["state"].str
+        rang = j["rang"].flag; floats = j["floats"].flag; fills = j["fills"].flag
+    }
+}
+
+/// What is open in the project, tab by tab as on a computer, and what is in no tab.
+struct OpenNow: Equatable {
+    struct Tab: Equatable { let name: String, blocks: [OpenBlock] }
+    var active = 0, tabs: [Tab] = [], loose: [OpenBlock] = []
+    /// The computer keeps layouts, so they can be changed from here.
+    var arranges = false
+    var all: [OpenBlock] { tabs.flatMap(\.blocks) + loose }
+
+    init() {}
+
+    init(_ j: J) {
+        active = j["active"].int; loose = j["loose"].list.map(OpenBlock.init); arranges = j["arranges"].flag
+        tabs = j["tabs"].list.map { Tab(name: $0["name"].str, blocks: $0["blocks"].list.map(OpenBlock.init)) }
+    }
+}
+
+/// A tab that was kept to be used again, and the commands it starts.
+struct SavedTab: Equatable { let name: String, runs: [String] }
+
 /// The chat that started the open one.
 struct Parent: Equatable {
     let sid: String, title: String
@@ -439,7 +477,13 @@ struct Screen {
     struct Run { let line: Int, column: Int, text: String, ink: Int, looks: Int }
     struct Fill { let line: Int, from: Int, to: Int, ink: Int }
 
+    /// A place in it, which can be out of sight.
+    struct Cell: Equatable { let line: Int, column: Int }
+
     let terminal: String, runs: [Run], fills: [Fill], cursor: (line: Int, column: Int, shape: Int)?
+    let picked: (first: Cell, last: Cell)?
+    /// How many lines it is scrolled back.
+    let back: Int
 
     init(_ j: J) {
         terminal = j["terminal"].str
@@ -447,6 +491,30 @@ struct Screen {
         fills = j["fills"].list.map { Fill(line: $0[0].int, from: $0[1].int, to: $0[2].int, ink: $0[3].int) }
         let c = j["cursor"]
         cursor = c.isThere ? (c[0].int, c[1].int, c[2].int) : nil
+        let p = j["picked"]
+        picked = p.isThere ? (Cell(line: p[0][0].int, column: p[0][1].int), Cell(line: p[1][0].int, column: p[1][1].int)) : nil
+        back = j["back"].int
+    }
+}
+
+/// One in the row above the keyboard. See `keys.rs`.
+struct BarKey: Identifiable, Equatable {
+    var id = "", name = "", sign = "", key = "", text = "", control = false, alt = false, shift = false, kind = "", repeats = false, own = false
+
+    init() {}
+
+    init(_ j: J) {
+        id = j["id"].str; name = j["name"].str; sign = j["sign"].str; key = j["key"].str; text = j["text"].str; kind = j["kind"].str
+        control = j["control"].flag; alt = j["alt"].flag; shift = j["shift"].flag; repeats = j["repeats"].flag; own = j["own"].flag
+    }
+}
+
+struct KeyBar {
+    let shown: [BarKey], others: [BarKey], signs: Bool, speed: Int, wait: Double, every: Double, isUsual: Bool
+
+    init(_ j: J) {
+        shown = j["shown"].list.map(BarKey.init); others = j["others"].list.map(BarKey.init); signs = j["signs"].flag; speed = j["speed"].int
+        wait = Double(j["wait"].int) / 1000; every = Double(j["every"].int) / 1000; isUsual = j["isUsual"].flag
     }
 }
 

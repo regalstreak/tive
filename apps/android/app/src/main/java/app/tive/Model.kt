@@ -15,6 +15,11 @@ val json = Json {
 @Serializable
 data class Computer(val id: String, val name: String)
 
+/** One that is not looked at, with the chats there that need the user, work, or have news. */
+@Immutable
+@Serializable
+data class OtherComputer(val id: String = "", val name: String = "", val connected: Boolean = false, val sessions: List<Session> = emptyList())
+
 @Immutable
 @Serializable
 data class Session(
@@ -442,7 +447,34 @@ data class Screen(
     val cursor: List<Int>? = null,
     val runs: List<List<JsonElement>> = emptyList(),
     val fills: List<List<Int>> = emptyList(),
+    /** Where what is picked starts and ends, each `[line, column]`, which can be out of sight. */
+    val picked: List<List<Int>>? = null,
+    /** How many lines it is scrolled back, and how many there are. */
+    val back: Int = 0,
+    val kept: Int = 0,
+    /** A program has all of the screen, and nothing is kept of it. */
+    val full: Boolean = false,
 )
+
+/** One in the row above the keyboard. See `keys.rs`. */
+@Immutable
+@Serializable
+data class BarKey(
+    val id: String = "", val name: String = "", val sign: String = "", val key: String = "", val text: String = "",
+    val control: Boolean = false, val alt: Boolean = false, val shift: Boolean = false, val kind: String = "",
+    val repeats: Boolean = false, val own: Boolean = false,
+)
+
+@Immutable
+@Serializable
+data class KeyBar(
+    val shown: List<BarKey> = emptyList(), val others: List<BarKey> = emptyList(), val signs: Boolean = false,
+    val speed: Int = 1, val wait: Long = 420, val every: Long = 60, val isUsual: Boolean = true,
+)
+
+/** What is at a place in a terminal and leads somewhere: an address, or a file. */
+@Serializable
+data class Lead(val shown: String = "", val to: String? = null, val file: String? = null, val line: Int? = null)
 
 @Immutable
 @Serializable
@@ -505,6 +537,37 @@ fun ago(mtime: Double): String {
         else -> "${minutes / 10080}w"
     }
 }
+
+/** One thing that is open in the project: the chat, a tool, a terminal, a view, a page or another chat. */
+@Immutable
+@Serializable
+data class OpenBlock(
+    /** As a layout calls it; `live:` and `sid:` are in none. */
+    val id: String = "", val kind: String = "", val title: String = "", val icon: String = "",
+    val state: String = "", val rang: Boolean = false, val floats: Boolean = false, val fills: Boolean = false,
+) {
+    val key get() = id.substringAfter(':')
+}
+
+@Immutable
+@Serializable
+data class OpenTab(val name: String = "", val blocks: List<OpenBlock> = emptyList())
+
+/** What is open in the project, tab by tab as on a computer, and what is in no tab. */
+@Immutable
+@Serializable
+data class OpenNow(
+    val active: Int = 0, val tabs: List<OpenTab> = emptyList(), val loose: List<OpenBlock> = emptyList(),
+    /** The computer keeps layouts, so they can be changed from here. */
+    val arranges: Boolean = false,
+) {
+    val all get() = tabs.flatMap { it.blocks } + loose
+}
+
+/** A tab that was kept to be used again, and the commands it starts. */
+@Immutable
+@Serializable
+data class SavedTab(val name: String = "", val runs: List<String> = emptyList())
 
 /** Offered with the toast that says `text`. */
 class Undo(val text: String, val act: () -> Unit)

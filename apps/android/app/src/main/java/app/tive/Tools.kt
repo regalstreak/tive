@@ -32,7 +32,10 @@ enum class Tool(val icon: String, val title: String) {
 fun ToolsPage(store: Store, nav: Navigator, tool: Tool, onBack: () -> Unit) = Column(Modifier.fillMaxSize()) {
     Row(Modifier.fillMaxWidth().statusBarsPadding().padding(start = 4.dp, end = 10.dp), verticalAlignment = Alignment.CenterVertically) {
         RoundButton("back", "Back to the chat", onTap = onBack)
-        MarkTabs(Tool.entries, tool, { it.icon }, { it.title }) { nav.show(it) }
+        Box(Modifier.weight(1f).horizontalScroll(rememberScrollState())) {
+            MarkTabs(Tool.entries, tool, { it.icon }, { it.title }, onHold = { nav.sheet = Sheet.Open }) { nav.show(it) }
+        }
+        Opened(store, nav)
     }
     Swap(tool, Modifier.weight(1f), at = { it.ordinal }) { shown ->
         when (shown) {
@@ -49,7 +52,7 @@ fun ToolsPage(store: Store, nav: Navigator, tool: Tool, onBack: () -> Unit) = Co
 @Composable
 fun <T : Any> MarkTabs(
     all: List<T>, chosen: T?, icon: (T) -> String, name: (T) -> String, modifier: Modifier = Modifier,
-    faint: (T) -> Boolean = { false }, id: (T) -> Any = { it }, onChoose: (T) -> Unit,
+    faint: (T) -> Boolean = { false }, id: (T) -> Any = { it }, onHold: (() -> Unit)? = null, onChoose: (T) -> Unit,
 ) {
     val slide = remember { Slide() }
     slide.Follow(chosen?.let(id))
@@ -57,7 +60,7 @@ fun <T : Any> MarkTabs(
         all.forEach { one ->
             val on = id(one) == chosen?.let(id)
             // Touched over more than is drawn.
-            Box(Modifier.tap(label = name(one)) { onChoose(one) }.semantics { selected = on }.height(48.dp), Alignment.Center) {
+            Box(Modifier.tap(label = name(one), onHold = onHold) { onChoose(one) }.semantics { selected = on }.height(48.dp), Alignment.Center) {
                 Row(
                     slide.place(id(one)).height(34.dp).animateContentSize(glide()).padding(horizontal = if (on) 12.dp else 13.dp),
                     Arrangement.spacedBy(7.dp), Alignment.CenterVertically,

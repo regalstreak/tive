@@ -60,27 +60,35 @@ enum Notices {
         content.body = locked ? "An agent is done or needs you" : text
         content.sound = .default
         content.userInfo = said.about
-        content.categoryIdentifier = category(dialog)
+        // Its answers would say what was asked.
+        content.categoryIdentifier = category(locked ? nil : dialog, locked: locked)
         UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: sid, content: content, trigger: nil))
     }
 
+    private nonisolated(unsafe) static var known: [UNNotificationCategory] = []
+
     /// Somewhere to answer from: what the agent offers, and words of one's own.
-    private static func category(_ dialog: Dialog?) -> String {
-        let name = dialog.map { "ask-\($0.id)" } ?? key
+    private static func category(_ dialog: Dialog?, locked: Bool) -> String {
+        let name = dialog.map { "ask-\($0.id)" } ?? (locked ? key + "-locked" : key)
+        // With Tive locked, nothing is answered before the phone is unlocked.
+        let options: UNNotificationActionOptions = locked ? [.authenticationRequired] : []
         var actions: [UNNotificationAction]
         if let dialog, dialog.method != "input", !dialog.options.isEmpty {
             actions = dialog.options.prefix(3).map { option in
-                UNNotificationAction(identifier: option, title: option, options: [])
+                UNNotificationAction(identifier: option, title: option, options: options)
             }
         } else {
             actions = []
         }
         actions.append(UNTextInputNotificationAction(
             identifier: typed, title: dialog == nil ? "Reply" : "Answer",
-            options: [], textInputButtonTitle: "Send", textInputPlaceholder: "Say something",
+            options: options, textInputButtonTitle: "Send", textInputPlaceholder: "Say something",
         ))
         let found = UNNotificationCategory(identifier: name, actions: actions, intentIdentifiers: [], options: [])
-        UNUserNotificationCenter.current().setNotificationCategories([found])
+        // Those of the ones that are still there stay, or they would lose their answers.
+        known.removeAll { $0.identifier == name }
+        known = known.suffix(30) + [found]
+        UNUserNotificationCenter.current().setNotificationCategories(Set(known))
         return name
     }
 

@@ -7,8 +7,11 @@
 mod android;
 #[cfg(target_os = "ios")]
 mod apple;
+mod blocks;
 mod draw;
 mod guard;
+mod keys;
+mod others;
 mod tools;
 
 use std::collections::HashMap;
@@ -75,12 +78,18 @@ struct State {
     gone: bool,
     /// What the screen was told last.
     behind: bool,
+    open: Value,
     viewed: Option<Viewed>,
     tunnels: Option<Tunnels>,
     /// By the port on the computer.
     forwards: HashMap<u16, Forward>,
     /// The way to its files, once one was wanted.
     gate: Option<Gate>,
+    /// Computers that are not looked at, and what was told of them last.
+    others: Vec<others::Other>,
+    others_last: Value,
+    /// The app is on screen.
+    is_seen: bool,
     /// Answers that were tapped on a notification, by what they were asked as.
     answers: HashMap<String, std::sync::mpsc::Sender<Value>>,
 }
@@ -94,6 +103,8 @@ pub struct App {
     /// See `guard.rs`. Another one each time the app starts.
     browser_key: Option<String>,
     state: Mutex<State>,
+    /// One way to the network for all computers.
+    shared: remote::Shared,
     /// The phone saves power.
     is_calm: std::sync::atomic::AtomicBool,
     runtime: tokio::runtime::Runtime,
@@ -102,6 +113,14 @@ pub struct App {
 /// How often more of an answer is shown. Its words take longer than this to
 /// appear, which the phone draws by itself.
 const FRAME: std::time::Duration = std::time::Duration::from_millis(33);
+
+/// So many chats can be read without a connection.
+const MOST_CHATS: usize = 40;
+
+/// Whether an id can be the name of a file.
+fn is_name(id: &str) -> bool {
+    !id.is_empty() && id.len() < 100 && id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+}
 
 impl State {
     fn follow_answer(&mut self, changes: &[Change]) {
@@ -131,16 +150,32 @@ impl State {
         }
     }
 
+    /// Says what is open in the project, if that is something else than before.
+    fn tell_open(&mut self, arranged: bool, updates: &mut Vec<Value>) {
+        if arranged || updates.iter().any(blocks::may_change) {
+            let open = blocks::open(&self.replica);
+            if open != self.open {
+                self.open = open.clone();
+                updates.push(open);
+            }
+        }
+    }
+
     /// Tells the computer how to wake this phone. Returns whether there is
     /// something new to save.
     fn register_push(&mut self) -> bool {
-        let (current, token) = (&self.stored.current, &self.stored.push);
-        let computer = self.stored.computers.iter_mut().find(|computer| Some(&computer.id) == current.as_ref());
-        let Some((computer, commands)) = computer.zip(self.commands.as_ref()) else { return false };
-        let is_new = computer.seal.is_none();
+        let Some(current) = self.stored.current.clone() else { return false };
+        let is_new = self.stored.computers.iter().any(|computer| computer.id == current && computer.seal.is_none());
+        let command = self.push_command(&current);
+        let sent = self.commands.as_ref().zip(command).map(|(commands, command)| commands.send(command).is_ok());
+        is_new && sent.is_some()
+    }
+
+    /// How a computer finds and wakes this phone.
+    fn push_command(&mut self, id: &str) -> Option<Value> {
+        let computer = self.stored.computers.iter_mut().find(|computer| computer.id == id)?;
         let key = seal::write_key(computer.seal.get_or_insert_with(remote::new_key));
-        commands.send(json!({"type": "register_push", "token": token, "key": key})).ok();
-        is_new
+        Some(json!({"type": "register_push", "token": self.stored.push, "key": key}))
     }
 }
 
@@ -160,6 +195,7 @@ impl App {
             browser_key,
             told,
             state: Mutex::new(State { stored, ..State::default() }),
+            shared: remote::Shared::default(),
             is_calm: false.into(),
             runtime: runtime.expect("the system can start threads"),
         });
@@ -183,6 +219,38 @@ impl App {
     /// What to show of a computer before it answers.
     fn kept(&self, computer: &str) -> PathBuf {
         self.folder.join(format!("kept-{}.json", computer.get(..16).unwrap_or("none")))
+    }
+
+    /// Where the ends of its chats are, to be read without a connection.
+    fn chats(&self, computer: &str) -> PathBuf {
+        self.folder.join(format!("chats-{}", computer.get(..16).unwrap_or("none")))
+    }
+
+    /// Writes down the open chat before it is left, and lets go of the oldest ones.
+    fn keep_chat(&self, state: &State) {
+        let Some(folder) = state.stored.current.as_ref().map(|id| self.chats(id)) else { return };
+        let Some(sid) = state.replica.open.as_deref().filter(|sid| is_name(sid)) else { return };
+        if state.replica.is_loading() || state.replica.messages.is_empty() {
+            return;
+        }
+        let (file, kept) = (folder.join(format!("{sid}.json")), state.replica.keep_chat());
+        self.runtime.spawn_blocking(move || {
+            std::fs::create_dir_all(&folder).ok();
+            let partial = file.with_extension("tmp");
+            std::fs::write(&partial, kept.to_string()).and_then(|()| std::fs::rename(&partial, &file)).ok();
+            let all = std::fs::read_dir(&folder).into_iter().flatten().flatten();
+            let mut all: Vec<_> =
+                all.filter_map(|entry| Some((entry.metadata().ok()?.modified().ok()?, entry.path()))).collect();
+            all.sort();
+            let many = all.len().saturating_sub(MOST_CHATS);
+            all.into_iter().take(many).for_each(|(_, old)| drop(std::fs::remove_file(old)));
+        });
+    }
+
+    fn kept_chat(&self, state: &State) -> Option<Value> {
+        let sid = state.replica.open.as_deref().filter(|sid| is_name(sid))?;
+        let file = self.chats(state.stored.current.as_ref()?).join(format!("{sid}.json"));
+        serde_json::from_slice(&std::fs::read(file).ok()?).ok()
     }
 
     fn tell(&self, updates: Vec<Value>) {
@@ -212,6 +280,7 @@ impl App {
         self.guard.forget();
         let mut updates = vec![Self::computers(&state)];
         updates.extend(draw::everything(&state.replica, state.live.as_ref()));
+        state.tell_open(true, &mut updates);
         let current = state.stored.current.clone();
         let computer = state.stored.computers.iter().find(|computer| Some(&computer.id) == current.as_ref());
         let Some((computer, key)) = computer.cloned().zip(state.stored.key) else {
@@ -228,12 +297,14 @@ impl App {
             from_computer: false,
         };
         let _inside = self.runtime.enter();
-        let (mut client, wake, tunnels) = remote::connect(bridge);
+        let (mut client, wake, tunnels) = remote::connect_sharing(bridge, &self.shared);
         state.tunnels = Some(tunnels);
         (state.commands, state.wake) = (Some(client.commands), Some(wake));
         state.tell_behind(&mut updates);
+        updates.push(state.others_told());
         drop(state);
         self.tell(updates);
+        self.follow_others();
         let app = self.clone();
         self.runtime.spawn(async move {
             while let Some(event) = client.events.recv().await {
@@ -290,6 +361,7 @@ impl App {
         let mut updates = Vec::new();
         let mut paired = false;
         let mut redrawn = false;
+        let mut arranged = false;
         for event in events {
             let changes = match event {
                 Event::Connected => {
@@ -341,12 +413,14 @@ impl App {
                 if let Change::Terminal(frame) = change {
                     redrawn |= state.terminal(frame, &mut updates);
                 }
+                arranged |= matches!(change, Change::Layouts | Change::Layout(_));
             }
             state.follow_answer(&changes);
             draw::changes(&state.replica, state.live.as_ref(), changes, &mut updates);
         }
         // Once for all that came at once.
         updates.extend(state.screen().filter(|_| redrawn));
+        state.tell_open(arranged, &mut updates);
         state.tell_behind(&mut updates);
         Self::flush(&mut state);
         let is_behind = state.live.as_ref().is_some_and(|live| live.stream.is_behind());
@@ -417,6 +491,7 @@ impl App {
             "forget" => {
                 let id = text("id");
                 std::fs::remove_file(self.kept(&id)).ok();
+                std::fs::remove_dir_all(self.chats(&id)).ok();
                 let mut state = self.lock();
                 state.stored.computers.retain(|computer| computer.id != id);
                 if state.stored.current.as_ref() == Some(&id) {
@@ -459,14 +534,22 @@ impl App {
                 let mut state = self.lock();
                 let asked = state.wake.as_ref().is_some_and(|wake| wake.send(()).is_ok());
                 state.checking = asked && state.replica.connected;
+                state.is_seen = call["seen"] != false;
+                state.wake_others();
                 let mut updates = Vec::new();
                 state.tell_behind(&mut updates);
                 drop(state);
                 self.tell(updates);
+                self.follow_others();
             }
             // The app left the screen, after which it can end at any time.
             "keep" => {
+                let mut state = self.lock();
+                state.is_seen = false;
+                state.leave_others();
+                drop(state);
                 let app = self.clone();
+                self.keep_chat(&self.lock());
                 self.runtime.spawn_blocking(move || {
                     let state = app.lock();
                     let Some(id) = state.stored.current.clone().filter(|_| !state.replica.sessions.is_empty()) else {
@@ -483,13 +566,19 @@ impl App {
                 let mut updates = vec![Self::computers(&state)];
                 updates.extend(draw::everything(&state.replica, state.live.as_ref()));
                 updates.push(json!({"t": "behind", "behind": state.behind}));
+                updates.push(blocks::open(&state.replica));
+                updates.push(state.others_told());
                 drop(state);
                 self.tell(updates);
             }
             "terminal_view" | "terminal_leave" | "terminal_key" | "terminal_paste" | "terminal_picture"
-            | "terminal_scroll" => {
+            | "terminal_scroll" | "terminal_go" | "terminal_let_go" | "terminal_pick_all" => {
                 self.terminal(&call);
             }
+            "terminal_pick" | "terminal_stretch" | "terminal_picked" | "terminal_seek" | "terminal_seek_on"
+            | "terminal_lead" => return self.touch(&call).to_string(),
+            // The row of keys, as it is or once it is changed.
+            "keys" => return keys::Bar::load(&self.folder).change(&call["change"]).to_string(),
             "terminal_text" => return Value::from(self.terminal_text()).to_string(),
             "forward" => {
                 let port = call["port"].as_u64().and_then(|port| u16::try_from(port).ok());
@@ -529,6 +618,20 @@ impl App {
                 command[key] = given.clone();
             }
         }
+        // It can be about a computer that is not the one looked at.
+        let elsewhere = {
+            let state = self.lock();
+            let named = call["computer"].as_str().filter(|id| state.stored.current.as_deref() != Some(id));
+            named.and_then(|id| state.stored.computers.iter().find(|computer| computer.id == id).cloned())
+        };
+        if let Some(computer) = elsewhere {
+            self.lock().answers.remove(&id);
+            return match self.runtime.block_on(self.answer_there(computer, command)) {
+                Some(frame) if frame["ok"] == true => json!({"ok": true}),
+                Some(frame) => json!({"ok": false, "why": frame["why"]}),
+                None => json!({"ok": false, "why": "unreachable"}),
+            };
+        }
         let sent = {
             let until = std::time::Instant::now() + Self::REACH;
             loop {
@@ -555,6 +658,33 @@ impl App {
         }
     }
 
+    /// Tells a computer that is not looked at, over a connection only for that.
+    async fn answer_there(&self, computer: Computer, command: Value) -> Option<Value> {
+        let bridge = Bridge {
+            id: computer.id,
+            relay: computer.relay,
+            key: self.lock().stored.key?,
+            name: self.name.clone(),
+            code: None,
+            from_computer: false,
+        };
+        let (mut client, _wake, _tunnels) = remote::connect_sharing(bridge, &self.shared);
+        let answered = async {
+            while let Some(event) = client.events.recv().await {
+                match event {
+                    Event::Connected => client.commands.send(command.clone()).ok()?,
+                    Event::Frame(frame) if frame["type"] == "answered" && frame["id"] == command["id"] => {
+                        return Some(frame);
+                    }
+                    Event::Refused(_) => return None,
+                    _ => {}
+                }
+            }
+            None
+        };
+        tokio::time::timeout(Self::REACH + Self::ANSWERED, answered).await.ok().flatten()
+    }
+
     /// Something about chats.
     fn act(&self, call: &Value) {
         let text = |key: &str| call[key].as_str().unwrap_or_default();
@@ -562,9 +692,18 @@ impl App {
         let model = Model::deserialize(&call["model"]).ok();
         let mut state = self.lock();
         state.gone &= text("do") != "open";
+        if matches!(text("do"), "open" | "new" | "branch") {
+            self.keep_chat(&state);
+        }
         let replica = &mut state.replica;
         let changes = match text("do") {
-            "open" => replica.open(text("sid")),
+            "open" => {
+                let mut changes = replica.open(text("sid"));
+                if let Some(kept) = Some(()).filter(|()| !changes.is_empty()).and_then(|()| self.kept_chat(&state)) {
+                    changes.extend(state.replica.show_kept(kept));
+                }
+                changes
+            }
             "new" => replica.new_chat(Start {
                 cwd: optional("cwd"),
                 agent: optional("agent").unwrap_or_else(|| "pi".into()),
@@ -634,6 +773,7 @@ impl App {
         let mut updates = Vec::new();
         state.follow_answer(&changes);
         draw::changes(&state.replica, state.live.as_ref(), changes, &mut updates);
+        state.tell_open(false, &mut updates);
         state.tell_behind(&mut updates);
         Self::flush(&mut state);
         drop(state);

@@ -17,6 +17,8 @@ enum Mark: Int { case blocked, working, unseen }
 
     /// Why this phone was turned away, until something else is tried.
     private(set) var refused: String?
+    /// The computers that are not looked at, and what needs the user there.
+    private(set) var others: [OtherComputer] = []
     private(set) var agents: [Agent] = []
     private(set) var defaultCwd = ""
     private(set) var sessions: [Session] = []
@@ -59,6 +61,8 @@ enum Mark: Int { case blocked, working, unseen }
     /// How often a notification led to a chat, which is then what should be on screen.
     private(set) var called = 0
     var toast: String?
+    /// Text of another app, for the message of the chat that was chosen for it.
+    var handed: String?
     /// What can be undone, for as long as `toast` still says it.
     var undo: (text: String, act: () -> Void)?
     /// Nil until the computer was asked.
@@ -94,6 +98,8 @@ enum Mark: Int { case blocked, working, unseen }
     /// The agents that a message of the open chat started, by its id.
     private(set) var started: [String: [Started]] = [:]
     private(set) var parent: Parent?
+    private(set) var openNow = OpenNow()
+    private(set) var savedTabs: [SavedTab] = []
     private(set) var pages: [LivePage] = []
     var sight: Sight?
     private(set) var plugins: [Plugin] = []
@@ -122,6 +128,8 @@ enum Mark: Int { case blocked, working, unseen }
     var openFolders: Set<String> = []
     var file: Opened?
     private(set) var servers: [Server]?
+    /// A page of the computer that the browser is to open.
+    var wantsPage: String?
 
     /// What was searched for in the open chat, and which messages say it.
     private(set) var matches: (query: String, at: [Int]) = ("", [])
@@ -152,6 +160,7 @@ enum Mark: Int { case blocked, working, unseen }
             let steps = J.parse(updates).list.compactMap(self.prepare)
             DispatchQueue.main.async { steps.forEach { $0() } }
         }
+        changeBar()
     }
 
     /// Reads an update and returns what to do with it.
@@ -166,6 +175,12 @@ enum Mark: Int { case blocked, working, unseen }
                 knowsComputers = true
                 computers = list
                 current = next
+            }
+        case "others":
+            let list = u["computers"].list.map(OtherComputer.init)
+            return { [self] in
+                if list != others { others = list }
+                prefs.giveColors(list.flatMap(\.sessions).map(\.folder))
             }
         case "status":
             let list = u["agents"].list.map(Agent.init), now = u["connected"].flag, cwd = u["defaultCwd"].str
@@ -284,6 +299,12 @@ enum Mark: Int { case blocked, working, unseen }
             let started = u["blocks"].list.map(Started.init)
             let list = u["terminals"].list.map(Shell.init)
             return { [self] in (shells, blocks) = (list, started) }
+        case "layout":
+            let next = OpenNow(u)
+            return { [self] in if next != openNow { openNow = next } }
+        case "saved_tabs":
+            let list = u["tabs"].list.map { SavedTab(name: $0["name"].str, runs: $0["runs"].list.map(\.str)) }
+            return { [self] in savedTabs = list }
         case "terminal_closed":
             let id = u["terminal"].str, text = "Closed \(plain(u["name"].str, 60))"
             return { [self] in
@@ -442,7 +463,7 @@ enum Mark: Int { case blocked, working, unseen }
     /// An answer tapped or typed on a notification, before a chat is looked at.
     func answerOnNotice(_ said: Notices.Said, done: @escaping () -> Void) {
         DispatchQueue.global(qos: .userInitiated).async {
-            let answer = Core.call("answer", ["sid": said.sid, "dialog": said.dialog, "value": said.value, "text": said.text])
+            let answer = Core.call("answer", ["sid": said.sid, "dialog": said.dialog, "value": said.value, "text": said.text, "computer": said.computer])
             let why = answer["ok"].flag ? nil : answer["why"].text
             DispatchQueue.main.async {
                 Notices.told(said, why)
@@ -511,7 +532,7 @@ enum Mark: Int { case blocked, working, unseen }
     func forget(_ id: String) { Core.call("forget", ["id": id]) }
     func wake() {
         Core.call("calm", ["on": ProcessInfo.processInfo.isLowPowerModeEnabled])
-        Core.call("wake")
+        Core.call("wake", ["seen": visible])
     }
 
     /// Remembers what is on screen for the next start.
@@ -524,7 +545,11 @@ enum Mark: Int { case blocked, working, unseen }
         Core.call("open", ["sid": sid])
     }
 
+    /// How often a new chat was asked for here.
+    private(set) var newCalled = 0
+
     func newChat(_ folder: String? = nil) {
+        newCalled += 1
         let agent = agents.first { $0.id == prefs.agent && $0.problem == nil }?.id ?? "pi"
         let choices = prefs.choices(agent)
         Core.call("new", [
@@ -791,11 +816,44 @@ enum Mark: Int { case blocked, working, unseen }
         return own.first { $0.id == chosenShell[$0.folder] } ?? own.first
     }
 
+    /// Changes where a block is on the computers; every device follows.
+    func arrange(_ what: String, _ block: String? = nil, _ more: [String: Any] = [:]) {
+        var fields: [String: Any?] = more
+        fields["op"] = what
+        fields["block"] = block
+        command("layout_op", fields)
+    }
+
+    func closeShell(_ id: String) {
+        let own = ownShells, at = own.firstIndex { $0.id == id } ?? 0
+        if id == shell?.id, let next = own.indices.contains(at + 1) ? own[at + 1] : at > 0 ? own[at - 1] : nil { chosenShell[next.folder] = next.id }
+        request("terminal_close", ["terminal": id, "undo": true])
+    }
+
     func terminal(_ what: String, _ fields: [String: Any?] = [:]) { Core.call("terminal_" + what, fields) }
+    /// Where a finger does something, and what came of it.
+    func pick(_ line: Int, _ column: Int) { Core.call("terminal_pick", ["line": line, "column": max(column, 0)]) }
+    /// Whether the end that is held is the first one now.
+    func stretch(_ line: Int, _ column: Int, _ first: Bool) -> Bool { Core.call("terminal_stretch", ["line": line, "column": max(column, 0), "first": first]).flag }
+    var picked: String? { Core.call("terminal_picked").text }
+    /// What came of a search, such as "3 of 12".
+    func seek(_ query: String) -> String { Core.call("terminal_seek", ["query": query]).str }
+    func seekOn(back: Bool) -> String { Core.call("terminal_seek_on", ["back": back]).str }
+    /// What leads somewhere there: an address, or a file.
+    func lead(_ line: Int, _ column: Int) -> J { Core.call("terminal_lead", ["line": line, "column": max(column, 0)]) }
+
+    /// The keys above the keyboard.
+    private(set) var bar = KeyBar(J(nil))
+    func changeBar(_ change: [String: Any]? = nil) { bar = KeyBar(Core.call("keys", ["change": change])) }
+
     func terminalText() -> String { Core.call("terminal_text").str }
     func listFolder(_ path: String) { command("list_files", ["path": path]) }
 
-    func readFile(_ path: String) {
+    /// The line to go to in the file that is opened, from 1.
+    var wantedLine: Int?
+
+    func readFile(_ path: String, line: Int? = nil) {
+        if line != nil || file?.path != path { wantedLine = line }
         if file?.path != path { file = Opened(path: path) }
         command("read_file", ["path": path, "byAddress": true])
     }
@@ -846,9 +904,21 @@ enum Mark: Int { case blocked, working, unseen }
     var stay: Bool { didSet { stored.set(stay, forKey: "stay") } }
     /// Asks for a face, a finger or the code of the phone.
     var lock: Bool { didSet { stored.set(lock, forKey: "lock") } }
+    /// How much of a wide screen the chat has, with something beside it.
+    var chatShare: Double { didSet { stored.set(chatShare, forKey: "chat share") } }
     var vibrates: Bool { didSet { stored.set(vibrates, forKey: "vibrates") } }
     /// Programs in a terminal put things on the clipboard without asking.
     var programsCopy: Bool { didSet { stored.set(programsCopy, forKey: "programsCopy") } }
+    /// The keyboard corrects what is written to an agent, comes by itself, and stays once something was sent.
+    var corrects: Bool { didSet { stored.set(corrects, forKey: "corrects") } }
+    var keyboardOpens: Bool { didSet { stored.set(keyboardOpens, forKey: "keyboard opens") } }
+    var keyboardStays: Bool { didSet { stored.set(keyboardStays, forKey: "keyboard stays") } }
+    /// The text of terminals: a font by its name, the usual one if empty; its size; how far lines are apart; `block`, `beam` or `line`.
+    var terminalFont: String { didSet { stored.set(terminalFont, forKey: "terminal font") } }
+    var terminalText: Double { didSet { stored.set(terminalText, forKey: "terminal text") } }
+    var terminalLine: Double { didSet { stored.set(terminalLine, forKey: "terminal line") } }
+    var terminalCursor: String { didSet { stored.set(terminalCursor, forKey: "terminal cursor") } }
+    var terminalBlinks: Bool { didSet { stored.set(terminalBlinks, forKey: "terminal blinks") } }
     private(set) var folded: Set<String>
     private(set) var colors: [String: Int]
 
@@ -858,8 +928,17 @@ enum Mark: Int { case blocked, working, unseen }
         appearance = stored.string(forKey: "appearance") ?? "dark"
         stay = stored.bool(forKey: "stay")
         lock = stored.bool(forKey: "lock")
+        chatShare = stored.object(forKey: "chat share") as? Double ?? 0.46
         vibrates = stored.object(forKey: "vibrates") as? Bool ?? true
         programsCopy = stored.bool(forKey: "programsCopy")
+        corrects = stored.object(forKey: "corrects") as? Bool ?? true
+        keyboardOpens = stored.bool(forKey: "keyboard opens")
+        keyboardStays = stored.object(forKey: "keyboard stays") as? Bool ?? true
+        terminalFont = stored.string(forKey: "terminal font") ?? ""
+        terminalText = stored.object(forKey: "terminal text") as? Double ?? 12.5
+        terminalLine = stored.object(forKey: "terminal line") as? Double ?? 1.32
+        terminalCursor = stored.string(forKey: "terminal cursor") ?? ""
+        terminalBlinks = stored.bool(forKey: "terminal blinks")
         folded = Set(stored.stringArray(forKey: "folded") ?? [])
         colors = stored.dictionary(forKey: "colors") as? [String: Int] ?? [:]
     }

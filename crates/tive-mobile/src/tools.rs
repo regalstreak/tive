@@ -3,6 +3,7 @@
 use alacritty_terminal::grid::Scroll;
 use serde_json::{Value, json};
 use tive_core::gate::{Gate, Way};
+use tive_core::links::Lead;
 use tive_core::terminal::{Cursor, Ink, Key, Screen, Size, Terminal, input};
 use tokio::task::JoinHandle;
 
@@ -35,12 +36,15 @@ fn size(call: &Value) -> Size {
     Size { columns: read("columns"), lines: read("lines") }
 }
 
-/// `-1` the usual color, `-2` the background, below 16 one of the sixteen, and
+/// `-1` the usual color, `-2` the background, `-3` what is picked, `-4` what was found, `-5` the one looked at, below 16 one of the sixteen, and
 /// from `0x1000000` on a color of its own.
 fn number(ink: Ink) -> i64 {
     match ink {
-        Ink::Text | Ink::Selection | Ink::Hit | Ink::Shown => -1,
+        Ink::Text => -1,
+        Ink::Hit => -4,
+        Ink::Shown => -5,
         Ink::Canvas => -2,
+        Ink::Selection => -3,
         Ink::Named(index) => index.into(),
         Ink::Rgb(color) => 0x1_000_000 + i64::from(color),
     }
@@ -63,8 +67,9 @@ fn screen(id: &str, terminal: &Terminal) -> Value {
         json!([line, column, shape])
     });
     let Size { columns, lines } = terminal.size();
+    let (back, kept) = terminal.scrolled();
     json!({"t": "screen", "terminal": id, "columns": columns, "lines": lines, "cursor": cursor,
-        "runs": runs.collect::<Vec<_>>(), "fills": fills.collect::<Vec<_>>()})
+        "runs": runs.collect::<Vec<_>>(), "fills": fills.collect::<Vec<_>>(), "picked": terminal.picked(), "back": back, "kept": kept, "full": terminal.is_full_screen()})
 }
 
 impl State {
@@ -82,6 +87,7 @@ impl State {
             if let Some(text) = viewed.engine.output(frame) {
                 updates.push(json!({"t": "copied", "text": text}));
             }
+            viewed.engine.look_again();
             self.replica.request(json!({"type": "terminal_got", "terminal": id}));
         }
         true
@@ -129,6 +135,26 @@ impl State {
                 return self.replica.request(picture);
             }
             "terminal_paste" => Some(engine.pasted(text("text"))),
+            "terminal_go" => {
+                match text("to") {
+                    "top" => engine.term.scroll_display(Scroll::Top),
+                    "end" => engine.term.scroll_display(Scroll::Bottom),
+                    "up" => engine.term.scroll_display(Scroll::PageUp),
+                    "down" => engine.term.scroll_display(Scroll::PageDown),
+                    "command" => drop(engine.go_to_command(true)),
+                    "next_command" => drop(engine.go_to_command(false)),
+                    _ => {}
+                }
+                None
+            }
+            "terminal_let_go" => {
+                engine.let_go();
+                None
+            }
+            "terminal_pick_all" => {
+                engine.select_all();
+                None
+            }
             "terminal_scroll" => {
                 let lines = call["lines"].as_i64().unwrap_or(0) as i32;
                 if engine.is_full_screen() {
@@ -150,7 +176,13 @@ impl State {
                     command: false,
                 };
                 engine.term.scroll_display(Scroll::Bottom);
-                engine.key(&key)
+                engine.let_go();
+                let bytes = engine.key(&key);
+                // Alt puts an escape before what a key types.
+                match key.text.as_deref().filter(|_| key.alt && !key.control && key.name.chars().count() == 1) {
+                    Some(text) => Some([b"\x1b", text.as_bytes()].concat()),
+                    None => bytes,
+                }
             }
         };
         if let Some(bytes) = bytes {
@@ -173,6 +205,47 @@ impl App {
         Self::flush(&mut state);
         drop(state);
         self.tell(screen.into_iter().collect());
+    }
+
+    /// What someone does with a finger on the terminal, and what came of it.
+    pub fn touch(&self, call: &Value) -> Value {
+        let at = (call["line"].as_i64().unwrap_or(0) as i32, call["column"].as_u64().unwrap_or(0) as usize);
+        let mut state = self.lock();
+        let Some(Viewed { engine, .. }) = &mut state.viewed else { return Value::Null };
+        let said = match call["do"].as_str().unwrap_or_default() {
+            "terminal_pick" => {
+                engine.pick(at);
+                json!(engine.picked().is_some())
+            }
+            "terminal_stretch" => {
+                // Held at the edge, it goes on to what is out of sight.
+                let lines = engine.size().lines as i32;
+                let beyond = if at.0 < 0 { 1 } else { -i32::from(at.0 >= lines) };
+                engine.term.scroll_display(Scroll::Delta(beyond));
+                json!(engine.stretch((at.0.clamp(0, lines - 1), at.1), call["first"] == true))
+            }
+            "terminal_picked" => return json!(engine.picked_text()),
+            "terminal_seek" => {
+                engine.find(call["query"].as_str().unwrap_or_default().trim());
+                json!(engine.found_says())
+            }
+            "terminal_seek_on" => {
+                engine.step_found(if call["back"] == true { -1 } else { 1 });
+                json!(engine.found_says())
+            }
+            "terminal_lead" => {
+                return match engine.lead(at) {
+                    Some((shown, Lead::Web(to))) => json!({"shown": shown, "to": to}),
+                    Some((_, Lead::File(path, line))) => json!({"file": path, "line": line}),
+                    None => Value::Null,
+                };
+            }
+            _ => return Value::Null,
+        };
+        let screen = state.screen();
+        drop(state);
+        self.tell(screen.into_iter().collect());
+        said
     }
 
     /// Everything on the terminal, for adding it to a message.
