@@ -660,6 +660,90 @@ tive api plugin_call '{"plugin": "board", "method": "add", "params": {"title": "
 
 May ask the user first: it acts for them.
 
+## `plugin_shared`
+
+What the views of a plugin share in this project, by name.
+
+| What | Which |
+|---|---|
+| `plugin` | the plugin |
+| `name` | only this one |
+
+Answers: values, and how many steps there are to undo and redo.
+
+```bash
+tive api plugin_shared '{"plugin": "chess"}'
+```
+
+## `plugin_share`
+
+Changes what the views of a plugin share. Every device sees it at once.
+
+| What | Which |
+|---|---|
+| `plugin` | the plugin |
+| `set` | a value for each name; null takes one away |
+| `live` | not kept over a restart |
+
+Answers: values: those that are others now.
+
+```bash
+tive api plugin_share '{"plugin": "chess", "set": {"turn": "black"}}'
+```
+
+May ask the user first: it acts for them.
+
+## `plugin_undo`
+
+Takes back the last change to what the views of a plugin share.
+
+| What | Which |
+|---|---|
+| `plugin` | the plugin |
+| `redo` | does it again instead |
+
+Answers: values: those that are others now.
+
+```bash
+tive api plugin_undo '{"plugin": "chess"}'
+```
+
+May ask the user first: it acts for them.
+
+## `plugin_check`
+
+Opens the views of a plugin where nobody sees them, wide and narrow, and says what is wrong.
+
+| What | Which |
+|---|---|
+| `plugin` | the plugin |
+| `params` | what its views are opened with |
+
+Answers: health: views, with what each shows or what is wrong with it, wrong[], memory and times.
+
+```bash
+tive api plugin_check '{"plugin": "chess"}'
+```
+
+## `plugin_picture`
+
+What a view of a plugin looks like. The app on the computer draws it, unseen.
+
+| What | Which |
+|---|---|
+| `plugin` | the plugin |
+| `name` | which view of it, if there are several |
+| `params` | what it is opened with |
+| `view` | one that is open, instead |
+| `wide` | false as on a phone |
+| `dark` | in the dark |
+
+Answers: data: a PNG, in base64.
+
+```bash
+tive api plugin_picture '{"plugin": "chess", "wide": true, "dark": true}'
+```
+
 ## `browser`
 
 The browser the user sees: open, read, click, type, key, scroll, picture, eval.

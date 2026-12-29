@@ -18,7 +18,9 @@ use tokio::io::{AsyncBufReadExt as _, AsyncRead, AsyncReadExt as _, AsyncWriteEx
 use tokio::sync::mpsc::{UnboundedSender, unbounded_channel};
 use tokio::sync::oneshot;
 
-use super::{kit, manifest, own, parts};
+use super::health::{self, Health};
+use super::shared::{How, Shelf};
+use super::{kit, manifest, own, parts, shared};
 use crate::config::{private_folder, write_private};
 use crate::hub::{Hub, Msg};
 use crate::log;
@@ -51,11 +53,18 @@ enum Place {
 }
 
 struct Program {
+    pid: Option<u32>,
     say: UnboundedSender<String>,
     /// Tells its words from those of one before it.
     run: u64,
     end: Option<oneshot::Sender<()>>,
     since: Instant,
+    /// The projects whose shared values it was told.
+    knows: HashSet<String>,
+    /// The projects of which it hears what happens to blocks.
+    follows: HashSet<String>,
+    /// How often it shared something, so that it can tell what is older than its own.
+    shares: u64,
 }
 
 struct Plugin {
@@ -72,6 +81,7 @@ struct Plugin {
     used: Instant,
     /// Calls that are not answered yet.
     calls: usize,
+    health: Health,
 }
 
 struct Looker {
@@ -102,6 +112,8 @@ struct View {
     opened: Option<u64>,
     lookers: HashMap<u64, Looker>,
     used: Instant,
+    /// Only made for a picture of it, and in no list.
+    is_posing: bool,
 }
 
 /// A view as it is remembered over a restart.
@@ -139,6 +151,8 @@ struct Waits {
 struct State {
     plugins: BTreeMap<String, Plugin>,
     views: BTreeMap<String, View>,
+    /// What views have in common, by plugin and project.
+    shelves: HashMap<(String, String), Shelf>,
     /// Closed a moment ago, the last one at the end.
     closed: Vec<(Instant, String, View)>,
     settings: Settings,
@@ -182,6 +196,30 @@ fn wanted<'a>(value: &'a Value, key: &str) -> Option<&'a str> {
 }
 
 impl View {
+    fn new(plugin: String, name: String, params: Value, folder: &str, by: Option<&str>) -> Self {
+        Self {
+            plugin,
+            name,
+            params,
+            folder: folder.to_owned(),
+            by: by.map(str::to_owned),
+            is_told: false,
+            title: String::new(),
+            icon: String::new(),
+            state: "open".into(),
+            note: String::new(),
+            kept: Value::Null,
+            tree: Value::Null,
+            seq: 0,
+            next: None,
+            is_resting: false,
+            opened: None,
+            lookers: HashMap::new(),
+            used: Instant::now(),
+            is_posing: false,
+        }
+    }
+
     /// Whether someone looks at it, and whether all who do have room for two things side by side.
     fn seen(&self) -> (bool, bool) {
         (!self.lookers.is_empty(), self.lookers.values().all(|looker| looker.wide))
@@ -268,7 +306,8 @@ impl State {
     }
 
     fn views_wire(&self) -> Value {
-        let views = self.views.iter().map(|(id, view)| view.wire(id, self.plugins.get(&view.plugin)));
+        let views = self.views.iter().filter(|(_, view)| !view.is_posing);
+        let views = views.map(|(id, view)| view.wire(id, self.plugins.get(&view.plugin)));
         json!({"type": "views", "views": views.collect::<Vec<_>>()})
     }
 
@@ -342,26 +381,8 @@ impl Plugins {
         let settings = read("plugins.json").and_then(|raw| serde_json::from_slice(&raw).ok()).unwrap_or_default();
         let kept: Vec<Kept> = read("views.json").and_then(|raw| serde_json::from_slice(&raw).ok()).unwrap_or_default();
         let views = kept.into_iter().map(|kept| {
-            let view = View {
-                plugin: kept.plugin,
-                name: kept.name,
-                params: kept.params,
-                folder: kept.folder,
-                by: kept.by,
-                is_told: false,
-                title: kept.title,
-                icon: kept.icon,
-                state: "open".into(),
-                note: String::new(),
-                kept: kept.kept,
-                tree: Value::Null,
-                seq: 0,
-                next: None,
-                is_resting: false,
-                opened: None,
-                lookers: HashMap::new(),
-                used: Instant::now(),
-            };
+            let mut view = View::new(kept.plugin, kept.name, kept.params, &kept.folder, kept.by.as_deref());
+            (view.title, view.icon, view.kept) = (kept.title, kept.icon, kept.kept);
             (kept.id, view)
         });
         let state = State { views: views.collect(), settings, ..State::default() };
@@ -378,6 +399,13 @@ impl Plugins {
         let hearing = plugins.clone();
         tokio::spawn(async move {
             while let Some(frame) = frames.recv().await {
+                if frame.contains("\"type\":\"event\"")
+                    && let Ok(event) = serde_json::from_str::<Value>(&frame)
+                    && event["type"] == "event"
+                {
+                    hearing.happened(&event);
+                    continue;
+                }
                 if frame.contains("\"plugin-")
                     && let Ok(frame) = serde_json::from_str::<Value>(&frame)
                 {
@@ -393,6 +421,7 @@ impl Plugins {
             loop {
                 tokio::time::sleep(Duration::from_secs(20)).await;
                 sweeping.sweep();
+                sweeping.weigh().await;
             }
         });
         plugins
@@ -526,6 +555,7 @@ impl Plugins {
                 (plugin.manifest, plugin.print, plugin.folder) = (manifest, print, folder);
                 plugin.problem = None;
                 plugin.complained.clear();
+                plugin.health = Health::default();
                 plugin.stop();
                 plugin.note("— changed, started again —".into());
                 changed.push(id);
@@ -542,6 +572,7 @@ impl Plugins {
                 complained: BTreeSet::new(),
                 used: Instant::now(),
                 calls: 0,
+                health: Health::default(),
             };
             changed.push(id.clone());
             state.plugins.insert(id, plugin);
@@ -580,9 +611,11 @@ impl Plugins {
     }
 
     pub fn write_views(&self) {
+        let shelves: Vec<_> = self.lock().shelves.keys().cloned().collect();
+        shelves.iter().for_each(|(id, project)| self.write_shelf(id, project));
         let mut state = self.lock();
         state.is_saving = false;
-        let kept = state.views.iter().map(|(id, view)| Kept {
+        let kept = state.views.iter().filter(|(_, view)| !view.is_posing).map(|(id, view)| Kept {
             id: id.clone(),
             plugin: view.plugin.clone(),
             name: view.name.clone(),
@@ -670,6 +703,7 @@ impl Plugins {
         #[cfg(windows)]
         command.creation_flags(0x0800_0000);
         let mut child = command.spawn().map_err(|why| format!("could not start it: {why}"))?;
+        let pid = child.id();
         let (Some(mut stdin), Some(stdout), Some(stderr)) =
             (child.stdin.take(), child.stdout.take(), child.stderr.take())
         else {
@@ -715,7 +749,16 @@ impl Plugins {
                 plugins.exited(&id, run, status);
             }
         });
-        Ok(Program { say, run, end: Some(end), since: Instant::now() })
+        Ok(Program {
+            pid,
+            say,
+            run,
+            end: Some(end),
+            since: Instant::now(),
+            knows: HashSet::new(),
+            follows: HashSet::new(),
+            shares: 0,
+        })
     }
 
     fn complain(&self, id: &str, line: String) {
@@ -770,6 +813,104 @@ impl Plugins {
             }
             plugin.stop();
         }
+    }
+
+    /// Sees how much memory programs take, and ends one that takes far too much.
+    async fn weigh(&self) {
+        let running = || {
+            let state = self.lock();
+            let programs =
+                state.plugins.iter().filter_map(|(id, plugin)| Some((id.clone(), plugin.program.as_ref()?.pid?)));
+            programs.collect::<Vec<_>>()
+        };
+        let running = running();
+        let pids: Vec<_> = running.iter().map(|(_, pid)| *pid).collect();
+        let sizes = tokio::task::spawn_blocking(move || health::memory(&pids)).await.unwrap_or_default();
+        let mut has_ended = false;
+        for (id, pid) in running {
+            let Some((_, size)) = sizes.iter().find(|(one, _)| *one == pid) else { continue };
+            let mut state = self.lock();
+            let Some(plugin) = state.plugins.get_mut(&id) else { continue };
+            plugin.health.memory = *size;
+            if *size > health::MOST_MEMORY {
+                plugin.stop();
+                let why = format!("It took {} MB of memory, and was ended", size >> 20);
+                plugin.note(format!("tive: {why}"));
+                plugin.problem = Some(why);
+                has_ended = true;
+            }
+        }
+        if has_ended {
+            let views = self.views();
+            self.tell_all(views);
+        }
+    }
+
+    /// How plugins do, for `tive plugin health` and `check`.
+    async fn health(&self, wanted: Option<&str>, folder: Option<&str>) -> Answer {
+        self.weigh().await;
+        let state = self.lock();
+        let one = wanted.map(|wanted| state.find(wanted, folder)).transpose()?;
+        let mut all = Vec::new();
+        for (id, plugin) in state.plugins.iter().filter(|(id, _)| one.as_ref().is_none_or(|one| one == *id)) {
+            let mut wire = plugin.health.wire();
+            wire["id"] = id.as_str().into();
+            wire["runs"] = plugin.program.as_ref().map(|program| program.since.elapsed().as_secs()).into();
+            wire["state"] = state.standing(id, plugin).into();
+            let broken = plugin.manifest.as_ref().err().or(plugin.problem.as_ref()).cloned();
+            let wrong = broken.into_iter().chain(plugin.complained.iter().cloned()).chain(plugin.health.complaints());
+            wire["wrong"] = wrong.collect::<Vec<_>>().into();
+            all.push(wire);
+        }
+        Ok(json!({"type": "plugin_health", "plugins": all}))
+    }
+
+    /// Opens each view of a plugin where nobody sees it, wide and narrow, and says what is wrong.
+    async fn check(&self, plugin: &str, params: &Value, folder: &str) -> Answer {
+        let id = self.lock().find(plugin, Some(folder))?;
+        let manifest = self.lock().plugins.get(&id).ok_or("the plugin is not there any more")?.manifest.clone()?;
+        let mut views = Vec::new();
+        // One that others open needs to be told what it is to show.
+        let kinds = manifest.views.iter().filter(|kind| !kind.hidden || !params.is_null());
+        for (kind, wide) in kinds.flat_map(|kind| [(kind, true), (kind, false)]) {
+            let start = Instant::now();
+            let view =
+                self.pose(&id, &kind.name, if params.is_null() { json!({}) } else { params.clone() }, folder, wide);
+            let shown = match self.ensure(&id) {
+                Err(why) => Err(why),
+                Ok(_) => {
+                    self.wake(&view);
+                    loop {
+                        tokio::time::sleep(Duration::from_millis(30)).await;
+                        let state = self.lock();
+                        let Some(one) = state.views.get(&view) else { break Err("it closed itself".to_owned()) };
+                        if !one.tree.is_null() {
+                            break Ok(parts::outline(&one.tree));
+                        }
+                        if let Some(why) = state.plugins.get(&id).and_then(|plugin| plugin.problem.clone()) {
+                            break Err(why);
+                        }
+                        if start.elapsed() > Duration::from_secs(10) {
+                            break Err("it showed nothing within 10 s".to_owned());
+                        }
+                    }
+                }
+            };
+            self.unpose(&view);
+            let mut told = json!({"view": kind.name, "wide": wide, "after": start.elapsed().as_millis() as u64});
+            match shown {
+                Ok(text) => told["shows"] = text.into(),
+                Err(why) => told["wrong"] = why.into(),
+            }
+            views.push(told);
+        }
+        let mut health = self.health(Some(&id), Some(folder)).await?["plugins"][0].take();
+        for method in manifest.methods.iter().filter(|method| method.description.trim().is_empty()) {
+            let why = format!("the method “{}” has no description, so no agent knows what it is for", method.name);
+            health["wrong"].as_array_mut().into_iter().for_each(|wrong| wrong.push(why.clone().into()));
+        }
+        health["views"] = views.into();
+        Ok(json!({"type": "plugin_check", "health": health}))
     }
 
     /// A question to a program. It is started if need be.
@@ -829,6 +970,19 @@ impl Plugins {
         let params = frame["params"].clone();
         match method {
             "show" => self.show(id, params),
+            // In the order in which they were said.
+            "share" | "undo" | "redo" => {
+                let answer = self.shares(id, method, &params);
+                let mut said = json!({"jsonrpc": "2.0", "id": frame["id"]});
+                match answer {
+                    Ok(result) => said["result"] = result,
+                    Err(why) if frame["id"].is_null() => self.object(id, format!("{method}: {why}")),
+                    Err(why) => said["error"] = json!({"code": -32000, "message": why}),
+                }
+                if !frame["id"].is_null() {
+                    self.lock().say(id, &said);
+                }
+            }
             "log" => self.complain(id, text(&params, "text").to_owned()),
             _ => {
                 let (plugins, id, method) = (self.clone(), id.to_owned(), method.to_owned());
@@ -858,8 +1012,12 @@ impl Plugins {
         for why in parts::problems(&tree) {
             self.object(id, why);
         }
-        let is_large = tree.to_string().len() > parts::LARGEST;
-        if is_large {
+        let size = tree.to_string().len();
+        if let Some(plugin) = self.lock().plugins.get_mut(id).filter(|_| tree.is_object()) {
+            let since = plugin.program.as_ref().map(|program| program.since);
+            plugin.health.drew(size, since);
+        }
+        if size > parts::LARGEST {
             return self
                 .object(id, "that is too much to show at once; give a long list a `count` and answer `rows`".into());
         }
@@ -960,11 +1118,51 @@ impl Plugins {
                 to_lookers(frame)?;
                 Ok(answer)
             }
+            // Whatever `tive api` can do, about the same project.
+            "tive" => {
+                let name = text(&params, "method");
+                if crate::cli::api::method(name).is_none() && name != "layout_op" {
+                    return Err(format!("there is no method “{name}”; see: tive api"));
+                }
+                let mut command = params["params"].clone();
+                if !command.is_object() {
+                    command = json!({});
+                }
+                if command["cwd"].is_null() {
+                    command["cwd"] = folder.into();
+                }
+                command["type"] = name.into();
+                let mut answer = self.ask_hub(command).await?;
+                if let Some(answer) = answer.as_object_mut() {
+                    ["type", "id", "localId"].iter().for_each(|key| drop(answer.remove(*key)));
+                }
+                Ok(answer)
+            }
+            "follow" => {
+                let is_first = {
+                    let mut state = self.lock();
+                    let is_first = !state
+                        .plugins
+                        .values()
+                        .filter_map(|one| one.program.as_ref())
+                        .any(|one| !one.follows.is_empty());
+                    let program = state.plugins.get_mut(id).and_then(|plugin| plugin.program.as_mut());
+                    program.into_iter().for_each(|program| drop(program.follows.insert(folder.clone())));
+                    is_first
+                };
+                if is_first {
+                    self.ask_hub(json!({"type": "events_follow", "what": {"all": true}})).await?;
+                }
+                Ok(json!({}))
+            }
             "open_view" => {
                 let plugin = wanted(&params, "plugin").unwrap_or(id);
                 let made =
                     self.open(plugin, wanted(&params, "name"), params["params"].clone(), &folder, by.as_deref())?;
-                to_lookers(json!({"type": "view_opened", "view": made, "from": view}))?;
+                // One that is to lie in another is not shown by itself.
+                if params["show"] != false {
+                    to_lookers(json!({"type": "view_opened", "view": made, "from": view}))?;
+                }
                 Ok(json!({"view": made}))
             }
             "close_view" => {
@@ -1013,6 +1211,103 @@ impl Plugins {
         }
     }
 
+    /// Something happened to a block: told to those who asked for it, about their projects.
+    fn happened(&self, event: &Value) {
+        let mut state = self.lock();
+        let folder = text(&event["block"], "folder").to_owned();
+        let programs = state.plugins.iter().filter_map(|(id, plugin)| Some((id, plugin.program.as_ref()?)));
+        let hears = programs.filter(|(_, program)| program.follows.contains(&folder)).map(|(id, _)| id.clone());
+        for id in hears.collect::<Vec<_>>() {
+            let about = json!({"event": event["event"], "block": event["block"], "at": event["at"], "project": folder});
+            state.say(&id, &json!({"jsonrpc": "2.0", "method": "happened", "params": about}));
+        }
+    }
+
+    // --- what views have in common ---
+
+    /// A program shares something, or takes that back.
+    fn shares(&self, id: &str, method: &str, params: &Value) -> Answer {
+        let project = {
+            let mut state = self.lock();
+            let program = state.plugins.get_mut(id).and_then(|plugin| plugin.program.as_mut());
+            program.into_iter().for_each(|program| program.shares += 1);
+            let of_view = state.views.get(text(params, "view")).filter(|view| view.plugin == id);
+            of_view.map(|view| view.folder.clone()).or_else(|| wanted(params, "project").map(str::to_owned))
+        };
+        let project = project.ok_or("say for which view or project")?;
+        if method != "share" {
+            return self.undo(id, &project, method == "redo").map(|_| json!({}));
+        }
+        let how = How {
+            live: params["live"] == true,
+            undo: params["undo"] != false,
+            step: wanted(params, "step").map(str::to_owned),
+        };
+        self.share(id, &project, &params["set"], &how, true).map(|_| json!({}))
+    }
+
+    fn shelf<R>(&self, id: &str, project: &str, work: impl FnOnce(&mut Shelf) -> R) -> R {
+        let mut state = self.lock();
+        let shelf = state.shelves.entry((id.to_owned(), project.to_owned()));
+        work(shelf.or_insert_with(|| Shelf::load(&self.data(id), project)))
+    }
+
+    /// New values by name. `own` if the program itself did that, which then knows of it.
+    fn share(&self, id: &str, project: &str, set: &Value, how: &How, own: bool) -> Answer {
+        let set = set.as_object().ok_or("`set` has to be an object with a value for each name")?;
+        let told = self.shelf(id, project, |shelf| shelf.set(set, how))?;
+        self.shared(id, project, &told, own, !how.live);
+        Ok(Value::Object(told))
+    }
+
+    fn undo(&self, id: &str, project: &str, again: bool) -> Answer {
+        let told = self.shelf(id, project, |shelf| shelf.undo(again))?;
+        self.shared(id, project, &told, false, true);
+        Ok(Value::Object(told))
+    }
+
+    /// Tells the program what is new, if it runs, and writes it down soon.
+    fn shared(&self, id: &str, project: &str, told: &serde_json::Map<String, Value>, own: bool, keeps: bool) {
+        if told.is_empty() {
+            return;
+        }
+        if !own {
+            let mut state = self.lock();
+            let program = state.plugins.get(id).and_then(|plugin| plugin.program.as_ref());
+            if let Some(heard) = program.filter(|program| program.knows.contains(project)).map(|one| one.shares) {
+                let about = json!({"project": project, "set": told, "heard": heard});
+                state.say(id, &json!({"jsonrpc": "2.0", "method": "shared", "params": about}));
+            }
+        }
+        if !keeps || self.shelf(id, project, |shelf| std::mem::replace(&mut shelf.is_saving, true)) {
+            return;
+        }
+        let (plugins, id, project) = (self.clone(), id.to_owned(), project.to_owned());
+        tokio::spawn(async move {
+            tokio::time::sleep(Duration::from_millis(400)).await;
+            plugins.write_shelf(&id, &project);
+        });
+    }
+
+    fn write_shelf(&self, id: &str, project: &str) {
+        let body = self.shelf(id, project, |shelf| std::mem::take(&mut shelf.is_saving).then(|| shelf.body()));
+        let Some(body) = body else { return };
+        if let Err(error) = write_private(&shared::place(&self.data(id), project), &body) {
+            log!("could not save what {id} shares: {error}");
+        }
+    }
+
+    /// Before a program hears of a project for the first time: what is shared there.
+    fn introduce(&self, id: &str, project: &str) {
+        let all = self.shelf(id, project, |shelf| shelf.all());
+        let mut state = self.lock();
+        let Some(program) = state.plugins.get_mut(id).and_then(|plugin| plugin.program.as_mut()) else { return };
+        if program.knows.insert(project.to_owned()) && !all.is_empty() {
+            let about = json!({"project": project, "set": all, "heard": program.shares});
+            state.say(id, &json!({"jsonrpc": "2.0", "method": "shared", "params": about}));
+        }
+    }
+
     /// Asks the hub as an app would, and waits for the answer.
     async fn ask_hub(&self, mut command: Value) -> Answer {
         let id = format!("plugin-{}", uuid::Uuid::new_v4().simple());
@@ -1049,7 +1344,8 @@ impl Plugins {
         let there = state
             .views
             .iter()
-            .filter(|(_, view)| view.plugin == plugin && view.name == kind.name && view.folder == folder);
+            .filter(|(_, view)| view.plugin == plugin && view.name == kind.name && view.folder == folder)
+            .filter(|(_, view)| !view.is_posing);
         let there = there.filter(|(_, view)| kind.single || view.params == params).map(|(id, _)| id.clone()).next();
         if let Some(id) = there {
             if let Some(view) = state.views.get_mut(&id) {
@@ -1073,26 +1369,9 @@ impl Plugins {
         // They sort by when they were opened, which is the order of their tabs.
         let since = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default();
         let id = format!("v-{:012x}{}", since.as_millis(), &uuid::Uuid::new_v4().simple().to_string()[..4]);
-        let view = View {
-            plugin,
-            name: kind.name.clone(),
-            params: if params.is_null() { json!({}) } else { params },
-            folder: folder.to_owned(),
-            by: by.map(str::to_owned),
-            is_told: false,
-            title: kind.title.clone(),
-            icon: kind.icon.clone(),
-            state: "open".into(),
-            note: String::new(),
-            kept: Value::Null,
-            tree: Value::Null,
-            seq: 0,
-            next: None,
-            is_resting: false,
-            opened: None,
-            lookers: HashMap::new(),
-            used: Instant::now(),
-        };
+        let params = if params.is_null() { json!({}) } else { params };
+        let mut view = View::new(plugin, kind.name.clone(), params, folder, by);
+        (view.title, view.icon) = (kind.title.clone(), kind.icon.clone());
         state.views.insert(id.clone(), view);
         let views = state.views_wire();
         drop(state);
@@ -1103,10 +1382,78 @@ impl Plugins {
         Ok(id)
     }
 
+    /// A view that is in no list, as if someone looked at it.
+    fn pose(&self, plugin: &str, name: &str, params: Value, folder: &str, wide: bool) -> String {
+        let id = format!("pose-{}", uuid::Uuid::new_v4().simple());
+        let mut view = View::new(plugin.to_owned(), name.to_owned(), params, folder, None);
+        view.is_posing = true;
+        view.lookers.insert(SELF, Looker { wide });
+        self.lock().views.insert(id.clone(), view);
+        id
+    }
+
+    fn unpose(&self, id: &str) {
+        let mut state = self.lock();
+        if let Some(view) = state.views.remove(id) {
+            state.say(&view.plugin, &json!({"jsonrpc": "2.0", "method": "close", "params": {"view": id}}));
+        }
+    }
+
+    /// A picture of a view, or of what it would be if it was opened like this. An app draws it, from a
+    /// view of its own, so that nothing changes for whoever looks at the one that is there.
+    async fn picture(&self, command: &Value, folder: &str, by: Option<&str>) -> Answer {
+        let host = command["host"].as_u64().ok_or("only the app on the computer can draw it, and it is not open")?;
+        let id = {
+            let mut state = self.lock();
+            let given = wanted(command, "view").and_then(|id| state.views.get(id));
+            let (plugin, name, params, kept) = match given {
+                Some(view) => (view.plugin.clone(), view.name.clone(), view.params.clone(), view.kept.clone()),
+                None => {
+                    let plugin = state.find(text(command, "plugin"), Some(folder))?;
+                    let manifest = state.plugins[&plugin].manifest.clone()?;
+                    let kind = manifest.view(wanted(command, "name")).ok_or("it has no such view")?;
+                    let params = command["params"].clone();
+                    (plugin, kind.name.clone(), if params.is_null() { json!({}) } else { params }, Value::Null)
+                }
+            };
+            let id = format!("pose-{}", uuid::Uuid::new_v4().simple());
+            let mut view = View::new(plugin, name, params, folder, by);
+            (view.kept, view.is_posing) = (kept, true);
+            view.lookers.insert(SELF, Looker { wide: command["wide"] == true });
+            state.views.insert(id.clone(), view);
+            id
+        };
+        let plugin = self.lock().views[&id].plugin.clone();
+        let made = match self.ensure(&plugin) {
+            Err(why) => Err(why),
+            Ok(_) => {
+                self.wake(&id);
+                let (send, answer) = oneshot::channel();
+                self.lock().asked.insert(id.clone(), send);
+                self.tell(
+                    host,
+                    json!({"type": "picture_ask", "ask": id, "view": id, "wide": command["wide"] == true,
+                    "dark": command["dark"] == true, "width": command["width"], "height": command["height"]}),
+                );
+                let answer = tokio::time::timeout(Duration::from_secs(25), answer).await;
+                answer.ok().and_then(Result::ok).ok_or_else(|| "the app did not draw it".to_owned())
+            }
+        };
+        self.lock().asked.remove(&id);
+        self.unpose(&id);
+        let made = made?;
+        match wanted(&made, "problem") {
+            Some(why) => Err(why.to_owned()),
+            None => Ok(json!({"type": "plugin_picture", "data": made["data"]})),
+        }
+    }
+
     /// Makes sure that the program runs and knows of this view.
     fn wake(&self, id: &str) {
         let Some(plugin) = self.lock().views.get(id).map(|view| view.plugin.clone()) else { return };
         let Ok(run) = self.ensure(&plugin) else { return };
+        let Some(folder) = self.lock().views.get(id).map(|view| view.folder.clone()) else { return };
+        self.introduce(&plugin, &folder);
         let mut state = self.lock();
         let Some(view) = state.views.get_mut(id).filter(|view| view.opened != Some(run)) else { return };
         view.opened = Some(run);
@@ -1219,7 +1566,7 @@ impl Plugins {
         // The view last used in this project, unless one is named.
         let view = {
             let state = self.lock();
-            let mine = state.views.iter().filter(|(_, view)| view.plugin == id);
+            let mine = state.views.iter().filter(|(_, view)| view.plugin == id && !view.is_posing);
             let named =
                 view.filter(|view| state.views.get(*view).is_some_and(|view| view.plugin == id)).map(str::to_owned);
             named.or_else(|| {
@@ -1232,6 +1579,8 @@ impl Plugins {
             self.wake(view);
         }
         let params = if params.is_null() { json!({}) } else { params };
+        self.ensure(id)?;
+        self.introduce(id, folder);
         let asked = json!({"method": method, "params": params, "view": view, "project": folder});
         self.question(id, "call", asked, CALL).await
     }
@@ -1314,7 +1663,15 @@ impl Plugins {
         // Whoever just wrote something means what it says now, and not when we hear of it.
         if matches!(
             text(&command, "type"),
-            "plugins" | "plugin_call" | "plugin_set" | "plugin_log" | "view_open" | "open_file"
+            "plugins"
+                | "plugin_call"
+                | "plugin_set"
+                | "plugin_log"
+                | "view_open"
+                | "open_file"
+                | "plugin_shared"
+                | "plugin_picture"
+                | "plugin_check"
         ) {
             let plugins = self.clone();
             tokio::task::spawn_blocking(move || plugins.scan()).await.ok();
@@ -1376,6 +1733,41 @@ impl Plugins {
                 Ok(json!({"type": "plugin_log", "text": lines.join("\n")}))
             }
             "plugin_gallery" => Ok(json!({"type": "plugin_gallery", "plugins": kit::gallery(&self.folder())})),
+            "plugin_shared" => {
+                let plugin = self.lock().find(&wanted_plugin, folder.as_deref())?;
+                let (values, steps) = self.shelf(&plugin, &here, |shelf| (shelf.all(), shelf.steps()));
+                let values = match wanted(&command, "name") {
+                    Some(name) => json!({name: values.get(name)}),
+                    None => Value::Object(values),
+                };
+                Ok(json!({"type": "plugin_shared", "values": values, "undo": steps.0, "redo": steps.1}))
+            }
+            "plugin_share" => {
+                let plugin = self.lock().find(&wanted_plugin, folder.as_deref())?;
+                let how = How { live: command["live"] == true, undo: true, step: None };
+                let set = self.share(&plugin, &here, &command["set"], &how, false)?;
+                Ok(json!({"type": "plugin_shared", "values": set}))
+            }
+            "plugin_health" => self.health(wanted(&command, "plugin"), folder.as_deref()).await,
+            "plugin_check" => self.check(&wanted_plugin, &command["params"], &here).await,
+            "plugin_picture" => self.picture(&command, &here, by.as_deref()).await,
+            "picture_answer" => {
+                if let Some(asked) = self.lock().asked.remove(text(&command, "ask")) {
+                    asked.send(command).ok();
+                }
+                Ok(Value::Null)
+            }
+            "plugin_undo" => {
+                let plugin = self.lock().find(&wanted_plugin, folder.as_deref())?;
+                let set = self.undo(&plugin, &here, command["redo"] == true)?;
+                Ok(json!({"type": "plugin_shared", "values": set}))
+            }
+            // The user, in the view they look at.
+            "view_undo" => {
+                let of_view = self.lock().views.get(&view).map(|view| (view.plugin.clone(), view.folder.clone()));
+                let (plugin, project) = of_view.ok_or("it was closed")?;
+                self.undo(&plugin, &project, command["redo"] == true).map(|_| Value::Null)
+            }
             "opener_set" => {
                 let (kind, with) = (of("ext").trim_start_matches('.').to_lowercase(), of("plugin"));
                 if with.is_empty() {
@@ -1438,6 +1830,7 @@ impl Plugins {
                 let seen = state.views.get_mut(&view).ok_or("it was closed")?;
                 seen.used = Instant::now();
                 let plugin = seen.plugin.clone();
+                state.plugins.get_mut(&plugin).into_iter().for_each(|plugin| plugin.health.used());
                 let frame = json!({"jsonrpc": "2.0", "method": "event", "params": {"view": view,
                     "action": command["action"], "value": command["value"]}});
                 if state.say(&plugin, &frame) {

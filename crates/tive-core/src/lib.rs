@@ -6,6 +6,7 @@ pub mod client;
 pub mod computers;
 pub mod copy_mode;
 pub mod diff;
+pub mod drawing;
 mod find_in_terminal;
 pub mod gate;
 pub mod hand;

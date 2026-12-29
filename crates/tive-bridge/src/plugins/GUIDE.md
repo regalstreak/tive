@@ -11,9 +11,12 @@ methods that agents call.
     tive plugin open todo           # shows it to the user, who is asked once whether it may run
     tive plugin look todo           # what it shows, in words
     tive plugin log todo            # what it printed, and what is wrong with it
+    tive plugin check todo          # opens all its views unseen, wide and narrow, and says what is wrong
+    tive plugin picture todo        # four pictures: wide and as on a phone, dark and light. Look at them
 
 Save a file and what is on screen changes: the plugin starts again, and what it had `keep` is there
-again. So write a little, `look`, read the `log`, and go on. Nothing has to be built.
+again. So write a little, `look`, read the `log`, and go on. Nothing has to be built. Before you say that it is done,
+let `check` find nothing and look at the pictures, as the user will: is anything cut off, crowded, or hard to read?
 
 `main.ts` and `main.mjs` are run by the Node of the computer (or Bun) and `main.py` by its Python 3, as the user:
 `node:fs`, `node:os`, `node:child_process`, `fetch` and all the rest are there. The kits are found by themselves. Packages
@@ -94,11 +97,27 @@ project, in `.tive/plugins` of a project for whoever works on that.
 that survives restarts and changes of the code · `view.title`, `view.icon`,
 `view.status` (`working`, `waiting`, `done`, `failed`) and `view.note` how it appears on its card ·
 `view.wide` false on a phone or in a narrow panel · `view.update()` draws again after something that
-happened by itself · `view.every(5000, load)` does something regularly while someone looks, and draws after it
+happened by itself · `view.keys = [{key: "cmd-n", title: "New", do}]` keys that work while it has the keyboard (`cmd` is Ctrl
+elsewhere) · `view.menu = [{title, icon, do}]` what a button in its head offers · `view.every(5000, load)` does something regularly while someone looks, and draws after it
 (seconds in Python).
 
 `open(view)` runs before the first `render`; it may be `async`, and what `render` returns meanwhile is
 shown. Load slowly there: set `view.state.loading = true`, start loading, and draw `ui.progress()`.
+
+**What several look at:** `view.kept` belongs to one view. What all views of a project have in common, on every
+device and with agents, is *shared*: `view.shared.cards` reads it, `view.share({ cards })` changes it, and everything
+that shows it is drawn again. Tive keeps it over restarts, up to 4 MB for each project.
+
+    view.share({ turn: "black" });                                    // null takes a value away
+    view.share(({ n = 0 }) => ({ n: n + 1 }));                        // from what is there
+    view.share({ pointer: [x, y] }, { live: true });                  // not kept, and not undone
+    view.share({ shapes }, { step: "drag" });                         // many in a row, undone as one
+    view.undo(); view.redo();                                         // the last change, whoever made it
+
+Methods get the same as their second argument: `add: (card, { shared, share }) => share({ cards: [...shared.cards, card] })`.
+In Python: `view.share(turn="black")`, `view.share({"live": True}, pointer=[x, y])`, and a method's third argument has
+`shared` and `share`. Agents read and change it without a method, too: `tive plugin state NAME`, `tive plugin set NAME KEY
+JSON`, `tive plugin undo NAME`. So give things names and shapes that explain themselves, such as `{"e4": "white pawn"}`.
 
 What can be asked of Tive, all of it `await`able:
 
@@ -109,11 +128,15 @@ What can be asked of Tive, all of it `await`able:
 | `view.agent(task, {new, name, agent, copy, fresh})` | Starts an agent on it, beside the chat or with `new` in one of its own |
 | `view.run(command, {name})` | A command in a terminal the user can watch |
 | `view.openFile(path, {with})` | Shows a file in whatever shows such files |
-| `view.openView(name, params, plugin)` | Another view, also of another plugin |
+| `view.openView(name, params, plugin, {show})` | Another view, also of another plugin. With `show: false` it is only made, to lie in this one |
+| `view.blocks()` | What there is in the project: chats, terminals, pages and views, each with `block`, `kind`, `title`, `state` |
+| `view.follow(({event, block}) => ..)` | Hears when one is `opened`, `renamed`, `closed` or has another `state` |
+| `view.tive(method, params)` | Whatever `tive api` lists, about this project: `view.tive("terminal_text", {terminal: id})` |
 | `view.call(plugin, method, params)` | A method of another plugin |
 | `view.openLink(url)`, `view.copy(text)`, `view.trash(path)` | |
 
-In Python: `open_file`, `open_view`, `open_link`. For data of its own there is the folder `tive.data`
+In Python: `open_file`, `open_view(.., show=False)`, `open_link`, `view.tive("terminal_text", terminal=id)`,
+and `follow` is given `(event, block)`. For data of its own there is the folder `tive.data`
 (given to `start(tive)`, and in `TIVE_DATA`). Data that belongs to a project is best kept in a file of it,
 where agents and git see it too.
 
@@ -181,6 +204,42 @@ Only what comes into sight is asked for. Change `version` when the rows are othe
 **Boards:** `ui.board({columns: [{id, title, tone, items}], move: ({id, to, at}) => .., add: (column) => .., do})`.
 With `move`, cards can be dragged, and their menu offers the other columns by itself.
 
+**Drawings:** where no part fits, draw: a plan, a board game, a whiteboard, a map of things. `import { draw, serve, ui } from "tive"`.
+
+    ui.drawing({
+      grow: true, grid: "dots", name: "Plan",
+      move: ({ id, x, y, on }) => put(id, x, y),
+      items: [
+        draw.line({ points: [110, 40, 200, 40], arrow: "end" }),
+        ...boxes.map((box) => draw.rect({ ...box, w: 110, h: 60, round: 10, fill: "blue", soft: true, text: box.name, drag: true })),
+      ],
+    })
+
+`items` lie on ground measured in points, where `y` goes down; those at the end lie above the others. The app shows all of it
+at first (or `view: [x, y, w, h]`), and one moves the ground and zooms it without you hearing of it. Say where things are,
+never how to get there: with an `id`, a shape glides to its new place.
+
+- `draw.rect({x, y, w, h, round, text})`, `draw.circle({x, y, w, h, text})`, `draw.text(text, {x, y, w, size, align})` broken at `w`,
+  `draw.line({points: [x, y, x, y, ..], smooth, closed, dash, arrow: "end"|"start"|"both"})`, `draw.picture(path, {x, y, w, h, round})`,
+  `draw.icon(name, {x, y, size})`.
+- How they look: `fill` and `line` are tones, or `text`, `line`, `raised`, `page`, `white`, `black`, `none`; `soft` lets the ground through;
+  `thick`, `fade` from 0 to 1, and for words `size`, `tone`, `strong`, `mono`. Words in a filled shape get a colour that can be read by themselves.
+- What they do: `do`, `menu`, `drag: true` with `move` of the drawing (`on` is the `id` of what it was let go on, or null),
+  `resize: true` with `size` of the drawing. Give what does something a `name` or a text, for whoever cannot see it.
+- The drawing: `do({x, y, id})` for a tap elsewhere, `tool: "pen"|"line"|"rect"` with `made({tool, points | x, y, w, h})` for what is drawn
+  by hand, `chosen: [ids]` marks some, `grid: "dots"|"lines"`, `moves: false` keeps it still, `height` if it does not `grow`.
+
+Up to 5000 shapes stay quick. A drawing is seen on phones as well: make what is tapped 44 points large when all of it is in sight.
+
+**Other blocks in yours:** `ui.block("terminal:ID", {title, height})`, or `draw.block("view:ID", {x, y, w, h, drag, resize})` in a drawing.
+They are alive: one types in the terminal and presses the buttons, also when the drawing is zoomed. `view.blocks()` says which there are,
+`view.openView(.., {show: false})` makes one for it, and a chat or a web page shows what it is called and opens when pressed. Which of
+them lie where is best shared, so that every device shows the same.
+
+**On this screen only:** which tab is chosen need not go through your program, nor to the other devices.
+`ui.tabs({screen: "tab", options})` keeps it on the screen, and any part with `when: {tab: "log"}` is only there while that is chosen
+(`["a", "b"]` for one of several). `choice`, `toggle` and `ui.button("Back", null, {screen: "tab", value: "all"})` can do the same. It is instant.
+
 **Tones** have a meaning: `good`, `bad`, `busy`, `accent`, `muted`. For telling things apart there are `blue`, `sky`, `green`,
 `yellow`, `orange`, `red`, `pink`, `purple`, `grey`. No other colours, so that it looks right in the dark and in the light.
 
@@ -212,4 +271,6 @@ A program in any language gets lines of JSON-RPC 2.0 on stdin and writes some to
 
 `tree` is a part: `{"type": "list", "items": [..]}`. Where the kits take a function, put any value: it comes back as the
 `action` of an `event`. The list or table with `rows` of its own has a `count` and an `id`, and no `rows`. What can be asked of
-Tive is called `toast`, `compose`, `link`, `copy`, `open_file`, `open_view`, `agent`, `run`, `call`, `trash`, `close_view`.
+Tive is called `toast`, `compose`, `link`, `copy`, `open_file`, `open_view`, `agent`, `run`, `call`, `trash`, `close_view`,
+`share` (`{view | project, set, live, undo, step}`), `undo`, `redo`, `tive` (`{method, params}`) and `follow`. What is shared comes as
+`shared {project, set, heard}`, where `heard` is how many of your own `share` were counted in it, and what happens to blocks as `happened {event, block, project}`.

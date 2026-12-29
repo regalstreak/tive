@@ -5,7 +5,10 @@ declare module "tive" {
   type Do<T = void> = (value: T, view: View) => unknown;
   type Part = { type: string; id?: string | number; grow?: boolean } | string;
   type Child = Part | Child[] | null | undefined | false | "";
-  interface Common { id?: string | number; /** Takes the room that is left. */ grow?: boolean }
+  interface Common {
+    /** Only there while this is chosen on this screen, by a part with that `screen`: `{ tab: "log" }`. */
+    when?: Record<string, unknown>;
+    id?: string | number; /** Takes the room that is left. */ grow?: boolean }
 
   interface MenuItem { title: string; detail?: string; icon?: string; danger?: boolean; /** Asks this before it does it. */ confirm?: string; do: Do }
   interface Item extends Common {
@@ -53,7 +56,8 @@ declare module "tive" {
     form(props: Common & { submit?: string; do: Do<Record<string, any>> }, ...children: Child[]): Part;
     /** A list and what is chosen in it: side by side where there is room, and one after the other on a phone. */
     split(props: Common & { list: Part; detail?: Part | null; back?: Do; ratio?: number }): Part;
-    tabs(props: Common & { options: { id: string; title: string; icon?: string; badge?: string | number }[]; value: string; do: Do<string> }): Part;
+    /** With `screen: "tab"` it is chosen on each screen by itself, and parts with `when: { tab: "log" }` follow, at once. */
+    tabs(props: Common & { screen?: string; options: { id: string; title: string; icon?: string; badge?: string | number }[]; value?: string; do?: Do<string> }): Part;
     divider(): Part;
     /** Pushes what follows to the end. */
     space(): Part;
@@ -76,17 +80,78 @@ declare module "tive" {
     chart(props: Common & { kind?: "line" | "bar" | "area"; series: { name?: string; values: (number | null)[]; tone?: Tone }[]; labels?: string[]; height?: number; unit?: string }): Part;
     facts(items: Record<string, unknown> | { label: string; value: string; tone?: Tone; mono?: boolean; do?: Do }[]): Part;
     empty(title: string, detail?: string, props?: Common & { icon?: string; action?: Part }): Part;
-    button(label: string, action: Do, props?: Common & { icon?: string; primary?: boolean; tone?: Tone; /** Asks this before it does it. */ confirm?: string; disabled?: boolean }): Part;
+    button(label: string, action?: Do | null, props?: Common & { /** Sets this to `value` on this screen only. */ screen?: string; value?: unknown; icon?: string; primary?: boolean; tone?: Tone; /** Asks this before it does it. */ confirm?: string; disabled?: boolean }): Part;
     input(props: Common & { label?: string; value?: string; hint?: string; /** Of text, for something longer. */ lines?: number; secret?: boolean; /** With return, or when it is left. */ do?: Do<string>; /** With every letter. */ change?: Do<string>; focus?: boolean; disabled?: boolean }): Part;
     search(props: Common & { value?: string; hint?: string; do: Do<string>; focus?: boolean }): Part;
-    toggle(props: Common & { label: string; detail?: string; value: boolean; do?: Do<boolean>; disabled?: boolean }): Part;
-    choice(props: Common & { label?: string; options: (string | { id: string; title: string })[]; value?: string; do?: Do<string> }): Part;
+    toggle(props: Common & { screen?: string; label: string; detail?: string; value: boolean; do?: Do<boolean>; disabled?: boolean }): Part;
+    choice(props: Common & { screen?: string; label?: string; options: (string | { id: string; title: string })[]; value?: string; do?: Do<string> }): Part;
     /** Give it `items`; or a `count` and `rows`, which is asked for those that come into sight. Change `version` when they are others. */
     list(props: Common & { items?: Item[]; count?: number; rows?: (asked: { from: number; count: number; view: View }) => Item[] | Promise<Item[]>; version?: string | number; chosen?: string | number | null; do?: Do<any>; /** Files that are dropped here, by path. */ drop?: Do<string[]>; empty?: string; large?: boolean }): Part;
     table(props: Common & { columns: (string | Column)[]; rows: Row[] | ((asked: { from: number; count: number; view: View }) => Row[] | Promise<Row[]>); count?: number; version?: string | number; chosen?: string | number | null; do?: Do<any>; sort?: Do<string>; empty?: string; wrap?: boolean }): Part;
+    /** Another block of the project, alive: `terminal:ID` or `view:ID`. See `view.blocks()`. */
+    block(block: string, props?: Common & { title?: string; height?: number }): Part;
+    /** Free drawing, on ground that the app moves and zooms by itself. See `draw` for what can lie in it. */
+    drawing(props: Common & {
+      /** Those at the end lie above the others. */
+      items: (Shape | null | undefined | false)[];
+      /** What is to be seen at first: x, y, width, height. Otherwise all there is. */
+      view?: [number, number, number, number];
+      /** Whether one can move the ground and zoom; as said by `grow` unless given. */
+      moves?: boolean;
+      grid?: "dots" | "lines";
+      /** What dragging over empty ground makes. `made` gets it once it is done. */
+      tool?: "pen" | "line" | "rect" | null;
+      made?: Do<{ tool: string; points?: number[]; x?: number; y?: number; w?: number; h?: number }>;
+      /** A tap on the ground, or on a shape with an `id` that does nothing by itself. */
+      do?: Do<{ x: number; y: number; id?: any }>;
+      /** A shape with `drag` was let go: where it is now, and the `id` of what it lies on. */
+      move?: Do<{ id: any; x: number; y: number; on: any }>;
+      /** A shape with `resize` is that large now. */
+      size?: Do<{ id: any; x: number; y: number; w: number; h: number }>;
+      /** The ids of what is chosen, which is marked. */
+      chosen?: any;
+      menu?: MenuItem[];
+      height?: number;
+      name?: string;
+    }): Part;
     /** Cards in columns, which can be moved from one to another. */
     board(props: Common & { columns: { id: string; title: string; tone?: Tone; items: Item[] }[]; do?: Do<any>; move?: Do<{ id: any; to: string; at: number }>; add?: Do<string> }): Part;
   };
+
+  type Ink = Tone | "none" | "text" | "line" | "raised" | "page" | "white" | "black";
+  interface Shape {
+    shape: string;
+    /** By which it stays the same one: it glides when it moves. */
+    id?: string | number;
+    /** What it is, for whoever cannot see it. Needed if it does something and has no text. */
+    name?: string;
+    do?: Do<any>;
+    menu?: MenuItem[];
+    /** Can be taken along; `move` of the drawing says where to. */
+    drag?: boolean;
+    /** From 0, all there, to 1, not to be seen. */
+    fade?: number;
+  }
+  interface Box { x?: number; y?: number; w?: number; h?: number; /** Has a corner to make it larger. */ resize?: boolean }
+  interface Words { size?: number; tone?: Ink; strong?: boolean; mono?: boolean; align?: "start" | "center" | "end" }
+  interface Look { fill?: Ink; /** The fill lets the ground through. */ soft?: boolean; line?: Ink; thick?: number }
+  type Rest = Omit<Shape, "shape">;
+
+  export const draw: {
+    rect(props: Rest & Box & Look & Words & { round?: number; /** In its middle. */ text?: string }): Shape;
+    circle(props: Rest & Box & Look & Words & { text?: string }): Shape;
+    /** `points` is x, y, x, y, ... from `x` and `y` of the line, which are 0 unless given. */
+    line(props: Rest & Look & { x?: number; y?: number; points: number[]; smooth?: boolean; closed?: boolean; dash?: boolean; arrow?: "start" | "end" | "both" }): Shape;
+    /** Lines are broken at `w`, if there is one. */
+    text(text: unknown, props?: Rest & Box & Words): Shape;
+    /** A picture of a file. It covers its room. */
+    picture(path: string, props?: Rest & Box & { entry?: string; round?: number }): Shape;
+    icon(icon: string, props?: Rest & { x?: number; y?: number; size?: number; tone?: Ink }): Shape;
+    /** Another block, alive: `view:ID`, `terminal:ID`. */
+    block(block: string, props?: Rest & Box & { title?: string }): Shape;
+  };
+
+  export interface Block { block: string; id: string; kind: "chat" | "terminal" | "page" | "view"; title: string; state: string; folder: string; by?: string }
 
   export interface Tive {
     /** A folder for whatever the plugin wants to keep. */
@@ -96,7 +161,14 @@ declare module "tive" {
     openLink(url: string): Promise<unknown>;
     copy(text: string): Promise<unknown>;
     openFile(path: string, options?: { with?: string }): Promise<{ with: string }>;
-    openView(name?: string, params?: object, plugin?: string): Promise<{ view: string }>;
+    /** With `show: false` it is only made, to lie in this view as `ui.block("view:" + id)`. */
+    openView(name?: string, params?: object, plugin?: string, options?: { show?: boolean }): Promise<{ view: string }>;
+    /** Whatever `tive api` lists, about this project: `view.tive("terminal_text", { terminal: id })`. */
+    tive(method: string, params?: object): Promise<any>;
+    /** What there is in this project. `block` is what `ui.block` and `draw.block` take. */
+    blocks(): Promise<Block[]>;
+    /** Calls `work` whenever a block of the project is opened, renamed, closed, or has another state. */
+    follow(work: (what: { event: "opened" | "state" | "renamed" | "closed"; block: Block }) => unknown): Promise<unknown>;
     agent(text: string, options?: { new?: boolean; name?: string; agent?: string; copy?: boolean; fresh?: boolean }): Promise<{ chat: string }>;
     run(command: string, options?: { name?: string }): Promise<{ terminal: string }>;
     call(plugin: string, method: string, params?: object): Promise<any>;
@@ -119,10 +191,30 @@ declare module "tive" {
     status?: "open" | "working" | "waiting" | "done" | "failed";
     /** A few words under the title on its card. */
     note?: string;
+    /** Keys that work while the view has the keyboard: `cmd` is Ctrl where there is no such key. */
+    keys?: { key: string; title: string; do: Do }[];
+    /** What a button in its head offers, for all of the view. */
+    menu?: MenuItem[];
     keep(value: unknown): void;
+    /** What all views of this plugin share in the project, by name: on every device, and with agents. */
+    readonly shared: Record<string, any>;
+    share: Share;
+    /** Takes the last thing back that was shared. */
+    undo(): Promise<unknown>;
+    redo(): Promise<unknown>;
     update(): void;
     every(ms: number, work: () => unknown): void;
   }
+
+  /** Changes shared values by name; null takes one away. Or a function that is given what there is. */
+  type Share = (set: Record<string, unknown> | ((shared: Record<string, any>) => Record<string, unknown>), options?: {
+    /** Only while Tive runs, and never undone: a pointer, who looks. */
+    live?: boolean;
+    /** `false` for what nobody would undo. */
+    undo?: boolean;
+    /** Changes with the same step, one after the other, are undone as one. */
+    step?: string;
+  }) => Promise<unknown>;
 
   interface Kind<State = any> {
     open?(view: View<State>): unknown;
@@ -134,7 +226,7 @@ declare module "tive" {
     start?(tive: Tive): unknown;
     /** By the names in plugin.json, if there is more than one. */
     views?: Record<string, Kind>;
-    methods?: Record<string, (params: any, about: { view?: View; project: string; tive: Tive }) => unknown>;
+    methods?: Record<string, (params: any, about: { view?: View; project: string; tive: Tive; shared: Record<string, any>; share: Share }) => unknown>;
   }
 
   export function serve(plugin: Plugin): Tive;

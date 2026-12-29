@@ -746,11 +746,15 @@ impl App {
                 replica.load_back_to(call["at"].as_u64().unwrap_or(0) as usize);
                 Vec::new()
             }
-            // The view of a plugin that is on screen, if any.
+            // The view of a plugin that is on screen, if any, and those that lie in it.
             "look" => {
-                replica.look(optional("view").as_deref(), call["wide"] == true);
-                let shown = optional("view").filter(|id| replica.seen.contains_key(id));
-                shown.map(tive_core::replica::Change::View).into_iter().collect()
+                let also =
+                    call["also"].as_array().into_iter().flatten().filter_map(|id| id.as_str().map(str::to_owned));
+                let wide = call["wide"] == true;
+                let views: Vec<_> = optional("view").into_iter().chain(also).collect();
+                let known: Vec<_> = views.iter().filter(|id| replica.seen.contains_key(*id)).cloned().collect();
+                replica.look_at_all(views.into_iter().map(|id| (id, wide)).collect());
+                known.into_iter().map(tive_core::replica::Change::View).collect()
             }
             "want" => {
                 let at = |key: &str| call[key].as_u64().unwrap_or(0) as usize;
@@ -765,6 +769,21 @@ impl App {
             "give_secret" => {
                 replica.give_secret(text("value"));
                 Vec::new()
+            }
+            // What was used in a view may be about this screen only.
+            "request" if call["command"]["type"] == "view_event" => {
+                let mut command = call["command"].clone();
+                let (action, value) = (command["action"].take(), command["value"].take());
+                let view = command["view"].as_str().unwrap_or_default().to_owned();
+                let Some(seen) = replica.seen.get_mut(&view) else { return };
+                let before = seen.changes;
+                let left = seen.act(&action, value);
+                let is_new = seen.changes != before;
+                if let Some((action, value)) = left {
+                    (command["action"], command["value"]) = (action, value);
+                    replica.request(command);
+                }
+                is_new.then_some(tive_core::replica::Change::View(view)).into_iter().collect()
             }
             "request" => {
                 replica.request(call["command"].clone());

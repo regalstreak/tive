@@ -66,7 +66,25 @@ export const ui = {
   list: described("list"),
   table: described("table"),
   board: described("board"),
+  drawing: described("drawing"),
+  /** Another block, alive: `ui.block("terminal:ID", { height: 300 })`. */
+  block: (block, props = {}) => ({ type: "block", block, ...props }),
 };
+
+const shaped = (shape) => (props = {}) => ({ shape, ...props });
+/** What lies in a `ui.drawing`: `draw.rect({ x: 0, y: 0, w: 80, h: 40, fill: "blue" })`. */
+export const draw = {
+  rect: shaped("rect"),
+  circle: shaped("circle"),
+  line: shaped("line"),
+  text: (text, props = {}) => ({ shape: "text", text: String(text ?? ""), ...props }),
+  picture: (path, props = {}) => ({ shape: "picture", path, ...props }),
+  icon: (icon, props = {}) => ({ shape: "icon", icon, ...props }),
+  block: (block, props = {}) => ({ shape: "block", block, ...props }),
+};
+
+const named = (block) => ({ ...block, block: `${block.kind}:${block.id}` });
+const followers = [];
 
 /** What can be asked of Tive, about a view if there is one. */
 const wishes = (view) => ({
@@ -78,7 +96,17 @@ const wishes = (view) => ({
   copy: (text) => ask("copy", { view, text }),
   /** Shows a file, with whatever shows such files. */
   openFile: (path, options = {}) => ask("open_file", { view, path, ...options }),
-  openView: (name, params = {}, plugin) => ask("open_view", { view, name, params, plugin }),
+  /** With `show: false` it is only made, to lie in this view as `ui.block("view:" + id)`. */
+  openView: (name, params = {}, plugin, options = {}) => ask("open_view", { view, name, params, plugin, ...options }),
+  /** Whatever `tive api` lists, about this project: `view.tive("terminal_text", { terminal: id })`. */
+  tive: (method, params = {}) => ask("tive", { view, method, params }),
+  /** What there is in this project. `block` is what `ui.block` and `draw.block` take. */
+  blocks: async () => (await ask("tive", { view, method: "blocks" })).blocks.map(named),
+  /** `work({event, block})` whenever a block is opened, renamed, closed, or has another state. */
+  follow(work) {
+    followers.push({ view: this, work });
+    return ask("follow", { view });
+  },
   /** Starts an agent on a task: beside the chat this was opened from, or with `new` in one of its own. */
   agent: (text, options = {}) => ask("agent", { view, text, ...options }),
   /** Runs a command in a terminal that the user can watch. */
@@ -88,6 +116,53 @@ const wishes = (view) => ({
   /** Moves a file to where the system keeps what was thrown away. */
   trash: (path) => ask("trash", { path }),
 });
+
+/** What all views of a project share, as Tive keeps it. */
+class Shared {
+  static #sent = 0;
+  static #all = new Map();
+  #mine = new Map();
+  values = {};
+
+  constructor(project) {
+    this.project = project;
+  }
+
+  static of(project) {
+    let shared = Shared.#all.get(project);
+    if (!shared) Shared.#all.set(project, (shared = new Shared(project)));
+    return shared;
+  }
+
+  /** `null` takes a value away. Resolves once Tive has it, and fails if it does not take it. */
+  share(set, options = {}) {
+    if (typeof set === "function") set = set(this.values);
+    // As it will be elsewhere: without functions, and nobody else's to change.
+    set = JSON.parse(JSON.stringify(set, (_, value) => (value === undefined ? null : value)));
+    Shared.#sent += 1;
+    for (const name of Object.keys(set)) this.#mine.set(name, Shared.#sent);
+    this.#take(set);
+    return ask("share", { project: this.project, set, ...options });
+  }
+
+  step(method) {
+    Shared.#sent += 1;
+    return ask(method, { project: this.project });
+  }
+
+  /** From elsewhere. What is older than our own is left out. */
+  hear(set, heard) {
+    this.#take(Object.fromEntries(Object.entries(set).filter(([name]) => (this.#mine.get(name) ?? 0) <= heard)));
+  }
+
+  #take(set) {
+    // The same object, so that whoever has it sees what is new.
+    for (const [name, value] of Object.entries(set)) {
+      if (value === null) delete this.values[name];
+      else this.values[name] = value;
+    }
+  }
+}
 
 class View {
   #plugin;
@@ -117,6 +192,26 @@ class View {
     /** Whatever the plugin wants to remember while it runs. */
     this.state = {};
     Object.assign(this, wishes(about.view));
+  }
+
+  /** What all views of this plugin share in the project, by name. Changed with `share`. */
+  get shared() {
+    return Shared.of(this.project).values;
+  }
+
+  /** `share({ turn: "white" })`; with `live: true` not kept, with `undo: false` not to be undone. */
+  share(set, options) {
+    const done = Shared.of(this.project).share(set, options);
+    this.redraw?.();
+    return done;
+  }
+
+  undo() {
+    return Shared.of(this.project).step("undo");
+  }
+
+  redo() {
+    return Shared.of(this.project).step("redo");
   }
 
   /** Remembers something small over restarts and changes of the code: as `kept`. */
@@ -160,6 +255,9 @@ class View {
     try {
       tree = await this.#plugin.render(this);
       if (Array.isArray(tree)) tree = ui.column(tree);
+      tree ??= ui.empty("Nothing to show");
+      // Of the view as a whole.
+      tree = { ...tree, ...(this.keys && { keys: this.keys }), ...(this.menu && { menu: this.menu }) };
       tree = this.#plain(tree ?? ui.empty("Nothing to show"), "", handlers, rows);
       [this.#handlers, this.#rows] = [handlers, rows];
     } catch (error) {
@@ -219,6 +317,7 @@ class View {
 
   end() {
     this.#isClosed = true;
+    for (let ix = followers.length; ix--; ) if (followers[ix].view === this) followers.splice(ix, 1);
     this.#timers.forEach(clearInterval);
   }
 }
@@ -239,7 +338,9 @@ export function serve(plugin) {
     call: async ({ method, params, view, project }) => {
       const work = plugin.methods?.[method];
       if (!work) throw new Error(`there is no method “${method}”`);
-      const result = await work(params, { view: views.get(view), project, tive });
+      const shared = Shared.of(project);
+      const about = { view: views.get(view), project, tive, share: (set, options) => shared.share(set, options) };
+      const result = await work(params, Object.defineProperty(about, "shared", { get: () => shared.values }));
       views.forEach((view) => view.update());
       return result ?? null;
     },
@@ -248,6 +349,8 @@ export function serve(plugin) {
     open: async (about) => {
       views.get(about.view)?.end();
       const view = new View(about, kind(about.name));
+      // Others look at the same.
+      view.redraw = () => views.forEach((one) => one.project === view.project && one.update());
       views.set(view.id, view);
       const opening = kind(about.name).open;
       if (opening) await view.run_(() => opening(view));
@@ -261,6 +364,18 @@ export function serve(plugin) {
       return kind(gone.name).close?.(gone);
     },
     visible: ({ view, visible, wide }) => views.get(view)?.show(visible, wide),
+    happened: ({ event, block, project }) => {
+      for (const { view, work } of [...followers]) {
+        if (view.project !== undefined && view.project !== project) continue;
+        const about = { event, block: named(block) };
+        if (view.run_) view.run_(work, about);
+        else Promise.resolve(work(about)).catch((error) => console.error(error?.stack ?? error));
+      }
+    },
+    shared: ({ project, set, heard }) => {
+      Shared.of(project).hear(set, heard);
+      views.forEach((view) => view.project === project && view.update());
+    },
     event: ({ view, action, value }) => views.get(view)?.event(action, value),
   };
 

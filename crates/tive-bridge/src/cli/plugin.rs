@@ -2,6 +2,7 @@
 //! and reading a view of one, and making a first one.
 
 use anyhow::{Context as _, ensure};
+use base64::Engine as _;
 use serde_json::{Value, json};
 
 use super::bridge::{Bridge, pick, plain};
@@ -139,6 +140,132 @@ pub async fn run(mut bridge: Bridge, mut words: Words, out: &Out) -> anyhow::Res
             let made = bridge.ask("plugin_new", json!({"name": name, "python": python, "project": project})).await?;
             out.value(&json!({"folder": made["folder"]}));
             out.line(made["folder"].as_str().unwrap_or_default());
+        }
+        "health" => {
+            let said = bridge.ask("plugin_health", json!({"plugin": words.0.first()})).await?;
+            out.value(&json!({"plugins": said["plugins"]}));
+            let mut rows: Vec<Vec<Cell>> = Vec::new();
+            let all = said["plugins"].as_array().into_iter().flatten();
+            for one in all.filter(|one| one["state"] == "on") {
+                let number = |key: &str| one[key].as_u64().unwrap_or_default();
+                let runs = if one["runs"].is_null() { "rests" } else { "runs" };
+                rows.push(vec![
+                    Cell::new(one["id"].as_str().unwrap_or_default().split('@').next().unwrap_or_default()),
+                    Cell::dim(runs),
+                    Cell::dim(if number("memory") > 0 {
+                        format!("{} MB", number("memory") >> 20)
+                    } else {
+                        String::new()
+                    }),
+                    Cell::dim(if number("slowest") > 0 {
+                        format!("slowest {} ms", number("slowest"))
+                    } else {
+                        String::new()
+                    }),
+                    Cell::new(match one["wrong"].as_array().map(Vec::len) {
+                        None | Some(0) => String::new(),
+                        Some(count) => format!("{count} wrong; see: tive plugin check"),
+                    }),
+                ]);
+            }
+            out.table(&rows, 4);
+        }
+        "check" => {
+            let name = words.next("which plugin")?;
+            let params = json_of(words.0.first().cloned())?;
+            let said = bridge.ask("plugin_check", json!({"plugin": name, "params": params})).await?;
+            let health = &said["health"];
+            out.value(&json!({"check": health}));
+            let mut wrong = 0;
+            for view in health["views"].as_array().into_iter().flatten() {
+                let kind = if view["wide"] == true { "wide" } else { "narrow" };
+                let shows = view["shows"].as_str().unwrap_or_default();
+                let why = view["wrong"].as_str().map(plain);
+                wrong += usize::from(why.is_some());
+                let says = why.unwrap_or_else(|| format!("{} lines after {} ms", shows.lines().count(), view["after"]));
+                out.line(format!("{} {kind}: {says}", view["view"].as_str().unwrap_or_default()));
+            }
+            for why in health["wrong"].as_array().into_iter().flatten().filter_map(Value::as_str) {
+                wrong += 1;
+                out.line(format!("- {}", plain(why)));
+            }
+            if wrong > 0 {
+                return Err(Failure::new(Code::Failed, format!("{wrong} wrong")).into());
+            }
+            out.line("Nothing is wrong. See how it looks: tive plugin picture");
+        }
+        "picture" => {
+            let asked = |words: &mut Words, one: &str, other: &str| match (words.flag(one), words.flag(other)) {
+                (true, false) => vec![true],
+                (false, true) => vec![false],
+                _ => vec![true, false],
+            };
+            let (wides, darks) = (asked(&mut words, "--wide", "--phone"), asked(&mut words, "--dark", "--light"));
+            let folder = words.option("--to")?.map_or_else(std::env::temp_dir, std::path::PathBuf::from);
+            let name = words.next("which plugin")?;
+            let view = words.0.first().filter(|word| !word.starts_with(['{', '['])).cloned();
+            if view.is_some() {
+                words.0.remove(0);
+            }
+            let params = json_of(words.0.first().cloned())?;
+            // As it is on screen, if it is; or as it would be.
+            let views = bridge.views().await?;
+            let here = bridge.ask("project", json!({})).await?["folder"].clone();
+            let is_it = |one: &&Value| {
+                let plugin = one["plugin"].as_str().unwrap_or_default().split('@').next().unwrap_or_default();
+                let is_named = view.as_ref().is_none_or(|view| one["name"] == **view);
+                one["id"].as_str() == Some(&*name)
+                    || (plugin.eq_ignore_ascii_case(&name) && one["folder"] == here && is_named && params.is_null())
+            };
+            let open = views.iter().rfind(is_it).map(|one| one["id"].clone());
+            let mut made = Vec::new();
+            for wide in &wides {
+                for dark in &darks {
+                    let ask = json!({"plugin": name, "name": view, "params": params, "view": open, "wide": wide, "dark": dark});
+                    let answer = bridge.ask("plugin_picture", ask).await?;
+                    let data = base64::engine::general_purpose::STANDARD
+                        .decode(answer["data"].as_str().unwrap_or_default())?;
+                    let kind = (if *wide { "wide" } else { "phone" }, if *dark { "dark" } else { "light" });
+                    let plain: String = name.chars().map(|c| if c.is_alphanumeric() { c } else { '-' }).collect();
+                    let path = folder.join(format!("tive-{plain}-{}-{}.png", kind.0, kind.1));
+                    std::fs::write(&path, data).with_context(|| format!("could not write {}", path.display()))?;
+                    out.line(path.display().to_string());
+                    made.push(json!({"path": path, "wide": wide, "dark": dark}));
+                }
+            }
+            out.value(&json!({"pictures": made}));
+        }
+        "state" => {
+            let name = words.next("which plugin")?;
+            let one = words.0.first().cloned();
+            let said = bridge.ask("plugin_shared", json!({"plugin": name, "name": one})).await?;
+            out.value(&json!({"values": said["values"], "undo": said["undo"], "redo": said["redo"]}));
+            match one {
+                Some(one) => out.line(serde_json::to_string_pretty(&said["values"][&one])?),
+                None if said["values"].as_object().is_none_or(|all| all.is_empty()) => {
+                    out.line("Its blocks share nothing here");
+                }
+                None => out.line(serde_json::to_string_pretty(&said["values"])?),
+            }
+        }
+        "set" => {
+            let (name, key) = (words.next("which plugin")?, words.next("which value")?);
+            let value = words.next("what it is to be, as JSON")?;
+            let value: Value = serde_json::from_str(&value).map_err(|why| {
+                Failure::new(Code::BadRequest, format!("that is not JSON: {why}"))
+                    .with_next("a text needs quotes of its own, as in: '\"Fix the login\"'")
+            })?;
+            let said = bridge.ask("plugin_share", json!({"plugin": name, "set": {&*key: value}})).await?;
+            out.value(&json!({"values": said["values"]}));
+            out.line("Done");
+        }
+        "undo" => {
+            let redo = words.flag("--redo");
+            let name = words.next("which plugin")?;
+            let said = bridge.ask("plugin_undo", json!({"plugin": name, "redo": redo})).await?;
+            out.value(&json!({"values": said["values"]}));
+            let names: Vec<_> = said["values"].as_object().into_iter().flatten().map(|(name, _)| &**name).collect();
+            out.line(format!("{} {}", if redo { "Did again:" } else { "Undone:" }, names.join(", ")));
         }
         "restart" => {
             let name = words.next("which plugin")?;

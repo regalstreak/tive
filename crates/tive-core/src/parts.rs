@@ -1,11 +1,12 @@
 //! What a plugin shows, as an app keeps it: the parts, what changed in them, and rows of
 //! long lists, which are asked for when they come into sight.
 
+use std::borrow::Cow;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::ops::Range;
 
 use serde::{Deserialize, Serialize};
-use serde_json::{Value, json};
+use serde_json::{Map, Value, json};
 use tive_proto::patch;
 
 /// Rows are asked for in pieces of this size.
@@ -90,9 +91,34 @@ pub struct Seen {
     lists: HashMap<String, Rows>,
     /// Counts what changed, for whoever draws it.
     pub changes: u64,
+    /// What was chosen on this screen only: a tab, what is unfolded. Nobody else hears of it.
+    screen: Map<String, Value>,
 }
 
+/// In place of an action: it is about this screen, and only then for the plugin.
+const SCREEN: &str = "$screen";
+
 impl Seen {
+    /// The tree as it is on this screen.
+    pub fn shown(&self) -> Cow<'_, Value> {
+        let mut usual = Map::new();
+        if !defaults(&self.tree, &mut usual) {
+            return Cow::Borrowed(&self.tree);
+        }
+        usual.extend(self.screen.clone());
+        Cow::Owned(on_screen(&self.tree, &usual))
+    }
+
+    /// Takes what someone did, if it is about this screen. Then says what is left for the plugin.
+    pub fn act(&mut self, action: &Value, value: Value) -> Option<(Value, Value)> {
+        let Some(name) = action.get(SCREEN).and_then(Value::as_str) else { return Some((action.clone(), value)) };
+        // A button has nothing to say but what it is for.
+        let value = action.get("value").filter(|_| value.is_null()).cloned().unwrap_or(value);
+        self.screen.insert(name.to_owned(), value.clone());
+        self.changes += 1;
+        action.get("do").filter(|own| !own.is_null()).map(|own| (own.clone(), value))
+    }
+
     /// Takes `view_shown` or `view_changed`. False if something was missed, and all of it
     /// has to be asked for again.
     pub fn hear(&mut self, frame: &Value) -> bool {
@@ -188,6 +214,60 @@ fn lists(part: &Value, found: &mut HashMap<String, (Value, usize)>) {
     }
 }
 
+/// What parts that are about one screen say at first, by name. False if there is nothing of the kind.
+fn defaults(part: &Value, found: &mut Map<String, Value>) -> bool {
+    match part {
+        Value::Object(map) => {
+            let mut uses = map.contains_key("when") && map.contains_key("type");
+            if let Some(name) = map.get("screen").and_then(Value::as_str) {
+                uses = true;
+                let first = || part["options"].get(0).map(|one| one.get("id").unwrap_or(one).clone());
+                let is_button = part["type"] == "button";
+                let value = part.get("value").cloned().filter(|_| !is_button).or_else(first).unwrap_or_default();
+                if !is_button || !found.contains_key(name) {
+                    found.insert(name.to_owned(), value);
+                }
+            }
+            map.values()
+                .filter(|value| value.is_object() || value.is_array())
+                .fold(uses, |uses, value| defaults(value, found) || uses)
+        }
+        Value::Array(all) => all.iter().fold(false, |uses, value| defaults(value, found) || uses),
+        _ => false,
+    }
+}
+
+/// The same parts, without those that are for when something else is chosen here.
+fn on_screen(part: &Value, screen: &Map<String, Value>) -> Value {
+    match part {
+        Value::Array(all) => all.iter().map(|part| on_screen(part, screen)).collect(),
+        Value::Object(map) => {
+            let fits = |(name, wanted): (&String, &Value)| {
+                let now = screen.get(name).unwrap_or(&Value::Null);
+                wanted == now
+                    || wanted.as_array().is_some_and(|all| all.contains(now))
+                    || (*wanted == false && now.is_null())
+            };
+            let is_part = map.contains_key("type");
+            if is_part && map.get("when").and_then(Value::as_object).is_some_and(|when| !when.iter().all(fits)) {
+                return Value::Null;
+            }
+            let mut out: Map<_, _> = map.iter().map(|(key, value)| (key.clone(), on_screen(value, screen))).collect();
+            if let Some(name) = map.get("screen").and_then(Value::as_str).filter(|_| is_part) {
+                let mut action = json!({SCREEN: name, "do": map.get("do")});
+                if map["type"] == "button" {
+                    action["value"] = map.get("value").cloned().unwrap_or(true.into());
+                } else if let Some(now) = screen.get(name) {
+                    out.insert("value".into(), now.clone());
+                }
+                out.insert("do".into(), action);
+            }
+            Value::Object(out)
+        }
+        other => other.clone(),
+    }
+}
+
 /// `id` of a part, however it was written.
 pub fn id_of(part: &Value) -> Option<String> {
     match &part["id"] {
@@ -200,6 +280,28 @@ pub fn id_of(part: &Value) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn what_is_chosen_here_is_nobody_elses_business() {
+        let mut seen = Seen::default();
+        let tree = json!({"type": "column", "children": [
+            {"type": "tabs", "screen": "tab", "options": [{"id": "a"}, {"id": "b"}], "do": "tell"},
+            {"type": "text", "text": "A", "when": {"tab": "a"}},
+            {"type": "text", "text": "B or C", "when": {"tab": ["b", "c"]}},
+            {"type": "button", "label": "Back", "screen": "tab", "value": "a"}]});
+        assert!(seen.hear(&json!({"type": "view_shown", "seq": 1, "tree": tree})));
+        let shown = seen.shown().into_owned();
+        assert_eq!((&shown["children"][0]["value"], &shown["children"][1]["text"]), (&json!("a"), &json!("A")));
+        assert!(shown["children"][2].is_null());
+        assert_eq!(seen.act(&shown["children"][0]["do"], json!("b")), Some((json!("tell"), json!("b"))));
+        let shown = seen.shown().into_owned();
+        assert!(shown["children"][1].is_null() && shown["children"][2]["text"] == "B or C");
+        assert_eq!(seen.act(&shown["children"][3]["do"], Value::Null), None, "the plugin has no use for it");
+        assert_eq!(seen.shown()["children"][1]["text"], "A");
+        assert_eq!(seen.act(&json!("own"), json!(1)), Some((json!("own"), json!(1))));
+        let plain = Seen { tree: json!({"type": "text", "text": "when"}), ..Seen::default() };
+        assert!(matches!(plain.shown(), Cow::Borrowed(_)));
+    }
 
     #[test]
     fn rows_are_asked_for_once_and_old_ones_stay_until_there_are_new_ones() {

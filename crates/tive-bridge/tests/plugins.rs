@@ -352,3 +352,83 @@ fn ours_from_the_gallery_work() {
         assert!(!text(&log, "text").contains("tive:"), "{id}: {log}");
     }
 }
+
+/// Two kinds of view on the same thing, and a method that changes it.
+const TALLY: &str = r#"import { serve, ui } from "tive";
+const add = (view) => view.share(({ n = 0 }) => ({ n: n + 1 }));
+serve({
+  views: {
+    main: { render: (view) => ui.column(ui.text(`N ${view.shared.n ?? 0} ${view.shared.who ?? ""}`), ui.button("Add", () => add(view))) },
+    other: { render: (view) => ui.text(`Also ${view.shared.n ?? 0}`) },
+  },
+  methods: { add: async (_, { share, shared }) => { await share({ who: "agent" }, { live: true }); await share({ n: (shared.n ?? 0) + 1 }); return shared; } },
+});
+"#;
+
+const TALLY_PYTHON: &str = r#"from tive import serve, ui
+serve(
+    render=lambda view: ui.column(ui.text(f"N {view.shared.get('n', 0)}"), ui.button("Add", lambda: view.share(n=view.shared.get("n", 0) + 1))),
+    methods={"add": lambda params, view, here: (here.share(n=here.shared.get("n", 0) + 1), here.shared)[1]},
+)
+"#;
+
+#[test]
+fn views_devices_and_agents_share_what_the_bridge_keeps() {
+    if !has("node") || !has("python3") {
+        return eprintln!("no Node or Python here");
+    }
+    let mut bridge = Bridge::start();
+    let folder = bridge.project("a");
+    for (name, file, code) in [("tally", "main.ts", TALLY), ("snake", "main.py", TALLY_PYTHON)] {
+        let place = bridge.dir.join("state/plugins").join(name);
+        std::fs::create_dir_all(&place).unwrap();
+        std::fs::write(place.join(file), code).unwrap();
+        let manifest = json!({"name": name, "run": file, "views": [{"name": "main"}, {"name": "other"}], "methods": [{"name": "add"}]});
+        std::fs::write(place.join("plugin.json"), manifest.to_string()).unwrap();
+    }
+    let mut app = bridge.connect();
+    let mut number = 0;
+    let mut ask = |app: &mut Client, mut command: Value| {
+        number += 1;
+        // Without a chat, as one that nobody wrote in is gone after a restart.
+        (command["id"], command["cwd"]) = (number.into(), json!(folder));
+        app.send(command);
+        app.wait(0, "an answer", |frame| frame["id"] == number)
+    };
+    for name in ["tally", "snake"] {
+        let of = |kind: &str| json!({"type": kind, "plugin": name});
+        ask(&mut app, json!({"type": "plugin_set", "plugin": name, "allowed": true}));
+        // Called before anyone looks.
+        let called = ask(&mut app, json!({"type": "plugin_call", "plugin": name, "method": "add"}));
+        assert_eq!(called["result"]["n"], 1, "{called}");
+        let view = ask(&mut app, of("view_open"))["view"].clone();
+        let mut main = Seen::look(&mut app, view.as_str().unwrap());
+        main.until(&mut app, "what was called", |tree| says(tree, "N 1"));
+        main.act(&mut app, &main.part("button")["do"], Value::Null);
+        main.until(&mut app, "it to count", |tree| says(tree, "N 2"));
+
+        let there = ask(&mut app, of("plugin_shared"));
+        assert_eq!((&there["values"]["n"], &there["undo"]), (&json!(2), &json!(2)), "{there}");
+        ask(&mut app, json!({"type": "plugin_share", "plugin": name, "set": {"n": 40}}));
+        main.until(&mut app, "what an agent set", |tree| says(tree, "N 40"));
+        app.send(json!({"type": "view_undo", "view": view}));
+        main.until(&mut app, "that undone", |tree| says(tree, "N 2"));
+        assert_eq!(ask(&mut app, json!({"type": "plugin_undo", "plugin": name, "redo": true}))["values"]["n"], 40);
+        main.until(&mut app, "that done again", |tree| says(tree, "N 40"));
+        let much = ask(&mut app, json!({"type": "plugin_share", "plugin": name, "set": {"n": "x".repeat(5 << 20)}}));
+        assert!(text(&much, "message").contains("too much"));
+    }
+    let view = ask(&mut app, json!({"type": "view_open", "plugin": "tally", "name": "other"}))["view"].clone();
+    let mut other = Seen::look(&mut app, view.as_str().unwrap());
+    other.until(&mut app, "the same in another view", |tree| says(tree, "Also 40"));
+    assert_eq!(ask(&mut app, json!({"type": "plugin_shared", "plugin": "tally"}))["values"]["who"], "agent");
+
+    std::thread::sleep(std::time::Duration::from_millis(700));
+    bridge.restart();
+    let mut app = bridge.connect();
+    let there = ask(&mut app, json!({"type": "plugin_shared", "plugin": "tally"}));
+    assert_eq!(there["values"], json!({"n": 40}), "what was live is gone");
+    ask(&mut app, json!({"type": "plugin_undo", "plugin": "tally"}));
+    let mut other = Seen::look(&mut app, view.as_str().unwrap());
+    other.until(&mut app, "undone after a restart", |tree| says(tree, "Also 2"));
+}

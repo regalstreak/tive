@@ -70,6 +70,8 @@ pub enum Change {
     BrowserAsk(Value),
     /// Something to do in the window, by its name.
     AppAsk(Value),
+    /// A picture of a view is wanted, for the agent that makes it.
+    PictureAsk(Value),
     /// Agents that could be added, or why that is not known.
     Registry(Vec<Listed>, Option<String>),
     /// One was added, of this name.
@@ -1829,6 +1831,7 @@ impl Replica {
             "terminal_closed" => vec![Change::TerminalClosed(parse(&frame["terminal"]), parse(&frame["name"]))],
             "browser_ask" => vec![Change::BrowserAsk(frame)],
             "app_ask" => vec![Change::AppAsk(frame)],
+            "picture_ask" => vec![Change::PictureAsk(frame)],
             "pages" => {
                 self.pages = parse(&frame["pages"]);
                 vec![Change::Pages]

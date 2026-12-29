@@ -16,7 +16,7 @@ pub const PARTS: &[(&str, &str)] = &[
     ("card", "children title do pad"),
     ("section", "children title detail action folded"),
     ("split", "list detail back ratio"),
-    ("tabs", "options value do"),
+    ("tabs", "options value do screen"),
     ("divider", ""),
     ("space", ""),
     ("text", "text size tone strong mono lines select align"),
@@ -31,15 +31,36 @@ pub const PARTS: &[(&str, &str)] = &[
     ("chart", "kind series labels height unit"),
     ("facts", "items"),
     ("empty", "title detail icon action"),
-    ("button", "label icon primary tone do confirm disabled"),
+    ("button", "label icon primary tone do confirm disabled screen value"),
     ("input", "label value hint lines secret do change disabled focus"),
     ("search", "value hint do focus"),
-    ("toggle", "label detail value do disabled"),
-    ("choice", "label options value do"),
+    ("toggle", "label detail value do disabled screen"),
+    ("choice", "label options value do screen"),
     ("form", "children submit do"),
     ("list", "items count do chosen empty drop version folds large"),
     ("table", "columns rows count do sort chosen version empty wrap"),
     ("board", "columns do move add"),
+    ("block", "block title height"),
+    ("drawing", "items height view moves grid tool made do move size chosen menu name"),
+];
+
+/// What can lie in a drawing. All can have `id`, `name`, `do`, `menu`, `drag` and `fade`.
+pub const SHAPES: &[(&str, &str)] = &[
+    ("rect", "x y w h round fill soft line thick text size tone strong mono align resize"),
+    ("circle", "x y w h fill soft line thick text size tone strong mono align resize"),
+    ("line", "x y points smooth closed fill soft line thick dash arrow"),
+    ("text", "x y w h text size tone strong mono align resize"),
+    ("picture", "x y w h path entry round resize"),
+    ("icon", "x y size icon tone"),
+    ("block", "x y w h block title resize"),
+];
+const OF_ALL_SHAPES: [&str; 7] = ["shape", "id", "name", "do", "menu", "drag", "fade"];
+/// More than this is not drawn sixty times a second on a phone.
+const MOST_SHAPES: usize = 5000;
+
+pub const TONES: [&str; 14] = [
+    "muted", "accent", "good", "bad", "busy", "blue", "sky", "green", "yellow", "orange", "red", "pink", "purple",
+    "grey",
 ];
 
 /// The names of parts and fields that nobody draws.
@@ -71,10 +92,13 @@ fn look(part: &Value, depth: usize, found: &mut BTreeSet<String>) {
         found.insert(format!("there is no part “{kind}”; did you mean “{}”?", near.unwrap_or_default()));
         return;
     };
-    for name in part.keys().filter(|name| !matches!(name.as_str(), "type" | "id" | "grow")) {
+    for name in part.keys().filter(|name| !matches!(name.as_str(), "type" | "id" | "grow" | "when" | "keys" | "menu")) {
         if !fields.split(' ').any(|field| field == name) {
             found.insert(format!("“{kind}” has no “{name}”; it knows: {fields}"));
         }
+    }
+    if kind == "drawing" {
+        shapes(part.get("items"), found);
     }
     let inner = ["children"].iter().filter_map(|name| part.get(*name)?.as_array()).flatten();
     let single = ["list", "detail", "action"].iter().filter(|_| matches!(kind, "split" | "section" | "empty"));
@@ -83,6 +107,55 @@ fn look(part: &Value, depth: usize, found: &mut BTreeSet<String>) {
     for list in ["items", "rows", "options", "columns", "series"] {
         if part.get(list).is_some_and(|value| !value.is_array()) {
             found.insert(format!("“{list}” of “{kind}” has to be a list"));
+        }
+    }
+}
+
+fn nearest<'a>(names: impl Iterator<Item = &'a str>, wrong: &str) -> &'a str {
+    names.min_by_key(|name| distance(name, wrong)).unwrap_or_default()
+}
+
+/// What is wrong with what lies in a drawing.
+fn shapes(items: Option<&Value>, found: &mut BTreeSet<String>) {
+    let items = items.and_then(Value::as_array).map(Vec::as_slice).unwrap_or_default();
+    if items.len() > MOST_SHAPES {
+        found.insert(format!("a drawing with {} shapes is slow; {MOST_SHAPES} at most", items.len()));
+    }
+    for item in items.iter().filter(|item| !item.is_null()) {
+        let Some(shape) = item["shape"].as_str() else {
+            found.insert(format!("something in a drawing without a `shape`: {}", brief(item)));
+            continue;
+        };
+        let Some((_, fields)) = SHAPES.iter().find(|(name, _)| *name == shape) else {
+            let near = nearest(SHAPES.iter().map(|(name, _)| *name), shape);
+            found.insert(format!("there is no shape “{shape}”; did you mean “{near}”?"));
+            continue;
+        };
+        for name in item.as_object().into_iter().flatten().map(|(name, _)| name) {
+            if !OF_ALL_SHAPES.contains(&&**name) && !fields.split(' ').any(|field| field == name) {
+                found.insert(format!("“{shape}” in a drawing has no “{name}”; it knows: {fields}"));
+            }
+        }
+        for key in ["fill", "line", "tone"] {
+            let Some(name) = item[key].as_str().filter(|name| !name.is_empty()) else { continue };
+            if !TONES.contains(&name) && !["none", "text", "line", "raised", "page", "white", "black"].contains(&name) {
+                found.insert(format!("there is no colour “{name}”; there are: {}", TONES.join(" ")));
+            }
+        }
+        let is_named = ["name", "text", "title"].iter().any(|key| item[*key].as_str().is_some_and(|it| !it.is_empty()));
+        if !item["do"].is_null() && item["do"] != false && !is_named {
+            found.insert(format!("a {shape} that does something needs a `name`, for whoever cannot see it"));
+        }
+        let words = item["text"].as_str().is_some_and(|text| !text.is_empty());
+        if words && item["size"].as_f64().is_some_and(|size| size < 9.) {
+            found.insert("words in a drawing smaller than 9 cannot be read on a phone".into());
+        }
+        let same = item["fill"].as_str().is_some_and(|fill| item["tone"] == fill && item["soft"] != true);
+        if words && same && shape != "text" {
+            found.insert(format!("words of a {shape} have the same colour as what they lie on; leave out `tone`"));
+        }
+        if item["drag"] == true && item["id"].is_null() {
+            found.insert(format!("a {shape} that can be dragged needs an `id`"));
         }
     }
 }
@@ -111,7 +184,7 @@ fn distance(a: &str, b: &str) -> usize {
 pub fn settle(part: &mut Value, is_inside: bool) {
     let kind = part["type"].as_str().unwrap_or_default();
     let inside = is_inside || matches!(kind, "card" | "section" | "form");
-    if is_inside && matches!(kind, "list" | "table" | "code" | "diff" | "picture") {
+    if is_inside && matches!(kind, "list" | "table" | "code" | "diff" | "picture" | "drawing" | "block") {
         part.as_object_mut().map(|part| part.remove("grow"));
     }
     for child in part.get_mut("children").and_then(Value::as_array_mut).into_iter().flatten() {
@@ -160,7 +233,21 @@ fn draw(part: &Value, depth: usize, out: &mut String) {
         }
         "input" | "search" | "toggle" | "choice" | "tabs" => line(format!("[{kind}] {title} = {}", part["value"])),
         "code" | "diff" => line(format!("[{kind}] {} lines", title.lines().count())),
+        "block" => line(format!("[{kind}] {} {title}", text("block"))),
         "picture" | "media" => line(format!("[{kind}] {}", text("path"))),
+        "drawing" => {
+            let all = part["items"].as_array().map(Vec::as_slice).unwrap_or_default();
+            line(format!("[drawing, {}] {}", all.len(), text("name")));
+            for one in all.iter().filter(|one| !one["id"].is_null() || one["text"].is_string()).take(80) {
+                let of = |key: &str| one[key].as_str().unwrap_or_default();
+                let name = [of("name"), of("text"), of("title")].into_iter().find(|name| !name.is_empty());
+                let number = |key: &str| one[key].as_f64().unwrap_or(0.).round();
+                let id = if one["id"].is_null() { String::new() } else { format!(" {}", cell_text(&one["id"])) };
+                let (shape, name) = (of("shape"), name.unwrap_or_default());
+                line(format!("- {shape}{id} at {},{}  {name}", number("x"), number("y")));
+            }
+            return;
+        }
         _ => line(format!("[{kind}] {title}")),
     }
     const MOST: usize = 30;
@@ -230,6 +317,20 @@ mod tests {
         let found: Vec<_> = found.into_iter().collect();
         assert_eq!(found.len(), 3, "{found:?}");
         assert!(found.iter().any(|why| why.contains("did you mean “list”")));
+    }
+
+    #[test]
+    fn drawings_are_looked_through() {
+        let good = json!({"type": "drawing", "items": [{"shape": "rect", "id": 1, "x": 1, "name": "A", "do": "a", "fill": "blue"},
+            {"shape": "text", "text": "Hi"}]});
+        assert!(problems(&good).is_empty(), "{:?}", problems(&good));
+        assert_eq!(outline(&good), "[drawing, 2]\n- rect 1 at 1,0  A\n- text at 0,0  Hi\n");
+        let bad = json!({"type": "drawing", "items": [{"shape": "rct"}, {"shape": "circle", "radius": 4, "do": "x", "fill": "#fff"}, {"x": 1}]});
+        let found = problems(&bad).into_iter().collect::<Vec<_>>().join("\n");
+        for why in ["did you mean “rect”", "no “radius”", "needs a `name`", "no colour “#fff”", "without a `shape`"]
+        {
+            assert!(found.contains(why), "{why}: {found}");
+        }
     }
 
     #[test]

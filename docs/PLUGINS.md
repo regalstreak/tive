@@ -100,6 +100,24 @@ that an app does not know is left out there, and nothing else breaks.
 | `open_file {path, sid, with?}` → `file_opened {path, with, view?, choices}` | `with` is `tive` if the app shows it itself |
 | `plugin_call {plugin, method, params, view?}` → `plugin_answer {result \| error}` | |
 
+| `plugin_shared`, `plugin_share {set, live?}`, `plugin_undo {redo?}`, `view_undo {view, redo?}` | What the views of a plugin share |
+| `plugin_check`, `plugin_health`, `plugin_picture` | For whoever makes one. `picture_ask {ask, view, wide, dark}` → `picture_answer {ask, data \| problem}` goes to an app that said `draws` in `browser_host` |
+
+## Shared state (`shared.rs`)
+
+Values by name, one shelf for each plugin and project, in `shared/` of the plugin's data. The bridge has the truth. A program
+changes its own copy at once and says so; what comes from elsewhere has `heard`, how many of its own changes were counted in
+it, so that something older never overwrites something newer. Steps are kept as patches both ways (100 of them), with a print of the
+value on each side: what was changed since in another way is not garbled by undoing, but refused. `live` values are neither
+written down nor undone. What is about one screen only (`screen` and `when` of parts) never leaves the core of the app (`Seen::act`).
+
+## Guardrails
+
+`parts.rs` says what is wrong with a tree: unknown parts and colours, things to press without a name, words too small or in the
+colour of what they lie on, too many shapes. `health.rs` measures how long it takes until something is drawn after a click, how large
+a view is, how often it draws, and its memory; a program over 1.5 GB is ended. `tive plugin check` opens all views unseen and fails
+if anything is wrong. This is not a wall: a plugin still can do what its user can, which is why it is asked for first.
+
 ## Files on other devices (`media.rs` in the bridge, `gate.rs` in the core)
 
 The bridge serves files over HTTP (`GET /file?path=`, with ranges, `thumb`, `entry` for one in an

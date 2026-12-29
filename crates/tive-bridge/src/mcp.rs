@@ -186,6 +186,18 @@ fn tools() -> Value {
             &["name"]
         ),
         tool(
+            "plugin_state",
+            "What the views of a plugin share in this project, by name, as JSON.",
+            json!({"name": text("Of the plugin"), "key": text("Only this one")}),
+            &["name"]
+        ),
+        tool(
+            "plugin_set",
+            "Changes one value that the views of a plugin share. Every device sees it at once.",
+            json!({"name": text("Of the plugin"), "key": text("Which value"), "value": {"description": "What it is to be; null takes it away"}}),
+            &["name", "key", "value"]
+        ),
+        tool(
             "plugin_log",
             "What a plugin printed, and what is wrong with it.",
             json!({"name": text("Of the plugin")}),
@@ -277,6 +289,11 @@ fn command(name: &str, given: &Value) -> Option<Vec<String>> {
     match name {
         "terminal_list" | "browser_picture" | "plugin_list" | "plugin_guide" => {}
         "plugin_new" | "plugin_open" | "plugin_look" | "plugin_log" => words.push(word("name")?),
+        "plugin_state" => {
+            words.push(word("name")?);
+            words.extend(given["key"].as_str().map(str::to_owned));
+        }
+        "plugin_set" => words.extend([word("name")?, word("key")?, given["value"].to_string()]),
         "plugin_call" => {
             words.extend([word("name")?, word("method")?]);
             words.extend(given["params"].is_object().then(|| given["params"].to_string()));

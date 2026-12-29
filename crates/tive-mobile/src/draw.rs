@@ -90,9 +90,8 @@ pub fn changes(replica: &Replica, live: Option<&Live>, changes: Vec<Change>, out
             | Change::AppAsk(_)
             | Change::Board
             | Change::Layouts
-            | Change::Layout(_) => {
-                continue;
-            }
+            | Change::Layout(_)
+            | Change::PictureAsk(_) => continue,
             Change::Plugins => plugins(replica),
             Change::Views => views(replica),
             // Only the last of several changes to one view counts.
@@ -146,8 +145,8 @@ fn views(replica: &Replica) -> Value {
 
 /// What a plugin shows, once there is something.
 pub fn view(replica: &Replica, id: &str) -> Option<Value> {
-    let tree = &replica.seen.get(id)?.tree;
-    (!tree.is_null()).then(|| json!({"t": "view", "view": id, "tree": dressed(tree)}))
+    let tree = replica.seen.get(id)?.shown();
+    (!tree.is_null()).then(|| json!({"t": "view", "view": id, "tree": dressed(&tree)}))
 }
 
 /// The same parts, with their text parsed and coloured.

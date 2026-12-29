@@ -255,6 +255,8 @@ struct Connection {
     has_browser: bool,
     /// An app with a window, and when that was in front last, as a number that goes up.
     app: u64,
+    /// It can make pictures of views.
+    draws: bool,
 }
 
 struct Process {
@@ -957,8 +959,10 @@ impl State {
         }
         match message {
             Msg::Connected { id, sender, local } => {
-                self.connections
-                    .insert(id, Connection { sender, viewing: None, local, paged: false, has_browser: false, app: 0 });
+                self.connections.insert(
+                    id,
+                    Connection { sender, viewing: None, local, paged: false, has_browser: false, app: 0, draws: false },
+                );
                 self.send(id, &self.hello());
                 self.send(id, &self.layouts.wire());
                 self.send(id, &self.prompts.wire());
@@ -1821,6 +1825,8 @@ impl State {
             "terminal_new" | "block_open" => command["run"].is_string(),
             "tab_use" => !self.saved_tabs.starts(text_of(command, "name")).is_empty(),
             "action" => !text_of(command, "action").is_empty(),
+            "plugin_share" => true,
+            "plugin_undo" => true,
             "browser" => matches!(text_of(command, "action"), "eval" | "click" | "type" | "key"),
             "plugin_call" => {
                 let folder = self.sessions.get(sid).and_then(|session| session.cwd.to_str());
@@ -3953,6 +3959,7 @@ impl State {
                     return;
                 };
                 connection.has_browser = on;
+                connection.draws = command["draws"] == true;
                 // An app without a browser of its own still says what is wanted.
                 let allowed = command["allowed"].as_bool().unwrap_or(on);
                 if self.marks.no_browsing == allowed {
@@ -3997,9 +4004,20 @@ impl State {
                 let folder = folder.map(|folder| folder.to_string_lossy().into_owned());
                 self.pages.ask(crate::pages::Ask { conn, folder, by: None, command });
             }
+            "plugin_picture" => {
+                let folder = self.project_of(&sid, &command);
+                let is_trusted = folder.as_ref().is_some_and(|folder| self.is_trusted(folder));
+                let folder = folder.map(|folder| folder.to_string_lossy().into_owned());
+                let mut command = command;
+                command["host"] = json!(self.connections.iter().filter(|(_, c)| c.draws).map(|(id, _)| *id).max());
+                let by = Some(sid.clone()).filter(|sid| !sid.is_empty());
+                self.plugins.ask(crate::plugins::Ask { conn, folder, is_trusted, by, command });
+            }
             "plugins" | "views" | "plugin_set" | "plugin_restart" | "plugin_remove" | "plugin_get" | "plugin_new"
             | "plugin_log" | "plugin_gallery" | "plugin_call" | "opener_set" | "view_open" | "open_file"
-            | "view_look" | "view_leave" | "view_close" | "view_reopen" | "view_text" | "view_event" | "view_rows" => {
+            | "plugin_shared" | "plugin_share" | "plugin_undo" | "picture_answer" | "plugin_health"
+            | "plugin_check" | "view_undo" | "view_look" | "view_leave" | "view_close" | "view_reopen"
+            | "view_text" | "view_event" | "view_rows" => {
                 let folder = self.project_of(&sid, &command);
                 let is_trusted = folder.as_ref().is_some_and(|folder| self.is_trusted(folder));
                 let folder = folder.map(|folder| folder.to_string_lossy().into_owned());
