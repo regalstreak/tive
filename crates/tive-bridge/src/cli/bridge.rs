@@ -63,6 +63,11 @@ impl Bridge {
         Ok(Self { way: Way::There(Box::new(far)), project: json!({"sid": "", "cwd": cwd}), asked: 0 })
     }
 
+    /// Whether a connection that is lost comes back by itself.
+    pub fn is_far(&self) -> bool {
+        matches!(self.way, Way::There(_))
+    }
+
     /// Where the user has their folders.
     pub fn home(&self) -> Option<String> {
         match &self.way {

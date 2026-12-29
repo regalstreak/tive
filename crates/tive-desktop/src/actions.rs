@@ -272,7 +272,7 @@ impl Workspace {
         })
     }
 
-    fn run_beside(&mut self, command: &str, cx: &mut Context<Self>) {
+    pub fn run_beside(&mut self, command: &str, cx: &mut Context<Self>) {
         self.place_next_shell(None, Some(Side::Right));
         self.command("terminal_new", json!({"run": command}), cx);
     }

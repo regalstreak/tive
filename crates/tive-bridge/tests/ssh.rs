@@ -359,6 +359,56 @@ fn a_chat_goes_to_another_computer_with_its_files_and_back() {
     assert!(serde_json::to_string(&opened["messages"]).unwrap().contains("go on"));
 }
 
+/// A terminal of another computer in one of this, through a connection that is lost meanwhile.
+#[test]
+fn a_terminal_elsewhere_is_used_here() {
+    let bridge = Bridge::start();
+    let home = bridge.dir.join("home");
+    let Some(sshd) = Sshd::start(&[("box", &home, "")]) else { return };
+    settle(&home, &bridge);
+    let laptop = Laptop::new(bridge.dir.join("laptop/state"), &sshd);
+    laptop.works(&["computer", "add", "ssh://box"]);
+    let size = portable_pty::PtySize { rows: 24, cols: 80, ..Default::default() };
+    let pair = portable_pty::native_pty_system().openpty(size).unwrap();
+    let mut command = portable_pty::CommandBuilder::new(env!("CARGO_BIN_EXE_tive-bridge"));
+    command.args(["terminal", "new", "--attach", "--on", "box"]);
+    command.env("TIVE_HOME", &laptop.state);
+    command.env("TIVE_SSH", &laptop.ssh);
+    command.env("TIVE_CHAT", "");
+    let mut child = pair.slave.spawn_command(command).unwrap();
+    drop(pair.slave);
+    let screen = Arc::<Mutex<String>>::default();
+    let (mut reader, seen) = (pair.master.try_clone_reader().unwrap(), screen.clone());
+    std::thread::spawn(move || {
+        let mut piece = [0; 4096];
+        while let Ok(count @ 1..) = reader.read(&mut piece) {
+            seen.lock().unwrap().push_str(&String::from_utf8_lossy(&piece[..count]));
+        }
+    });
+    let mut keys = pair.master.take_writer().unwrap();
+    let shows = |what: &str| {
+        let is_there = (0..200).any(|_| {
+            std::thread::sleep(Duration::from_millis(100));
+            screen.lock().unwrap().contains(what)
+        });
+        assert!(is_there, "no “{what}” in {:?}", screen.lock().unwrap());
+    };
+    std::thread::sleep(Duration::from_secs(2));
+    keys.write_all(b"echo one$((1+1))\r").unwrap();
+    shows("one2");
+    sshd.cut();
+    shows("Trying again");
+    screen.lock().unwrap().clear();
+    // It shows again what was there, and goes on.
+    shows("one2");
+    keys.write_all(b"echo two$((1+1))\r").unwrap();
+    shows("two2");
+    keys.write_all(&[0x1d]).unwrap();
+    shows("goes on without you");
+    assert_eq!(child.wait().unwrap().exit_code(), 0);
+    assert!(laptop.works(&["--on", "box", "terminal", "list"]).lines().count() == 1, "and it does");
+}
+
 #[test]
 fn an_agent_uses_another_computer_only_if_the_user_lets_it() {
     let bridge = Bridge::start();

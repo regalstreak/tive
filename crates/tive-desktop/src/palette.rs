@@ -49,6 +49,8 @@ pub enum Choice {
     /// None is the one this runs on.
     Computer(Option<String>),
     AddComputer,
+    /// A terminal of another computer, by its name, as a block here.
+    ShellOn(String),
     Command(&'static str),
     /// Something the agent offers as `/name`.
     Skill(String),
@@ -641,6 +643,15 @@ impl Workspace {
                     current: self.computer == id,
                     choice: Choice::Computer(id),
                 });
+                // Beside what is here, in a block of its own.
+                let shells = cx.global::<crate::computers::Computers>().all().iter().filter(|_| self.is_here());
+                let shells = shells.map(|computer| Item {
+                    label: format!("Terminal on {}", computer.name),
+                    detail: "Beside this, in a block of its own".into(),
+                    icon: Some("terminal"),
+                    current: false,
+                    choice: Choice::ShellOn(computer.name.clone()),
+                });
                 let add = Item {
                     label: "Connect another computer…".into(),
                     detail: String::new(),
@@ -648,7 +659,7 @@ impl Workspace {
                     current: false,
                     choice: Choice::AddComputer,
                 };
-                known.chain([add]).collect()
+                known.chain(shells).chain([add]).collect()
             }
             Kind::SavedTabs => {
                 let all = replica.saved_tabs.iter().map(|tab| Item {
@@ -1036,6 +1047,10 @@ impl Workspace {
             Choice::Font(name) => Prefs::change(cx, |prefs| prefs.terminal_font = name.unwrap_or_default()),
             Choice::Computer(id) => self.look_at_computer(id, window, cx),
             Choice::AddComputer => self.add_computer(window, cx),
+            Choice::ShellOn(name) => {
+                let name = name.replace('\'', r"'\''");
+                self.run_beside(&format!("tive terminal new --attach --on '{name}'"), cx);
+            }
         }
     }
 

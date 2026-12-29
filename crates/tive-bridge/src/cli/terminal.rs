@@ -61,6 +61,7 @@ pub async fn run(mut bridge: Bridge, mut words: Words, out: &Out) -> anyhow::Res
         "new" => {
             let down = words.flag("--down");
             let key = words.option("--key")?;
+            let attaches = words.flag("--attach");
             let beside = match words.option("--beside")? {
                 Some(start) => Some(bridge.terminal(&start).await?),
                 None => None,
@@ -68,6 +69,9 @@ pub async fn run(mut bridge: Bridge, mut words: Words, out: &Out) -> anyhow::Res
             words.nothing_left("terminal new")?;
             let made = bridge.ask("terminal_new", json!({"beside": beside, "column": down, "key": key})).await?;
             let id = made["terminal"].as_str().unwrap_or_default().to_owned();
+            if attaches {
+                return super::attach::run(bridge, id, out).await;
+            }
             out.value(&json!({"id": id}));
             out.line(out.id(&id));
             return Ok(());
@@ -79,6 +83,7 @@ pub async fn run(mut bridge: Bridge, mut words: Words, out: &Out) -> anyhow::Res
     let id = bridge.terminal(&words.next("which terminal")?).await?;
     let showing = options.shown();
     match &*action {
+        "attach" => return super::attach::run(bridge, id, out).await,
         "send" => {
             let only_types = words.flag("--no-enter");
             let text = words.rest() + if only_types { "" } else { "\r" };

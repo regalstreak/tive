@@ -191,6 +191,7 @@ pub const COMMANDS: &[Command] = &[
         usage: &[
             "terminal list                                     those of this project",
             "terminal new [--beside ID [--down]] [--key KEY]   starts one; --beside splits that one's room",
+            "terminal attach ID                                in the terminal this is typed in, until Ctrl-]; new --attach at once",
             "terminal send ID TEXT...                          types a line and presses return (--no-enter: only types)",
             "terminal key ID KEY                               enter, tab, escape, up, down, left, right, backspace, ctrl-c, ...",
             "terminal read ID [--lines N | --all]              the last lines (100); --format text|ansi|html, --unwrap, --trim",
@@ -199,8 +200,11 @@ pub const COMMANDS: &[Command] = &[
             "terminal close ID                                 ends what runs in it",
         ],
         example: "tive terminal new",
-        more: &["ID is the start of an id, or the name of a terminal."],
-        actions: &["list", "new", "send", "key", "read", "wait", "close"],
+        more: &[
+            "ID is the start of an id, or the name of a terminal.",
+            "With --on COMPUTER, attach shows one of another computer; it goes on there when you leave.",
+        ],
+        actions: &["list", "new", "attach", "send", "key", "read", "wait", "close"],
     },
     Command {
         tool: "browser",

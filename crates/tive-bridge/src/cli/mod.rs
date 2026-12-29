@@ -9,6 +9,7 @@
 mod action;
 pub mod api;
 mod app;
+mod attach;
 mod block;
 mod bridge;
 mod browser;

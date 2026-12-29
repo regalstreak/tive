@@ -54,13 +54,19 @@ pub async fn run(mut words: Words, out: &Out) -> anyhow::Result<()> {
     );
     let mut source = Bridge::connect().await?;
     source.say(json!({"type": "list_sessions"})).await?;
-    let rows = loop {
-        let frame = source.hear().await?.context("Tive went away")?;
+    // One that was only just begun shows up a moment later.
+    let until = tokio::time::Instant::now() + std::time::Duration::from_secs(3);
+    let mut found = Err(Failure::new(Code::NotFound, "there are no chats").into());
+    while let Ok(frame) = tokio::time::timeout_at(until, source.hear()).await {
+        let frame = frame?.context("Tive went away")?;
         if frame["type"] == "sessions" {
-            break frame["sessions"].as_array().cloned().unwrap_or_default();
+            found = chat(frame["sessions"].as_array().map_or(&[][..], Vec::as_slice), &wanted).cloned();
+            if found.is_ok() {
+                break;
+            }
         }
-    };
-    let row = chat(&rows, &wanted)?;
+    }
+    let row = found?;
     let sid = row["sid"].as_str().unwrap_or_default().to_owned();
     // Read from the disk, if it was not looked at lately.
     source.say(json!({"type": "open", "sid": sid, "limit": 1})).await?;
