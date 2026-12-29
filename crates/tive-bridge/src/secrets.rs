@@ -187,7 +187,7 @@ impl Ask {
         };
         let said = command["url"].as_str().unwrap_or_default();
         let url =
-            reqwest::Url::parse(said).map_err(|_| "say the whole address, as in https://api.example.com/v1/me")?;
+            reqwest::Url::parse(said).map_err(|_| "say the whole address, as in https://api.shop.example/v1/me")?;
         let at = match (url.host_str(), url.port()) {
             (Some(name), Some(port)) => format!("{name}:{port}"),
             (name, _) => name.unwrap_or_default().to_owned(),
