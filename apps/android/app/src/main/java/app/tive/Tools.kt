@@ -60,7 +60,10 @@ fun <T : Any> MarkTabs(
         all.forEach { one ->
             val on = id(one) == chosen?.let(id)
             // Touched over more than is drawn.
-            Box(Modifier.tap(label = name(one), onHold = onHold) { onChoose(one) }.semantics { selected = on }.height(48.dp), Alignment.Center) {
+            // In a narrow place they scroll, and the chosen one is to be seen.
+            val sight = remember { BringIntoViewRequester() }
+            LaunchedEffect(on) { if (on) { kotlinx.coroutines.delay(220); sight.bringIntoView() } }
+            Box(Modifier.bringIntoViewRequester(sight).tap(label = name(one), onHold = onHold) { onChoose(one) }.semantics { selected = on }.height(48.dp), Alignment.Center) {
                 Row(
                     slide.place(id(one)).height(34.dp).animateContentSize(glide()).padding(horizontal = if (on) 12.dp else 13.dp),
                     Arrangement.spacedBy(7.dp), Alignment.CenterVertically,

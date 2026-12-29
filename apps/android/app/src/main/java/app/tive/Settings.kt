@@ -64,6 +64,11 @@ fun SettingsPage(store: Store, nav: Navigator, askToNotify: () -> Unit, onBack: 
                     val detail = update ?: if (ready) "${agent.models.size} models" else "Not ready on your computer"
                     Line(agent.name, detail, "agent-${agent.id}", !ready, pick.takeIf { ready }) {
                         if (chosen == agent.id) Icon("check", size = 20.dp, color = colors.accent)
+                        if (agent.added) RoundButton("trash", "Remove ${agent.name}", glyph = 17.dp, color = colors.faint) {
+                            store.questions += Question("Remove ${agent.name}?", "Its chats stay.", "Remove", kind = Question.Kind.Link) {
+                                store.request("agent_remove", "agent" to JsonPrimitive(agent.id))
+                            }
+                        }
                         if (!ready) Pill("Check again", height = 36.dp) {
                             store.request("models", "refresh" to JsonPrimitive(true))
                             store.toast = "Asking your agents again…"
@@ -74,6 +79,8 @@ fun SettingsPage(store: Store, nav: Navigator, askToNotify: () -> Unit, onBack: 
                     Rule(INSET)
                     val busy = store.updates.any { it.state == "running" }
                     val update = { store.request("agents_update") }
+                    Line("Add an agent", "Any that speaks ACP, from the list or by its command", "plus", onTap = { nav.sheet = Sheet.NewAgent })
+                    Rule(INSET)
                     Line(if (busy) "Updating…" else "Update all agents", "Each on your computer, by its own command", "download", onTap = update.takeIf { !busy })
                 } else Line("Not connected", "Your agents show up here once it is")
             }

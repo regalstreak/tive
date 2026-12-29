@@ -337,7 +337,7 @@ pub struct Agent {
 }
 
 /// An agent that could be added.
-#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
+#[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq)]
 #[serde(default)]
 pub struct Listed {
     pub id: String,
@@ -1206,6 +1206,11 @@ impl Replica {
     /// Commands to put on the wire. Only taken while connected.
     pub fn take_outbox(&mut self) -> Vec<Value> {
         if self.connected { std::mem::take(&mut self.outbox) } else { Vec::new() }
+    }
+
+    /// How much was said in the open chat that the bridge has not confirmed.
+    pub fn unsent(&self) -> usize {
+        self.unsent.iter().filter(|prompt| prompt["sid"].as_str() == self.open.as_deref()).count()
     }
 
     pub fn is_loading(&self) -> bool {

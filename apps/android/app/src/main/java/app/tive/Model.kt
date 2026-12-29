@@ -103,6 +103,8 @@ data class Agent(
     val commands: List<Command> = emptyList(),
     val defaultModel: Model? = null,
     val problem: String? = null,
+    /** By the user, who can remove it again. */
+    val added: Boolean = false,
 )
 
 /** The pull request of a branch. */
@@ -568,6 +570,13 @@ data class OpenBlock(
 ) {
     val key get() = id.substringAfter(':')
 }
+
+/** An agent of the registry. `runs` is the command that runs it, unless it needs something first. */
+@Serializable
+data class ListedAgent(
+    val id: String = "", val name: String = "", val about: String = "", val license: String? = null, val site: String? = null,
+    val runs: String? = null, val needs: String? = null, val added: Boolean = false, val newer: Boolean = false, val entry: JsonElement? = null,
+)
 
 @Immutable
 @Serializable

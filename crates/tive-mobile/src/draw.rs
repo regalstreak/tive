@@ -102,7 +102,9 @@ pub fn changes(replica: &Replica, live: Option<&Live>, changes: Vec<Change>, out
                 json!({"t": "transcribed", "id": frame["id"], "text": frame["text"], "problem": frame["problem"]})
             }
             // Only asked for on a computer.
-            Change::Listing(_) | Change::Registry(..) | Change::AgentAdded(_) => continue,
+            Change::Listing(_) => continue,
+            Change::Registry(agents, problem) => json!({"t": "registry", "agents": agents, "problem": problem}),
+            Change::AgentAdded(name) => json!({"t": "toast", "text": format!("Added {name}. Asking what it offers…")}),
             Change::File(frame) => crate::tools::file(frame),
             Change::Servers(frame) => json!({"t": "servers", "servers": frame["servers"]}),
             Change::Git(frame) => json!({"t": "git", "frame": frame}),
@@ -198,7 +200,7 @@ fn usage(replica: &Replica) -> Value {
 
 fn meta(replica: &Replica) -> Value {
     let parent = replica.parent().map(|row| json!({"sid": row.sid, "title": row.title()}));
-    json!({"t": "meta", "open": replica.open, "creating": replica.is_creating(), "loading": replica.is_loading(),
+    json!({"t": "meta", "open": replica.open, "creating": replica.is_creating(), "loading": replica.is_loading(), "unsent": replica.unsent(),
         "meta": replica.meta, "blocks": replica.blocks(), "started": replica.started(), "parent": parent,
         "undone": replica.meta.undone.map(|undone| undone.says()), "going": replica.going.as_ref().map(|going| json!({
             "message": going.message, "files": going.files.len(), "says": going.says(), "stays": going.stays()}))})

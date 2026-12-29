@@ -60,11 +60,18 @@ struct SettingsPage: View {
                             if agent.id != store.agents.first?.id { Rule(inset: 65) }
                             let update = store.updates.first { $0.agent == agent.id }?.says
                             Line(title: agent.name, detail: update ?? (ready ? "\(agent.models.count) models" : "Not ready on your computer"), icon: "agent-" + agent.id, dim: !ready, onTap: ready ? { prefs.agent = agent.id } : nil) {
+                                if agent.added {
+                                    RoundButton("trash", "Remove \(agent.name)", glyph: 17, color: .faint) {
+                                        store.questions.append(Question(title: "Remove \(agent.name)?", detail: "Its chats stay.", yes: "Remove", kind: .link) { store.request("agent_remove", ["agent": agent.id]) })
+                                    }
+                                }
                                 if prefs.agent == agent.id { Icon("check", 20, .accent) }
                                 else if !ready { Pill("Check again", height: 34) { store.request("models", ["refresh": true]); store.toast = "Asking your agents again…" } }
                             }
                         }
                         if !store.agents.isEmpty {
+                            Rule(inset: 16)
+                            Line(title: "Add an agent", detail: "Any that speaks ACP, from the list or by its command", onTap: { nav.sheet = .newAgent }) {}
                             Rule(inset: 16)
                             let busy = store.updates.contains { $0.state == "running" }
                             Line(title: busy ? "Updating…" : "Update all agents", detail: "Each on your computer, by its own command", onTap: busy ? nil : { store.request("agents_update") }) {}

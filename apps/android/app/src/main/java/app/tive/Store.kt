@@ -68,6 +68,11 @@ class Store(val context: Context) {
     var open by mutableStateOf<String?>(null)
     var loading by mutableStateOf(false)
     var meta by mutableStateOf(Meta())
+    /** Said here, and not confirmed by the computer yet. */
+    var unsent by mutableStateOf(0)
+    /** Agents that could be added; null until they were asked for. */
+    var registry by mutableStateOf<List<ListedAgent>?>(null)
+    var registryProblem by mutableStateOf<String?>(null)
     val messages = mutableStateListOf<Message>()
     var earlier by mutableStateOf(0)
 
@@ -348,6 +353,7 @@ class Store(val context: Context) {
                 val isSame = open == update.text("open") && !loading
                 open = update.text("open")
                 loading = update.flag("loading")
+                unsent = update.number("unsent")
                 meta = next
                 blocks = running
                 started = agents
@@ -409,6 +415,11 @@ class Store(val context: Context) {
                 shells = list
                 blocks = started
             }
+        }
+        "registry" -> {
+            val list = update.read<List<ListedAgent>>("agents").orEmpty()
+            val why = update.text("problem");
+            { registry = list; registryProblem = why }
         }
         "layout" -> {
             val next = json.decodeFromJsonElement<OpenNow>(update);

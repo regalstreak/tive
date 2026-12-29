@@ -670,7 +670,12 @@ private fun Tail(store: Store) {
         dialog != null -> Question(store, dialog)
         meta.problem != null && !meta.busy -> Trouble(store, meta.problem)
         meta.note != null -> Txt(meta.note, Modifier.padding(vertical = 10.dp), size = 14.sp, color = colors.muted)
-        meta.busy -> {
+        // It works on, or not: nobody can tell from here.
+        !store.connected && store.unsent > 0 -> Row(Modifier.padding(vertical = 14.dp), Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
+            Icon("clock", size = 14.dp, color = colors.muted)
+            Txt("Sent as soon as your computer can be reached", size = 14.sp, color = colors.muted)
+        }
+        meta.busy && store.connected -> {
             var seconds by remember(store.open) { mutableIntStateOf(0) }
             LaunchedEffect(store.open) {
                 while (true) {

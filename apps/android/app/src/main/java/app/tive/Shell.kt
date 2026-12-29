@@ -76,6 +76,8 @@ sealed interface Sheet {
     data class Prompts(val fresh: String? = null) : Sheet
     /** The keys above the keyboard, and what text in a terminal looks like. */
     data object Keys : Sheet
+    /** An agent to add to the computer. */
+    data object NewAgent : Sheet
     /** Something of another app, for a chat to be chosen. */
     data class Share(val intent: Intent) : Sheet
     /** Those one can go to. */

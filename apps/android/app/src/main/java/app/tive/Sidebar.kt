@@ -82,6 +82,11 @@ private sealed interface Row {
         override val key get() = "there ${session.sid}"
     }
 
+    /** Something else than a chat: what is open, a file, or a thing one can do. */
+    data class Go(val id: String, val name: String, val detail: String, val icon: String, val act: () -> Unit) : Row {
+        override val key get() = "go $id"
+    }
+
     data class Rest(val name: String, val count: Int) : Row {
         override val key get() = "rest $name"
     }
@@ -102,10 +107,11 @@ fun Sidebar(store: Store, nav: Navigator, onOpened: () -> Unit) {
         if (query.trim().length > 1) {
             delay(180)
             store.request("search", "query" to JsonPrimitive(query.trim()))
+            store.command("files", "query" to JsonPrimitive(query.trim()))
         }
     }
     val rows by remember {
-        derivedStateOf { rows(store, query.trim(), filter, older, archived, later, unfolded) }
+        derivedStateOf { rows(store, query.trim(), filter, older, archived, later, unfolded) + goes(store, nav, query.trim(), onOpened) }
     }
     // Those that a chat started show in that one.
     val away = store.others.flatMap { it.sessions }
@@ -122,7 +128,7 @@ fun Sidebar(store: Store, nav: Navigator, onOpened: () -> Unit) {
                 onOpened()
             }
         }
-        Search(query, Modifier.padding(start = 14.dp, end = 14.dp, top = 8.dp, bottom = 4.dp)) { query = it }
+        Search(query, Modifier.padding(start = 14.dp, end = 14.dp, top = 8.dp, bottom = 4.dp), "Go to anything") { query = it }
         if (query.isEmpty() && waiting + working > 0) {
             Row(Modifier.padding(start = 14.dp), Arrangement.spacedBy(8.dp)) {
                 if (waiting > 0) {
@@ -155,6 +161,7 @@ fun Sidebar(store: Store, nav: Navigator, onOpened: () -> Unit) {
                             store.open(row.session.sid, row.computer.id)
                             onOpened()
                         }
+                        is Row.Go -> Option(row.name, row.detail, row.icon) { focus.clearFocus(); query = ""; row.act() }
                         is Row.Rest -> Txt(
                             when {
                                 row.name == "later" -> if (later) "Hide those for later" else "${row.count} for later"
@@ -179,7 +186,7 @@ fun Sidebar(store: Store, nav: Navigator, onOpened: () -> Unit) {
             if (rows.isEmpty()) {
                 item {
                     val text = when {
-                        query.isNotEmpty() -> "No chats found"
+                        query.isNotEmpty() -> "Nothing found"
                         !store.connected -> "Connecting to your computer…"
                         else -> "No chats yet"
                     }
@@ -294,6 +301,44 @@ private fun rows(
         if (archived) rows += away.map { Row.Chat(it, true) }
     }
     return rows
+}
+
+/** What a search leads to beside chats: what is open in the project, its files, and what one can do. */
+private fun goes(store: Store, nav: Navigator, query: String, onOpened: () -> Unit): List<Row> {
+    if (query.isEmpty()) return emptyList()
+    val words = query.lowercase().split(' ').filter { it.isNotEmpty() }
+    fun fits(text: String) = words.all { word -> text.lowercase().split(' ', '/', ':', '.', '-').any { it.startsWith(word) } }
+    fun here(act: () -> Unit) = { onOpened(); act() }
+    val open = store.openNow.all.filter { it.kind != "sid" && it.kind != "chat" && fits(it.title) }.distinctBy { it.id }
+        .map { Row.Go("open ${it.id}", it.title, "Open in ${projectName(store.meta.folder)}", it.icon, here { nav.go(store, it.id) }) }
+    val acts = listOfNotNull(
+        Row.Go("new chat", "New chat", "", "compose", here { store.newChat() }),
+        Row.Go("new terminal", "New terminal", "", "terminal", here { store.command("terminal_new"); nav.show(Tool.Terminal) }),
+        Row.Go("changes", "Changes", "What is not committed, and pull requests", "changes", here { nav.show(Tool.Changes) }),
+        Row.Go("files", "Files", "", "folder", here { nav.show(Tool.Files) }),
+        Row.Go("browser", "Browser", "", "globe", here { nav.show(Tool.Browser) }),
+        Row.Go("plugins", "Plugins", "", "puzzle", here { store.chooseView(null); nav.show(Tool.Plugins) }),
+        Row.Go("models", "Model, thinking and access", "Of this chat", "sliders", here { nav.sheet = Sheet.Models }),
+        Row.Go("usage", "Usage and context", "What is left of your plans", "pie", here { nav.sheet = Sheet.Usage }).takeIf { store.meta.usage != null },
+        Row.Go("prompts", "Saved prompts", "", "star", here { nav.sheet = Sheet.Prompts() }),
+        Row.Go("issues", "Issues from GitHub", "", "target", here { nav.sheet = Sheet.Issues }),
+        Row.Go("folder", "Work in another folder", "", "folder", here { nav.sheet = Sheet.Folders }),
+        Row.Go("schedules", "Schedules", "", "clock") { nav.place = Place.Schedules },
+        Row.Go("settings", "Settings", "", "settings") { nav.place = Place.Settings },
+        Row.Go("computers", "Computers", "Go to another one, or connect one", "laptop") { nav.sheet = Sheet.Computers },
+        Row.Go("agent", "Add an agent", "", "plus") { nav.sheet = Sheet.NewAgent },
+        Row.Go("keys", "Keys above the keyboard", "In terminals", "keyboard") { nav.sheet = Sheet.Keys },
+        Row.Go("text", "Text and cursor of terminals", "", "terminal") { nav.sheet = Sheet.TerminalText },
+        Row.Go("theme", "Theme of terminals", "", "eye") { nav.sheet = Sheet.Looks(store.lookLight == null || store.lookDark != null) },
+        Row.Go("dictation", "Dictation", "What writes down what you say", "mic") { nav.sheet = Sheet.Dictation },
+    ).filter { fits("${it.name} ${it.detail}") }
+    val files = if (store.files.first != query) emptyList() else store.files.second.take(6).map { path ->
+        Row.Go("file $path", path.substringAfterLast('/'), path.substringBeforeLast('/', ""), "file", here {
+            if (!store.look(path) && !store.openByPlugin(path)) { store.readFile(path); nav.show(Tool.Files) }
+        })
+    }
+    fun part(name: String, all: List<Row>) = if (all.isEmpty()) emptyList() else listOf(Row.Label(name)) + all
+    return part("Open", open) + part("Go to", acts) + part("Files", files)
 }
 
 @Composable
@@ -412,9 +457,11 @@ fun ComputersSheet(store: Store, nav: Navigator, close: () -> Unit) = Column(Mod
         val isHere = computer.id == store.current
         val waits = other?.sessions.orEmpty().count { it.blocked }
         val works = other?.sessions.orEmpty().count { it.busy && !it.blocked }
+        val news = other?.sessions.orEmpty().count { it.unread && !it.blocked && !it.busy }
         val says = listOfNotNull(
             if (isHere) (if (store.connected) "Connected" else "Connecting…") else if (other?.connected != true) "Cannot be reached right now" else null,
             if (waits > 0) "$waits need${if (waits == 1) "s" else ""} you" else null, if (works > 0) "$works working" else null,
+            if (news > 0) "$news new" else null,
         ).joinToString(" · ").ifEmpty { "Nothing to do there" }
         Option(computer.name, says, "laptop", isHere) {
             if (!isHere) store.select(computer.id)

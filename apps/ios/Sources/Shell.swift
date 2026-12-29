@@ -17,7 +17,7 @@ enum Sheet: Identifiable {
     /// Everything that is open in the project, what one can do with a block, and with a tab.
     case open, arrange(OpenBlock), tab(Int)
     /// The keys above the keyboard, and what text in a terminal looks like.
-    case keys, terminalText
+    case keys, terminalText, newAgent
     /// Those one can go to.
     case computers
     /// Something of another app, for a chat to be chosen.

@@ -5,7 +5,7 @@ final class Drive: XCTestCase {
     func testSteps() throws {
         guard let steps = try? String(contentsOfFile: "/tmp/tive-steps", encoding: .utf8) else { throw XCTSkip("no steps") }
         continueAfterFailure = true
-        let app = XCUIApplication(bundleIdentifier: "app.tive.Tive")
+        var app = XCUIApplication(bundleIdentifier: "app.tive.Tive")
         app.activate()
         var said = ""
         func find(_ label: String) -> XCUIElement? {
@@ -31,6 +31,9 @@ final class Drive: XCTestCase {
             case "shot": try app.screenshot().pngRepresentation.write(to: URL(filePath: rest))
             case "copy": UIPasteboard.general.image = UIImage(contentsOfFile: rest)
             case "springboard": XCUIApplication(bundleIdentifier: "com.apple.springboard").buttons[rest].tap()
+            // Goes on in another app, such as com.apple.mobilesafari.
+            case "in": app = XCUIApplication(bundleIdentifier: rest); app.activate()
+            case "home": XCUIDevice.shared.press(.home)
             case "open": app.open(URL(string: rest)!)
             default: said += "what is \(step)?\n"
             }

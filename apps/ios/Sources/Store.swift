@@ -49,6 +49,11 @@ enum Mark: Int { case blocked, working, unseen }
     private(set) var open: String?
     private(set) var loading = false
     private(set) var meta = Meta()
+    /// Said here, and not confirmed by the computer yet.
+    private(set) var unsent = 0
+    /// Agents that could be added; nil until they were asked for.
+    private(set) var registry: [ListedAgent]?
+    private(set) var registryProblem: String?
     private(set) var messages: [Message] = []
     private(set) var earlier = 0
 
@@ -265,6 +270,7 @@ enum Mark: Int { case blocked, working, unseen }
             return { [self] in
                 let before = meta, isSame = open == sid && !loading
                 (open, loading) = (sid, loads)
+                unsent = u["unsent"].int
                 if next != meta { meta = next }
                 if running != blocks { blocks = running }
                 if agents != started { started = agents }
@@ -300,6 +306,9 @@ enum Mark: Int { case blocked, working, unseen }
             let started = u["blocks"].list.map(Started.init)
             let list = u["terminals"].list.map(Shell.init)
             return { [self] in (shells, blocks) = (list, started) }
+        case "registry":
+            let list = u["agents"].list.map(ListedAgent.init), why = u["problem"].text
+            return { [self] in (registry, registryProblem) = (list, why) }
         case "layout":
             let next = OpenNow(u)
             return { [self] in if next != openNow { openNow = next } }

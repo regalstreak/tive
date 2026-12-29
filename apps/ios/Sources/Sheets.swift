@@ -21,6 +21,7 @@ struct Sheets: ViewModifier {
                 case .compare: Compare().modifier(Fitted())
                 case .share(let shared): ShareSheet(shared: shared).presentationDetents([.fraction(0.8), .large])
                 case .computers: ComputersSheet().modifier(Fitted())
+                case .newAgent: NewAgentSheet().presentationDetents([.large])
                 case .keys: KeysSheet().presentationDetents([.large])
                 case .terminalText: TerminalTextSheet().presentationDetents([.large])
                 case .open: OpenSheet().presentationDetents([.medium, .large])
@@ -283,12 +284,12 @@ private struct Add: View {
     var body: some View {
         let draft = store.draft, commands = store.agent?.commands ?? []
         VStack(spacing: 0) {
-            Recents { dismiss() }
             HStack(spacing: 10) {
                 way("Photos", "image", .photos)
                 way("Camera", "camera", .camera)
                 way("Files", "file", .files)
             }.padding(6)
+            Recents { dismiss() }
             Option("Mention a file", "Type @ and part of its name", icon: "at") {
                 let typed = draft.text.trimmingCharacters(in: .whitespacesAndNewlines)
                 draft.put(typed.isEmpty ? "@" : typed + " @")

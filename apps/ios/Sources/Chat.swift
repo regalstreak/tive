@@ -743,7 +743,9 @@ private struct Tail: View {
                 }.padding(.vertical, 10).appears()
             } else if let note = meta.note {
                 Text(note).type(14, .muted).padding(.vertical, 10)
-            } else if meta.busy {
+            } else if !store.connected && store.unsent > 0 {
+                HStack(spacing: 8) { Icon("clock", 14, .muted); Text("Sent as soon as your computer can be reached").type(14, .muted) }.padding(.vertical, 14)
+            } else if meta.busy && store.connected {
                 HStack(spacing: 10) {
                     Working()
                     TimelineView(.periodic(from: since, by: 1)) { time in

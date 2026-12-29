@@ -55,6 +55,7 @@ fun Sheets(store: Store, nav: Navigator, pickers: Pickers, sheet: Sheet) {
             if (draft.files.isEmpty()) Option("Give it to several agents", "Each in a copy; you keep the best", "board") { sheet.pick("compare") }
         }
         Sheet.Keys -> KeysSheet(store)
+        Sheet.NewAgent -> NewAgentSheet(store)
         is Sheet.Share -> ShareSheet(store, sheet.intent, close)
         Sheet.Computers -> ComputersSheet(store, nav, close)
         Sheet.TerminalText -> TerminalTextSheet(store)
@@ -214,7 +215,6 @@ private fun Add(store: Store, nav: Navigator, pickers: Pickers, close: () -> Uni
     var query by remember { mutableStateOf("") }
     val commands = store.agents.firstOrNull { it.id == store.meta.agent }?.commands.orEmpty()
     Column(Modifier.padding(horizontal = 8.dp)) {
-        Recents(store, close)
         Row(Modifier.padding(6.dp).fillMaxWidth(), Arrangement.spacedBy(10.dp)) {
             val ways = listOf(
                 Triple("Photos", "image", pickers.photos),
@@ -232,6 +232,7 @@ private fun Add(store: Store, nav: Navigator, pickers: Pickers, close: () -> Uni
                 }
             }
         }
+        Recents(store, close)
         Option("Mention a file", "Type @ and part of its name", "at") {
             val typed = draft.text.trimEnd()
             draft.put(if (typed.isEmpty()) "@" else "$typed @")

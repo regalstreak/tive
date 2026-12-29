@@ -123,11 +123,13 @@ struct Command: Equatable, Identifiable {
 
 struct Agent: Equatable, Identifiable {
     let id: String, name: String, models: [Model], thinkingLevels: [String], commands: [Command], problem: String?
+    /// By the user, who can remove it again.
+    let added: Bool
 
     init(_ j: J) {
         id = j["id"].str; name = j["name"].str; models = j["models"].list.compactMap(Model.init)
         thinkingLevels = j["thinkingLevels"].list.map(\.str); commands = j["commands"].list.map(Command.init)
-        problem = j["problem"].text
+        problem = j["problem"].text; added = j["added"].flag
     }
 }
 
@@ -448,6 +450,16 @@ struct LivePage: Identifiable, Equatable {
 
 /// What such a page looks like now, and the size it has for itself.
 struct Sight { let page: String, image: UIImage, size: CGSize }
+
+/// An agent of the registry. `runs` is the command that runs it, unless it needs something first.
+struct ListedAgent: Identifiable {
+    let id: String, name: String, about: String, license: String?, site: String?, runs: String?, needs: String?, added: Bool, newer: Bool, entry: Any?
+
+    init(_ j: J) {
+        id = j["id"].str; name = j["name"].str; about = j["about"].str; license = j["license"].text; site = j["site"].text; runs = j["runs"].text
+        needs = j["needs"].text; added = j["added"].flag; newer = j["newer"].flag; entry = j["entry"].any
+    }
+}
 
 /// One thing that is open in the project: the chat, a tool, a terminal, a view, a page or another chat.
 struct OpenBlock: Identifiable, Equatable {

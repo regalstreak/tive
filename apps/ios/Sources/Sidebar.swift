@@ -3,6 +3,8 @@ import SwiftUI
 private let perProject = 5
 private let recentTime = 7 * 86_400_000.0
 
+private struct Destination { let id: String, name: String, detail: String, icon: String, act: () -> Void }
+
 private enum Row: Identifiable {
     case label(String)
     case project(String, folded: Bool, more: Int?, mark: Mark?)
@@ -10,6 +12,8 @@ private enum Row: Identifiable {
     case chat(Session, away: Bool, snippet: String?)
     /// Of a computer that is not looked at.
     case there(OtherComputer, Session)
+    /// Something else than a chat: what is open, a file, or a thing one can do.
+    case go(Destination)
     case rest(String, Int)
 
     var id: String {
@@ -18,6 +22,7 @@ private enum Row: Identifiable {
         case .project(let folder, _, _, _): "project " + folder
         case .chat(let session, _, _): session.sid
         case .there(_, let session): "there " + session.sid
+        case .go(let to): "go " + to.id
         case .rest(let name, _): "rest " + name
         }
     }
@@ -46,7 +51,7 @@ struct Sidebar: View {
                 Spacer()
                 RoundButton("compose", "New chat", size: 38, glyph: 19, color: .ink, lit: .quiet) { store.newChat(); nav.showSidebar(false) }
             }.padding(EdgeInsets(top: 8, leading: 20, bottom: 0, trailing: 12))
-            Search(query: $query).padding(EdgeInsets(top: 8, leading: 14, bottom: 5, trailing: 14))
+            Search(query: $query, hint: "Go to anything").padding(EdgeInsets(top: 8, leading: 14, bottom: 5, trailing: 14))
             if query.isEmpty && waiting + working > 0 {
                 HStack(spacing: 8) {
                     if waiting > 0 { count(waiting == 1 ? "1 needs you" : "\(waiting) need you", .blocked) }
@@ -65,7 +70,7 @@ struct Sidebar: View {
                                 Pill("Try again", height: 36) { store.wake() }
                             }.frame(maxWidth: .infinity).padding(20)
                         } else {
-                            Text(query.isEmpty ? "No chats yet" : "No chats found").type(15, .muted).padding(12)
+                            Text(query.isEmpty ? "No chats yet" : "Nothing found").type(15, .muted).padding(12)
                         }
                     }
                 }.padding(.horizontal, 8).animation(.glide, value: rows.map(\.id))
@@ -86,6 +91,7 @@ struct Sidebar: View {
             let wanted = query.trimmingCharacters(in: .whitespaces)
             guard wanted.count > 1, (try? await Task.sleep(for: .milliseconds(180))) != nil else { return }
             store.request("search", ["query": wanted])
+            store.command("files", ["query": wanted])
         }
         .onChange(of: [waiting, working]) {
             if filter == .blocked && waiting == 0 || filter == .working && working == 0 { filter = nil }
@@ -114,6 +120,7 @@ struct Sidebar: View {
             ChatRow(session: session, away: away, snippet: snippet) { store.open(session.sid); query = ""; nav.showSidebar(false) }
         case .there(let computer, let session):
             ChatRow(session: session, away: true, snippet: nil, holds: false) { store.show(session.sid, of: computer.id); query = "" }
+        case .go(let to): Option(to.name, to.detail, icon: to.icon) { query = ""; to.act() }
         case .rest(let name, let count):
             Text(name == "later" ? later ? "Hide those for later" : "\(count) for later" : name == "older" ? older ? "Hide older projects" : "\(count) older projects" : archived ? "Hide archived" : "\(count) archived")
                 .type(13, .muted, .medium).padding(12).frame(maxWidth: .infinity, alignment: .leading)
@@ -143,7 +150,7 @@ struct Sidebar: View {
     private func rows() -> [Row] {
         let all = store.sessions.filter { $0.by == nil && (!$0.isDraft || $0.sid == store.open) }
         let query = query.trimmingCharacters(in: .whitespaces)
-        if !query.isEmpty { return search(query, all) }
+        if !query.isEmpty { return search(query, all) + goes(query) }
         // What the other computers have to say, by computer.
         func there(_ keep: (Session) -> Bool) -> [Row] {
             store.others.flatMap { computer -> [Row] in
@@ -196,6 +203,49 @@ struct Sidebar: View {
             if archived { rows += away.map { .chat($0, away: true, snippet: nil) } }
         }
         return rows
+    }
+
+    /// What a search leads to beside chats: what is open in the project, its files, and what one can do.
+    private func goes(_ query: String) -> [Row] {
+        let words = query.lowercased().split(separator: " ").map(String.init)
+        func fits(_ text: String) -> Bool {
+            let parts = text.lowercased().split { " /:.-".contains($0) }
+            return words.allSatisfy { word in parts.contains { $0.hasPrefix(word) } }
+        }
+        func here(_ act: @escaping () -> Void) -> () -> Void { { nav.showSidebar(false); act() } }
+        var seen: Set<String> = []
+        let open = store.openNow.all.filter { $0.kind != "sid" && $0.kind != "chat" && fits($0.title) && seen.insert($0.id).inserted }
+            .map { one in Destination(id: "open " + one.id, name: one.title, detail: "Open in \(projectName(store.meta.folder))", icon: one.icon, act: here { nav.go(store, one.id) }) }
+        var acts: [Destination] = []
+        func add(_ name: String, _ detail: String, _ icon: String, _ act: @escaping () -> Void) {
+            if fits(name + " " + detail) { acts.append(Destination(id: name, name: name, detail: detail, icon: icon, act: act)) }
+        }
+        add("New chat", "", "compose", here { store.newChat() })
+        add("New terminal", "", "terminal", here { store.command("terminal_new"); nav.show(.terminal) })
+        add("Changes", "What is not committed, and pull requests", "changes", here { nav.show(.changes) })
+        add("Files", "", "folder", here { nav.show(.files) })
+        add("Browser", "", "globe", here { nav.show(.browser) })
+        add("Plugins", "", "puzzle", here { store.chooseView(nil); nav.show(.plugins) })
+        add("Model, thinking and access", "Of this chat", "sliders", here { nav.sheet = .models })
+        if store.meta.usage != nil { add("Usage and context", "What is left of your plans", "pie", here { nav.sheet = .usage }) }
+        add("Saved prompts", "", "star", here { nav.sheet = .prompts(nil) })
+        add("Issues from GitHub", "", "target", here { nav.sheet = .issues })
+        add("Work in another folder", "", "folder", here { nav.sheet = .folders })
+        add("Schedules", "", "clock") { show(.schedules) }
+        add("Settings", "", "settings") { show(.settings) }
+        add("Computers", "Go to another one, or connect one", "laptop") { nav.sheet = .computers }
+        add("Add an agent", "", "plus") { nav.sheet = .newAgent }
+        add("Keys above the keyboard", "In terminals", "keyboard") { nav.sheet = .keys }
+        add("Text and cursor of terminals", "", "terminal") { nav.sheet = .terminalText }
+        add("Theme of terminals", "", "eye") { nav.sheet = .looks(true) }
+        add("Dictation", "What writes down what you say", "mic") { nav.sheet = .dictation }
+        let files = store.files.query != query ? [] : store.files.paths.prefix(6).map { path in
+            Destination(id: "file " + path, name: fileName(path), detail: folderName(path), icon: "file", act: here {
+                if !store.look(path) && !store.openByPlugin(path) { store.readFile(path); nav.show(.files) }
+            })
+        }
+        func part(_ name: String, _ all: [Destination]) -> [Row] { all.isEmpty ? [] : [.label(name)] + all.map { .go($0) } }
+        return part("Open", open) + part("Go to", acts) + part("Files", Array(files))
     }
 
     private func search(_ query: String, _ all: [Session]) -> [Row] {
@@ -289,7 +339,8 @@ struct ComputersSheet: View {
         if computer.id == store.current { return store.connected ? "Connected" : "Connecting…" }
         guard let other = store.others.first(where: { $0.id == computer.id }), other.connected else { return "Cannot be reached right now" }
         let waits = other.sessions.count(where: \.blocked), works = other.sessions.count { $0.busy && !$0.blocked }
-        let said = [waits > 0 ? "\(waits) need\(waits == 1 ? "s" : "") you" : nil, works > 0 ? "\(works) working" : nil].compactMap(\.self)
+        let news = other.sessions.count { $0.unread && !$0.blocked && !$0.busy }
+        let said = [waits > 0 ? "\(waits) need\(waits == 1 ? "s" : "") you" : nil, works > 0 ? "\(works) working" : nil, news > 0 ? "\(news) new" : nil].compactMap(\.self)
         return said.isEmpty ? "Nothing to do there" : said.joined(separator: " · ")
     }
 }

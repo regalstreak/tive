@@ -137,6 +137,8 @@ private struct FilePage: View {
                 }.frame(maxWidth: .infinity, maxHeight: .infinity)
             }
         }.quickLookPreview($shown)
+            // A line that is named is one of the source.
+            .onAppear { if store.wantedLine != nil { source = true } }
     }
 
     private var save: Save? { store.saves.of(store.thing(file.path)) }
