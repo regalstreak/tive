@@ -421,5 +421,7 @@ fn a_guest_sees_its_project_and_acts_only_if_it_may() {
     // An agent lets nobody in.
     let mut app = bridge.connect();
     let (sid, _) = app.new_chat(&bridge.project("a"));
-    assert_eq!(tive_in(&bridge, &project, &sid, &["guest", "add", "Friend", "--project"]).0, 4);
+    let before = std::fs::read_to_string(bridge.dir.join("state/guests.json")).unwrap();
+    assert_ne!(tive_in(&bridge, &project, &sid, &["guest", "add", "Friend", "--project"]).0, 0);
+    assert_eq!(std::fs::read_to_string(bridge.dir.join("state/guests.json")).unwrap(), before);
 }
