@@ -277,11 +277,26 @@ fn in_terminal(
         }
     });
     let (told, name) = (events.clone(), id.clone());
-    let reads = std::thread::spawn(move || {
+    // A Mac gives a terminal's output in pieces of a kilobyte, so what comes while the last one is
+    // on its way is gathered. The channel holds little, so a program waits if nobody keeps up.
+    let (gathers, gathered) = std::sync::mpsc::sync_channel::<Vec<u8>>(64);
+    std::thread::spawn(move || {
         let mut buffer = vec![0; PIECE];
         while let Ok(count @ 1..) = reader.read(&mut buffer) {
+            if gathers.send(buffer[..count].to_vec()).is_err() {
+                break;
+            }
+        }
+    });
+    let reads = std::thread::spawn(move || {
+        while let Ok(mut piece) = gathered.recv() {
+            while piece.len() < PIECE
+                && let Ok(more) = gathered.try_recv()
+            {
+                piece.extend(more);
+            }
             let (taken, wait) = oneshot::channel();
-            told.send(Event::Output(name.clone(), buffer[..count].to_vec(), taken)).ok();
+            told.send(Event::Output(name.clone(), piece, taken)).ok();
             if wait.blocking_recv().is_err() {
                 break;
             }

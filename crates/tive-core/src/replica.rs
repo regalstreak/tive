@@ -2000,7 +2000,7 @@ impl Replica {
                 self.pages = parse(&frame["pages"]);
                 vec![Change::Pages]
             }
-            "page_picture" | "page_opened" | "page_pointed" => vec![Change::Page(frame)],
+            "page_picture" | "page_opened" | "page_pointed" | "page_asks" => vec![Change::Page(frame)],
             "plugins" => {
                 self.plugins = parse(&frame["plugins"]);
                 self.openers = parse(&frame["openers"]);

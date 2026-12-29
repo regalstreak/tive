@@ -124,6 +124,26 @@ fn agents_browse_without_an_app_and_apps_can_watch() {
     assert_eq!(tive(&["eval", "innerWidth + ' ' + innerHeight"]).1.trim(), "390 844");
     assert!(tive(&["size", "computer"]).0 && !tive(&["size", "huge"]).0);
 
+    // What the page asks is asked of whoever looks and can answer; else it is a no.
+    let asks = "setTimeout(() => { document.title = 'said ' + confirm('Sure?') }); 1";
+    let said = |wanted: &str| {
+        let heard = (0..40).any(|_| {
+            std::thread::sleep(std::time::Duration::from_millis(100));
+            tive(&["eval", "document.title"]).1.trim() == wanted
+        });
+        assert!(heard, "{wanted}");
+    };
+    let from = app.mark();
+    tive(&["eval", asks]);
+    said("said false");
+    app.send(json!({"type": "page_view", "page": id, "width": 600, "height": 400, "answers": true}));
+    app.wait_type(from, "page_picture");
+    let from = app.mark();
+    tive(&["eval", asks]);
+    assert_eq!(app.wait_type(from, "page_asks")["text"], "Sure?");
+    app.send(json!({"type": "page_answer", "page": id, "yes": true}));
+    said("said true");
+
     // Someone points at the button.
     tive(&["eval", "document.querySelector('input').value = 'Zed'"]);
     let point = |app: &mut support::Client, what: &str| {

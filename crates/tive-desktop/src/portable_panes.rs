@@ -323,6 +323,11 @@ impl Web {
         self.tell(json!({"type": "page_point", "do": what, "ask": id}));
     }
 
+    /// What the page asked, answered by the user.
+    pub fn answer(&self, yes: bool) {
+        self.tell(json!({"type": "page_answer", "yes": yes}));
+    }
+
     pub fn pointed(&self, frame: &Value) {
         let asker = frame["ask"].as_u64().and_then(|id| self.askers.borrow_mut().remove(&id));
         if let Some(asker) = asker {
@@ -387,7 +392,7 @@ impl Web {
             ((width / zoom) as u32, (height / zoom) as u32, (window.scale_factor() * zoom * 100.) as u32, is_phone);
         if view.0 > 0 && view.1 > 0 && self.view.replace(Some(view)) != Some(view) {
             self.tell(json!({"type": "page_view", "width": view.0, "height": view.1,
-                "scale": f64::from(view.2) / 100., "phone": is_phone}));
+                "scale": f64::from(view.2) / 100., "phone": is_phone, "answers": true}));
         }
     }
 

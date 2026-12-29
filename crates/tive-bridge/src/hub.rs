@@ -4257,7 +4257,7 @@ impl State {
                 self.send(conn, &wire);
             }
             "page_open" | "page_view" | "page_got" | "page_leave" | "page_go" | "page_input" | "page_close"
-            | "page_point" => {
+            | "page_point" | "page_answer" => {
                 let folder = (kind == "page_open").then(|| self.project_of(&sid, &command)).flatten();
                 let folder = folder.map(|folder| folder.to_string_lossy().into_owned());
                 self.pages.ask(crate::pages::Ask { conn, folder, by: None, command });

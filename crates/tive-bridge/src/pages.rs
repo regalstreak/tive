@@ -28,6 +28,8 @@ const PICK: &str = include_str!("../../tive-desktop/src/pick.js");
 const PATIENCE: Duration = Duration::from_secs(15);
 const STEP: Duration = Duration::from_millis(150);
 const ANSWERS: Duration = Duration::from_secs(20);
+/// A page stands still while it waits for the user.
+const ASKS: Duration = Duration::from_secs(60);
 /// Pictures are not worth more than this on any screen.
 const LARGEST: f64 = 2600.;
 
@@ -263,6 +265,8 @@ fn ended(tools: &Tools, events: &UnboundedSender<Value>) {
 }
 
 struct Viewer {
+    /// It can show what a page asks, and answer.
+    answers: bool,
     /// It has not said that the last picture arrived.
     behind: bool,
 }
@@ -282,6 +286,8 @@ struct Page {
     viewers: HashMap<u64, Viewer>,
     /// The number of a picture that the browser waits to hear about.
     shown: Option<Value>,
+    /// It waits for an answer of the user.
+    is_asking: bool,
 }
 
 #[derive(Default)]
@@ -352,6 +358,12 @@ impl Pages {
             "page_input" => {
                 if let Ok((tools, session)) = self.session(id) {
                     input(&tools, &session, &ask.command);
+                }
+                return;
+            }
+            "page_answer" => {
+                if let Ok((_, session)) = self.session(id) {
+                    self.answer(&session, ask.command["yes"] == true);
                 }
                 return;
             }
@@ -454,8 +466,17 @@ impl Pages {
             }
             "Page.javascriptDialogOpening" => {
                 let Some(tools) = locked(&self.state).tools.clone() else { return };
-                // Nobody may be there to ask: what only tells goes on, the rest is a no.
                 let goes_on = matches!(text_of(params, "type"), "alert" | "beforeunload");
+                // Whoever looks at it is asked, and nothing is a no as well.
+                if text_of(params, "type") == "confirm" && self.asks(session, text_of(params, "message")) {
+                    let (pages, session) = (self.clone(), session.to_owned());
+                    tokio::spawn(async move {
+                        tokio::time::sleep(ASKS).await;
+                        pages.answer(&session, false);
+                    });
+                    return;
+                }
+                // Nobody may be there to ask: what only tells goes on, the rest is a no.
                 tools.send(Some(session), "Page.handleJavaScriptDialog", json!({"accept": goes_on}));
                 let said = format!("The page says: {}", text_of(params, "message"));
                 self.each_viewer(session, |_| json!({"type": "toast", "text": said}));
@@ -470,6 +491,31 @@ impl Pages {
         let Some((id, page)) = state.pages.iter().find(|(_, page)| page.session == session) else { return };
         for conn in page.viewers.keys() {
             self.hub.send(Msg::Reply { conn: *conn, frame: frame(id) });
+        }
+    }
+
+    /// Hands a question of a page to those who look and can answer. False if there is nobody.
+    fn asks(&self, session: &str, question: &str) -> bool {
+        let mut state = locked(&self.state);
+        let Some((id, page)) = state.pages.iter_mut().find(|(_, page)| page.session == session) else { return false };
+        let who: Vec<_> = page.viewers.iter().filter(|(_, viewer)| viewer.answers).map(|(conn, _)| *conn).collect();
+        page.is_asking = !who.is_empty();
+        for conn in &who {
+            let frame = json!({"type": "page_asks", "page": id, "text": question});
+            self.hub.send(Msg::Reply { conn: *conn, frame });
+        }
+        !who.is_empty()
+    }
+
+    /// The first answer counts.
+    fn answer(&self, session: &str, yes: bool) {
+        let mut state = locked(&self.state);
+        let tools = state.tools.clone();
+        let page = state.pages.values_mut().find(|page| page.session == session);
+        if page.is_some_and(|page| std::mem::take(&mut page.is_asking))
+            && let Some(tools) = tools
+        {
+            tools.send(Some(session), "Page.handleJavaScriptDialog", json!({"accept": yes}));
         }
     }
 
@@ -571,6 +617,7 @@ impl Pages {
             can: (false, false),
             viewers: HashMap::new(),
             shown: None,
+            is_asking: false,
         };
         let id = uuid::Uuid::new_v4().to_string();
         let mut state = locked(&self.state);
@@ -666,7 +713,7 @@ impl Pages {
                 {
                     let mut state = locked(&self.state);
                     let page = state.pages.get_mut(id).ok_or("there is no such page")?;
-                    page.viewers.insert(conn, Viewer { behind: false });
+                    page.viewers.insert(conn, Viewer { behind: false, answers: command["answers"] == true });
                     downloads(&tools, true);
                     page.shown = None;
                 }

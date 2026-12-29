@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 
 use serde_json::{Value, json};
 
+use super::long::Long;
 use super::table::{Bytes, Table, sheets};
 use super::{About, Out, Shown, grouped, plain, size, when};
 use crate::archive::{self, INSIDE, is_archive};
@@ -48,7 +49,9 @@ enum Content {
     Book { names: Vec<String>, at: usize, sheets: Vec<Table> },
     Json(Box<Json>),
     Archive(Box<Archive>),
-    Text { text: String, language: String, is_cut: bool },
+    Text { text: String, language: String },
+    /// More than is sent at once.
+    Long(Box<Long>),
     Bytes(Bytes),
 }
 
@@ -110,17 +113,18 @@ fn load(path: &Path, entry: &str) -> anyhow::Result<Content> {
         }
         "json" => match serde_json::from_slice(&whole(&bytes)?) {
             Ok(value) => Content::Json(Box::new(Json::new(value))),
-            Err(_) => written(&bytes, &name),
+            Err(_) => written(bytes, &name),
         },
-        _ if is_text(&bytes) => written(&bytes, &name),
+        _ if is_text(&bytes) => written(bytes, &name),
         _ => Content::Bytes(bytes),
     })
 }
 
-fn written(bytes: &[u8], name: &str) -> Content {
-    let is_cut = bytes.len() > LARGEST_TEXT;
-    let text = String::from_utf8_lossy(&bytes[..bytes.len().min(LARGEST_TEXT)]);
-    Content::Text { text: plain(&text), language: ending(name), is_cut }
+fn written(bytes: Bytes, name: &str) -> Content {
+    if bytes.len() > LARGEST_TEXT {
+        return Content::Long(Box::new(Long::new(bytes)));
+    }
+    Content::Text { text: plain(&String::from_utf8_lossy(&bytes)), language: ending(name) }
 }
 
 impl Json {
@@ -344,9 +348,13 @@ impl Viewer {
                     ),
                 )
             }
-            Content::Text { text, is_cut, .. } => (
+            Content::Text { text, .. } => ("Text".into(), format!("{} lines", grouped(text.lines().count()))),
+            Content::Long(long) => (
                 "Text".into(),
-                if *is_cut { "The first 2 MB".into() } else { format!("{} lines", grouped(text.lines().count())) },
+                match long.filter.is_empty() {
+                    true => format!("{} lines", grouped(long.whole())),
+                    false => format!("{} of {} lines", grouped(long.count()), grouped(long.whole())),
+                },
             ),
             Content::Bytes(bytes) => ("Bytes".into(), size(bytes.len() as u64)),
         }
@@ -507,6 +515,11 @@ impl Viewer {
             Content::Text { text, language, .. } => {
                 vec![json!({"type": "code", "text": text, "language": language, "grow": true})]
             }
+            Content::Long(long) => {
+                let list = json!({"type": "table", "id": "lines", "grow": true, "count": long.count(), "version": self.version,
+                    "empty": "No line has that", "columns": [{"title": "", "width": 8, "mono": true}, {"title": "Text", "width": 120, "mono": true}]});
+                vec![search(&long.filter, "Find lines"), list]
+            }
             Content::Bytes(bytes) => {
                 vec![json!({"type": "table", "id": "bytes", "grow": true, "count": bytes.len().div_ceil(self.across()),
                 "version": self.across(), "columns": [{"title": "At", "width": 9, "mono": true}, {"title": "Bytes", "width": self.across() * 3, "mono": true},
@@ -554,6 +567,7 @@ impl Shown for Viewer {
                 })
                 .collect()
             }
+            (Content::Long(long), _) => long.rows(from, count),
             (Content::Json(json), "tree") => {
                 items(&json.lines[from.min(json.lines.len())..], false).take(count).collect()
             }
@@ -614,6 +628,8 @@ impl Shown for Viewer {
                 if let Content::Archive(archive) = &mut self.content {
                     text(value).clone_into(&mut archive.filter);
                     archive.unfold();
+                } else if let Content::Long(long) = &mut self.content {
+                    long.filter(text(value).trim());
                 } else if let Some(table) = self.table() {
                     table.filter(text(value).trim());
                 }

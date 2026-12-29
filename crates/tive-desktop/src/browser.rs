@@ -671,6 +671,14 @@ impl Workspace {
         if frame["type"] == "page_opened" {
             return web.opened(frame["page"].as_str().unwrap_or_default());
         }
+        if frame["type"] == "page_asks" {
+            let address = web.visit().address;
+            let site = address.split("://").nth(1).and_then(|rest| rest.split('/').next()).unwrap_or_default().to_owned();
+            let question = frame["text"].as_str().unwrap_or_default();
+            let level = gpui::PromptLevel::Info;
+            let answer = window.prompt(level, &format!("{site} asks"), Some(question), &["OK", "Cancel"], cx);
+            return cx.spawn(async move |_, _| web.answer(answer.await == Ok(0))).detach();
+        }
         if frame["type"] == "page_pointed" {
             return web.pointed(frame);
         }

@@ -937,6 +937,12 @@ impl Workspace {
                     .gap(px(12.))
                     .child(ui::file_icon(&shown.path, &theme).size(px(44.)))
                     .child(div().text_color(theme.muted).child(format!("Cannot be shown here · {}", weight(*size))))
+                    .child({
+                        let path = shown.path.clone();
+                        ui::button("inside-file", "Look inside", &theme).on_click(cx.listener(move |this, _, _, cx| {
+                            this.command("open_file", json!({"path": path, "with": "viewer"}), cx);
+                        }))
+                    })
                     .children(self.is_here().then(|| {
                         reveal.on_click(cx.listener(move |this, _, _, cx| {
                             if let Some(folder) = this.files.as_ref().and_then(|files| files.folder.as_ref()) {
