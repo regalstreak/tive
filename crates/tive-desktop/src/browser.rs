@@ -776,7 +776,8 @@ impl Workspace {
 
     /// The same of the page that the tool shows.
     pub fn still_of_browser(&self) -> Option<std::sync::Arc<gpui::RenderImage>> {
-        self.browser.as_ref()?.web()?.glance()
+        let tab = self.browser.as_ref()?.tab().filter(|tab| tab.has_page())?;
+        tab.web.as_ref()?.glance()
     }
 
     pub fn stop_glancing(&self) {

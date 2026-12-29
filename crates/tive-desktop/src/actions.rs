@@ -232,10 +232,14 @@ impl Workspace {
             }
             "say" => self.compose(said, window, cx),
             "page" => {
+                // As typed into the field, where nobody writes the start of it.
+                let Some(address) = crate::browser::address(said) else {
+                    return self.show_toast(format!("“{said}” is no address"), cx);
+                };
                 if !self.shows_tool(Tool::Browser) {
                     self.show_tool(Tool::Browser, window, cx);
                 }
-                self.visit(said, window, cx);
+                self.visit(&address, window, cx);
             }
             "file" => self.open_path(said, window, cx),
             "mode" => {
