@@ -87,7 +87,7 @@ data class Part(val of: JsonObject) {
         "column" -> grow || children.any { it.grows }
         // In a row, a column that grows does so sideways.
         "row" -> children.any { child -> if (child.type == "column") child.children.any { it.grows } else child.grows }
-        "list", "table", "code", "diff", "picture" -> grow
+        "list", "table", "code", "diff", "picture", "drawing", "block" -> grow
         else -> false
     }
 }
@@ -136,10 +136,12 @@ val LocalHeld = staticCompositionLocalOf<Held> { error("only in a view") }
 val LocalInForm = staticCompositionLocalOf { false }
 
 @Composable
-fun ViewTree(held: Held, tree: Part) = CompositionLocalProvider(LocalHeld provides held) {
+fun ViewTree(held: Held, tree: Part, inside: Boolean = false) = CompositionLocalProvider(LocalHeld provides held) {
     val focus = LocalFocusManager.current
     SideEffect { held.hideKeyboard = { focus.clearFocus() } }
     val edges = Modifier.fillMaxSize().padding(horizontal = 14.dp)
+    if (inside) return@CompositionLocalProvider if (tree.grows) PartView(tree, "", edges.padding(vertical = 10.dp))
+    else Column(edges.verticalScroll(rememberScrollState()).padding(vertical = 10.dp)) { PartView(tree, "", Modifier.fillMaxWidth()) }
     if (tree.grows) PartView(tree, "", edges.padding(bottom = 8.dp).navigationBarsPadding())
     else Column(edges.verticalScroll(rememberScrollState()).padding(bottom = 32.dp).navigationBarsPadding()) { PartView(tree, "", Modifier.fillMaxWidth()) }
 }
@@ -186,6 +188,10 @@ fun PartView(part: Part, at: String, modifier: Modifier = Modifier) {
         "list" -> Things(part, key, modifier)
         "table" -> Grid(part, key, modifier)
         "board" -> Board(part, key, modifier)
+        "drawing" -> DrawingPart(part, modifier)
+        "block" -> Box(if (part.grow) modifier.fillMaxSize() else modifier.fillMaxWidth().height((part.number("height") ?: 260.0).dp)) {
+            HeldInside(part, Modifier.fillMaxSize().lit(Lit.Card, RoundedCornerShape(16.dp)).clip(RoundedCornerShape(16.dp)))
+        }
         // From a newer kit, or a mistake that is in the log.
         else -> {}
     }

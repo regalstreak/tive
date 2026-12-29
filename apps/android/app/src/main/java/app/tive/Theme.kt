@@ -178,12 +178,13 @@ fun Txt(
 
 private val paths = HashMap<String, Path>()
 
+/** On a ground of 24 by 24. */
+fun iconPath(name: String) = paths.getOrPut(name) { PathParser().parsePathString(ICONS[name] ?: ICONS.getValue("terminal")).toPath() }
+
 /** The marks of agents are among the icons, as `agent-codex`. */
 @Composable
 fun Icon(name: String, modifier: Modifier = Modifier, size: Dp = 18.dp, color: Color = colors.muted) {
-    val path = remember(name) {
-        paths.getOrPut(name) { PathParser().parsePathString(ICONS[name] ?: ICONS.getValue("terminal")).toPath() }
-    }
+    val path = remember(name) { iconPath(name) }
     Canvas(modifier.size(size)) {
         scale(this.size.width / 24f, Offset.Zero) {
             drawPath(path, color, style = Stroke(1.8f, cap = StrokeCap.Round, join = StrokeJoin.Round))

@@ -13,7 +13,7 @@ struct ViewsPage: View {
                     let at = views.firstIndex(of: view) ?? 0
                     store.chooseView((at + 1 < views.count ? views[at + 1] : at > 0 ? views[at - 1] : nil)?.id)
                     store.closeView(view.id, view.title)
-                }, onNew: { store.chooseView(nil) }).padding(.bottom, 4)
+                }, onNew: { store.chooseView(nil) }).frame(maxWidth: .infinity, alignment: .leading).padding(.bottom, 4)
             }
             Group { if let chosen { One(view: chosen).id(chosen.id) } else { Launcher() } }.transition(.opacity).frame(maxWidth: .infinity, maxHeight: .infinity)
         }
@@ -31,6 +31,10 @@ private struct One: View {
     var body: some View {
         VStack(spacing: 0) {
             if let problem = view.problem { broken(problem) }
+            // What it offers as a whole.
+            if let menu = store.trees[view.id]?.parts("menu"), !menu.isEmpty {
+                RoundButton("more", "What it offers", size: 34, glyph: 17) { store.held(view.id, nav).menu(view.title, menu) }.frame(maxWidth: .infinity, alignment: .trailing).padding(.trailing, 6)
+            }
             if let tree = store.trees[view.id] {
                 // Something in it that is wider than the screen must not move the page.
                 Color.clear.overlay(alignment: .topLeading) { ViewTree(tree: tree).environment(store.held(view.id, nav)) }.clipped()

@@ -168,7 +168,7 @@ struct Arrow: View {
     var body: some View { Icon("right", size, .faint).rotationEffect(.degrees(open ? 90 : 0)).animation(.glide, value: open) }
 }
 
-private struct Outline: Shape {
+struct Outline: Shape {
     let name: String
     nonisolated(unsafe) private static let known = NSCache<NSString, UIBezierPath>()
 
