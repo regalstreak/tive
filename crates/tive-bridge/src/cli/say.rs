@@ -1,4 +1,5 @@
 //! `tive say` and `tive notice`: what a script in a terminal has to say to the user.
+//! And `tive selected`: what the user looks at.
 
 use serde_json::json;
 
@@ -28,5 +29,18 @@ pub async fn run(mut bridge: Bridge, tool: &str, mut words: Words, out: &Out) ->
     let says = json!({"terminal": terminal, "stand": stand, "progress": progress, "message": message});
     bridge.ask("terminal_says", says).await?;
     out.value(&json!({"terminal": terminal, "stand": stand}));
+    Ok(())
+}
+
+pub async fn selected(mut bridge: Bridge, words: Words, out: &Out) -> anyhow::Result<()> {
+    words.nothing_left("selected")?;
+    let said = bridge.ask("selected", json!({})).await?;
+    out.value(&json!({"path": said["path"], "lines": said["lines"]}));
+    match (said["path"].as_str(), said["lines"][0].as_u64(), said["lines"][1].as_u64()) {
+        (Some(path), Some(first), Some(last)) if last > first => out.line(format!("{path}:{first}-{last}")),
+        (Some(path), Some(first), _) => out.line(format!("{path}:{first}")),
+        (Some(path), ..) => out.line(path),
+        _ => out.line("no file is open"),
+    }
     Ok(())
 }

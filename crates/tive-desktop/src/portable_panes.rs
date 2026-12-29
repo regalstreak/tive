@@ -54,6 +54,11 @@ impl Editor {
         *self.start.borrow_mut() = Some(text.to_owned());
     }
 
+    /// Not here yet.
+    pub fn find(&self, _: bool) -> bool {
+        false
+    }
+
     pub fn undo(&self, _: bool) {}
 
     pub fn set_visible(&self, visible: bool) {

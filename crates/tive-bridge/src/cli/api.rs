@@ -321,6 +321,14 @@ pub const METHODS: &[Method] = &[
         asks: false,
     },
     Method {
+        name: "selected",
+        about: "The file that the user looks at in the app, and the lines they chose in it.",
+        params: &[],
+        answer: "path, in the project or whole; lines: the first and the last, or null",
+        example: "{}",
+        asks: false,
+    },
+    Method {
         name: "terminal_new",
         about: "Starts a terminal, or runs a command in one, and answers its id.",
         params: &[

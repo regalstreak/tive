@@ -22,6 +22,7 @@ use crate::input::{InputEvent, TextInput};
 use crate::motion::{self, FADE, SHIFT};
 use crate::panel::{EDGE, Tool};
 use crate::panes::{Editor, Viewer};
+use crate::parts::DraggedFile;
 use crate::prefs::Prefs;
 use crate::theme::{MONO, Theme};
 use crate::transcript::{Transcript, decode_picture, picture_of};
@@ -81,6 +82,10 @@ struct Shown {
     selected: Option<(usize, usize)>,
     /// Its text is in the editor.
     editing: bool,
+    /// Someone else changed it since it is being written here.
+    is_behind: bool,
+    /// The line that it was opened for, until it is there.
+    wants_line: Option<usize>,
     scroll: UniformListScrollHandle,
 }
 
@@ -95,6 +100,8 @@ impl Shown {
             as_source: false,
             selected: None,
             editing: false,
+            is_behind: false,
+            wants_line: None,
             scroll: UniformListScrollHandle::new(),
         }
     }
@@ -287,7 +294,7 @@ impl Workspace {
         }
         let mut asks: Vec<_> = files.open.iter().map(|path| ("list_files", path.clone())).collect();
         asks.push(("list_files", String::new()));
-        asks.extend(files.shown.iter().filter(|s| !s.editing).map(|shown| ("read_file", shown.path.clone())));
+        asks.extend(files.shown.iter().map(|shown| ("read_file", shown.path.clone())));
         for (kind, path) in asks {
             self.command(kind, json!({"path": path, "byAddress": true}), cx);
         }
@@ -331,16 +338,26 @@ impl Workspace {
         let modified = frame["modified"].as_u64().unwrap_or(0);
         if frame["type"] == "file_saved" {
             match problem {
-                Some(why) => self.show_toast(format!("Not saved: {why}"), cx),
+                Some(why) => {
+                    shown.is_behind = frame["changed"] == true;
+                    self.show_toast(format!("Not saved: {why}"), cx)
+                }
                 None => {
-                    shown.modified = modified;
+                    (shown.modified, shown.is_behind) = (modified, false);
                     self.show_toast("Saved".into(), cx);
                 }
             }
             return cx.notify();
         }
-        // It is being written; what is on disk matters again when saving.
-        if shown.editing || (shown.modified == modified && problem.is_none()) {
+        // It is being written; what is on disk is only told of.
+        if shown.editing {
+            let is_behind = problem.is_none() && modified != shown.modified;
+            if std::mem::replace(&mut shown.is_behind, is_behind) != is_behind {
+                cx.notify();
+            }
+            return;
+        }
+        if shown.modified == modified && problem.is_none() {
             return;
         }
         shown.modified = modified;
@@ -371,6 +388,10 @@ impl Workspace {
                     )))),
                     _ => None,
                 };
+                if let Some(line) = shown.wants_line.take().filter(|line| *line < lines.len()) {
+                    (shown.as_source, shown.selected) = (true, Some((line, line)));
+                    shown.scroll.scroll_to_item(line, gpui::ScrollStrategy::Center);
+                }
                 Content::Text(Rc::new(lines.into_iter().map(|(line, colors)| (line.into(), colors)).collect()))
             }
             () if frame["data"].is_string() => {
@@ -383,12 +404,27 @@ impl Workspace {
 
     /// Opens a file in the panel, from wherever it was clicked.
     pub fn show_file(&mut self, path: &str, window: &mut Window, cx: &mut Context<Self>) {
+        self.show_file_at(path, None, window, cx);
+    }
+
+    /// At a line, counted from 1.
+    pub fn show_file_at(&mut self, path: &str, line: Option<usize>, window: &mut Window, cx: &mut Context<Self>) {
         self.show_tool(Tool::Files, window, cx);
         // Those of the project are called as they are in the tree.
         let folder = self.files.as_ref().and_then(|files| files.folder.clone()).unwrap_or_default();
         let inside = path.strip_prefix(&folder).filter(|_| !folder.is_empty());
         let inside = inside.and_then(|path| path.strip_prefix(['/', '\\'])).unwrap_or(path).to_owned();
         self.read_file(&inside, cx);
+        if let Some(shown) = self.files.as_mut().and_then(|files| files.shown.as_mut()) {
+            shown.wants_line = line.and_then(|line| line.checked_sub(1)).filter(|_| shown.path == inside);
+        }
+    }
+
+    /// For agents that ask what is looked at.
+    fn tell_selected(&mut self, cx: &mut Context<Self>) {
+        let shown = self.files.as_ref().and_then(|files| files.shown.as_ref());
+        let lines = shown.and_then(|shown| shown.selected).map(|(a, b)| [a.min(b) + 1, a.max(b) + 1]);
+        self.command("looking_at", json!({"path": shown.map(|shown| &shown.path), "lines": lines}), cx);
     }
 
     fn read_file(&mut self, path: &str, cx: &mut Context<Self>) {
@@ -397,6 +433,7 @@ impl Workspace {
             return self.show_toast("Save or cancel what you are writing first".into(), cx);
         }
         files.shown = Some(Shown::new(path));
+        self.tell_selected(cx);
         self.ask_for_file(path, cx);
         cx.notify();
     }
@@ -523,6 +560,7 @@ impl Workspace {
             };
             cx.notify();
         }
+        self.tell_selected(cx);
     }
 
     /// Puts the chosen lines, or else the name of the file, into the message.
@@ -573,6 +611,17 @@ impl Workspace {
         cx.notify();
     }
 
+    /// The search of the editor, if a file is being written. False if not.
+    pub fn find_in_file(&self, replaces: bool) -> bool {
+        let editor = self.files.as_ref().and_then(Files::editor).filter(|editor| editor.has_keyboard() || replaces);
+        editor.is_some_and(|editor| editor.find(replaces))
+    }
+
+    /// Of a palette or a selection: as it is, whoever else could show it.
+    pub fn open_plain(&mut self, path: &str, window: &mut Window, cx: &mut Context<Self>) {
+        self.show_file(path, window, cx);
+    }
+
     /// Leaves the editor. What was not saved is gone, as the button says.
     fn stop_editing_file(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(files) = self.files.as_mut() else { return };
@@ -596,10 +645,15 @@ impl Workspace {
     }
 
     pub fn save_file(&mut self, cx: &mut Context<Self>) {
+        self.save_file_over(false, cx);
+    }
+
+    /// With `anyway` also over what someone else wrote meanwhile.
+    fn save_file_over(&mut self, anyway: bool, cx: &mut Context<Self>) {
         let Some(files) = &mut self.files else { return };
         let Some(text) = files.editor().map(Editor::text) else { return };
         if let Some(shown) = &mut files.shown {
-            let command = json!({"path": shown.path, "text": text, "modified": shown.modified});
+            let command = json!({"path": shown.path, "text": text, "modified": shown.modified, "anyway": anyway});
             shown.text = text;
             self.command("write_file", command, cx);
         }
@@ -696,6 +750,8 @@ impl Workspace {
         // Found files say where they are, after their name.
         let (folder, name) = row.name.rsplit_once('/').unwrap_or(("", &row.name));
         let path = row.path.clone();
+        let project = self.files.as_ref().and_then(|files| files.folder.clone()).unwrap_or_default();
+        let whole = Path::new(&project).join(&row.path);
         div()
             .h(px(ROW))
             .px(px(EDGE))
@@ -720,6 +776,8 @@ impl Workspace {
                     .when(!folder.is_empty(), |d| {
                         d.child(div().min_w_0().truncate().text_color(theme.faint).child(folder.to_owned()))
                     })
+                    .on_drag(DraggedFile::new(whole), |file, _, _, cx| cx.new(|_| file.clone()))
+                    .external_drag_payload(|file: &DraggedFile, _, _| file.payload())
                     .on_click(cx.listener(move |this, _, _, cx| this.open_row(&path, cx))),
             )
             .into_any_element()
@@ -761,6 +819,7 @@ impl Workspace {
                         if let Some(files) = &mut this.files {
                             files.shown = None;
                         }
+                        this.tell_selected(cx);
                         cx.notify();
                     },
                 )))
@@ -771,7 +830,14 @@ impl Workspace {
             .when(!editing, |d| {
                 let label = if shown.selected.is_some() { "Add lines to message" } else { "Add to message" };
                 let is_text = matches!(shown.content, Content::Text(_));
-                d.when(shown.page.is_some(), |d| {
+                let is_site = ["html", "htm"].contains(&shown.path.rsplit('.').next().unwrap_or_default());
+                let site = shown.path.clone();
+                d.when(is_site, |d| {
+                    d.child(small("open-page", "Open as a page").on_click(cx.listener(move |this, _, _, cx| {
+                        this.command("page_file", json!({"path": site}), cx);
+                    })))
+                })
+                .when(shown.page.is_some(), |d| {
                     let label = if shown.as_source { "Preview" } else { "Source" };
                     d.child(small("turn-page", label).on_click(cx.listener(|this, _, _, cx| this.turn_page(cx))))
                 })
@@ -794,6 +860,13 @@ impl Workspace {
                             ),
                     )
                 })
+            })
+            .when(editing && shown.is_behind, |d| {
+                let says = div().flex_none().text_size(px(12.)).text_color(theme.accent).child("Changed meanwhile");
+                d.child(says).child(
+                    small("save-anyway", "Save over it")
+                        .on_click(cx.listener(|this, _, _, cx| this.save_file_over(true, cx))),
+                )
             })
             .when(editing, |d| {
                 d.child(

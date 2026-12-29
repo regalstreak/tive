@@ -495,6 +495,9 @@ with the bridge, and are the same on every device. The bridge keeps the last
   line. Letters come by way of the system's keyboard (`EntityInputHandler`), so accents and other scripts work. With Shift the mouse
   always selects; with Option a box.
 - **New terminals** start as `terminals {program, env, follows}` of the settings says (`shells::Usual`).
+- **Paths** (`quick_look.rs` on the desktop): one is put where one types, from those used before or by search, and a file is looked at
+  over all else. Files of the tree can be dragged into terminals, the message and other apps. The app tells the bridge which file is
+  looked at (`looking_at`), and `tive selected` says so to agents of that project.
 - **Undo close.** `terminal_close` with `undo` (what the apps send) takes a terminal out of sight
   and lets it go on for a minute; the app that closed it gets `terminal_closed {terminal, name}`
   and offers `terminal_reopen`, which puts it back in its tab and its split. Without `undo`, as
@@ -895,6 +898,13 @@ names another program.
 - **Using one:** `page_input {do: move | down | up | scroll | text | key, x, y, ..}`, in points
   of the page and handled in order.
 - Agents have the same commands as with the Mac app, by the same scripts (`agents.js`).
+- **What a page says and loads:** `watch.js` runs before the scripts of every page, in both browsers, and keeps the console, errors
+  and requests in the page itself. `tive browser console` and `network` read it; a page could change it, so it is information like all else.
+- **Pointing at a thing:** `pick.js` runs apart from the page and says what was clicked: the way to it, its HTML and looks. The app
+  puts that and a picture of it into the message. For a page of the bridge the app sends `page_point {page, do: pick | picked | unpick}`.
+- **Sizes:** `Screen` in `browser.rs` shows a page at the size of a device, made smaller if it is wider than its room.
+- **Under menus** a page of the Mac app, which lies above all of ours, makes way for a picture of itself (`Web::set_covered`).
+- **Sign-ins of its own:** a project can have a store of cookies of its own on a Mac (`own_logins`). The bridge has one profile for all.
 
 ## 5n. Dictation (`speech.rs` and `ears.rs` in the bridge)
 

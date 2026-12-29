@@ -743,6 +743,8 @@ struct State {
     schedules: Schedules,
     link: crate::held::Link,
     shells: crate::shells::Shells,
+    /// The file that is looked at in an app, and its chosen lines, by project.
+    looked_at: HashMap<PathBuf, Value>,
     pages: crate::pages::Pages,
     /// The tabs and blocks of every project, which every device follows.
     layouts: layouts::Layouts,
@@ -889,6 +891,7 @@ pub async fn run(config: Config) -> anyhow::Result<()> {
             let (usual, returns) = (settings.terminals(), settings.returns());
             crate::shells::Shells::restore(link.clone(), &config.state_dir, &held, usual, returns, trusts)
         },
+        looked_at: HashMap::new(),
         layouts: layouts::Layouts::load(&config.state_dir),
         undo: undo::Undo::default(),
         costs: costs::Costs::default(),
@@ -4142,7 +4145,8 @@ impl State {
                         "read_file" => crate::files::read(&cwd, path, command["byAddress"] == true),
                         "fetch_file" => crate::files::part(&cwd, path, command["from"].as_u64().unwrap_or(0)),
                         _ => {
-                            let read_at = command["modified"].as_u64().unwrap_or(0);
+                            let read_at =
+                                (command["anyway"] != true).then(|| command["modified"].as_u64().unwrap_or(0));
                             crate::files::write(&cwd, path, text_of(&command, "text"), read_at)
                         }
                     };
@@ -4175,6 +4179,20 @@ impl State {
             "project" => {
                 let folder = self.project_of(&sid, &command);
                 self.send(conn, &json!({"type": "project", "id": id, "folder": folder}));
+            }
+            // What someone looks at in an app, for agents of that project that ask.
+            "looking_at" => {
+                if let Some(folder) = self.project_of(&sid, &command) {
+                    self.looked_at.insert(folder, json!({"path": command["path"], "lines": command["lines"]}));
+                }
+            }
+            "selected" => {
+                let folder = self.project_of(&sid, &command);
+                let mut frame = folder.as_ref().and_then(|folder| self.looked_at.get(folder)).cloned();
+                let frame = frame.get_or_insert_with(|| json!({"path": null, "lines": null}));
+                (frame["type"], frame["id"], frame["folder"]) = ("selected".into(), id, json!(folder));
+                let frame = frame.take();
+                self.send(conn, &frame);
             }
             // Where the browser finds a page of a project, which it does not get as a file.
             "page_file" => {

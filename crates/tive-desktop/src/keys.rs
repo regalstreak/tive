@@ -64,6 +64,9 @@ actions!(
         ResetTerminal,
         TypeInAll,
         OwnLogins,
+        InsertPath,
+        QuickLook,
+        ReplaceInFile,
         GoAnywhere,
         SaveLayout,
         UseLayout,
@@ -196,6 +199,9 @@ shortcuts! {
     "computer", "Switch computer", "", Some("computer"), ChooseComputer;
     "changes", "Show changes", "cmd-shift-g", Some("changes"), ToggleChanges;
     "panel", "Show or hide the side panel", "cmd-b", None, TogglePanel;
+    "insert-path", "Insert a path", "cmd-shift-i", Some("path"), InsertPath;
+    "quick-look", "Quick look at a file", "cmd-y", None, QuickLook;
+    "replace", "Replace in the file", "", None, ReplaceInFile;
     "files", "Show files", "cmd-shift-e", Some("files"), ShowFiles;
     "browser", "Show browser", "cmd-shift-l", Some("browser"), ShowBrowser;
     "own-logins", "Sign-ins of its own for this project's pages, or the shared ones", "", None, OwnLogins;
@@ -352,7 +358,8 @@ impl Shortcut {
             "voice" => "mic",
             "changes" => "changes",
             "panel" => "panel",
-            "files" => "folder",
+            "files" | "insert-path" => "folder",
+            "quick-look" => "eye",
             "browser" => "globe",
             "plugins" => "puzzle",
             "terminal-panel" => "terminal",

@@ -94,6 +94,8 @@ pub fn changes(replica: &Replica, live: Option<&Live>, changes: Vec<Change>, out
                 json!({"t": "program_says", "terminal": frame["terminal"], "name": frame["name"], "text": said,
                     "allowed": frame["allowed"] == true})
             }
+            // Only asked for on a computer.
+            Change::Site(_) => continue,
             // Handled before, as it has more to it than the replica knows.
             Change::Terminal(_)
             | Change::BrowserAsk(_)

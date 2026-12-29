@@ -45,6 +45,7 @@ mod pulls;
 mod quick;
 mod returns;
 mod roster;
+mod quick_look;
 mod schedules;
 use tive_core::service;
 mod settings;

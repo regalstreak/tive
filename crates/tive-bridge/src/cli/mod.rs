@@ -264,6 +264,7 @@ async fn command(mut words: Words, out: &Out) -> anyhow::Result<()> {
         "read" | "wait" | "tell" | "close" | "rename" => {
             commands::block(Bridge::connect().await?, &tool, words, out).await
         }
+        "selected" => say::selected(Bridge::connect().await?, words, out).await,
         "say" | "notice" => say::run(Bridge::connect().await?, &tool, words, out).await,
         "agents" => commands::agents(Bridge::connect().await?, words, out).await,
         "setup" => commands::setup(Bridge::connect().await?, words, out).await,

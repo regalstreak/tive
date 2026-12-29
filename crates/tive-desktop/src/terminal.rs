@@ -32,6 +32,7 @@ use crate::keys::{
 use crate::motion::{Glide, between};
 use crate::palette::Kind;
 use crate::panel::{EDGE, Held, Tool};
+use crate::parts::DraggedFile;
 use crate::prefs::Prefs;
 use crate::theme::Theme;
 use crate::transcript::decode_picture;
@@ -188,6 +189,20 @@ pub struct Terminal {
     is_known: bool,
     /// How many get what is typed here, if it is more than this one.
     together: usize,
+}
+
+/// Paths as a shell takes them.
+fn quoted(paths: &[std::path::PathBuf]) -> String {
+    let is_plain = |c: char| c.is_alphanumeric() || "/._-+=:,@%".contains(c);
+    let one = |path: &std::path::PathBuf| {
+        let path = path.to_string_lossy();
+        match path.chars().all(is_plain) {
+            true => path.into_owned(),
+            false if cfg!(windows) => format!("\"{path}\""),
+            false => format!("'{}'", path.replace('\'', r"'\''")),
+        }
+    };
+    paths.iter().map(one).collect::<Vec<_>>().join(" ")
 }
 
 /// Something for the bridge.
@@ -638,12 +653,7 @@ impl Terminal {
             _ => None,
         });
         if let Some(files) = files {
-            let quoted = files.iter().map(|path| path.to_string_lossy()).map(|path| match path.contains(' ') {
-                true => format!("\"{path}\""),
-                false => path.into_owned(),
-            });
-            let paths = quoted.collect::<Vec<_>>().join(" ");
-            return self.paste_in(&paths, cx);
+            return self.paste_in(&quoted(files), cx);
         }
         if let Some(text) = item.text().filter(|text| !text.is_empty()) {
             return self.paste_text(text, window, cx);
@@ -948,6 +958,18 @@ impl Render for Terminal {
             .size_full()
             .relative()
             .on_action(cx.listener(|this, _: &FindInChat, window, cx| this.show_find(window, cx)))
+            .drag_over::<gpui::ExternalPaths>(move |s, _, _, _| s.bg(theme.accent.opacity(0.1)))
+            .drag_over::<DraggedFile>(move |s, _, _, _| s.bg(theme.accent.opacity(0.1)))
+            .on_drop(cx.listener(|this, paths: &gpui::ExternalPaths, window, cx| {
+                cx.stop_propagation();
+                this.paste_in(&format!("{} ", quoted(paths.paths())), cx);
+                window.focus(&this.focus, cx);
+            }))
+            .on_drop(cx.listener(|this, file: &DraggedFile, window, cx| {
+                cx.stop_propagation();
+                this.paste_in(&format!("{} ", quoted(std::slice::from_ref(&file.path))), cx);
+                window.focus(&this.focus, cx);
+            }))
             .on_action(cx.listener(|this, _: &ClearTerminal, _, cx| this.clear(false, cx)))
             .on_action(cx.listener(|this, _: &ResetTerminal, _, cx| this.clear(true, cx)))
             .child(screen_of)
@@ -1405,7 +1427,41 @@ impl Workspace {
         let shell = replica.terminals.iter().find(|shell| command["terminal"] == *shell.id);
         let at = shell.and_then(|shell| shell.at.clone()).filter(|_| !path.starts_with(['/', '~']));
         let path = at.map_or_else(|| path.to_owned(), |at| format!("{}/{path}", at.trim_end_matches('/')));
-        self.open_path(&path, window, cx);
+        let line = command["line"].as_u64().map(|line| line as usize);
+        self.open_path_at(&path, line, window, cx);
+    }
+
+    /// The one with the keyboard, wherever it is.
+    pub fn terminal_in_use(&self, window: &Window, cx: &Context<Self>) -> Option<String> {
+        self.terminals
+            .all
+            .iter()
+            .find(|(_, terminal)| terminal.read(cx).focus.is_focused(window))
+            .map(|(id, _)| id.clone())
+    }
+
+    pub fn type_path(&mut self, id: &str, path: std::path::PathBuf, cx: &mut Context<Self>) {
+        if let Some(terminal) = self.terminals.all.get(id) {
+            terminal.update(cx, |terminal, cx| terminal.paste_in(&format!("{} ", quoted(&[path])), cx));
+        }
+    }
+
+    pub fn return_to(&mut self, id: String) {
+        self.focus_shell(id);
+    }
+
+    /// A path that is selected in the terminal in use, from where its shell is.
+    pub fn selected_path(&self, window: &Window, cx: &Context<Self>) -> Option<String> {
+        let id = self.terminal_in_use(window, cx)?;
+        let text = self.terminals.all.get(&id)?.read(cx).selected()?;
+        let text = text.trim().trim_matches(['\'', '"']);
+        // Without the number of a line after it.
+        let path = text.trim_end_matches(|c: char| c.is_ascii_digit() || c == ':').to_owned();
+        let path = if path.is_empty() || !text[path.len()..].starts_with(':') { text.to_owned() } else { path };
+        let shell = self.transcript.read(cx).replica.terminals.iter().find(|shell| shell.id == id)?;
+        let at = shell.at.as_ref().filter(|_| !path.starts_with(['/', '~']));
+        let is_one = !path.is_empty() && !path.contains('\n') && path.len() < 1000;
+        is_one.then(|| at.map_or(path.clone(), |at| format!("{}/{path}", at.trim_end_matches('/'))))
     }
 
     pub fn port_of(&self, id: &str, cx: &gpui::App) -> Option<u16> {
@@ -2167,6 +2223,13 @@ impl Workspace {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    #[cfg(not(windows))]
+    fn paths_are_written_for_a_shell() {
+        let paths = ["/a/b.txt", "/a b/$HOME/it's"].map(std::path::PathBuf::from);
+        assert_eq!(super::quoted(&paths), r"/a/b.txt '/a b/$HOME/it'\''s'");
+    }
+
     #[test]
     fn a_line_grows_with_the_text() {
         assert_eq!(super::line(12., 1.42), 17.);

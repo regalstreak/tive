@@ -90,6 +90,8 @@ pub enum Change {
     WentBack(String),
     /// `terminal_started`, `terminal_output` or `terminal_size`.
     Terminal(Value),
+    /// Where a page of the project is, that was asked for.
+    Site(String),
     /// A program in a terminal has something to tell: `terminal_notice`.
     TerminalNotice(Value),
     /// This device closed a terminal, by id and name. `terminal_reopen` brings it back.
@@ -2053,6 +2055,7 @@ impl Replica {
             // Goes on while another chat is open.
             "file_part" => vec![Change::File(frame)],
             "folder" | "file" | "file_saved" if ours => vec![Change::File(frame)],
+            "page_file" => vec![Change::Site(parse(&frame["address"]))],
             "schedule_saved" => vec![Change::ScheduleSaved],
             "schedule_ran" => {
                 let why = frame["skipped"].as_str().or(frame["error"].as_str());

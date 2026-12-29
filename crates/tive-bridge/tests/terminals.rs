@@ -276,10 +276,31 @@ fn files_are_listed_read_and_saved() {
     app.send(json!({"type": "read_file", "sid": sid, "path": "a.txt"}));
     let file = app.wait_type(from, "file");
     assert_eq!(file["text"], "one");
-    let write = json!({"type": "write_file", "sid": sid, "path": "a.txt", "text": "two", "modified": file["modified"]});
-    app.send(write);
+    let write =
+        |modified: u64| json!({"type": "write_file", "sid": sid, "path": "a.txt", "text": "two", "modified": modified});
+    app.send(write(file["modified"].as_u64().unwrap()));
     assert!(app.wait_type(from, "file_saved")["problem"].is_null());
     assert_eq!(std::fs::read_to_string(project.join("a.txt")).unwrap(), "two");
+    // Someone else was there first: it is said so, and only goes over that if the user wants it.
+    std::fs::write(project.join("a.txt"), "theirs").unwrap();
+    let from = app.mark();
+    let mut late = write(1);
+    app.send(late.clone());
+    assert_eq!(app.wait_type(from, "file_saved")["changed"], true);
+    assert_eq!(std::fs::read_to_string(project.join("a.txt")).unwrap(), "theirs");
+    late["anyway"] = true.into();
+    let from = app.mark();
+    app.send(late);
+    assert!(app.wait_type(from, "file_saved")["problem"].is_null());
+    assert_eq!(std::fs::read_to_string(project.join("a.txt")).unwrap(), "two");
+    // Agents can ask what is looked at.
+    app.send(json!({"type": "selected", "sid": sid}));
+    assert!(app.wait_type(from, "selected")["path"].is_null());
+    app.send(json!({"type": "looking_at", "sid": sid, "path": "a.txt", "lines": [1, 2]}));
+    let from = app.mark();
+    app.send(json!({"type": "selected", "sid": sid}));
+    let seen = app.wait_type(from, "selected");
+    assert_eq!((&seen["path"], &seen["lines"]), (&json!("a.txt"), &json!([1, 2])));
     app.send(json!({"type": "read_file", "sid": sid, "path": "../../etc/hosts"}));
     app.wait(from, "a refusal", |f| f["type"] == "file" && f["problem"].is_string());
 }

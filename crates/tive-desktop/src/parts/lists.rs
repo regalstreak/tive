@@ -33,6 +33,19 @@ pub struct DraggedFile {
     name: SharedString,
 }
 
+impl DraggedFile {
+    pub fn new(path: PathBuf) -> Self {
+        let name = path.file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_default();
+        Self { path, name: name.into() }
+    }
+
+    /// For other apps. Of another computer, there is nothing here to give.
+    pub fn payload(&self) -> Option<ExternalDragPayload> {
+        let is_folder = self.path.metadata().ok()?.is_dir();
+        Some(ExternalDragPayload::Files(FileDragPaths::new([(self.path.clone(), is_folder)])))
+    }
+}
+
 impl Render for DraggedFile {
     fn render(&mut self, window: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
         let theme = Theme::new(window.appearance());
@@ -309,17 +322,9 @@ impl Parts {
             .children(self.more(&key, &menu, &theme, cx));
         let line = self.menu_on(line, menu, cx);
         let line = match some(item, "drag") {
-            Some(path) => {
-                let name = path.rsplit(['/', '\\']).next().unwrap_or(path).to_owned();
-                let file = DraggedFile { path: path.into(), name: name.into() };
-                line.on_drag(file, |file, _, _, cx| cx.new(|_| file.clone())).external_drag_payload(
-                    |file: &DraggedFile, _, _| {
-                        // Of another computer, there is nothing here to give.
-                        let is_folder = file.path.metadata().ok()?.is_dir();
-                        Some(ExternalDragPayload::Files(FileDragPaths::new([(file.path.clone(), is_folder)])))
-                    },
-                )
-            }
+            Some(path) => line
+                .on_drag(DraggedFile::new(path.into()), |file, _, _, cx| cx.new(|_| file.clone()))
+                .external_drag_payload(|file: &DraggedFile, _, _| file.payload()),
             None => line,
         };
         div().h(px(if place.is_tall { TALL } else { ROW })).w_full().py(px(1.)).child(line).into_any_element()

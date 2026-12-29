@@ -216,11 +216,15 @@ impl Workspace {
 
     /// Shows a file in whatever shows such files: a plugin, or the app itself.
     pub fn open_path(&mut self, path: &str, window: &mut Window, cx: &mut Context<Self>) {
+        self.open_path_at(path, None, window, cx);
+    }
+
+    pub fn open_path_at(&mut self, path: &str, line: Option<usize>, window: &mut Window, cx: &mut Context<Self>) {
         let is_folder = path.ends_with(['/', '\\']);
         if is_folder || self.transcript.read(cx).replica.opener(path).is_some() {
             return self.command("open_file", json!({"path": path}), cx);
         }
-        self.show_file(path, window, cx);
+        self.show_file_at(path, line, window, cx);
     }
 
     /// What a plugin, or an agent, wants of the app.

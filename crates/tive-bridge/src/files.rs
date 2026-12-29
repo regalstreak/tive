@@ -220,9 +220,12 @@ pub fn part(folder: &Path, path: &str, from: u64) -> Result<Value> {
 }
 
 /// Saves a file that is as it was when read, so that nobody's work is lost.
-pub fn write(folder: &Path, path: &str, text: &str, read_at: u64) -> Result<Value> {
+/// Without `read_at` it goes over whatever is there, as the user said so.
+pub fn write(folder: &Path, path: &str, text: &str, read_at: Option<u64>) -> Result<Value> {
     let at = find_place(folder, path)?;
-    ensure!(modified(&at)? == read_at, "it was changed by someone else meanwhile");
+    if read_at.is_some_and(|read_at| modified(&at).ok() != Some(read_at)) {
+        return Ok(json!({"path": path, "changed": true, "problem": "it was changed by someone else meanwhile"}));
+    }
     // In place, which keeps its permissions and links to it.
     std::fs::write(&at, text)?;
     Ok(json!({"path": path, "modified": modified(&at)?}))
@@ -324,7 +327,7 @@ mod tests {
         assert_eq!(listed["entries"][0], json!({"name": "src", "isDir": true, "ignored": false}));
         for path in ["../secret", "link"] {
             assert!(read(&project, path, false).is_err(), "{path}");
-            assert!(write(&project, path, "x", 0).is_err(), "{path}");
+            assert!(write(&project, path, "x", Some(0)).is_err(), "{path}");
         }
         assert!(read(&project, "b.bin", false).unwrap()["text"].is_null());
         // What says itself that it is elsewhere is meant to be.
@@ -343,8 +346,9 @@ mod tests {
         let file = read(&project, "a.txt", false).unwrap();
         assert_eq!(file["text"], "one");
         let read_at = file["modified"].as_u64().unwrap();
-        assert!(write(&project, "a.txt", "two", read_at - 1).is_err());
-        write(&project, "a.txt", "two", read_at).unwrap();
+        assert!(write(&project, "a.txt", "two", Some(read_at - 1)).unwrap()["changed"] == true);
+        assert_eq!(std::fs::read_to_string(project.join("a.txt")).unwrap(), "one");
+        write(&project, "a.txt", "two", Some(read_at)).unwrap();
         assert_eq!(std::fs::read_to_string(project.join("a.txt")).unwrap(), "two");
         std::fs::remove_dir_all(root).unwrap();
     }

@@ -62,6 +62,7 @@ pub enum Choice {
     ImportLook,
     /// None is the usual one.
     Font(Option<String>),
+    Path(String),
     /// For the page in this tab.
     Screen(usize, Option<crate::browser::Screen>),
     Chat(String),
@@ -130,6 +131,8 @@ pub enum Kind {
     ReturnsAdd,
     /// The size of a page, by its tab.
     Screens(usize),
+    /// A path to put where one types.
+    Paths,
 }
 
 pub struct Palette {
@@ -239,6 +242,7 @@ impl Workspace {
                 let tab = self.blocks.layout.tabs().get(*at);
                 ("Name this tab", tab.map(|tab| tab.name.clone()).unwrap_or_default())
             }
+            Kind::Paths => ("Insert the path of a file", String::new()),
             Kind::Screens(_) => ("A device, or a size such as 390x844", String::new()),
             Kind::TerminalShell => {
                 let usual = &self.transcript.read(cx).replica.usual_terminal;
@@ -292,6 +296,15 @@ impl Workspace {
             _events: events,
         });
         cx.notify();
+    }
+
+    /// The file that is chosen in the list, for a quick look.
+    pub fn path_at_cursor(&self) -> Option<String> {
+        let palette = self.palette.as_ref()?;
+        match &palette.items.get(*palette.shown.get(palette.selected)?)?.choice {
+            Choice::File(path) | Choice::Path(path) => Some(path.clone()),
+            _ => None,
+        }
     }
 
     pub fn close_palette(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -625,6 +638,22 @@ impl Workspace {
                 });
                 all.collect()
             }
+            Kind::Paths => {
+                let recent = self.recent_paths(cx);
+                let found = self.found_files.iter().filter(|path| !recent.contains(path));
+                let item = |path: &String, detail: &str| {
+                    let (folder, name) = path.rsplit_once('/').unwrap_or(("", path));
+                    let detail = [folder, detail].into_iter().filter(|part| !part.is_empty()).collect::<Vec<_>>();
+                    Item {
+                        label: name.to_owned(),
+                        detail: detail.join(" · "),
+                        icon: Some("file"),
+                        current: false,
+                        choice: Choice::Path(path.clone()),
+                    }
+                };
+                recent.iter().map(|path| item(path, "used before")).chain(found.map(|path| item(path, ""))).collect()
+            }
             Kind::Screens(id) => {
                 let used = self.screen_of(*id);
                 let item = |label: String, detail: String, icon, current, choice| Item {
@@ -767,13 +796,14 @@ impl Workspace {
 
     /// Files are looked up as one types; the answer comes a moment later.
     pub fn files_for_palette(&mut self, query: &str, files: &[String], cx: &mut Context<Self>) {
-        let Some(palette) = self.palette.as_ref().filter(|palette| palette.kind == Kind::Anywhere) else { return };
+        let looks = |palette: &&Palette| matches!(palette.kind, Kind::Anywhere | Kind::Paths);
+        let Some(palette) = self.palette.as_ref().filter(looks) else { return };
         if palette.input.read(cx).text().trim() != query {
             return;
         }
         self.found_files = files.iter().filter(|path| !path.ends_with('/')).take(40).cloned().collect();
         let agent = palette.agent.clone();
-        let items = self.palette_items(&Kind::Anywhere, &agent, cx);
+        let items = self.palette_items(&palette.kind.clone(), &agent, cx);
         if let Some(palette) = &mut self.palette {
             let chosen = palette.selected;
             palette.items = items;
@@ -786,7 +816,8 @@ impl Workspace {
     fn filter_palette(&mut self, cx: &mut Context<Self>) {
         let Some(palette) = &mut self.palette else { return };
         let query = palette.input.read(cx).text().to_owned();
-        if palette.kind == Kind::Anywhere && query.trim().len() > 1 {
+        let least = if palette.kind == Kind::Paths { 0 } else { 1 };
+        if matches!(palette.kind, Kind::Anywhere | Kind::Paths) && query.trim().len() > least {
             self.command("files", json!({"query": query.trim()}), cx);
         }
         let Some(palette) = &mut self.palette else { return };
@@ -972,6 +1003,7 @@ impl Workspace {
             Choice::Tab(at) => self.show_tab(at, window, cx),
             Choice::File(path) => self.open_path(&path, window, cx),
             Choice::SavedTab(name) => self.about_saved("tab_use", &name, cx),
+            Choice::Path(path) => self.path_chosen(path, window, cx),
             Choice::Screen(id, screen) => self.set_screen(id, screen, cx),
             Choice::Font(name) => Prefs::change(cx, |prefs| prefs.terminal_font = name.unwrap_or_default()),
             Choice::Computer(id) => self.look_at_computer(id, window, cx),

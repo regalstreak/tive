@@ -120,6 +120,7 @@ pub struct Workspace {
     pub on_icon: usize,
     /// Files that were found for what is typed into “go to anything”.
     pub found_files: Vec<String>,
+    pub paths: crate::quick_look::Paths,
     /// The agents that get the same task.
     pub comparing: Vec<String>,
     /// Those of the project on GitHub, or why they are not known. None while it is asked.
@@ -352,6 +353,7 @@ impl Workspace {
             issues: None,
             comparing: Vec::new(),
             found_files: Vec::new(),
+            paths: Default::default(),
             on_icon: 0,
             new_server: None,
             sure_server: None,
@@ -541,6 +543,11 @@ impl Workspace {
                     self.files_found(&query, &files, cx);
                     self.files_for_palette(&query, &files, cx);
                     self.show_files(&query, files, cx);
+                }
+                Change::Site(address) => {
+                    self.show_tool(Tool::Browser, window, cx);
+                    self.new_page(window, cx);
+                    self.visit(&address, window, cx);
                 }
                 Change::File(frame) => self.file_answered(&frame, window, cx),
                 Change::View(id) => self.view_changed(&id, cx),
@@ -1245,6 +1252,7 @@ impl Workspace {
             self.answer_ssh(false, window, cx);
         } else if self.palette.is_some() {
             self.close_palette(window, cx);
+        } else if self.end_quick_look(window, cx) {
         } else if self.voice.is_some() && self.page == Page::Chat {
             self.cancel_voice(window, cx);
         } else if self.find.is_some() {
@@ -1735,12 +1743,23 @@ impl Workspace {
                 }
             }))
             .on_action(cx.listener(|this, _: &SplitRight, window, cx| this.split_terminal(false, window, cx)))
+            .on_action(cx.listener(|this, _: &keys::InsertPath, window, cx| this.insert_path(window, cx)))
+            .on_action(cx.listener(|this, _: &keys::QuickLook, window, cx| this.quick_look(window, cx)))
+            .on_action(cx.listener(|this, _: &keys::ReplaceInFile, _, cx| {
+                if !this.find_in_file(true) {
+                    this.show_toast("Edit a file first".into(), cx);
+                }
+            }))
             .on_action(cx.listener(|this, _: &keys::OwnLogins, window, cx| this.toggle_own_logins(window, cx)))
             .on_action(cx.listener(|this, _: &keys::TypeInAll, window, cx| this.type_in_all(window, cx)))
             .on_action(cx.listener(|this, _: &SplitDown, window, cx| this.split_terminal(true, window, cx)))
             .on_action(cx.listener(|this, _: &NewTab, window, cx| this.new_tab(window, cx)))
             .on_action(cx.listener(|this, _: &ToggleTerminal, window, cx| this.toggle_terminal(window, cx)))
-            .on_action(cx.listener(|this, _: &FindInChat, window, cx| this.show_find(window, cx)))
+            .on_action(cx.listener(|this, _: &FindInChat, window, cx| {
+                if !this.find_in_file(false) {
+                    this.show_find(window, cx);
+                }
+            }))
             .on_action(cx.listener(|this, _: &NextWaiting, window, cx| this.next_waiting(window, cx)))
             .on_action(cx.listener(|this, _: &Dictate, window, cx| this.toggle_voice(window, cx)))
             .on_action(cx.listener(|this, _: &ToggleChanges, window, cx| this.toggle_tool(Tool::Changes, window, cx)))

@@ -474,6 +474,18 @@ Answers: events_started, then event {event, at, block {id, kind, title, state}}.
 tive api events_follow '{"cwd": "/home/you/project"}'
 ```
 
+## `selected`
+
+The file that the user looks at in the app, and the lines they chose in it.
+
+Takes nothing.
+
+Answers: path, in the project or whole; lines: the first and the last, or null.
+
+```bash
+tive api selected '{}'
+```
+
 ## `terminal_new`
 
 Starts a terminal, or runs a command in one, and answers its id.

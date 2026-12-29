@@ -14,8 +14,8 @@ use objc2::runtime::{AnyObject, Bool, NSObject, NSObjectProtocol, ProtocolObject
 use objc2::{AnyThread as _, DefinedClass as _, MainThreadOnly, Message as _, define_class, msg_send};
 use objc2_app_kit::{
     NSAlert, NSAlertFirstButtonReturn, NSBitmapImageFileType, NSBitmapImageRep, NSColor, NSEventModifierFlags, NSFont,
-    NSImage, NSModalResponse, NSModalResponseOK, NSOpenPanel, NSScrollView, NSSecureTextField, NSTextField, NSTextView,
-    NSView, NSWindowOrderingMode, NSWorkspace,
+    NSImage, NSMenuItem, NSModalResponse, NSModalResponseOK, NSOpenPanel, NSScrollView, NSSecureTextField, NSTextField,
+    NSTextFinderAction, NSTextView, NSView, NSWindowOrderingMode, NSWorkspace,
 };
 use objc2_av_foundation::AVPlayer;
 use objc2_av_kit::{AVPlayerView, AVPlayerViewControlsStyle};
@@ -148,6 +148,19 @@ impl Editor {
         if let Some(manager) = self.text.undoManager() {
             manager.removeAllActions();
         }
+    }
+
+    /// The search bar of the system, with a field for what to put in its place.
+    pub fn find(&self, replaces: bool) -> bool {
+        let item = NSMenuItem::new(main_thread());
+        item.setTag(if replaces {
+            NSTextFinderAction::ShowReplaceInterface.0
+        } else {
+            NSTextFinderAction::ShowFindInterface.0
+        });
+        // SAFETY: On the main thread, with a sender whose tag says what to do.
+        unsafe { self.text.performTextFinderAction(Some(&item)) };
+        true
     }
 
     pub fn undo(&self, redo: bool) {

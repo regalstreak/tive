@@ -149,6 +149,15 @@ pub const COMMANDS: &[Command] = &[
         actions: &[],
     },
     Command {
+        tool: "selected",
+        group: "Files for the user",
+        about: "Which file the user looks at in the app, and the lines they chose: what “this” may mean.",
+        usage: &["selected"],
+        example: "tive selected",
+        more: &[],
+        actions: &[],
+    },
+    Command {
         tool: "say",
         group: "What was started here",
         about: "Says how a script in a terminal stands: at its tab, for the user and for `tive wait`.",
