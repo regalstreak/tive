@@ -1,14 +1,19 @@
 //! Files: everything on the computer, not only the project.
 
 use std::path::{Path, PathBuf};
-use std::time::SystemTime;
+use std::sync::Arc;
+use std::sync::atomic::Ordering;
+use std::time::{Duration, SystemTime};
 
 use serde_json::{Value, json};
 
-use super::{About, Out, Shown, plain, size, when};
+use super::changes::{Progress, Step, carry_all, copy_all, trash};
+use super::{About, Heard, Out, Shown, plain, size, when};
 
 /// With more, only what comes into sight is sent.
 const INLINE: usize = 150;
+/// So many steps can be taken back.
+const STEPS: usize = 30;
 
 struct Entry {
     name: String,
@@ -34,6 +39,12 @@ pub struct Files {
     is_naming: bool,
     version: u64,
     wide: bool,
+    /// What was done here, the last at the end.
+    steps: Vec<Step>,
+    /// On its way to another folder.
+    held: Vec<PathBuf>,
+    /// What is being copied: what it is, and how far.
+    copies: Vec<(String, Arc<Progress>)>,
 }
 
 fn text(value: &Value) -> &str {
@@ -63,6 +74,9 @@ impl Files {
             is_naming: false,
             version: 0,
             wide: about.wide,
+            steps: Vec::new(),
+            held: Vec::new(),
+            copies: Vec::new(),
         };
         files.go(&at.unwrap_or_else(|| files.project.clone()));
         files
@@ -105,7 +119,8 @@ impl Files {
     }
 
     fn arrange(&mut self) {
-        let filter = self.filter.to_lowercase();
+        let is_way = self.way_typed().is_some();
+        let filter = if is_way { String::new() } else { self.filter.to_lowercase() };
         let fits = |entry: &Entry| {
             (self.hidden || !entry.name.starts_with('.'))
                 && (filter.is_empty() || entry.name.to_lowercase().contains(&filter))
@@ -136,6 +151,7 @@ impl Files {
             json!({"title": "Add to the message", "icon": "at", "do": {"add": entry.name}}),
             json!({"title": "Copy the path", "icon": "copy", "do": {"copy": entry.name}}),
             json!({"title": "Rename", "icon": "edit", "do": {"rename": entry.name}}),
+            json!({"title": "Move or copy to another folder", "icon": "move", "do": {"take": entry.name}}),
         ];
         if !entry.is_dir {
             menu.insert(0, json!({"title": "Look inside", "icon": "eye", "do": {"inside": entry.name}}));
@@ -200,11 +216,65 @@ impl Files {
     }
 
     /// Something that can go wrong, after which the folder is read again.
-    fn change(&mut self, done: std::io::Result<()>) {
-        if let Err(why) = done {
-            self.out.toast(&format!("That did not work: {why}"));
+    fn change(&mut self, done: std::io::Result<Step>) {
+        match done {
+            Ok(step) => self.did(step),
+            Err(why) => self.out.toast(&format!("That did not work: {why}")),
         }
         self.read();
+    }
+
+    fn did(&mut self, step: Step) {
+        self.steps.push(step);
+        if self.steps.len() > STEPS {
+            self.steps.remove(0);
+        }
+    }
+
+    /// A folder or file that was typed whole, instead of something to look for here.
+    fn way_typed(&self) -> Option<PathBuf> {
+        let typed = self.filter.trim();
+        typed.starts_with(['/', '~']).then(|| crate::media::place(typed).ok()).flatten()
+    }
+
+    /// Copies beside all else, and says how far it is.
+    fn copy_here(&mut self, paths: Vec<PathBuf>) {
+        let progress = Arc::<Progress>::default();
+        let what = match &paths[..] {
+            [one] => plain(&one.file_name().unwrap_or_default().to_string_lossy()),
+            all => format!("{} files", all.len()),
+        };
+        self.copies.push((what, progress.clone()));
+        let (to, works, ticks) = (self.at.clone(), progress.clone(), self.out.clone());
+        std::thread::spawn({
+            let progress = Arc::downgrade(&progress);
+            move || {
+                while progress.upgrade().is_some() {
+                    std::thread::sleep(Duration::from_millis(400));
+                    // Drawing is all that it is for.
+                    ticks.later.send(Heard::Later(ticks.view.clone(), Box::new(|_| {}))).ok();
+                }
+            }
+        });
+        drop(progress);
+        self.out.slowly(
+            move || {
+                let done = copy_all(&paths, &to, &works);
+                (done, works)
+            },
+            |files: &mut Self, ((new, problem), works)| {
+                files.copies.retain(|(_, one)| !Arc::ptr_eq(one, &works));
+                match (problem, new.len()) {
+                    (Some(why), _) => files.out.toast(&format!("Not everything was copied: {why}")),
+                    (None, 1) => files.out.toast("Copied"),
+                    (None, count) => files.out.toast(&format!("Copied {count}")),
+                }
+                if !new.is_empty() {
+                    files.did(Step::Copied(new));
+                }
+                files.read();
+            },
+        );
     }
 }
 
@@ -251,10 +321,14 @@ impl Shown for Files {
         let button = |icon: &str, label: &str, action: Value, tone: Option<&str>| json!({"type": "button", "icon": icon, "label": label, "do": action, "tone": tone.unwrap_or("muted"), "id": icon});
         let mut way = self.way();
         way.push(json!({"type": "space"}));
+        let undo = self.steps.last().map(Step::says);
         let mut tools = vec![
             button("eye", "", json!("hidden"), self.hidden.then_some("accent")),
             button("folder-plus", "", json!("new"), None),
         ];
+        if undo.is_some() {
+            tools.insert(0, button("reload", "Undo", json!("undo"), None));
+        }
         if self.at != self.project && self.project.is_dir() {
             tools.insert(0, button("home", "", json!("project"), None));
         }
@@ -262,10 +336,31 @@ impl Shown for Files {
         let mut parts = vec![
             json!({"type": "row", "gap": "small", "children": way}),
             json!({"type": "row", "children": [
-                {"type": "search", "id": "filter", "value": self.filter, "hint": "Find in this folder", "do": "filter", "grow": true},
+                {"type": "search", "id": "filter", "value": self.filter, "hint": "Find here, or a path like ~/Downloads", "do": "filter", "grow": true},
                 {"type": "choice", "id": "sort", "value": self.sort, "do": "sort", "options": [
                     {"id": "name", "title": "Name"}, {"id": "changed", "title": "Changed"}, {"id": "size", "title": "Size"}]}]}),
         ];
+        if let Some(to) = self.way_typed().filter(|to| to.exists()) {
+            let label = format!("Go to {}", plain(&to.to_string_lossy()));
+            parts.push(json!({"type": "button", "id": "there", "icon": "right", "label": label, "primary": true, "do": "there"}));
+        }
+        if !self.held.is_empty() {
+            let what = match &self.held[..] {
+                [one] => plain(&one.file_name().unwrap_or_default().to_string_lossy()),
+                all => format!("{} files", all.len()),
+            };
+            parts.push(json!({"type": "row", "id": "held", "gap": "small", "children": [
+                {"type": "text", "text": format!("Go where “{what}” is to be"), "size": "small", "lines": 1},
+                {"type": "space"},
+                {"type": "button", "label": "Move here", "primary": true, "do": "move"},
+                {"type": "button", "label": "Copy here", "do": "copy"},
+                {"type": "button", "label": "Cancel", "tone": "muted", "do": "let-go"}]}));
+        }
+        for (ix, (what, progress)) in self.copies.iter().enumerate() {
+            parts.push(json!({"type": "row", "id": format!("copy-{ix}"), "gap": "small", "children": [
+                {"type": "progress", "value": progress.share(), "label": format!("Copying {what}")},
+                {"type": "button", "label": "Stop", "do": {"stop": ix}}]}));
+        }
         let asks = |id: &str, label: &str, value: &str, submit: &str| {
             json!({"type": "form", "id": id, "submit": submit, "do": id, "children": [
                 {"type": "input", "id": "name", "label": label, "value": value, "focus": true},
@@ -339,7 +434,8 @@ impl Shown for Files {
                         return self.out.toast("That is no name for a folder");
                     }
                     self.is_naming = false;
-                    self.change(std::fs::create_dir(self.at.join(&name)));
+                    let path = self.at.join(&name);
+                    self.change(std::fs::create_dir(&path).map(|()| Step::MadeFolder(path)));
                     self.chosen = Some(name);
                 }
                 "renamed" => {
@@ -355,24 +451,44 @@ impl Shown for Files {
                         return self.out.toast("Something else has that name already");
                     }
                     self.renaming = None;
-                    self.change(std::fs::rename(self.at.join(old), to));
+                    let from = self.at.join(old);
+                    self.change(std::fs::rename(&from, &to).map(|()| Step::Moved(vec![(from, to)])));
                     self.chosen = Some(name);
                 }
                 "drop" => {
                     let paths: Vec<PathBuf> =
                         value.as_array().into_iter().flatten().filter_map(Value::as_str).map(Into::into).collect();
-                    let to = self.at.clone();
-                    self.out.slowly(
-                        move || copy_all(&paths, &to),
-                        |files: &mut Self, (count, problem)| {
-                            match problem {
-                                Some(why) => files.out.toast(&format!("Not everything was copied: {why}")),
-                                None if count == 1 => files.out.toast("Copied"),
-                                None => files.out.toast(&format!("Copied {count}")),
-                            }
-                            files.read();
-                        },
-                    );
+                    self.copy_here(paths);
+                }
+                "there" => {
+                    if let Some(to) = self.way_typed() {
+                        self.go(&to);
+                    }
+                }
+                "copy" => {
+                    let held = std::mem::take(&mut self.held);
+                    self.copy_here(held);
+                }
+                "move" => {
+                    let (moved, problem) = carry_all(&std::mem::take(&mut self.held), &self.at);
+                    if let Some(why) = problem {
+                        self.out.toast(&format!("Not everything was moved: {why}"));
+                    }
+                    if !moved.is_empty() {
+                        self.did(Step::Moved(moved));
+                    }
+                    self.read();
+                }
+                "let-go" => self.held.clear(),
+                "undo" => {
+                    if let Some(step) = self.steps.pop() {
+                        let what = step.says();
+                        match step.undo() {
+                            Ok(()) => self.out.toast(&what.replacen("Undo", "Undone:", 1)),
+                            Err(why) => self.out.toast(&format!("That cannot be undone: {why}")),
+                        }
+                        self.read();
+                    }
                 }
                 _ => {}
             }
@@ -388,13 +504,19 @@ impl Shown for Files {
             "rename" => (self.renaming, self.is_naming) = (Some(text(what).to_owned()), false),
             "double" => {
                 let to = crate::media::free(&path);
-                self.change(std::fs::copy(&path, to).map(drop));
+                self.change(std::fs::copy(&path, &to).map(|_| Step::Copied(vec![to])));
             }
             "trash" => {
-                if let Err(why) = super::trash(&path) {
-                    self.out.toast(&format!("It could not be moved to the trash: {why}"));
+                match trash(&path) {
+                    Ok(trashed) => self.did(Step::Trashed(trashed)),
+                    Err(why) => self.out.toast(&format!("It could not be moved to the trash: {why}")),
                 }
                 self.read();
+            }
+            "take" => self.held = vec![path],
+            "stop" => {
+                let copy = what.as_u64().and_then(|ix| self.copies.get(ix as usize));
+                copy.into_iter().for_each(|(_, progress)| progress.stop.store(true, Ordering::Relaxed));
             }
             _ => {}
         }
@@ -427,36 +549,6 @@ impl Shown for Files {
     }
 }
 
-/// Copies files and folders, never over anything. How many, and what went wrong first.
-fn copy_all(paths: &[PathBuf], to: &Path) -> (usize, Option<String>) {
-    let (mut count, mut problem) = (0, None);
-    for path in paths {
-        let Some(name) = path.file_name() else { continue };
-        let target = crate::media::free(&to.join(name));
-        match copy(path, &target) {
-            Ok(()) => count += 1,
-            Err(why) => drop(problem.get_or_insert(why.to_string())),
-        }
-    }
-    (count, problem)
-}
-
-fn copy(from: &Path, to: &Path) -> std::io::Result<()> {
-    if !from.is_dir() {
-        return std::fs::copy(from, to).map(drop);
-    }
-    // Into itself, it would never end.
-    if to.starts_with(from) {
-        return Err(std::io::Error::other("a folder does not fit into itself"));
-    }
-    std::fs::create_dir(to)?;
-    for entry in std::fs::read_dir(from)? {
-        let entry = entry?;
-        copy(&entry.path(), &to.join(entry.file_name()))?;
-    }
-    Ok(())
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -467,19 +559,5 @@ mod tests {
         names.sort_by_key(|name| natural(name));
         assert_eq!(names, ["2", "10", "a", "File 9", "file 9b", "file 10"]);
         assert!(is_name("a b.txt") && !is_name("../x") && !is_name("a/b") && !is_name(""));
-    }
-
-    #[test]
-    fn copies_replace_nothing_and_folders_come_whole() {
-        let folder = std::env::temp_dir().join(format!("tive-copy-{}", uuid::Uuid::new_v4()));
-        std::fs::create_dir_all(folder.join("a/b")).unwrap();
-        std::fs::write(folder.join("a/b/c.txt"), "one").unwrap();
-        std::fs::create_dir(folder.join("to")).unwrap();
-        let all = [folder.join("a"), folder.join("a/b/c.txt"), folder.join("a/b/c.txt")];
-        assert_eq!(copy_all(&all, &folder.join("to")), (3, None));
-        assert_eq!(std::fs::read_to_string(folder.join("to/a/b/c.txt")).unwrap(), "one");
-        assert!(folder.join("to/c 2.txt").is_file());
-        assert!(copy_all(&[folder.join("a")], &folder.join("a/b")).1.is_some());
-        std::fs::remove_dir_all(folder).unwrap();
     }
 }

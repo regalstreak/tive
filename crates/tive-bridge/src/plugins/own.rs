@@ -1,13 +1,16 @@
 //! Plugins of our own that are part of this program. They speak the same protocol as any
 //! other, over the same pipes, and know nothing that others could not.
 
+mod changes;
 mod files;
 mod table;
 mod viewer;
 
+pub use changes::trash;
+
 use std::collections::BTreeMap;
 use std::io::{BufRead as _, Write as _};
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -251,17 +254,6 @@ fn plain(text: &str) -> String {
         c => c,
     };
     text.replace("\r\n", "\n").chars().map(shown).collect()
-}
-
-/// Moves something to where the system keeps what was thrown away.
-pub fn trash(path: &Path) -> Result<(), String> {
-    if path.symlink_metadata().is_err() {
-        return Err("it is not there any more".into());
-    }
-    #[cfg(any(target_os = "macos", windows, target_os = "linux"))]
-    return trash::delete(path).map_err(|why| why.to_string());
-    #[cfg(not(any(target_os = "macos", windows, target_os = "linux")))]
-    Err("this system has no such place".into())
 }
 
 #[cfg(test)]

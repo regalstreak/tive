@@ -7695,6 +7695,7 @@ dependencies = [
  "libc",
  "memmap2",
  "notify",
+ "objc2-foundation 0.3.2",
  "percent-encoding",
  "portable-pty",
  "qrcode",
