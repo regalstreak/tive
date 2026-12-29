@@ -367,6 +367,7 @@ pub const COMMANDS: &[Command] = &[
         about: "The other computers this one knows, how each is reached, and whether it is.",
         usage: &[
             "computer list",
+            "computer find                           those named in your settings of ssh, or in your Tailscale network",
             "computer add USER@HOST [--name NAME]    by ssh, with your own keys and settings",
             "computer add LINK                       one that shows a link: Settings, Devices, Show code",
             "computer setup USER@HOST [--name NAME] [--no-service] [--program FILE]    puts Tive there, or a newer one",
@@ -380,7 +381,7 @@ pub const COMMANDS: &[Command] = &[
             "Without a folder it is the same as here, seen from the home, if it is there.",
             "The list is that of the app. An agent has to ask the user before it uses another computer.",
         ],
-        actions: &["list", "add", "setup", "check", "rename", "remove"],
+        actions: &["list", "find", "add", "setup", "check", "rename", "remove"],
     },
     Command {
         tool: "copy",

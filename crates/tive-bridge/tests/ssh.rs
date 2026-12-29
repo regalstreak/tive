@@ -238,6 +238,9 @@ fn commands_are_about_another_computer() {
     let said = laptop.works(&["computer", "add", "ssh://box", "--name", "mini"]);
     assert!(said.contains("answers"), "{said}");
     assert!(laptop.works(&["computer", "list"]).contains("ssh box"));
+    let near: serde_json::Value = serde_json::from_str(&laptop.works(&["computer", "find", "--json"])).unwrap();
+    let of_ssh = near["computers"].as_array().unwrap().iter().filter(|one| one["from"] == "ssh");
+    assert_eq!(of_ssh.map(|one| (text(one, "address"), one["known"] == true)).collect::<Vec<_>>(), [("box", true)]);
     let checked: serde_json::Value = serde_json::from_str(&laptop.works(&["computer", "check", "--json"])).unwrap();
     assert_eq!(
         (&checked["computers"][0]["reached"], &checked["computers"][0]["how"]),

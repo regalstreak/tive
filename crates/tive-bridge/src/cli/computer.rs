@@ -28,6 +28,12 @@ pub async fn run(mut words: Words, out: &Out) -> anyhow::Result<()> {
         }
         "add" => add(words, out).await,
         "check" => check(words, out).await,
+        "find" => {
+            words.nothing_left("computer")?;
+            let all = tokio::task::spawn_blocking(tive_core::nearby::all).await?;
+            found(&all, out);
+            Ok(())
+        }
         "rename" => {
             let id = find(&words.next("which computer")?)?.id;
             let name = named(&words.rest())?;
@@ -81,6 +87,33 @@ fn listed(all: &[Computer], out: &Out) {
     }
     let rows: Vec<_> = all.iter().map(|one| vec![Cell::new(one.name.clone()), Cell::dim(one.way())]).collect();
     out.table(&rows, 1);
+}
+
+/// Those that could be added.
+fn found(all: &[tive_core::nearby::Near], out: &Out) {
+    let known = Book::load(&list()).computers;
+    let is_known = |address: &str| known.iter().any(|one| one.ssh().is_some_and(|place| place.host.ends_with(address)));
+    let wire = |near: &tive_core::nearby::Near| {
+        json!({"address": near.address, "name": near.name, "from": near.from, "on": near.is_on,
+            "known": is_known(&near.address)})
+    };
+    out.value(&json!({"computers": all.iter().map(wire).collect::<Vec<_>>()}));
+    if all.is_empty() {
+        out.line("None is named in your settings of ssh, and there is no Tailscale network here");
+    }
+    let rows: Vec<_> = all
+        .iter()
+        .map(|near| {
+            let state = match (is_known(&near.address), near.is_on) {
+                (true, _) => "in the list",
+                (_, Some(true)) => "on",
+                (_, Some(false)) => "off",
+                _ => "",
+            };
+            vec![Cell::new(near.address.clone()), Cell::dim(near.from), Cell::dim(state)]
+        })
+        .collect();
+    out.table(&rows, 0);
 }
 
 /// `tive computer add user@host`, or the link that another one shows.

@@ -17,6 +17,8 @@ pub mod links;
 pub mod look;
 pub mod markdown;
 pub mod mux;
+#[cfg(feature = "ssh")]
+pub mod nearby;
 pub mod parts;
 mod predict;
 #[cfg(feature = "remote")]

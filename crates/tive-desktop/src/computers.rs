@@ -152,6 +152,8 @@ pub struct Adding {
     input: Entity<TextInput>,
     /// What was pasted or typed, once it leads to a computer, and how to know that one.
     found: Option<(Computer, String)>,
+    /// Others that the user could mean.
+    near: Vec<tive_core::nearby::Near>,
     _typed: Subscription,
 }
 
@@ -355,7 +357,25 @@ impl Workspace {
             _ => {}
         });
         window.focus(&gpui::Focusable::focus_handle(input.read(cx), cx), cx);
-        self.adding = Some(Adding { input, found: None, _typed: typed });
+        self.adding = Some(Adding { input, found: None, near: Vec::new(), _typed: typed });
+        let looking = cx.background_executor().spawn(async { tive_core::nearby::all() });
+        cx.spawn(async move |this, cx| {
+            let near = looking.await;
+            this.update(cx, |this, cx| {
+                let known = cx.global::<Computers>().all();
+                let is_new = |near: &tive_core::nearby::Near| {
+                    let is_it = |one: &Computer| one.ssh().is_some_and(|place| place.host.ends_with(&near.address));
+                    near.is_on != Some(false) && !known.iter().any(is_it)
+                };
+                let near: Vec<_> = near.into_iter().filter(is_new).take(10).collect();
+                if let Some(adding) = &mut this.adding {
+                    adding.near = near;
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
         cx.notify();
     }
 
@@ -619,6 +639,19 @@ impl Workspace {
             None => "That is neither an address for ssh nor a link of Tive.".into(),
         };
         let ready = adding.found.is_some();
+        let near = adding.near.iter().map(|near| {
+            let address = near.address.clone();
+            ui::button(gpui::ElementId::Name(format!("near {address}").into()), near.name.clone(), &theme)
+                .tooltip(ui::tip_of(format!("{address}, from {}", near.from)))
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    // A name alone could be one that is only begun, so it is said whole.
+                    let text = format!("ssh {address}");
+                    if let Some(adding) = &this.adding {
+                        adding.input.update(cx, |input, cx| input.set_text(&text, cx));
+                    }
+                }))
+        });
+        let near: Vec<_> = near.collect();
         div()
             .px_4()
             .py(px(12.))
@@ -627,6 +660,7 @@ impl Workspace {
             .gap(px(9.))
             .child(div().font_weight(gpui::FontWeight::MEDIUM).child("Connect another computer"))
             .child(ui::field(&adding.input, &theme))
+            .when(!near.is_empty(), |d| d.child(div().flex().flex_wrap().gap(px(6.)).children(near)))
             .child(
                 div()
                     .flex()
