@@ -111,7 +111,7 @@ struct Composer: View {
             draft.put(store.prefs.draft(next))
             sid = next
         }
-        .modifier(Taking(sid: sid, focused: $focused))
+        .modifier(Taking(sid: $sid, focused: $focused))
         .onChange(of: draft.text) { before, now in if before.isEmpty && now.count == 1 { store.command("warm") } }
         .task(id: draft.text) {
             guard (try? await Task.sleep(for: .seconds(0.7))) != nil, let sid, sid == store.open else { return }
@@ -165,11 +165,18 @@ struct Composer: View {
 /// What the message box takes from elsewhere: text of another app, and the keyboard with a new chat.
 private struct Taking: ViewModifier {
     @Environment(Store.self) private var store
-    let sid: String?
+    @Binding var sid: String?
     @Binding var focused: Bool
 
     func body(content: Content) -> some View {
         content
+            // What was typed belongs to a chat of the computer that was left.
+            .onChange(of: store.current) { before, _ in
+                guard before != nil, let left = sid, left != store.open else { return }
+                store.prefs.keepDraft(left, store.draft.text)
+                store.draft.put(store.open.map(store.prefs.draft) ?? "")
+                sid = store.open
+            }
             // Once the chat it is for is the one on screen.
             .onChange(of: [sid, store.open, store.handed?.text], initial: true) {
                 guard let handed = store.handed, let open = store.open, open == sid, handed.isFor(open) else { return }

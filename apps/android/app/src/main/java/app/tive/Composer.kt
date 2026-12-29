@@ -105,6 +105,16 @@ fun Composer(store: Store, nav: Navigator) {
         if (sid != null) nav.editing = null
         sid = next
     }
+    // What was typed belongs to a chat of the computer that was left.
+    var computer by remember { mutableStateOf(store.current) }
+    LaunchedEffect(store.current) {
+        if (computer != null && computer != store.current && sid != null) {
+            store.prefs.keepDraft(sid, draft.text)
+            draft.put(store.open?.let { store.prefs.draft(it) }.orEmpty())
+            sid = store.open
+        }
+        computer = store.current
+    }
     LaunchedEffect(draft.text) {
         if (draft.text.length == 1) store.command("warm")
         delay(700)

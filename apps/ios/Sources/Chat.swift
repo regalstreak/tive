@@ -398,8 +398,8 @@ private struct Welcome: View {
             } else {
                 Text("What should we build in").type(25, .ink, .medium).multilineTextAlignment(.center)
                 HStack(spacing: 10) {
-                    ProjectTile(folder: meta.folder, size: 28)
-                    Text(projectName(meta.folder)).type(25, .muted, .medium).lineLimit(1)
+                    ProjectTile(folder: meta.folder.isEmpty ? store.defaultCwd : meta.folder, size: 28)
+                    Text(projectName(meta.folder.isEmpty ? store.defaultCwd : meta.folder)).type(25, .muted, .medium).lineLimit(1)
                     Icon("down", 16)
                 }.padding(8).tap("Choose a folder") { nav.sheet = .folders }
                 if meta.changes != nil {

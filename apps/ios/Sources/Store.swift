@@ -58,6 +58,8 @@ enum Mark: Int { case blocked, working, unseen }
     private(set) var meta = Meta()
     /// Said here, and not confirmed by the computer yet.
     private(set) var unsent = 0
+    /// A new chat was asked for, and has no id yet.
+    @ObservationIgnored private var creating = false
     /// Agents that could be added; nil until they were asked for.
     private(set) var registry: [ListedAgent]?
     private(set) var registryProblem: String?
@@ -278,6 +280,7 @@ enum Mark: Int { case blocked, working, unseen }
                 let before = meta, isSame = open == sid && !loading
                 (open, loading) = (sid, loads)
                 unsent = u["unsent"].int
+                creating = u["creating"].flag
                 if next != meta { meta = next }
                 if running != blocks { blocks = running }
                 if agents != started { started = agents }
@@ -591,6 +594,8 @@ enum Mark: Int { case blocked, working, unseen }
 
     func send(_ message: String, _ outgoing: [Outgoing], whenDone: Bool? = nil) {
         feel(.sent)
+        // A computer without any chats: what is said there starts the first one.
+        if open == nil && !creating { newChat() }
         var said: [String: Any] = ["text": message, "attachments": wire(outgoing)]
         if let whenDone { said["whenDone"] = whenDone }
         Core.call("send", said)

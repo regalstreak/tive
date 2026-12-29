@@ -75,6 +75,8 @@ class Store(val context: Context) {
     var meta by mutableStateOf(Meta())
     /** Said here, and not confirmed by the computer yet. */
     var unsent by mutableStateOf(0)
+    /** A new chat was asked for, and has no id yet. */
+    private var creating = false
     /** Agents that could be added; null until they were asked for. */
     var registry by mutableStateOf<List<ListedAgent>?>(null)
     var registryProblem by mutableStateOf<String?>(null)
@@ -361,6 +363,7 @@ class Store(val context: Context) {
                 open = update.text("open")
                 loading = update.flag("loading")
                 unsent = update.number("unsent")
+                creating = update.flag("creating")
                 meta = next
                 blocks = running
                 started = agents
@@ -866,6 +869,8 @@ class Store(val context: Context) {
 
     fun send(message: String, outgoing: List<Outgoing>, whenDone: Boolean? = null) {
         feel(Feel.Sent)
+        // A computer without any chats: what is said there starts the first one.
+        if (open == null && !creating) newChat()
         tell("send", "text" to text(message), "attachments" to wire(outgoing), "whenDone" to whenDone?.let { JsonPrimitive(it) })
     }
 

@@ -351,8 +351,9 @@ private fun Welcome(store: Store, nav: Navigator, below: Dp) = Column(
         Modifier.tap(label = "Choose a folder") { nav.sheet = Sheet.Folders }.padding(8.dp),
         Arrangement.spacedBy(10.dp), Alignment.CenterVertically,
     ) {
-        ProjectTile(meta.folder, store.prefs, 28.dp)
-        Txt(projectName(meta.folder), size = 25.sp, color = colors.muted, weight = FontWeight.Medium, lines = 1)
+        val folder = meta.folder.ifEmpty { store.defaultCwd }
+        ProjectTile(folder, store.prefs, 28.dp)
+        Txt(projectName(folder), size = 25.sp, color = colors.muted, weight = FontWeight.Medium, lines = 1)
         Icon("down", size = 16.dp)
     }
     if (meta.changes != null) {
