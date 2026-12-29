@@ -45,6 +45,12 @@ fn a_full_disk_is_told_and_survived() {
     struct Disk(std::path::PathBuf);
     impl Drop for Disk {
         fn drop(&mut self) {
+            // It is not where `Bridge` looks for it, and would run on for good without its disk.
+            let holder = std::fs::read(self.0.join("disk/state/holder.json")).unwrap_or_default();
+            let holder: serde_json::Value = serde_json::from_slice(&holder).unwrap_or_default();
+            if let Some(pid) = holder["pid"].as_u64() {
+                Command::new("kill").args(["-9", &pid.to_string()]).status().ok();
+            }
             Command::new("hdiutil").args(["detach", "-force", "-quiet"]).arg(self.0.join("disk")).status().ok();
             std::fs::remove_dir_all(&self.0).ok();
         }

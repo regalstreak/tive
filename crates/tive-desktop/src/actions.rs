@@ -36,6 +36,7 @@ pub const TELLINGS: &[Telling] = &[
     Telling { id: "say", label: "Put text into the message box", takes: "the text" },
     Telling { id: "page", label: "Open a page", takes: "its address" },
     Telling { id: "file", label: "Open a file", takes: "its path" },
+    Telling { id: "plugin", label: "Do something of a plugin", takes: "the plugin and its method" },
     Telling { id: "layout", label: "Open a saved layout", takes: "its name" },
     Telling { id: "mode", label: "Turn on a mode of the keys in the file", takes: "its name" },
     Telling { id: "set", label: "Change a setting", takes: "its name and value, such as text-size 15" },
@@ -104,6 +105,7 @@ pub fn named(words: &str) -> Result<Box<dyn Action>, String> {
         let fits = match id {
             "chat" | "tab" => is_number(1),
             "resize" => is_number(-90),
+            "plugin" => said.split_whitespace().count() == 2,
             "set" => {
                 setup::read_setting(said)?;
                 true
@@ -222,6 +224,11 @@ impl Workspace {
                 }
                 None => self.show_toast("Open a terminal first".into(), cx),
             },
+            "plugin" => {
+                if let Some((plugin, method)) = said.split_once(char::is_whitespace) {
+                    self.call_plugin(plugin, method.trim(), cx);
+                }
+            }
             "say" => self.compose(said, window, cx),
             "page" => self.visit(said, window, cx),
             "file" => self.open_path(said, window, cx),
@@ -279,6 +286,7 @@ mod tests {
             ("tab zero", "its number"),
             ("chat 0", "its number"),
             ("run", "the command"),
+            ("plugin board", "its method"),
             ("new-chat now", "nothing after"),
             ("new-cat", "did you mean new-chat"),
         ] {

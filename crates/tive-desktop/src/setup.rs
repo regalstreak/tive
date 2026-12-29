@@ -333,8 +333,9 @@ impl Coming {
     fn careful(&self) -> Vec<String> {
         let file = KeyFile::read(&self.file);
         let acts = |line: &&key_file::Line| {
-            line.action()
-                .is_some_and(|action| ["run ", "type ", "page ", "set "].iter().any(|word| action.starts_with(word)))
+            line.action().is_some_and(|action| {
+                ["run ", "type ", "page ", "set ", "plugin "].iter().any(|word| action.starts_with(word))
+            })
         };
         let of_keys = file
             .lines

@@ -1703,6 +1703,7 @@ impl Workspace {
         let runs = shell.job.as_ref().is_some_and(|job| !job.has_ended);
         match () {
             () if !shell.ports.is_empty() => Some(format!("{} listens on port {}", shell.label(), shell.ports[0])),
+            () if shell.rang => Some(format!("{} rang, and nobody looked yet", shell.label())),
             () if works || runs => Some(format!("{} is still working", shell.label())),
             () => None,
         }
