@@ -3,7 +3,9 @@
 //! start at login, and chats in Spotlight.
 
 use futures::StreamExt as _;
-use futures::channel::mpsc::{UnboundedReceiver, UnboundedSender, unbounded};
+#[cfg(mac)]
+use futures::channel::mpsc::UnboundedSender;
+use futures::channel::mpsc::{UnboundedReceiver, unbounded};
 use gpui::{App, Context, MenuItem, Window, WindowHandle};
 use tive_core::replica::SessionRow;
 

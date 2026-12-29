@@ -172,6 +172,7 @@ impl KeyFile {
     }
 
     /// Whether what was pressed, one after the other, is the start of something here or all of it.
+    #[cfg_attr(not(mac), allow(dead_code))]
     pub fn begins(&self, pressed: &[Keystroke]) -> bool {
         self.lines.iter().any(|line| line.mode.is_none() && line.keys.starts_with(pressed))
     }
