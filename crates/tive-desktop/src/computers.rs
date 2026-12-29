@@ -272,6 +272,8 @@ impl Workspace {
         self.drop_attachments(cx);
         self.forget_computer();
         self.arranged.clear();
+        self.aside.clear();
+        self.staying.clear();
         self.blocks.restore(None, self.active);
         self.chat_changed();
     }

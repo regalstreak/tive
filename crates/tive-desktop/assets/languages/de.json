@@ -1,4 +1,10 @@
 {
+ "Keep in sight beside other computers": "Neben anderen Computern im Blick behalten",
+ "You are editing a file here. Click to go on": "Hier wird eine Datei bearbeitet. Klicken, um weiterzumachen",
+ "It stays in sight when you look at a chat of another computer": "Es bleibt im Blick, wenn du einen Chat eines anderen Computers ansiehst",
+ "It goes when you look at a chat of another computer": "Es verschwindet, wenn du einen Chat eines anderen Computers ansiehst",
+ "Open a chat of another computer beside this one first": "Öffne zuerst daneben einen Chat eines anderen Computers",
+ "Files and Changes can be kept in sight": "Dateien und Änderungen können im Blick bleiben",
  "on {name}": "auf {name}",
  "Terminals": "Terminals",
  "Pages": "Seiten",

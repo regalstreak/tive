@@ -177,6 +177,11 @@ pub struct Workspace {
     pub block_wanted: Option<String>,
     /// What was arranged around the chats of each computer that is not looked at just now.
     pub arranged: std::collections::HashMap<Option<String>, tive_core::layout::Layout>,
+    /// Tools of those that are kept in sight, which ones are, and whose are being drawn right now.
+    pub aside: std::collections::HashMap<u64, crate::aside::Aside>,
+    pub staying: Vec<Tool>,
+    pub drawn_there: Option<u64>,
+    pub aside_seen: crate::aside::Seen,
     /// What was closed lately, the last one at the end.
     pub closed: Vec<crate::tabs::Closed>,
     /// The chats and tabs that were looked at, in order.
@@ -427,6 +432,10 @@ impl Workspace {
             tab_first: None,
             block_wanted: None,
             arranged: Default::default(),
+            aside: Default::default(),
+            staying: Vec::new(),
+            drawn_there: None,
+            aside_seen: Default::default(),
             closed: Vec::new(),
             trail: Default::default(),
             pointed: None,
@@ -2393,6 +2402,11 @@ impl Render for Workspace {
                 Some(Block::Tool(tool)) => {
                     let body = self.render_tool(tool, one.stack.bounds.w, theme, window, cx);
                     Some(div().flex_1().min_h_0().relative().overflow_hidden().child(body).into_any_element())
+                }
+                Some(Block::There(chat, tool)) => {
+                    let body = self.render_there(chat, tool, one.stack.bounds.w, theme, window, cx);
+                    let room = div().flex_1().min_h_0().relative().overflow_hidden().bg(theme.code);
+                    Some(room.child(body).into_any_element())
                 }
                 Some(Block::Shell(shell)) => {
                     let body = div().flex_1().min_h_0().relative().overflow_hidden();

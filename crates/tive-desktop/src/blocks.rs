@@ -28,6 +28,8 @@ pub enum Block {
     Shell(String),
     /// A single web page, taken out of the browser.
     Page(String),
+    /// A tool of another computer than the one looked at, by the chat it belongs to.
+    There(u64, Tool),
 }
 
 const LIST: &str = "chats";
@@ -61,6 +63,10 @@ impl Block {
         if let Some(page) = id.strip_prefix("page:") {
             return Some(Self::Page(page.to_owned()));
         }
+        if let Some((chat, tool)) = id.strip_prefix("there:").and_then(|there| there.split_once(':')) {
+            let (tool, _) = TOOLS.iter().find(|(_, name)| *name == tool)?;
+            return chat.parse().ok().map(|chat| Self::There(chat, *tool));
+        }
         TOOLS.iter().find(|(_, name)| *name == id).map(|(tool, _)| Self::Tool(*tool))
     }
 
@@ -72,6 +78,7 @@ impl Block {
             Self::View(view) => format!("view:{view}"),
             Self::Shell(shell) => format!("terminal:{shell}"),
             Self::Page(page) => format!("page:{page}"),
+            Self::There(chat, tool) => format!("there:{chat}:{}", Self::Tool(*tool).id()),
             Self::Tool(tool) => TOOLS.iter().find(|(one, _)| one == tool).map_or("", |(_, name)| name).to_owned(),
         }
     }
@@ -436,7 +443,9 @@ impl Blocks {
     pub fn kept(&self, chat: u64) -> Layout {
         let mut kept = self.layout.clone();
         for block in kept.blocks() {
-            if matches!(Block::parse(&block), Some(Block::Chat(column)) if column != chat) {
+            // What is of another computer is only in this window.
+            let is_there = matches!(Block::parse(&block), Some(Block::There(..)));
+            if is_there || matches!(Block::parse(&block), Some(Block::Chat(column)) if column != chat) {
                 kept.remove(&block);
             }
         }
@@ -478,6 +487,7 @@ mod tests {
             Block::Chat(7),
             Block::List,
             Block::Pull,
+            Block::There(4, Tool::Files),
             Block::Tool(Tool::Terminal),
             Block::View("v-1".into()),
             Block::Shell("t".into()),

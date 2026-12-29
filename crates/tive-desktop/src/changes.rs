@@ -873,7 +873,11 @@ impl Workspace {
                     .child(div().text_size(ui::words(12.5)).text_color(theme.faint).child(detail))
                     .into_any_element(),
                 None => {
-                    let row = cx.processor(move |this: &mut Self, ix, _, cx| this.render_change_row(ix, &theme, cx));
+                    let whose = self.drawn_there;
+                    let row = cx.processor(move |this: &mut Self, ix, _, cx| {
+                        let gone = div().into_any_element();
+                        this.as_drawn(whose, |this| this.render_change_row(ix, &theme, cx), gone)
+                    });
                     div().flex_1().min_h_0().child(list(changes.list.clone(), row).size_full()).into_any_element()
                 }
             }

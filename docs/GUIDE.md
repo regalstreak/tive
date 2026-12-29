@@ -57,6 +57,9 @@ Settings, Devices, **Show code**: scan it with Tive on the phone, or paste the l
 needs only its address. Devices speak to each other directly where they can, and always encrypted. Whatever is connected can do
 all that you can, unless you choose beside its name that it may only chat, or only look. So connect only what is yours.
 
+With chats of two computers side by side, the menu of **Files** or **Changes** (right click on its name) has **Keep in sight beside other
+computers**: then you see those of both. Click one to work in it.
+
 ## Make it yours
 
 ### Keys

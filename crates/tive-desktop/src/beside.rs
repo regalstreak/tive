@@ -16,7 +16,7 @@ use crate::computers::Connected;
 use crate::glass::{Glass, Material as _};
 use crate::lang::tr;
 use crate::palette::{folder_name, tidy_title};
-use crate::panel::Held;
+use crate::panel::{Held, Tool};
 use crate::sidebar::drag_window;
 use crate::theme::{COLUMN, Theme};
 use crate::transcript::Transcript;
@@ -200,6 +200,7 @@ impl Workspace {
         }
         let Some(column) = self.columns.iter().find(|column| column.id == id) else { return };
         let changes = column.transcript.clone().update(cx, |t, cx| t.update(|replica| replica.hear(event), cx));
+        self.aside_told(id, &changes, window, cx);
         for change in changes {
             match change {
                 Change::Terminal(frame) if id == self.home => self.terminal_said(&frame, cx),
@@ -276,10 +277,12 @@ impl Workspace {
         if let Some(before) = self.columns.iter_mut().find(|column| column.id == self.active) {
             (before.typed, before.attachments) = (typed, attachments);
         }
-        self.active = id;
+        let from = std::mem::replace(&mut self.active, id);
         let there = self.columns.iter().find(|column| column.id == id).map(|column| column.computer.clone());
-        if let Some(there) = there.filter(|there| *there != self.computer) {
-            self.cross_over(there, cx);
+        let there = there.filter(|there| *there != self.computer);
+        let is_across = there.is_some();
+        if let Some(there) = there {
+            self.cross_over(from, there, window, cx);
         }
         self.find = None;
         self.palette = None;
@@ -300,7 +303,11 @@ impl Workspace {
         }
         self.chat_changed();
         self.mark_seen(cx);
-        self.refresh_panel(cx);
+        match is_across {
+            // Those that were not kept in sight start anew.
+            true => self.tools_shown(window, cx),
+            false => self.refresh_panel(cx),
+        }
         self.sync_layout(window, cx);
         self.focus_main(window, cx);
         cx.notify();
@@ -308,15 +315,23 @@ impl Workspace {
 
     /// The chat looked at is on another computer now. The tools, the list and all else are those of that one, and
     /// what was arranged around the chats before is there again when one looks back.
-    fn cross_over(&mut self, computer: Option<String>, cx: &mut Context<Self>) {
+    fn cross_over(&mut self, from: u64, computer: Option<String>, window: &mut Window, cx: &mut Context<Self>) {
         let before = std::mem::replace(&mut self.computer, computer);
         self.home = self.active;
-        self.arranged.insert(before, self.blocks.layout.clone());
+        self.arranged.insert(before.clone(), self.blocks.layout.clone());
         let chats: Vec<_> = self.columns.iter().map(|column| Block::Chat(column.id).id()).collect();
         let kept = self.arranged.remove(&self.computer);
-        let is_new = kept.is_none();
-        self.blocks.layout = of_chats(kept.unwrap_or_else(|| self.blocks.layout.clone()), &chats, is_new);
+        self.blocks.layout = match self.arranged_with_aside(from, kept.clone()) {
+            Some(with_aside) => of_chats(with_aside, &chats, false),
+            None => {
+                let is_new = kept.is_none();
+                of_chats(kept.unwrap_or_else(|| self.blocks.layout.clone()), &chats, is_new)
+            }
+        };
+        self.lay_aside(from, before, window, cx);
         self.forget_computer();
+        self.take_back();
+        self.forget_aside();
         cx.notify();
     }
 
@@ -460,6 +475,10 @@ impl Workspace {
         }
         self.columns.retain(|column| column.id != id);
         self.blocks.layout.remove(&Block::Chat(id).id());
+        for tool in [Tool::Files, Tool::Changes] {
+            self.blocks.layout.remove(&Block::There(id, tool).id());
+        }
+        self.forget_aside();
         if id == self.home {
             // The terminals come back over the other connection.
             self.home = self.active;

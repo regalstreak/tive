@@ -147,6 +147,7 @@ pub enum BlockAction {
     SwapUp,
     SwapDown,
     ShellBeside,
+    KeepInSight,
 }
 
 #[derive(Clone, PartialEq, Debug, serde::Deserialize, gpui::Action)]
@@ -233,6 +234,7 @@ shortcuts! {
     "next-tab", "Next tab of the project", "cmd-shift-]", None, OnBlock(BlockAction::NextTab);
     "previous-tab", "Previous tab of the project", "cmd-shift-[", None, OnBlock(BlockAction::PreviousTab);
     "to-new-tab", "Move this block to a new tab", "", None, OnBlock(BlockAction::ToNewTab);
+    "keep-in-sight", "Keep in sight beside other computers", "", None, OnBlock(BlockAction::KeepInSight);
     "terminal-block", "Terminal as a block of its own", "", None, OnBlock(BlockAction::ShellBeside);
     "fill", "Fill the window with this block", "alt-cmd-enter", None, OnBlock(BlockAction::Fill);
     "float", "Let this block float, or put it back", "", None, OnBlock(BlockAction::Float);

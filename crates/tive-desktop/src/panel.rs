@@ -325,8 +325,12 @@ impl Workspace {
         if let Some(Block::Page(page)) = Block::parse(id) {
             return self.close_page_block(&page, window, cx);
         }
+        if let Some(Block::There(chat, tool)) = Block::parse(id) {
+            self.close_there(chat, tool);
+        }
         let before = self.blocks.kept(self.active);
         self.blocks.layout.remove(id);
+        self.forget_aside();
         self.leave_empty(cx);
         self.remember_closed(before, None, cx);
         self.tools_shown(window, cx);
@@ -343,6 +347,12 @@ impl Workspace {
                 (tr(name).to_string(), icon)
             }
             Some(Block::Chat(column)) => (self.title_of(column, cx), "chat"),
+            Some(Block::There(chat, tool)) => {
+                let (.., icon, name) = TOOLS[tool as usize];
+                let computer = self.columns.iter().find(|column| column.id == chat);
+                let computer = crate::computers::name_of(computer.and_then(|c| c.computer.as_deref()), cx);
+                (format!("{} {}", tr(name), tr(format!("on {computer}"))), icon)
+            }
             Some(Block::List) => (tr("Chats").to_string(), "sidebar"),
             Some(Block::Pull) => (tr("Pull request").to_string(), "branch"),
             Some(Block::View(id)) => {

@@ -7,6 +7,7 @@ mod actions;
 mod agents;
 mod aloud;
 #[cfg(mac)]
+mod aside;
 mod asleep;
 mod bead;
 mod beside;

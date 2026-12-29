@@ -31,7 +31,7 @@ fn own(block: &Block) -> &'static [&'static str] {
 }
 
 /// Those of every block, and what they do to it.
-const ALL: [(&str, BlockAction); 9] = [
+const ALL: [(&str, BlockAction); 10] = [
     ("fill", BlockAction::Fill),
     ("float", BlockAction::Float),
     ("small", BlockAction::Small),
@@ -41,6 +41,7 @@ const ALL: [(&str, BlockAction); 9] = [
     ("to-next-tab", BlockAction::ToNextTab),
     ("to-window", BlockAction::ToWindow),
     ("only", BlockAction::Only),
+    ("keep-in-sight", BlockAction::KeepInSight),
 ];
 
 #[derive(Clone)]
@@ -70,6 +71,10 @@ impl Workspace {
                 BlockAction::Small | BlockAction::Front | BlockAction::Back => floats,
                 BlockAction::ToNewTab | BlockAction::Only | BlockAction::Float | BlockAction::Fill => !alone,
                 BlockAction::ToNextTab => tabs > 1,
+                BlockAction::ToWindow => !matches!(block, Block::There(..)),
+                BlockAction::KeepInSight => {
+                    matches!(block, Block::Tool(tool) if crate::aside::can_stay(tool)) && self.is_of_several()
+                }
                 _ => true,
             };
             all.extend(of(name, Does::Layout(action)).filter(|_| fits));

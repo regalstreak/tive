@@ -87,6 +87,7 @@ Agents ask first, and can only do those marked so.
 | `to-new-tab` | Move this block to a new tab |  | yes |
 | `to-window` | Move this block to another window |  | yes |
 | `terminal-block` | Terminal as a block of its own |  |  |
+| `keep-in-sight` | Keep in sight beside other computers |  |  |
 | `save-layout` | Save this tab as a layout |  |  |
 | `use-layout` | Open a saved layout |  |  |
 | `tab-menu` | What can be done to this tab |  | yes |

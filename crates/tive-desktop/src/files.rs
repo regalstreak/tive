@@ -331,6 +331,11 @@ impl Workspace {
         if self.held_file_answered(frame, cx) {
             return;
         }
+        self.tool_file_answered(frame, window, cx);
+    }
+
+    /// Only for the files as a tool, not for blocks of single ones.
+    pub fn tool_file_answered(&mut self, frame: &Value, window: &mut Window, cx: &mut Context<Self>) {
         let Some(files) = &mut self.files else { return };
         let path = frame["path"].as_str().unwrap_or_default();
         let problem = frame["problem"].as_str();

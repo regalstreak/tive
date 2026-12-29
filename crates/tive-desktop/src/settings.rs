@@ -245,6 +245,7 @@ pub const GROUPS: [(&str, &[&str]); 5] = [
             "to-new-tab",
             "to-window",
             "terminal-block",
+            "keep-in-sight",
             "save-layout",
             "use-layout",
             "tab-menu",

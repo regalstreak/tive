@@ -199,7 +199,11 @@ impl Workspace {
         if past.count() == 0 {
             return empty(if past.is_loading { "Reading the history…" } else { "Nothing was committed yet" });
         }
-        let row = cx.processor(move |this: &mut Self, ix, _, cx| this.render_past_row(ix, theme, cx));
+        let whose = self.drawn_there;
+        let row = cx.processor(move |this: &mut Self, ix, _, cx| {
+            let gone = div().into_any_element();
+            this.as_drawn(whose, |this| this.render_past_row(ix, theme, cx), gone)
+        });
         div().flex_1().min_h_0().child(list(past.list.clone(), row).size_full()).into_any_element()
     }
 

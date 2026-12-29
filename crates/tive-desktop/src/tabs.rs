@@ -874,6 +874,7 @@ impl Workspace {
                 self.go_beside(side, window, cx);
                 return;
             }
+            Do::KeepInSight => return self.keep_in_sight(&id, cx),
             Do::ShellBeside => {
                 return self.new_shell(Some(id), Some(Side::Right), cx);
             }
