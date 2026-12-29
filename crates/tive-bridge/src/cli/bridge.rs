@@ -108,8 +108,9 @@ impl Bridge {
         // The user may be asked first.
         let patience = match kind {
             "terminal_type" | "terminal_new" | "browser" | "block_tell" | "plugin_call" | "view_open"
-            | "start_beside" | "tab_use" | "secret_request" | "block_open" | "block_call"
-            | "computer_ask" => Duration::from_secs(300),
+            | "start_beside" | "tab_use" | "secret_request" | "block_open" | "block_call" | "computer_ask" => {
+                Duration::from_secs(300)
+            }
             _ => PATIENCE,
         };
         let answered = async {
