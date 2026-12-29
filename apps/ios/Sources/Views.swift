@@ -74,6 +74,8 @@ private struct Offline: View {
 
 struct PluginRow<End: View>: View {
     let icon: String, title: String, detail: String
+    /// What is said has to be read, so none of it is cut off.
+    var whole = false
     @ViewBuilder let end: End
 
     var body: some View {
@@ -81,7 +83,7 @@ struct PluginRow<End: View>: View {
             Icon(icons[icon] == nil ? "puzzle" : icon, 20, .ink).frame(width: 42, height: 42).lit(.button, 13)
             VStack(alignment: .leading, spacing: 1) {
                 Text(title).type(16, .ink, .medium).lineLimit(1)
-                if !detail.isEmpty { Text(detail).type(13.5, .muted).lineLimit(6) }
+                if !detail.isEmpty { Text(detail).type(13.5, .muted).lineLimit(whole ? nil : 6).fixedSize(horizontal: false, vertical: true) }
             }.frame(maxWidth: .infinity, alignment: .leading)
             end
         }.padding(.horizontal, 10).padding(.vertical, 9)
@@ -108,8 +110,7 @@ private struct Launcher: View {
                     if !asking.isEmpty { title("New") }
                     ForEach(asking) { plugin in
                         if plugin.state == "new" {
-                            let by = plugin.by.isEmpty ? "" : " By \(plugin.by)."
-                            PluginRow(icon: plugin.icon, title: plugin.name, detail: "\(plugin.asks)\(by) \(plugin.description)") {
+                            PluginRow(icon: plugin.icon, title: plugin.name, detail: plugin.question, whole: true) {
                                 Pill("Allow", primary: true, height: 38) { store.request("plugin_set", plugin.allowed) }
                             }
                         } else {
@@ -151,7 +152,7 @@ struct PluginSettings: View {
         Card {
             ForEach(store.plugins) { plugin in
                 if plugin.id != store.plugins.first?.id { Rule(inset: 16) }
-                PluginRow(icon: plugin.icon, title: plugin.name, detail: plugin.state == "broken" ? plugin.problem ?? "" : plugin.description) {
+                PluginRow(icon: plugin.icon, title: plugin.name, detail: plugin.state == "broken" ? plugin.problem ?? "" : plugin.state == "new" ? plugin.question : plugin.description, whole: plugin.state == "new") {
                     if plugin.state == "new" { Pill("Allow", height: 36) { store.request("plugin_set", plugin.allowed) } } else {
                         Toggle(plugin.name, isOn: Binding { plugin.state == "on" } set: { store.request("plugin_set", ["plugin": plugin.id, "on": $0]) }).labelsHidden().tint(.accent)
                     }

@@ -151,6 +151,8 @@ private func isOfComputer(_ url: URL?) -> Bool { url?.scheme == "http" && ["loca
 
     func webView(_ web: WKWebView, didCommit navigation: WKNavigation!) {
         (painted, problem) = (true, nil)
+        // Clear only until there is a page: one that says no colour of its own is black on white, not black on ours.
+        web.isOpaque = true
         if isOfComputer(web.url) { home = web.url?.port ?? 80 } else { web.customUserAgent = safari }
         look(web)
     }

@@ -273,7 +273,9 @@ fun DrawingPart(part: Part, modifier: Modifier) {
             val down = awaitFirstDown()
             val (first, all, start) = now
             val ground = start.ground(down.position / density)
-            val corner = all.lastOrNull { it.sizes && (it.area.bottomRight - ground).getDistance() < 20 / start.zoom }
+            // Not the corner of one, when the finger lies on another.
+            val under = all.lastOrNull { it.acts && it.isAt(ground, 0f) }
+            val corner = all.lastOrNull { it.sizes && (under == null || under == it) && (it.area.bottomRight - ground).getDistance() < 20 / start.zoom }
             val shape = corner ?: find(all, ground, start.zoom) { it.acts }
             val taken = shape?.takeIf { it == corner || it.drags }
             // What is not for us moves the page it is on.
@@ -565,17 +567,19 @@ fun HeldInside(of: Part, modifier: Modifier) {
         return
     }
     val shell = store.shells.firstOrNull { kind == "terminal" && it.id == id }
+    // One in the computer's own browser is looked at there, any other is loaded here.
+    val page = if (kind == "page") listOf("page:$id", "live:$id").firstNotNullOfOrNull { of -> store.openNow.all.firstOrNull { it.id == of } } else null
     val (name, icon) = when (kind) {
         "terminal" -> (shell?.label ?: "Terminal") to "terminal"
-        "page" -> "Page" to "globe"
+        "page" -> (page?.title ?: of.some("title") ?: "Page") to "globe"
         "chat" -> (store.sessions.firstOrNull { it.sid == id }?.title ?: "Chat") to "chat"
         "file" -> id.substringAfterLast('/') to "file"
         else -> of.text("title") to "puzzle"
     }
-    val there = shell != null || kind == "chat" || kind == "file"
+    val there = shell != null || kind == "chat" || kind == "file" || page != null && (page.kind == "live" || !page.address.isNullOrEmpty())
     Column(
         modifier.tap(enabled = there, shrink = 0.985f) {
-            if (shell != null) { store.chosenShell[store.meta.cwd.orEmpty()] = shell.id; own.nav.show(Tool.Terminal) } else if (kind == "file") store.showFile(id) else store.open(id)
+            if (shell != null) { store.chosenShell[store.meta.cwd.orEmpty()] = shell.id; own.nav.show(Tool.Terminal) } else if (kind == "file") store.showFile(id) else if (page != null) own.nav.go(store, page.id) else store.open(id)
         }.padding(12.dp),
         Arrangement.spacedBy(5.dp, Alignment.CenterVertically), Alignment.CenterHorizontally,
     ) {

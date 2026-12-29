@@ -282,7 +282,9 @@ struct DrawingPart: View {
             guard hypot(now.translation.width, now.translation.height) > 8 || moved != nil || line.count > 1 else { return }
             let by = CGSize(width: now.translation.width / look.zoom, height: now.translation.height / look.zoom)
             let at = look.ground(now.startLocation)
-            let corner = shapes.last { $0.sizes && hypot($0.area.maxX - at.x, $0.area.maxY - at.y) < 20 / look.zoom }
+            // Not the corner of one, when the finger lies on another.
+            let under = shapes.last { $0.acts && $0.isAt(at, 0) }
+            let corner = shapes.last { $0.sizes && (under == nil || under?.id == $0.id) && hypot($0.area.maxX - at.x, $0.area.maxY - at.y) < 20 / look.zoom }
             if let taken = corner ?? find(shapes, at, look.zoom, \.acts).flatMap({ $0.drags ? $0 : nil }) {
                 if moved == nil { held.store.feel(.tap) }
                 moved = Moved(id: taken.id, sizes: corner != nil, by: by)
@@ -460,12 +462,15 @@ struct HeldInside: View {
         } else {
             let shell = store.shells.first { kind == "terminal" && $0.id == id }
             let chat = store.sessions.first { kind == "chat" && $0.sid == id }
+            // One in the computer's own browser is looked at there, any other is loaded here.
+            let page = kind == "page" ? ["page:", "live:"].lazy.compactMap { from in store.openNow.all.first { $0.id == from + id } }.first : nil
             let opens: (() -> Void)? = if let shell { { store.chosenShell[store.meta.cwd ?? ""] = shell.id; held.nav.show(.terminal) } }
                 else if chat != nil { { store.open(id); held.nav.leave() } }
-                else if kind == "file" { { store.showFile(id) } } else { nil }
+                else if kind == "file" { { store.showFile(id) } }
+                else if let page, page.kind == "live" || !page.address.isEmpty { { held.nav.go(store, page.id) } } else { nil }
             VStack(spacing: 5) {
                 Icon(kind == "terminal" ? "terminal" : kind == "chat" ? "chat" : kind == "page" ? "globe" : kind == "file" ? "file" : "puzzle", 22, .soft)
-                Text(shell?.title ?? chat?.title ?? of.some("title") ?? kind.capitalized).type(14).lineLimit(1)
+                Text(shell?.title ?? chat?.title ?? page?.title ?? of.some("title") ?? kind.capitalized).type(14).lineLimit(1)
                 Text(opens == nil ? "Is not here" : "Tap to open it").type(12.5, .faint).lineLimit(1)
             }
             .padding(12).frame(maxWidth: .infinity, maxHeight: .infinity).contentShape(Rectangle())

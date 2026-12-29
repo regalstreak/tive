@@ -456,6 +456,9 @@ struct Plugin: Identifiable {
         may = (j["may"].any as? [Any])?.compactMap { $0 as? String }
     }
 
+    /// What the user is asked before anything of it runs.
+    var question: String { "\(asks)\(by.isEmpty ? "" : " By \(by).") \(description)" }
+
     var allowed: [String: Any] {
         var yes: [String: Any] = ["plugin": id, "allowed": true]
         if let may { yes["may"] = may }

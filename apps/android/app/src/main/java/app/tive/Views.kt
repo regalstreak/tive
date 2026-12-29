@@ -75,14 +75,15 @@ private fun Problem(store: Store, nav: Navigator, view: PluginView, why: String)
         }
     }
 
+/** `whole`: what is said has to be read, so none of it is cut off. */
 @Composable
-fun PluginRow(icon: String, title: String, detail: String, modifier: Modifier = Modifier, end: @Composable () -> Unit = {}) = Row(
+fun PluginRow(icon: String, title: String, detail: String, modifier: Modifier = Modifier, whole: Boolean = false, end: @Composable () -> Unit = {}) = Row(
     modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 9.dp), Arrangement.spacedBy(14.dp), Alignment.CenterVertically,
 ) {
     Box(Modifier.size(42.dp).lit(Lit.Button, RoundedCornerShape(13.dp)), Alignment.Center) { Icon(icon.ifEmpty { "puzzle" }, size = 20.dp, color = colors.text) }
     Column(Modifier.weight(1f)) {
         Txt(title, size = 16.sp, weight = FontWeight.Medium, lines = 1)
-        if (detail.isNotEmpty()) Txt(detail, size = 13.5.sp, color = colors.muted, lines = 6)
+        if (detail.isNotEmpty()) Txt(detail, size = 13.5.sp, color = colors.muted, lines = if (whole) Int.MAX_VALUE else 6)
     }
     end()
 }
@@ -104,9 +105,8 @@ private fun Launcher(store: Store, nav: Navigator) {
         if (asking.isNotEmpty()) item { Title("New") }
         items(asking, { "asks ${it.id}" }) { plugin ->
             if (plugin.state == "new") {
-                val by = if (plugin.by.isEmpty()) "" else " By ${plugin.by}."
-                PluginRow(plugin.icon, plugin.name, "${plugin.asks}$by ${plugin.description}") {
-                    Pill("Allow", primary = true, height = 38.dp) { store.request("plugin_set", "plugin" to JsonPrimitive(plugin.id), "allowed" to JsonPrimitive(true), "may" to (plugin.may ?: JsonNull)) }
+                PluginRow(plugin.icon, plugin.name, plugin.question, whole = true) {
+                    Pill("Allow", primary = true, height = 38.dp) { store.allow(plugin) }
                 }
             } else PluginRow(plugin.icon, plugin.name, plugin.problem.orEmpty()) {
                 Pill("Fix", height = 38.dp) {
@@ -141,6 +141,13 @@ private fun Launcher(store: Store, nav: Navigator) {
     }
 }
 
+/** What the user is asked before anything of it runs. */
+private val Plugin.question get() = "$asks${if (by.isEmpty()) "" else " By $by."} $description"
+
+/** Says yes to what was asked, and to no more. */
+private fun Store.allow(plugin: Plugin) =
+    request("plugin_set", "plugin" to JsonPrimitive(plugin.id), "allowed" to JsonPrimitive(true), "may" to (plugin.may ?: JsonNull))
+
 /** In the settings. */
 @Composable
 fun PluginSettings(store: Store) = Card(Modifier.fillMaxWidth()) {
@@ -148,9 +155,9 @@ fun PluginSettings(store: Store) = Card(Modifier.fillMaxWidth()) {
         store.plugins.forEachIndexed { ix, plugin ->
             if (ix > 0) Rule(16.dp)
             val isNew = plugin.state == "new"
-            PluginRow(plugin.icon, plugin.name, if (plugin.state == "broken") plugin.problem.orEmpty() else plugin.description, Modifier.padding(horizontal = 4.dp)) {
+            PluginRow(plugin.icon, plugin.name, if (plugin.state == "broken") plugin.problem.orEmpty() else if (isNew) plugin.question else plugin.description, Modifier.padding(horizontal = 4.dp), whole = isNew) {
                 fun set(what: String, on: Boolean) = store.request("plugin_set", "plugin" to JsonPrimitive(plugin.id), what to JsonPrimitive(on))
-                if (isNew) Pill("Allow", height = 36.dp) { set("allowed", true) }
+                if (isNew) Pill("Allow", height = 36.dp) { store.allow(plugin) }
                 else Toggle(plugin.state == "on", plugin.name) { set("on", it) }
             }
         }

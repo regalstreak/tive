@@ -252,6 +252,12 @@ struct Stack: View {
     }
 }
 
+/// Takes the whole line where it is alone, so beside others it has to share it.
+private func fills(_ part: Part) -> Bool {
+    ["card", "section", "form", "list", "table", "board", "chart", "drawing", "block", "code", "diff", "progress", "empty", "split", "toggle"].contains(part.type)
+        || (part.type == "choice" && part["label"].isThere)
+}
+
 private struct Beside: View {
     let part: Part, at: String
 
@@ -270,7 +276,7 @@ private struct Beside: View {
                         Snug(is: snug) { PartView(part: child.part, at: child.at) }
                             .frame(maxWidth: wide ? .infinity : nil, maxHeight: child.part.grows ? .infinity : nil, alignment: .leading)
                             // Texts give way to what is beside them, rather than push that out.
-                            .layoutPriority(child.part.type == "text" || child.part.type == "column" ? 0 : wide ? -1 : 1)
+                            .layoutPriority(child.part.type == "text" || child.part.type == "column" || fills(child.part) ? 0 : wide ? -1 : 1)
                     }
                     if align == "between" && child.id != all.last?.id { Spacer(minLength: 0) }
                 }

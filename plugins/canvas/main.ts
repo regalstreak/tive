@@ -52,7 +52,7 @@ const tidy = (_, { shared, share }) => {
 };
 
 const nameOf = (view, block: string) =>
-  view.state.known?.find((one) => one.block === block)?.title ?? placesOf(view.shared)[block]?.title ?? (kindOf(block) === "file" ? block.split("/").at(-1) : kindOf(block));
+  view.state.known?.find((one) => one.block === block)?.title ?? placesOf(view.shared)[block]?.title ?? (kindOf(block) === "file" ? block.slice("file:".length).split("/").at(-1) : kindOf(block));
 
 async function look(view) {
   view.state.known = (await view.blocks()).filter((one) => icons[one.kind] && one.id !== view.id);
