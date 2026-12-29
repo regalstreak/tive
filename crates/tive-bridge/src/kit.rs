@@ -393,6 +393,61 @@ pub fn set_up(home: &Path, state: &Path, text: &str, agents: &[String], on: bool
     Ok(())
 }
 
+/// When Claude Code runs a command by itself, and how it stands then.
+const HOOKS: [(&str, &str); 4] =
+    [("UserPromptSubmit", "working"), ("Notification", "waiting"), ("Stop", "done"), ("SessionEnd", "none")];
+
+fn hook_file(home: &Path) -> PathBuf {
+    home.join(".claude/settings.json")
+}
+
+/// It says nothing, never fails, and does nothing outside a terminal of Tive: what a hook prints
+/// can end up in front of the model.
+fn hook(program: &Path, stand: &str) -> Outcome<String> {
+    let program = shlex::try_quote(&program.to_string_lossy()).map_err(|_| "its folder has an odd name")?.into_owned();
+    Ok(format!("[ -z \"$TIVE_TERMINAL\" ] || {program} say {stand} >/dev/null 2>&1 || true"))
+}
+
+fn is_our_hook(one: &Value) -> bool {
+    let commands = one["hooks"].as_array().into_iter().flatten().filter_map(|hook| hook["command"].as_str());
+    commands.into_iter().any(|line| line.starts_with("[ -z \"$TIVE_TERMINAL\" ]"))
+}
+
+/// Whether Claude Code says in terminals how it stands.
+pub fn has_hooks(home: &Path) -> bool {
+    let held = read(&hook_file(home)).ok().flatten().unwrap_or_default();
+    HOOKS.iter().all(|(event, _)| held["hooks"][*event].as_array().is_some_and(|all| all.iter().any(is_our_hook)))
+}
+
+/// Has it do so, or no longer. Other hooks stay as they are.
+pub fn set_hooks(home: &Path, program: &Path, on: bool) -> Outcome<()> {
+    let ours: Vec<_> =
+        HOOKS.iter().map(|(event, stand)| Ok((*event, hook(program, stand)?))).collect::<Outcome<_>>()?;
+    let file = hook_file(home);
+    if !on && !file.exists() {
+        return Ok(());
+    }
+    let held = read(&file)?.unwrap_or_default();
+    // Something else than we know: better none than half of it.
+    let is_known = |value: &Value| value.is_null() || value.is_array();
+    if HOOKS.iter().any(|(event, _)| !is_known(&held["hooks"][*event])) {
+        return Err("the hooks in its settings are not what they should be".into());
+    }
+    edit(&file, "hooks", |all| {
+        for (event, command) in ours {
+            let list = all.entry(event).or_insert_with(|| json!([]));
+            let Some(list) = list.as_array_mut() else { continue };
+            list.retain(|one| !is_our_hook(one));
+            if on {
+                list.push(json!({"hooks": [{"type": "command", "command": command, "timeout": 5}]}));
+            }
+            if list.is_empty() {
+                all.remove(event);
+            }
+        }
+    })
+}
+
 /// Everything, for the apps. `agents` are those installed here.
 pub fn wire(home: &Path, agents: &[&str]) -> Value {
     let mut all: BTreeMap<String, (String, Vec<&str>)> = BTreeMap::new();
@@ -513,6 +568,38 @@ mod tests {
         assert!(set(&home, &agents, "--scope", Some("https://a.dev"), &["cursor".into()]).is_err());
         assert!(set(&home, &agents, "new", None, &["cursor".into()]).is_err());
         assert!(wire(&home, &["pi"])["problems"]["pi"].is_string());
+        std::fs::remove_dir_all(home).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn hooks_come_and_go_beside_those_of_the_user() {
+        let home = home();
+        std::fs::create_dir_all(home.join(".claude")).unwrap();
+        let before = json!({"model": "opus", "hooks": {"Stop": [{"hooks": [{"type": "command", "command": "beep"}]}]}});
+        std::fs::write(hook_file(&home), before.to_string()).unwrap();
+        // Says what it was called with, instead of `tive`.
+        let program = home.join("a tive");
+        std::fs::write(
+            &program,
+            format!("#!/bin/sh\necho \"$@\" >> '{}'\necho noise\nexit 3\n", home.join("said").display()),
+        )
+        .unwrap();
+        std::fs::set_permissions(&program, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+        for _ in 0..2 {
+            set_hooks(&home, &program, true).unwrap();
+        }
+        let held = read(&hook_file(&home)).unwrap().unwrap();
+        assert!(has_hooks(&home) && held["model"] == "opus");
+        assert_eq!(held["hooks"]["Stop"].as_array().unwrap().len(), 2, "twice is once, and beside the other");
+        let line = held["hooks"]["Notification"][0]["hooks"][0]["command"].as_str().unwrap();
+        for terminal in ["", "t1"] {
+            let ran = Command::new("/bin/sh").args(["-c", line]).env("TIVE_TERMINAL", terminal).output().unwrap();
+            assert!(ran.status.success() && ran.stdout.is_empty(), "it is silent and never fails");
+        }
+        assert_eq!(std::fs::read_to_string(home.join("said")).unwrap(), "say waiting\n", "only in a terminal of Tive");
+        set_hooks(&home, &program, false).unwrap();
+        assert_eq!(read(&hook_file(&home)).unwrap().unwrap(), before);
         std::fs::remove_dir_all(home).unwrap();
     }
 

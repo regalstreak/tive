@@ -635,6 +635,7 @@ pub async fn usage(mut bridge: Bridge, mut words: Words, out: &Out) -> anyhow::R
 
 /// `tive setup`: tells agents of `tive` that were not started here.
 pub async fn setup(mut bridge: Bridge, mut words: Words, out: &Out) -> anyhow::Result<()> {
+    let hooks = words.flag("--hooks");
     let on = match words.0.first().map(String::as_str) {
         None => None,
         Some("add") => Some(true),
@@ -643,7 +644,7 @@ pub async fn setup(mut bridge: Bridge, mut words: Words, out: &Out) -> anyhow::R
         Some(other) => return Err(help::no_such("setup", other)),
     };
     let agents: Vec<_> = words.0.drain(..).skip(1).collect();
-    let said = bridge.ask("setup", json!({"agents": agents, "on": on})).await?;
+    let said = bridge.ask("setup", json!({"agents": agents, "on": on, "hooks": hooks})).await?;
     let all = said["agents"].as_array().cloned().unwrap_or_default();
     out.value(&json!({"agents": all}));
     let rows = all.iter().map(|one| {
@@ -653,7 +654,8 @@ pub async fn setup(mut bridge: Bridge, mut words: Words, out: &Out) -> anyhow::R
             "other" => ("has a skill of yours with that name", Ink::Dim),
             _ => ("does not know of it: tive setup add", Ink::Dim),
         };
-        vec![Cell::new(one["agent"].as_str().unwrap_or_default()), Cell { text: state.into(), ink }]
+        let hooks = if one["hooks"] == true { "says in terminals how it stands" } else { "" };
+        vec![Cell::new(one["agent"].as_str().unwrap_or_default()), Cell { text: state.into(), ink }, Cell::dim(hooks)]
     });
     out.table(&rows.collect::<Vec<_>>(), 1);
     Ok(())

@@ -573,9 +573,13 @@ pub const COMMANDS: &[Command] = &[
         tool: "setup",
         group: "This computer",
         about: "Tells agents of tive that were not started in Tive, by a skill of theirs.",
-        usage: &["setup status", "setup add [AGENT...]", "setup remove [AGENT...]"],
+        usage: &["setup status", "setup add [AGENT...] [--hooks]", "setup remove [AGENT...]"],
         example: "tive setup add claude codex",
-        more: &["Agents started in Tive know of it anyway. For the user, not for agents."],
+        more: &[
+            "--hooks: Claude Code in a terminal of Tive also says there whether it works, waits or is done. That adds",
+            "four hooks to its settings; what they were is kept beside them.",
+            "Agents started in Tive know of it anyway. For the user, not for agents.",
+        ],
         actions: &["status", "add", "remove"],
     },
     Command {

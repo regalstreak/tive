@@ -612,6 +612,8 @@ shell command, it falls under whatever the agent has to ask for before it runs o
 agent it lies with is to lose it, the folder moves to one that keeps it; the last one never goes. `tive setup add` gives
 agents a skill `tive` in the same way, for those started outside; `status` says whether it is of this version. It is
 refused to agents, as commands of `tive` are otherwise run without a question.
+With `--hooks`, Claude Code in a terminal of Tive also runs `tive say` when it starts, waits and ends (four hooks in
+its `settings.json`, silent, never failing, nothing outside our terminals).
 
 ## 5v. Several accounts of an agent (`hub/accounts.rs`)
 
