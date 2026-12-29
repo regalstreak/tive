@@ -481,10 +481,12 @@ The phones and computers that may connect to this one.
 
 ```
 tive device list
+tive device let NAME look | chat | all
 tive device remove NAME
 ```
 
-One that is removed is cut off at once.
+One that is removed is cut off at once. One that may only look, or only chat, gets no terminals, files to change,
+ports or settings, and sees files of your projects alone. But whoever chats with an agent can have it do much.
 
 As in `tive device list`
 
