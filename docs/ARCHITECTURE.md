@@ -454,6 +454,11 @@ with the bridge, and are the same on every device. The bridge keeps the last
 - **Clear and reset.** `terminal_clear {terminal, reset?}` drops what was kept and prints the line with the cursor anew, so a shell
   goes on where it was, on every device. With `reset` a mode that a program left behind goes as well.
 - **Typing in all terminals of a tab** is up to the desktop app: it sends what is typed in one to each (`type_together`).
+- **How a program stands** (`says.rs`, `hub/programs.rs`): `says {stand, progress, message}` in `terminals`, from `OSC 9;4`, from
+  `tive say`, or from the shell (`OSC 133`) for a command that took over ten seconds. It is at the tab, in the state of the
+  block, and `tive wait` goes by it. Typing there takes away how it ended.
+- **Notices of programs** (`OSC 9`, `99`, `777`, or `tive notice`) go to the desktop as `terminal_notice`. Anything that is printed
+  can ask for one, so the app shows them itself until the user allows it (`programsTell` in `settings`). Phones do not get them yet.
 - **Undo close.** `terminal_close` with `undo` (what the apps send) takes a terminal out of sight
   and lets it go on for a minute; the app that closed it gets `terminal_closed {terminal, name}`
   and offers `terminal_reopen`, which puts it back in its tab and its split. Without `undo`, as

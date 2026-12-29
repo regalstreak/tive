@@ -78,6 +78,8 @@ pub enum Change {
     WentBack(String),
     /// `terminal_started`, `terminal_output` or `terminal_size`.
     Terminal(Value),
+    /// A program in a terminal has something to tell: `terminal_notice`.
+    TerminalNotice(Value),
     /// This device closed a terminal, by id and name. `terminal_reopen` brings it back.
     TerminalClosed(String, String),
     /// What serves something on the machine of the bridge.
@@ -984,7 +986,12 @@ impl Block {
 
     pub fn of_shell(shell: &Shell) -> Self {
         let state = match &shell.job {
-            Some(job) if !job.has_ended => BlockState::Working,
+            Some(job) if !job.has_ended => match shell.says.as_ref().map(|says| &*says.stand) {
+                Some("waiting") => BlockState::Waiting,
+                Some("failed") => BlockState::Failed,
+                Some("done") => BlockState::Done,
+                _ => BlockState::Working,
+            },
             Some(job) if job.code == Some(0) => BlockState::Done,
             _ => BlockState::Failed,
         };
@@ -992,7 +999,7 @@ impl Block {
             id: shell.id.clone(),
             kind: BlockKind::Terminal,
             title: shell.said(),
-            detail: String::new(),
+            detail: shell.says.as_ref().and_then(|says| says.message.clone()).unwrap_or_default(),
             state,
             agent: String::new(),
             branch: None,
@@ -1031,6 +1038,18 @@ pub struct Shell {
     pub at: Option<String>,
     /// Where what runs in it can be reached.
     pub ports: Vec<u16>,
+    /// How its program stands, if it says so.
+    pub says: Option<Says>,
+}
+
+#[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq)]
+#[serde(default)]
+pub struct Says {
+    /// `working`, `waiting`, `done` or `failed`.
+    pub stand: String,
+    /// Of a hundred.
+    pub progress: Option<u8>,
+    pub message: Option<String>,
 }
 
 /// A command with a terminal of its own.
@@ -1064,9 +1083,18 @@ impl Shell {
         }
     }
 
-    /// Where it can be reached, and its title: ":3000 server". A long one is cut off at its end.
+    /// How it stands, where it can be reached, and its title: "40% :3000 server". A long one is cut off at its end.
     pub fn label(&self) -> String {
-        self.ports.iter().take(2).rfold(self.title(), |label, port| format!(":{port} {label}"))
+        let label = self.ports.iter().take(2).rfold(self.title(), |label, port| format!(":{port} {label}"));
+        let says = self.says.as_ref().filter(|_| self.job.as_ref().is_none_or(|job| !job.has_ended));
+        match says.map(|says| (&*says.stand, says.progress)) {
+            Some(("working", Some(progress))) => format!("{progress}% {label}"),
+            Some(("failed", _)) => format!("! {label}"),
+            Some(("done", _)) => format!("✓ {label}"),
+            Some(("waiting", _)) => format!("• {label}"),
+            _ if self.rang => format!("• {label}"),
+            _ => label,
+        }
     }
 
     pub fn title(&self) -> String {
@@ -1152,6 +1180,8 @@ pub struct Replica {
     pub mutes_done: bool,
     pub mutes_needs: bool,
     pub quiet: Option<[u16; 2]>,
+    /// Whether programs in terminals may send notices. None until the user has said so.
+    pub programs_tell: Option<bool>,
     /// Those there are. None until they were asked for.
     pub looks: Option<Vec<Look>>,
     pub terminals: Vec<Shell>,
@@ -1696,6 +1726,7 @@ impl Replica {
                 (self.look_dark, self.look_light) = (look("lookDark"), look("lookLight"));
                 (self.mutes_done, self.mutes_needs) = (frame["tellsDone"] == false, frame["tellsNeeds"] == false);
                 self.quiet = parse(&frame["quiet"]);
+                self.programs_tell = parse(&frame["programsTell"]);
                 vec![Change::Settings]
             }
             "prompts" => {
@@ -1766,6 +1797,7 @@ impl Replica {
                 vec![Change::Layout(frame)]
             }
             "terminal_started" | "terminal_output" | "terminal_size" => vec![Change::Terminal(frame)],
+            "terminal_notice" => vec![Change::TerminalNotice(frame)],
             "terminal_closed" => vec![Change::TerminalClosed(parse(&frame["terminal"]), parse(&frame["name"]))],
             "browser_ask" => vec![Change::BrowserAsk(frame)],
             "app_ask" => vec![Change::AppAsk(frame)],

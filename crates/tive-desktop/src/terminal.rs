@@ -49,6 +49,9 @@ fn line(size: f32, tall: f32) -> f32 {
 /// The cursor is there for so long, and then gone for as long.
 const BLINK: std::time::Duration = std::time::Duration::from_millis(530);
 
+/// Before the id of a terminal, in the tag of its notice.
+pub const NOTICE: &str = "terminal:";
+
 /// A part of the room: left, top, width and height, each of 1.
 type Part = [f32; 4];
 
@@ -942,6 +945,47 @@ impl Workspace {
         shells.filter(|id| !layout.has(&Block::Shell(id.clone()).id())).collect()
     }
 
+    /// A program has something to tell. It is shown here until the user allows that it is a
+    /// notice of the system, as anything that is printed can ask for one.
+    pub fn program_tells(&mut self, frame: &Value, window: &Window, cx: &mut Context<Self>) {
+        let read = |key: &str| frame[key].as_str().unwrap_or_default().to_owned();
+        let (id, name, title, text) = (read("terminal"), read("name"), read("title"), read("text"));
+        let is_used = self.terminals.all.get(&id).is_some_and(|t| t.read(cx).focus.is_focused(window));
+        if is_used && window.is_window_active() {
+            return;
+        }
+        let said = [&*title, &*text].into_iter().filter(|part| !part.is_empty()).collect::<Vec<_>>().join(": ");
+        if frame["allowed"] == true {
+            let (title, text) = if title.is_empty() { (name, text) } else { (format!("{name}: {title}"), text) };
+            return self.tell(true, format!("{NOTICE}{id}"), title, text, None, cx);
+        }
+        self.show_toast_allow(format!("{name} says: {said}"), cx);
+    }
+
+    /// From its notice to the terminal, in the project it belongs to.
+    pub fn go_to_terminal(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let replica = &self.transcript.read(cx).replica;
+        let Some(folder) = replica.terminals.iter().find(|shell| shell.id == id).map(|shell| shell.folder.clone())
+        else {
+            return self.show_toast("That terminal is closed".into(), cx);
+        };
+        if replica.meta.cwd.as_ref() != Some(&folder) {
+            let chat = replica.sessions.iter().filter(|chat| chat.cwd.as_ref() == Some(&folder));
+            if let Some(sid) = chat.max_by_key(|chat| chat.mtime as i64).map(|chat| chat.sid.clone()) {
+                self.open(&sid, window, cx);
+            }
+            // Its layout comes from the bridge.
+            self.terminals.choose(folder, id.to_owned());
+            self.show_below(cx);
+            return self.show_terminal();
+        }
+        let block = Block::Shell(id.to_owned()).id();
+        match self.blocks.layout.has(&block) {
+            true => self.choose_block(&block, window, cx),
+            false => self.open_terminal(id, cx),
+        }
+    }
+
     /// A path that a program printed: from the folder its shell is in, or that of the project.
     fn open_path_of_shell(&mut self, command: &Value, window: &mut Window, cx: &mut Context<Self>) {
         let path = command["path"].as_str().unwrap_or_default();
@@ -1359,7 +1403,10 @@ impl Workspace {
             let ids: Vec<_> = pane.shells().into_iter().map(str::to_owned).collect();
             let first = ids.first()?.clone();
             let name = shells.iter().find(|shell| shell.id == first).map(tive_core::replica::Shell::label);
-            let rang = shells.iter().any(|shell| shell.rang && ids.contains(&shell.id));
+            // It rang, or says something, for which nobody has looked there yet; also one of the others there.
+            let rang = shells.iter().any(|shell| shell.rang && ids[1..].contains(&shell.id));
+            let of_tab = shells.iter().filter(|shell| ids.contains(&shell.id));
+            let says = of_tab.filter_map(|shell| shell.says.as_ref()?.message.clone()).next();
             let renamed = first.clone();
             let name_of_tab = name.clone().unwrap_or_default();
             let close = cx.listener(move |this: &mut Self, _: &gpui::ClickEvent, _, cx| {
@@ -1367,7 +1414,6 @@ impl Workspace {
                 ids.iter().for_each(|id| this.end_terminal(id, cx));
             });
             let (folder, key) = (folder.clone(), gpui::ElementId::Name(format!("terminal-{first}").into()));
-            // It rang for something that nobody looked at yet.
             let shown = if rang { format!("• {name_of_tab}") } else { name_of_tab.clone() };
             let tab = ui::open_tab(key, shown, ix == at, "End this terminal", close, &theme);
             // Dragged out of here, it is a block of its own.
@@ -1383,7 +1429,8 @@ impl Workspace {
             let rename = cx.listener(move |this: &mut Self, _: &MouseDownEvent, window, cx| {
                 this.show_palette(Kind::RenameTerminal(renamed.clone()), window, cx);
             });
-            Some(tab.on_mouse_down(MouseButton::Right, rename).tooltip(ui::tip_of("Double-click to rename")))
+            let tip = says.unwrap_or_else(|| "Double-click to rename".into());
+            Some(tab.on_mouse_down(MouseButton::Right, rename).tooltip(ui::tip_of(tip)))
         });
         let tabs: Vec<_> = tabs.collect();
         let terminal = self.terminal(cx);

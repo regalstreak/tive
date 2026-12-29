@@ -378,6 +378,7 @@ impl Workspace {
         let name = |look: &Option<tive_core::look::Look>, usual: &str| {
             look.as_ref().map_or_else(|| usual.to_owned(), |look| look.name.clone())
         };
+        let tells = replica.programs_tell == Some(true);
         let look_names = (name(&replica.look_dark, "Dark: Tive"), name(&replica.look_light, "Light: Tive"));
         let font =
             if prefs.terminal_font.is_empty() { "The usual one".to_owned() } else { prefs.terminal_font.clone() };
@@ -464,6 +465,15 @@ impl Workspace {
                 Some("Also those on other computers, and files made to do it when shown".into()),
                 ui::toggle("terminals-copy", prefs.terminals_copy, &theme)
                     .on_click(|_, _, cx| Prefs::change(cx, |p| p.terminals_copy = !p.terminals_copy)),
+                &theme,
+            )
+            .into_any_element(),
+            ui::setting(
+                "Programs in the terminal may send notices",
+                Some("Until you say so, only the app itself shows what they tell".into()),
+                ui::toggle("programs-tell", tells, &theme).on_click(cx.listener(move |this, _, _, cx| {
+                    this.request(json!({"type": "settings_set", "programsTell": !tells}), cx);
+                })),
                 &theme,
             )
             .into_any_element(),

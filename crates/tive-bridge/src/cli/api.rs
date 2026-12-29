@@ -289,6 +289,27 @@ pub const METHODS: &[Method] = &[
         asks: true,
     },
     Method {
+        name: "terminal_says",
+        about: "Says how what runs in a terminal stands. The user sees it at its tab, and `wait` goes by it.",
+        params: &[
+            ("terminal", "its id"),
+            ("stand", "working, waiting, done, failed, or none to take it back"),
+            ("progress", "how far it is, of 100"),
+            ("message", "a few words"),
+        ],
+        answer: "said",
+        example: r#"{"terminal": "1a2b3c4d", "stand": "working", "progress": 40}"#,
+        asks: false,
+    },
+    Method {
+        name: "terminal_notice",
+        about: "Tells the user something from a terminal. A notice of the system only if they allowed those.",
+        params: &[("terminal", "its id"), ("message", "what to tell"), ("title", "a title")],
+        answer: "said",
+        example: r#"{"terminal": "1a2b3c4d", "message": "The build is done"}"#,
+        asks: false,
+    },
+    Method {
         name: "terminal_clear",
         about: "Takes away what a terminal showed, on all devices, but for the line one types in.",
         params: &[("terminal", "its id"), ("reset", "also the mode that a program left it in")],

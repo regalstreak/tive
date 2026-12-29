@@ -96,6 +96,7 @@ impl State {
             let (job, state) = (&shell["job"], super::events::shell_state(shell));
             let title = super::events::shell_name(shell);
             json!({"id": shell["id"], "kind": "terminal", "title": title, "state": state, "by": job["by"],
+                "activity": shell["says"]["message"], "progress": shell["says"]["progress"],
                 "code": job["code"], "folder": shell["folder"]})
         });
         let mut all: Vec<_> = shells.collect();

@@ -19,6 +19,7 @@ mod far;
 pub mod help;
 mod out;
 mod plugin;
+mod say;
 mod secret;
 mod service;
 mod setup;
@@ -237,6 +238,7 @@ async fn command(mut words: Words, out: &Out) -> anyhow::Result<()> {
         "read" | "wait" | "tell" | "close" | "rename" => {
             commands::block(Bridge::connect().await?, &tool, words, out).await
         }
+        "say" | "notice" => say::run(Bridge::connect().await?, &tool, words, out).await,
         "undo" => commands::undo(Bridge::connect().await?, words, out).await,
         "status" => commands::status(Bridge::connect().await?, words, out).await,
         "report" => commands::report(Bridge::connect().await?, words, out).await,

@@ -89,6 +89,8 @@ enum ToastAct {
     /// Brings back a closed terminal.
     Reopen(String),
     UndoClose,
+    /// Programs in terminals may always tell what they have to say.
+    AllowNotices,
 }
 
 pub struct Workspace {
@@ -280,7 +282,10 @@ impl Workspace {
         });
         Self::listen(taps, window, cx, |this, (sid, answer): (String, Option<String>), window, cx| match answer {
             Some(answer) => this.answer_notice(&sid, &answer),
-            None => this.open(&sid, window, cx),
+            None => match sid.strip_prefix(crate::terminal::NOTICE) {
+                Some(terminal) => this.go_to_terminal(terminal, window, cx),
+                None => this.open(&sid, window, cx),
+            },
         });
 
         let this = cx.weak_entity();
@@ -517,6 +522,7 @@ impl Workspace {
                 Change::Terminal(frame) if self.active == self.home || frame["type"] == "terminal_started" => {
                     self.terminal_said(&frame, cx);
                 }
+                Change::TerminalNotice(frame) if self.active == self.home => self.program_tells(&frame, window, cx),
                 Change::Git(frame) => self.git_answered(&frame, cx),
                 // The bridge has just counted, so a turn is over or a file changed.
                 Change::Meta => stale = true,
@@ -604,7 +610,7 @@ impl Workspace {
     }
 
     /// A notice of the system, unless the user wants to hear nothing of that now.
-    fn tell(
+    pub fn tell(
         &self,
         needs: bool,
         sid: String,
@@ -693,6 +699,11 @@ impl Workspace {
 
     pub fn show_toast_undo(&mut self, text: String, cx: &mut Context<Self>) {
         self.show_toast_with(text, Some(ToastAct::UndoClose), cx);
+    }
+
+    /// What a program said, and whether it may always do so as a notice.
+    pub fn show_toast_allow(&mut self, text: String, cx: &mut Context<Self>) {
+        self.show_toast_with(text, Some(ToastAct::AllowNotices), cx);
     }
 
     fn show_toast_with(&mut self, text: String, act: Option<ToastAct>, cx: &mut Context<Self>) {
@@ -1841,7 +1852,11 @@ impl Render for Workspace {
                 }))
                 .child(text.clone())
                 .children(act.map(|act| {
-                    let label = if matches!(act, ToastAct::Copy(_)) { "Copy" } else { "Undo" };
+                    let label = match act {
+                        ToastAct::Copy(_) => "Copy",
+                        ToastAct::AllowNotices => "Allow notices of programs",
+                        _ => "Undo",
+                    };
                     div().mt_2().child(ui::button("toast-act", label, &theme).on_click(cx.listener(
                         move |this, _, window, cx| {
                             cx.stop_propagation();
@@ -1853,6 +1868,9 @@ impl Render for Workspace {
                                     this.show_toast("Copied".into(), cx);
                                 }
                                 ToastAct::Reopen(id) => this.undo_close(Some(id), window, cx),
+                                ToastAct::AllowNotices => {
+                                    this.request(json!({"type": "settings_set", "programsTell": true}), cx);
+                                }
                                 ToastAct::UndoClose => this.undo_close(None, window, cx),
                             }
                             cx.notify();

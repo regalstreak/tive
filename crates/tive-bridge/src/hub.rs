@@ -15,6 +15,7 @@ mod kit;
 mod layouts;
 mod looks;
 mod notice;
+mod programs;
 mod prompts;
 mod report;
 mod saved;
@@ -2160,6 +2161,7 @@ impl State {
                 let at = frame["at"].as_u64().unwrap_or(0) + bytes.len() as u64;
                 let frames = self.shells.output(id, at, &bytes);
                 self.send_all(frames);
+                self.tell_notices();
                 if crate::shells::Shells::sounds_like_a_server(&bytes)
                     && !std::mem::replace(&mut self.looks_at_ports, true)
                 {
@@ -4011,6 +4013,11 @@ impl State {
                         );
                     }
                     Err(why) => self.send(conn, &error(&format!("Could not start a terminal: {why}"))),
+                }
+            }
+            "terminal_says" | "terminal_notice" => {
+                if let Err(why) = self.program_command(conn, &command) {
+                    self.send(conn, &error(&why));
                 }
             }
             "terminal_picture" => {

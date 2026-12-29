@@ -416,3 +416,58 @@ fn a_terminal_is_cleared_for_all_but_for_the_line_one_types_in() {
     app.send(json!({"type": "terminal_clear", "terminal": terminal, "reset": true}));
     assert_eq!(text_of(&mut app).trim(), "");
 }
+
+#[test]
+fn programs_say_how_they_stand_and_tell_what_they_have_to_say() {
+    let bridge = Bridge::start();
+    let project = bridge.project("says");
+    std::fs::create_dir_all(&project).unwrap();
+    let config = json!({"port": bridge.port(), "token": support::TOKEN}).to_string();
+    std::fs::write(bridge.dir.join("state/config.json"), config).unwrap();
+    let mut app = bridge.connect();
+    let (sid, _) = app.new_chat(&project);
+    let from = app.mark();
+    let line = "printf '\\033]9;4;1;40\\007'; read a; printf '\\033]777;notify;Tests;all pass\\007'; read b";
+    app.send(json!({"type": "terminal_new", "sid": sid, "name": "build", "run": line}));
+    let terminal = text(&app.wait_type(from, "terminal_started"), "terminal").to_owned();
+    let says = |wanted: Value| move |f: &Value| f["type"] == "terminals" && f["terminals"][0]["says"] == wanted;
+    app.wait(from, "how far", says(json!({"stand": "working", "progress": 40, "message": null})));
+    let from = app.mark();
+    run(&mut app, &terminal, "");
+    let told = app.wait_type(from, "terminal_notice");
+    assert_eq!((&told["name"], &told["title"], &told["text"]), (&json!("build"), &json!("Tests"), &json!("all pass")));
+    assert!(told["allowed"].is_null(), "the user has not said yet");
+
+    // The same by a script, from inside the terminal; and nobody hears of it who does not want to.
+    let tive = |words: &[&str]| {
+        let ran = std::process::Command::new(env!("CARGO_BIN_EXE_tive-bridge"))
+            .args(words)
+            .current_dir(&project)
+            .env_remove("TIVE_CHAT")
+            .env("TIVE_HOME", bridge.dir.join("state"))
+            .env("TIVE_TERMINAL", &terminal)
+            .output()
+            .unwrap();
+        (ran.status.success(), String::from_utf8_lossy(&ran.stdout).into_owned())
+    };
+    assert!(tive(&["say", "waiting", "Pick", "one"]).0);
+    app.wait(from, "that it waits", says(json!({"stand": "waiting", "progress": null, "message": "Pick one"})));
+    assert!(tive(&["wait", "build", "--for", "waiting"]).0);
+    assert!(!tive(&["say", "sleeping"]).0);
+    let from = app.mark();
+    app.send(json!({"type": "settings_set", "programsTell": true}));
+    app.wait(from, "the setting", |f| f["type"] == "settings" && f["programsTell"] == true);
+    assert!(tive(&["notice", "--title", "Backup", "is", "done"]).0);
+    let told = app.wait_type(from, "terminal_notice");
+    assert_eq!((&told["title"], &told["text"], &told["allowed"]), (&json!("Backup"), &json!("is done"), &json!(true)));
+    app.send(json!({"type": "settings_set", "programsTell": false}));
+    app.wait(from, "the setting", |f| f["type"] == "settings" && f["programsTell"] == false);
+    let from = app.mark();
+    assert!(tive(&["notice", "more"]).0);
+    app.listen(Duration::from_millis(300));
+    assert_eq!(app.count(from, |f| f["type"] == "terminal_notice"), 0);
+
+    // Who types there has seen that it waited.
+    run(&mut app, &terminal, "");
+    app.wait(from, "nothing more", says(Value::Null));
+}

@@ -21,11 +21,21 @@ struct Chosen {
     tells_needs: bool,
     /// Nothing is told from the first to the second, in minutes after midnight.
     quiet: Option<[u16; 2]>,
+    /// Whether programs in terminals may send notices. Without, the apps ask.
+    programs_tell: Option<bool>,
 }
 
 impl Default for Chosen {
     fn default() -> Self {
-        Self { steers: true, look_dark: None, look_light: None, tells_done: true, tells_needs: true, quiet: None }
+        Self {
+            steers: true,
+            look_dark: None,
+            look_light: None,
+            tells_done: true,
+            tells_needs: true,
+            quiet: None,
+            programs_tell: None,
+        }
     }
 }
 
@@ -43,7 +53,12 @@ impl Settings {
     pub(super) fn wire(&self) -> Value {
         json!({"type": "settings", "steers": self.chosen.steers, "lookDark": self.chosen.look_dark,
             "lookLight": self.chosen.look_light, "tellsDone": self.chosen.tells_done,
-            "tellsNeeds": self.chosen.tells_needs, "quiet": self.chosen.quiet})
+            "tellsNeeds": self.chosen.tells_needs, "quiet": self.chosen.quiet,
+            "programsTell": self.chosen.programs_tell})
+    }
+
+    pub(super) fn programs_tell(&self) -> Option<bool> {
+        self.chosen.programs_tell
     }
 }
 
@@ -86,6 +101,9 @@ impl State {
                 if let Some(quiet) = command.get("quiet") {
                     let times: Option<[u16; 2]> = serde_json::from_value(quiet.clone()).ok().flatten();
                     chosen.quiet = times.filter(|times| times.iter().all(|time| *time < 24 * 60));
+                }
+                if let Some(tell) = command.get("programsTell") {
+                    chosen.programs_tell = tell.as_bool();
                 }
                 self.keep_settings();
             }

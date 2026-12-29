@@ -20,6 +20,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use crate::held::Link;
+use crate::says::{Heard, Listener, Says, Stand};
 
 /// Output kept for whoever looks next.
 const KEPT: usize = 512 * 1024;
@@ -33,6 +34,10 @@ const MOST: usize = 24;
 pub const UNDO: Duration = Duration::from_secs(60);
 /// Lines an agent can read back.
 const HISTORY: usize = 2000;
+/// How a command ended is worth a mark if it took so long that one may have looked elsewhere.
+const LONG: Duration = Duration::from_secs(10);
+/// Between notices of one terminal. More at once say nothing more.
+const QUIET: Duration = Duration::from_secs(2);
 
 /// Passes on what the terminal has to say to the program in it.
 struct Answers {
@@ -59,6 +64,15 @@ struct Told {
     folder: Option<PathBuf>,
     /// It rang, and nobody typed there since.
     rang: bool,
+    /// How it stands, if it says so.
+    says: Option<Says>,
+}
+
+/// What a program wants the user to hear of.
+pub struct Notice {
+    pub terminal: String,
+    pub title: String,
+    pub text: String,
 }
 
 /// The last folder that a shell said it is in: `OSC 7 ; file://computer/path`, ended by BEL or ST.
@@ -164,6 +178,10 @@ struct Shell {
     said: Told,
     /// Where what runs in it can be reached.
     ports: Vec<u16>,
+    listener: Listener,
+    /// When the command that runs in its shell began.
+    began: Option<Instant>,
+    noticed: Option<Instant>,
 }
 
 /// A command with a terminal of its own. It stays when it has ended, to be read.
@@ -291,6 +309,8 @@ pub struct Shells {
     tabs: Vec<Pane>,
     splits: usize,
     closed: HashMap<String, Closed>,
+    /// Not told yet.
+    notices: Vec<Notice>,
 }
 
 fn size(command: &Value) -> Size {
@@ -330,6 +350,7 @@ impl Shells {
         let shells = shells.into_iter().map(|(id, shell)| {
             json!({"id": id, "folder": shell.folder, "number": shell.number, "name": shell.name, "job": shell.job,
                 "title": shell.said.title, "rang": shell.said.rang, "ports": shell.ports,
+                "says": shell.said.says,
                 "at": shell.said.folder.as_ref().filter(|at| !same(at, &shell.folder))})
         });
         let tabs: Vec<_> = self.tabs.iter().map(Pane::wire).collect();
@@ -429,6 +450,7 @@ impl Shells {
             return (true, Vec::new());
         };
         (job.has_ended, job.code) = (true, code);
+        self.say(id, None);
         self.link.end(id);
         let how = match code {
             Some(0) => "done".to_owned(),
@@ -534,6 +556,9 @@ impl Shells {
             told,
             said: Told::default(),
             ports: Vec::new(),
+            listener: Listener::default(),
+            began: None,
+            noticed: None,
         };
         self.all.insert(id.to_owned(), shell);
     }
@@ -556,6 +581,7 @@ impl Shells {
             tabs: Vec::new(),
             splits: 0,
             closed: HashMap::new(),
+            notices: Vec::new(),
         };
         let saved: Value =
             std::fs::read(shells.file()).ok().and_then(|raw| serde_json::from_slice(&raw).ok()).unwrap_or_default();
@@ -680,11 +706,64 @@ impl Shells {
         for (part, end) in [(&bytes[..old], reached + old as u64), (&bytes[old..], at)] {
             if !part.is_empty() {
                 count.store(end, Ordering::Relaxed);
+                self.listen(id, part, end > reached + old as u64);
                 out.extend(self.show(id, part));
             }
         }
         self.link.say(json!({"type": "got", "id": id, "at": at}));
         out
+    }
+
+    /// What its program says beside what it prints. Old notices were given already.
+    fn listen(&mut self, id: &str, bytes: &[u8], is_new: bool) {
+        let Some(shell) = self.all.get_mut(id) else { return };
+        for heard in shell.listener.take(bytes) {
+            let mut told = shell.told.lock().unwrap_or_else(PoisonError::into_inner);
+            match heard {
+                Heard::Stands(says) => told.says = says,
+                Heard::Begins => (shell.began, told.says) = (Some(Instant::now()), None),
+                Heard::Ends(code) => {
+                    // What it said on the way is no longer so, unless it was how it ended.
+                    told.says.take_if(|says| !says.stand.is_over());
+                    let was_long = shell.began.take().is_some_and(|began| began.elapsed() >= LONG);
+                    if was_long && told.says.is_none() {
+                        let stand = if code.unwrap_or(0) == 0 { Stand::Done } else { Stand::Failed };
+                        told.says = Some(Says { stand, progress: None, message: None });
+                    }
+                }
+                Heard::Notice { title, text } => {
+                    drop(told);
+                    if is_new && shell.noticed.is_none_or(|last| last.elapsed() >= QUIET) {
+                        shell.noticed = Some(Instant::now());
+                        self.notices.push(Notice { terminal: id.to_owned(), title, text });
+                    }
+                }
+            }
+        }
+    }
+
+    pub fn push_notice(&mut self, id: &str, title: String, text: String) {
+        self.notices.push(Notice { terminal: id.to_owned(), title, text });
+    }
+
+    pub fn take_notices(&mut self) -> Vec<Notice> {
+        std::mem::take(&mut self.notices)
+    }
+
+    /// How one stands, as said with `tive say`. False if there is no such terminal.
+    pub fn say(&mut self, id: &str, says: Option<Says>) -> bool {
+        let shell = self.all.get(id);
+        shell.is_some_and(|shell| {
+            shell.told.lock().unwrap_or_else(PoisonError::into_inner).says = says;
+            true
+        })
+    }
+
+    /// What it is called, and the project it belongs to.
+    pub fn name_of(&self, id: &str) -> Option<(String, &Path)> {
+        let shell = self.all.get(id)?;
+        let called = shell.name.clone().or_else(|| shell.said.title.clone());
+        Some((called.unwrap_or_else(|| format!("Terminal {}", shell.number)), &shell.folder))
     }
 
     fn show(&mut self, id: &str, bytes: &[u8]) -> Outgoing {
@@ -771,11 +850,16 @@ impl Shells {
         }
     }
 
-    /// Someone types there, and so has heard it. True if it had rung.
+    /// Someone types there, and so has heard it. True if that is news.
     pub fn heard(&mut self, id: &str) -> bool {
         let Some(shell) = self.all.get_mut(id) else { return false };
-        shell.told.lock().unwrap_or_else(PoisonError::into_inner).rang = false;
-        std::mem::take(&mut shell.said.rang)
+        let mut told = shell.told.lock().unwrap_or_else(PoisonError::into_inner);
+        told.rang = false;
+        // What it works on goes on; how it ended, or that it waited, was seen.
+        told.says.take_if(|says| says.stand != Stand::Working);
+        let is_news = shell.said.rang || shell.said.says != told.says;
+        (shell.said.rang, shell.said.says) = (false, told.says.clone());
+        is_news
     }
 
     pub fn input(&self, id: &str, data: &str) {

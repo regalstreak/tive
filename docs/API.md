@@ -428,6 +428,39 @@ tive api terminal_type '{"terminal": "1a2b3c4d", "text": "ls\r"}'
 
 May ask the user first: it acts for them.
 
+## `terminal_says`
+
+Says how what runs in a terminal stands. The user sees it at its tab, and `wait` goes by it.
+
+| What | Which |
+|---|---|
+| `terminal` | its id |
+| `stand` | working, waiting, done, failed, or none to take it back |
+| `progress` | how far it is, of 100 |
+| `message` | a few words |
+
+Answers: said.
+
+```bash
+tive api terminal_says '{"terminal": "1a2b3c4d", "stand": "working", "progress": 40}'
+```
+
+## `terminal_notice`
+
+Tells the user something from a terminal. A notice of the system only if they allowed those.
+
+| What | Which |
+|---|---|
+| `terminal` | its id |
+| `message` | what to tell |
+| `title` | a title |
+
+Answers: said.
+
+```bash
+tive api terminal_notice '{"terminal": "1a2b3c4d", "message": "The build is done"}'
+```
+
 ## `terminal_clear`
 
 Takes away what a terminal showed, on all devices, but for the line one types in.

@@ -249,9 +249,12 @@ pub(super) fn shell_name(shell: &Value) -> String {
     name.map_or_else(|| format!("Terminal {}", shell["number"]), str::to_owned)
 }
 
-/// How a terminal stands: open, working, done or failed.
-pub(super) fn shell_state(shell: &Value) -> &'static str {
+/// How a terminal stands: open, working, waiting, done or failed. While it runs, as its program says.
+pub(super) fn shell_state(shell: &Value) -> &str {
     let job = &shell["job"];
+    if let Some(says) = shell["says"]["stand"].as_str().filter(|_| job["has_ended"] != true) {
+        return says;
+    }
     match (job.is_object(), job["has_ended"] == true) {
         (false, _) => "open",
         (true, false) => "working",

@@ -36,6 +36,7 @@ mod problems;
 mod pulls;
 mod reach;
 mod remote;
+mod says;
 mod schedules;
 mod search;
 mod secrets;
