@@ -508,6 +508,17 @@ fn ours_from_the_gallery_work() {
     assert_eq!(some["rows"][0]["cells"], json!([2500, "person 2499"]));
     let asked = json!({"type": "plugin_call", "plugin": "database", "method": "query", "params": {"sql": "DELETE FROM orders"}});
     assert!(text(&ask(&mut app, asked), "message").contains("readonly"), "it can only look");
+    // What an agent writes into it meanwhile is there by itself, and all of it can be copied.
+    let more = "import sqlite3; db = sqlite3.connect('shop.sqlite'); db.execute('insert into orders (who) values (?)', ('Ada \"A\", late',)); db.commit()";
+    assert!(std::process::Command::new("python3").args(["-c", more]).current_dir(&folder).status().unwrap().success());
+    rows.until(&mut app, "the new row", |tree| says(tree, "2,501 rows"));
+    let copy = find(&rows.tree, &|one| one["title"] == "Copy as CSV").unwrap()["do"].clone();
+    let from = app.mark();
+    rows.act(&mut app, &copy, Value::Null);
+    let copied = app.wait(from, "what is copied", |frame| frame["type"] == "view_says" && frame["do"] == "copy");
+    let lines: Vec<_> = text(&copied, "text").lines().map(str::to_owned).collect();
+    assert_eq!((lines.len(), &*lines[0], &*lines[1]), (2502, "id,who", "1,person 0"));
+    assert_eq!(lines[2501], "2501,\"Ada \"\"A\"\", late\"");
 
     let view = ask(&mut app, json!({"type": "view_open", "plugin": "space"}));
     let mut space = Seen::look(&mut app, text(&view, "view"));
