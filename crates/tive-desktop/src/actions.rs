@@ -93,7 +93,6 @@ const FOR_AGENTS: &[&str] = &[
     "page",
     "file",
     "resize",
-    "overview",
     "list-block",
     "pull-block",
     "chat-menu",

@@ -483,9 +483,9 @@ with the bridge, and are the same on every device. The bridge keeps the last
   that very letter, but for signs that draw something. A program that fills the terminal has its colour up to the edge.
   Movement and contrast follow the system as well (`mac::wants_stillness`). Room between blocks is taken from each of them in
   `Blocks::arrange`, so the layout itself knows nothing of it.
-- **All tabs at once** (`overview.rs`, ⇧⌘\ or a pinch): each tab small, as it is right now. The terminals are the real ones, drawn with
-  a `zoom`, and `glanced_at` keeps them from telling the bridge a size: `terminal_view` without `columns` only looks. Nothing else is
-  drawn meanwhile, so none has two sizes. Pages show a picture, chats their last words. The card of a tab is there as well.
+- **The panel** (`panel.rs`). One stack is the panel (`is_panel`, `Blocks::offers`): it always has the tabs Changes, Files, Browser and
+  Terminal, and a second row with a tab for each terminal or page (`render_within`). Each of those is a block all the same, which can be
+  dragged anywhere; other stacks only have what was put there. The chat of a helper opens in one column, again and again (`open_helper`).
 - **The hand anywhere in the window** (`Workspace::listen_to_hand`): the background of the window takes the mouse from what is below it, and
   the window itself is that, so moves, pinches and swipes are listened to from a canvas, before anyone else.
 - **The guide** is `GUIDE.md`, whose examples a test tries. `REFERENCE.md` and `COMMANDS.md` are made from the tables in the code:

@@ -128,6 +128,10 @@ pub struct Blocks {
     pub layout: Layout,
     room: Rect,
     slid: HashMap<String, Slid>,
+    /// Where the stacks beside each other were in the last frame.
+    placed: Vec<Placed>,
+    /// Those that were put away slide out, as they came in.
+    leaving: Vec<(Placed, Slid)>,
     pub edges: Vec<Edge>,
     /// The edge that is being dragged.
     pub dragging: Option<Edge>,
@@ -178,14 +182,18 @@ impl Blocks {
     }
 
     /// Whether the stack of a block is where other tools can be opened: the first
-    /// that has any, besides one with only terminals.
+    /// that has any, and one with only terminals if there is no other.
     pub fn offers(&self, id: &str) -> bool {
-        let is_tool = |id: &String| {
-            matches!(Block::parse(id), Some(Block::Tool(tool)) if tool != Tool::Terminal)
-                || matches!(Block::parse(id), Some(Block::View(_)))
+        self.with_tools(&self.layout.blocks()).is_some_and(|first| self.stack_of(id).contains(&first))
+    }
+
+    /// Of these, the one whose stack tools belong to.
+    fn with_tools(&self, blocks: &[String]) -> Option<String> {
+        let find = |is_one: fn(&Block) -> bool| {
+            blocks.iter().find(|id| Block::parse(id).is_some_and(|block| is_one(&block))).cloned()
         };
-        let first = self.layout.blocks().into_iter().find(is_tool);
-        first.is_some_and(|first| self.stack_of(id).contains(&first))
+        find(|block| !matches!(block, Block::Chat(_) | Block::List | Block::Shell(_) | Block::Tool(Tool::Terminal)))
+            .or_else(|| find(|block| !matches!(block, Block::Chat(_) | Block::List)))
     }
 
     /// The same one for all blocks of a stack, so that it glides between them.
@@ -213,10 +221,18 @@ impl Blocks {
 
     /// What was put away, while everything else goes on moving.
     pub fn bring_back(&mut self, kept: Layout, chat: u64) {
-        let slid = std::mem::take(&mut self.slid);
+        let before = std::mem::take(self);
         self.restore(Some(kept), chat);
-        self.slid = slid;
+        let layout = std::mem::take(&mut self.layout);
+        // Without its room, the next frame would take it for a window that changes its size.
+        *self = Self { layout, dragging: None, moving: None, target: None, ..before };
     }
+
+    /// It was put away, and is on its way out.
+    pub fn leaves(&self, id: &str) -> bool {
+        self.leaving.iter().any(|(stack, _)| stack.shown() == id)
+    }
+
     /// Whether it is on the page and in front of its stack.
     pub fn shows(&self, block: &Block) -> bool {
         let id = block.id();
@@ -224,10 +240,11 @@ impl Blocks {
     }
 
     /// Where everything is in this frame, from the back to the front.
-    pub fn arrange(&mut self, room: Rect, gap: f32, window: &Window, cx: &App) -> Vec<Drawn> {
-        // What a hand moves, or the window itself, is followed at once.
-        let by_hand =
-            std::mem::replace(&mut self.room, room) != room || self.dragging.is_some() || self.moving.is_some();
+    pub fn arrange(&mut self, room: Rect, gap: f32, glides: bool, window: &Window, cx: &App) -> Vec<Drawn> {
+        // What a hand moves, or the window itself, is followed at once. Beside the list of chats, which
+        // comes and goes, there is more room at once, and all glides there with it (`glides`).
+        let is_resized = std::mem::replace(&mut self.room, room) != room && !glides;
+        let by_hand = is_resized || self.dragging.is_some() || self.moving.is_some();
         // Without a border around all of them, those at the edge reach it.
         let outer = Rect::new(room.x - gap / 2., room.y - gap / 2., room.w + gap, room.h + gap);
         let (mut placed, edges) = self.layout.places(outer);
@@ -243,13 +260,48 @@ impl Blocks {
         }
         let is_first = self.slid.is_empty();
         let all = self.layout.blocks();
-        self.slid.retain(|id, _| all.contains(id));
+        // What takes the place of another goes on from where that was, as a terminal that has just started.
+        let mut gone = Vec::new();
+        self.slid.retain(|id, slid| {
+            let stays = all.contains(id);
+            if !stays {
+                gone.push(slid.0.each_ref().map(Glide::now));
+            }
+            stays
+        });
+        let is_here = |stack: &Placed| stack.blocks.iter().any(|id| all.contains(id));
+        self.leaving.retain(|(stack, _)| !is_here(stack));
+        for stack in std::mem::take(&mut self.placed).into_iter().filter(|stack| !is_here(stack)) {
+            // Something else may have its place already.
+            let at = stack.bounds;
+            let is_taken = placed.iter().any(|one| one.layer.is_none() && one.bounds == at);
+            if !is_taken && !by_hand {
+                self.leaving.push((stack, Slid::from(at)));
+            }
+        }
+        if by_hand {
+            self.leaving.clear();
+        }
+        self.placed = placed.iter().filter(|stack| stack.layer.is_none()).cloned().collect();
+        let mut out = Vec::new();
+        self.leaving.retain_mut(|(stack, slid)| {
+            let now = slid.to(entrance(stack.bounds, room, false), window, cx);
+            out.push(Drawn { stack: stack.clone(), now, rests: false, covered: false });
+            !slid.is_there()
+        });
         let covered = covered(&placed);
         let drawn = placed.into_iter().zip(covered).map(|(stack, covered)| {
             let to = stack.bounds;
             let mut now = to;
             for (ix, block) in stack.blocks.iter().enumerate() {
-                let from = || Slid::from(if is_first { to } else { entrance(to, room, stack.layer.is_some()) });
+                let from = || {
+                    let near = |at: &&[f32; 4]| (at[0] + at[2] - to.x - to.w).abs() < 2. && (at[1] - to.y).abs() < 2.;
+                    match gone.iter().find(near) {
+                        Some([x, y, w, h]) => Slid::from(Rect::new(*x, *y, *w, *h)),
+                        None if is_first => Slid::from(to),
+                        None => Slid::from(entrance(to, room, stack.layer.is_some())),
+                    }
+                };
                 let slid = self.slid.entry(block.clone()).or_insert_with(from);
                 if by_hand {
                     slid.snap(to);
@@ -267,7 +319,8 @@ impl Blocks {
             let rests = self.slid.get(stack.shown()).is_none_or(Slid::is_there);
             Drawn { stack, now, rests, covered }
         });
-        drawn.collect()
+        out.extend(drawn);
+        out
     }
 
     /// Something is held over the page, at a point of it.
@@ -325,10 +378,8 @@ impl Blocks {
         if self.layout.has(&id) {
             return self.layout.choose(&id);
         }
-        let is_tool = |id: &String| matches!(Block::parse(id), Some(Block::Tool(_) | Block::View(_)));
-        let here = self.layout.tab().blocks();
-        let spot = match here.iter().find(|id| is_tool(id)) {
-            Some(other) => Spot::With(other.clone()),
+        let spot = match self.with_tools(&self.layout.tab().blocks()) {
+            Some(other) => Spot::With(other),
             None => self.beside(chat, Side::Right),
         };
         let is_beside = matches!(spot, Spot::Beside(..));
@@ -448,6 +499,19 @@ mod tests {
         assert!((placed[1].bounds.w / 1400. - 0.4).abs() < 0.01);
         blocks.show_tool(Tool::Files, 3, 0.4);
         assert!(blocks.shows(&Block::Tool(Tool::Files)));
+    }
+
+    #[test]
+    fn beside_a_terminal_or_a_page_the_other_tools_are_offered() {
+        for (first, second) in [("terminal:a", "page:b"), ("page:b", "terminal:a")] {
+            let mut blocks = blocks();
+            blocks.layout.place(first, &Spot::Beside("chat:3".into(), Side::Right));
+            assert!(blocks.offers(first) && !blocks.offers("chat:3"));
+            blocks.show_tool(Tool::Files, 3, 0.4);
+            assert_eq!(blocks.stack_of(first), [first, "files"]);
+            blocks.show(second.into(), 3, 0.4);
+            assert_eq!(blocks.stack_of(first).len(), 3);
+        }
     }
 
     #[test]

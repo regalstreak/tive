@@ -83,6 +83,11 @@ impl Glide {
         *self = Self { near: self.near, is_calm: self.is_calm, ..Self::from(position) };
     }
 
+    /// Where it was in the last frame.
+    pub fn now(&self) -> f32 {
+        self.state.position
+    }
+
     pub fn is_there(&self) -> bool {
         self.last.is_none()
     }

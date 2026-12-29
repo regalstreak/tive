@@ -247,7 +247,6 @@ pub const GROUPS: [(&str, &[&str]); 5] = [
             "terminal-block",
             "save-layout",
             "use-layout",
-            "overview",
             "tab-menu",
         ],
     ),

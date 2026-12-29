@@ -50,6 +50,18 @@ pub fn take_keyboard(window: &gpui::Window) {
     }
 }
 
+/// The system moves a window by whatever is at its top, also by a tab there. While the mouse is
+/// over something that can be dragged by itself, the window stays.
+pub fn hold_window(window: &Window, stays: bool) {
+    let Ok(handle) = HasWindowHandle::window_handle(window) else { return };
+    let RawWindowHandle::AppKit(handle) = handle.as_raw() else { return };
+    // SAFETY: The handle points to the live view of an open window.
+    let canvas: &NSView = unsafe { handle.ns_view.cast().as_ref() };
+    if let Some(window) = canvas.window() {
+        window.setMovable(!stays);
+    }
+}
+
 /// Gives text views of the system their keys before anything else gets them.
 ///
 /// The system offers arrows, and whatever is held with ⌘, to all of a window

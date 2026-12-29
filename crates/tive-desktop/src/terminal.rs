@@ -1538,6 +1538,8 @@ impl Workspace {
             (Some(anchor), None) => {
                 self.blocks.layout.place(&Block::Shell(id.to_owned()).id(), &Spot::With(anchor.to_owned()));
             }
+            // With the other tools, as whatever nobody gave a place.
+            (None, None) => self.blocks.show(Block::Shell(id.to_owned()).id(), self.active, 0.4),
             (beside, side) => self.blocks.show_shell(id, beside, side.unwrap_or(Side::Right), self.active),
         }
     }

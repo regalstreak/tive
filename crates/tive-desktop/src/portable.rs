@@ -63,6 +63,8 @@ pub enum Control {
 pub fn take_keyboard(_: &Window) {}
 
 pub fn deselect(_: &Window) {}
+/// Only on a Mac does the system move windows by what is at their top.
+pub fn hold_window(_: &Window, _: bool) {}
 
 /// Mica on Windows 11, and what is behind the window, blurred, on KDE. Others do not blur, and what is
 /// only seen through is hard to read upon, so there the frame has its color.

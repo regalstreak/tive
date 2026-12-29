@@ -22,10 +22,10 @@ pub const ROW: f32 = 38.;
 /// Of the question whether to go back, without what stays.
 const GOING: f32 = 112.;
 /// Of the line that says how all stand that was started here, and of each of them below it.
-const HEAD: f32 = 26.;
+pub const HEAD: f32 = 26.;
 const STARTED: f32 = 28.;
-/// Of the line between agents and what else runs.
-const APART: f32 = 9.;
+/// Of that line once it is open, with its tabs.
+const TABS: f32 = 36.;
 /// More of them are scrolled to.
 const MOST_STARTED: usize = 7;
 /// More messages that wait are scrolled to.
@@ -70,11 +70,76 @@ fn order(state: BlockState) -> usize {
     }
 }
 
+/// What was started here, by kind: each has a tab.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Group {
+    Agents,
+    Terminals,
+    Others,
+}
+
+const GROUPS: [(Group, &str); 3] =
+    [(Group::Agents, "Agents"), (Group::Terminals, "Terminals"), (Group::Others, "Pages")];
+
+fn group(block: &Block) -> Group {
+    match block.kind {
+        BlockKind::Chat => Group::Agents,
+        BlockKind::Terminal => Group::Terminals,
+        BlockKind::Page | BlockKind::View => Group::Others,
+    }
+}
+
+/// The tab that is shown: the one that was chosen, else the first with anything that needs the user or works.
+fn group_shown(chosen: Option<Group>, blocks: &[Block]) -> Group {
+    let has = |group_of: &Group| blocks.iter().any(|block| group(block) == *group_of);
+    let first = blocks.iter().min_by_key(|block| (order(block.state).min(2), group(block) as usize));
+    chosen.filter(has).or(first.map(group)).unwrap_or(Group::Agents)
+}
+
 /// How tall the list of them is.
-fn list_height(blocks: &[Block]) -> f32 {
-    let agents = blocks.iter().filter(|block| block.kind == BlockKind::Chat).count();
-    let apart = if agents > 0 && agents < blocks.len() { APART } else { 0. };
-    (blocks.len() as f32 * STARTED + apart).min(MOST_STARTED as f32 * STARTED)
+fn list_height(blocks: &[Block], shown: Group) -> f32 {
+    let count = blocks.iter().filter(|block| group(block) == shown).count();
+    count.min(MOST_STARTED) as f32 * STARTED
+}
+
+fn mark_of(state: BlockState, theme: &Theme) -> AnyElement {
+    match state {
+        BlockState::Working => ui::working("block", theme).into_any_element(),
+        BlockState::Open => div().into_any_element(),
+        state => {
+            let color = match state {
+                BlockState::Waiting => theme.working,
+                BlockState::Failed => theme.removed,
+                _ => theme.added,
+            };
+            ui::dot(color).into_any_element()
+        }
+    }
+}
+
+/// One small line that says how all stand that was started in a chat.
+pub fn pill(blocks: &[Block], theme: &Theme) -> Option<gpui::Stateful<gpui::Div>> {
+    let first = blocks.iter().map(|block| block.state).min_by_key(|state| order(*state))?;
+    let (says, bright) = (summary(blocks), theme.text);
+    let line = div()
+        .id("started")
+        .flex_none()
+        .h(px(HEAD))
+        .px(px(10.))
+        .flex()
+        .items_center()
+        .gap(px(7.))
+        .glass(Glass::Card, HEAD / 2., theme)
+        .text_size(ui::words(12.))
+        .text_color(theme.soft)
+        .reachable(theme)
+        .aria_label(says.clone())
+        .cursor_pointer()
+        .hover(move |s| s.text_color(bright))
+        .child(mark_of(first, theme))
+        .child(says)
+        .child(ui::icon("up", theme).size(px(10.)).text_color(theme.faint));
+    Some(line)
 }
 
 impl Workspace {
@@ -126,7 +191,7 @@ impl Workspace {
                 let transcript = self.transcript.clone();
                 return self.play_song(&transcript, key, path, window, cx);
             }
-            Asked::Agent(sid) => return self.open_beside(Some(sid), window, cx),
+            Asked::Agent(sid) => return self.open_helper(sid, window, cx),
             Asked::Edit(message) => {
                 let messages = &self.transcript.read(cx).replica.messages;
                 let Some(text) = messages.iter().find(|m| m.id == *message).map(|m| m.text.clone()) else { return };
@@ -228,7 +293,7 @@ impl Workspace {
         let blocks = replica.blocks();
         let started = match blocks.len() {
             0 => 0.,
-            _ if self.all_blocks => HEAD + list_height(&blocks) + 4. + 6.,
+            _ if self.all_blocks => TABS + list_height(&blocks, group_shown(self.started_tab, &blocks)) + 4. + 6.,
             _ => HEAD + 6.,
         };
         let waits = match queue {
@@ -348,25 +413,20 @@ impl Workspace {
                     })),
                 ))
         });
-        let says = summary(&blocks);
-        let first = blocks.iter().map(|block| block.state).min_by_key(|state| order(*state));
         let is_open = self.all_blocks;
-        let height = list_height(&blocks);
-        let agents = blocks.iter().filter(|block| block.kind == BlockKind::Chat).count();
-        let is_mixed = agents > 0 && agents < blocks.len();
-        let mark_of = move |state: BlockState| match state {
-            BlockState::Working => ui::working("block", &theme).into_any_element(),
-            BlockState::Open => div().into_any_element(),
-            state => {
-                let color = match state {
-                    BlockState::Waiting => theme.working,
-                    BlockState::Failed => theme.removed,
-                    _ => theme.added,
-                };
-                ui::dot(color).into_any_element()
-            }
-        };
-        let blocks = blocks.into_iter().filter(|_| is_open).map(|block| {
+        let shown = group_shown(self.started_tab, &blocks);
+        let height = list_height(&blocks, shown);
+        let closed = pill(&blocks, &theme).filter(|_| !is_open);
+        let tabs = GROUPS.iter().map(|(one, name)| {
+            let of = blocks.iter().filter(|block| group(block) == *one);
+            let first = of.clone().map(|block| block.state).min_by_key(|state| order(*state));
+            (*one, *name, of.count(), first)
+        });
+        let tabs: Vec<_> = tabs.filter(|(_, _, count, _)| *count > 0).collect();
+        let of_shown: Vec<_> = blocks.iter().filter(|block| group(block) == shown).cloned().collect();
+        let says = summary(&of_shown);
+        let mark_of = move |state: BlockState| mark_of(state, &theme);
+        let blocks = of_shown.into_iter().filter(|_| is_open).map(|block| {
             let runs = block.runs();
             let kind = block.kind;
             let is_chat = kind == BlockKind::Chat;
@@ -427,6 +487,22 @@ impl Workspace {
                             })),
                     )
                 })
+                // Taken from here, it goes to any place of the window.
+                .map(|d| {
+                    let title = tidy_title(&block.title);
+                    match kind {
+                        BlockKind::Chat => {
+                            let dragged = crate::beside::Dragged { sid: block.id.clone(), title };
+                            d.on_drag(dragged, |dragged, _, _, cx| cx.new(|_| dragged.clone()))
+                        }
+                        BlockKind::Terminal => {
+                            let id = crate::blocks::Block::Shell(block.id.clone()).id();
+                            let held = crate::panel::Held { id, title, icon: "terminal", others: Vec::new() };
+                            d.on_drag(held, |held, _, _, cx| cx.new(|_| held.clone()))
+                        }
+                        _ => d,
+                    }
+                })
                 .child(mark)
                 .child(
                     ui::icon_button(SharedString::from(format!("end {}", block.id)), icon, &theme)
@@ -439,54 +515,73 @@ impl Workspace {
                         })),
                 )
                 .on_click(cx.listener(move |this, _, window, cx| match kind {
-                    BlockKind::Chat => this.open_beside(Some(&opens), window, cx),
+                    BlockKind::Chat => this.open_helper(&opens, window, cx),
                     BlockKind::Terminal => this.open_terminal(&opens, cx),
                     BlockKind::Page => this.show_page_of_bridge(&opens, window, cx),
                     BlockKind::View => this.show_view(&opens, window, cx),
                 }))
         });
-        let mut blocks: Vec<_> = blocks.map(IntoElement::into_any_element).collect();
-        if is_open && is_mixed {
-            let line = div().h(px(1.)).w_full().bg(theme.hairline);
-            let line = div().flex_none().h(px(APART)).px(px(8.)).flex().items_center().child(line);
-            blocks.insert(agents, line.into_any_element());
-        }
+        let blocks: Vec<_> = blocks.map(IntoElement::into_any_element).collect();
         // One small line, and all of it behind a click.
-        let started = first.map(|first| {
-            let head = div()
-                .id("started")
-                .flex_none()
-                .h(px(HEAD))
-                .px(px(10.))
-                .flex()
-                .items_center()
-                .gap(px(7.))
-                .rounded(px(if is_open { 9. } else { HEAD / 2. }))
-                .text_size(ui::words(12.))
-                .text_color(theme.soft)
-                .reachable(&theme)
-                .aria_label(says.clone())
-                .cursor_pointer()
-                .hover(move |s| s.text_color(theme.text))
-                .children((!is_open).then(|| mark_of(first)))
-                .child(div().when(is_open, |d| d.flex_1()).child(says))
-                .child(ui::icon(if is_open { "down" } else { "up" }, &theme).size(px(10.)).text_color(theme.faint))
-                .on_click(cx.listener(|this, _, _, cx| {
-                    this.all_blocks = !this.all_blocks;
-                    cx.notify();
-                }));
-            let list = is_open.then(|| {
-                div().id("started-list").h(px(height)).px(px(4.)).flex().flex_col().overflow_y_scroll().children(blocks)
-            });
-            div()
-                .when(!is_open, |d| d.self_start())
-                .when(is_open, |d| d.pb(px(4.)))
-                .flex()
-                .flex_col()
-                .glass(Glass::Card, if is_open { 12. } else { HEAD / 2. }, &theme)
-                .child(head)
-                .children(list)
+        let toggles = cx.listener(|this: &mut Self, _: &gpui::ClickEvent, _, cx| {
+            this.all_blocks = !this.all_blocks;
+            cx.notify();
         });
+        let started = match (closed, is_open && !blocks.is_empty()) {
+            (Some(pill), _) => Some(pill.self_start().on_click(toggles).into_any_element()),
+            (None, false) => None,
+            (None, true) => {
+                let tabs = tabs.into_iter().map(|(one, name, count, first)| {
+                    let is_shown = one == shown;
+                    // What needs the user or failed says so, also behind another tab.
+                    let mark = first.filter(|state| matches!(state, BlockState::Waiting | BlockState::Failed));
+                    div()
+                        .id(name)
+                        .reachable(&theme)
+                        .aria_label(format!("{name}, {count}"))
+                        .flex_none()
+                        .h(ui::row(24.))
+                        .px(px(9.))
+                        .flex()
+                        .items_center()
+                        .gap(px(6.))
+                        .rounded(px(7.))
+                        .cursor_pointer()
+                        .text_color(if is_shown { theme.text } else { theme.muted })
+                        .when(is_shown, |d| d.bg(theme.active).font_weight(FontWeight::MEDIUM))
+                        .hover(move |s| s.text_color(theme.text))
+                        .child(tr(name))
+                        .child(div().font_weight(FontWeight::NORMAL).text_color(theme.faint).child(count.to_string()))
+                        .children(mark.map(mark_of))
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            cx.stop_propagation();
+                            this.started_tab = Some(one);
+                            cx.notify();
+                        }))
+                });
+                let tabs: Vec<_> = tabs.collect();
+                let head = div()
+                    .id("started")
+                    .flex_none()
+                    .h(px(TABS))
+                    .pl(px(6.))
+                    .pr(px(10.))
+                    .flex()
+                    .items_center()
+                    .gap(px(3.))
+                    .text_size(ui::words(12.))
+                    .cursor_pointer()
+                    .children(tabs)
+                    .child(
+                        div().flex_1().min_w_0().px(px(6.)).text_right().truncate().text_color(theme.faint).child(says),
+                    )
+                    .child(ui::icon("down", &theme).size(px(10.)).text_color(theme.faint))
+                    .on_click(toggles);
+                let list = div().id("started-list").h(px(height)).px(px(4.)).flex().flex_col().overflow_y_scroll();
+                let card = div().pb(px(4.)).flex().flex_col().glass(Glass::Card, 12., &theme);
+                Some(card.child(head).child(list.children(blocks)).into_any_element())
+            }
+        };
         let count = queue.len();
         let line = |queued: &Queued| {
             let text = queued.text.split_whitespace().collect::<Vec<_>>().join(" ");

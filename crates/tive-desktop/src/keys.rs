@@ -57,7 +57,6 @@ actions!(
         ChooseFolder,
         ShowIssues,
         CopyMode,
-        SeeAllTabs,
         FullScreen,
         ListAsBlock,
         ChatMenu,
@@ -200,7 +199,6 @@ shortcuts! {
     "terminal-larger", "Larger text in the terminal", "", None, LargerText;
     "terminal-smaller", "Smaller text in the terminal", "", None, SmallerText;
     "terminal-usual", "Usual text size in the terminal", "", None, UsualText;
-    "overview", "See all tabs at once", "cmd-shift-\\", None, SeeAllTabs;
     "full-screen", "Full screen", "ctrl-cmd-f", None, FullScreen;
     "list-block", "List of chats as a block", "", None, ListAsBlock;
     "pull-block", "Pull request as a block", "", None, PullAsBlock;
@@ -400,7 +398,7 @@ impl Shortcut {
             "sidebar" => "sidebar",
             "schedules" => "clock",
             "settings" => "settings",
-            "overview" | "full-screen" => "grow",
+            "full-screen" => "grow",
             "list-block" => "sidebar",
             _ => "command",
         }
@@ -570,7 +568,6 @@ pub fn apply(cx: &mut App) {
         Menu::new(tr("View")).items([
             MenuItem::action(tr("Show or Hide Sidebar"), ToggleSidebar),
             MenuItem::action(tr("Show or Hide Side Panel"), TogglePanel),
-            MenuItem::action(tr("See All Tabs"), SeeAllTabs),
             MenuItem::action(tr("Full Screen"), FullScreen),
             MenuItem::separator(),
             MenuItem::action(tr("Changes"), ToggleChanges),

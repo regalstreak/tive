@@ -981,7 +981,20 @@ impl Transcript {
                         d.child(div().flex_none().text_color(theme.removed).child(format!("−{removed}")))
                     }),
             )
-            .when(open && !body.is_empty(), |d| {
+            .when(open, |d| {
+                // The line above has only as much of a command as there is room for.
+                let command = message.tool_command.as_deref().filter(|command| !command.trim().is_empty());
+                let silent = body.trim().is_empty().then_some(if self.replica.meta.busy && ix + 1 == self.tail() {
+                    "Still running…"
+                } else {
+                    "It printed nothing."
+                });
+                let command = command.map(|command| {
+                    let lines = command.lines().take(400);
+                    let lines =
+                        lines.map(|line| div().child(if line.is_empty() { " ".to_owned() } else { line.to_owned() }));
+                    div().pb_2().mb_2().border_b_1().border_color(theme.hairline).text_color(theme.text).children(lines)
+                });
                 let lines = body.lines().take(400).map(|line| {
                     let color = match line.as_bytes().first() {
                         Some(b'+') if !message.tool_diff.is_empty() => theme.added,
@@ -998,6 +1011,8 @@ impl Transcript {
                         .font_family(MONO)
                         .text_size(ui::words(11.5))
                         .line_height(ui::words(17.))
+                        .children(command)
+                        .children(silent.map(|text| div().text_color(theme.faint).child(tr(text))))
                         .children(lines),
                 )
             })
@@ -1654,6 +1669,7 @@ impl Transcript {
             div().mt(px(10.)).ml(px(39.)).flex().flex_wrap().gap_2().children(buttons.collect::<Vec<_>>())
         });
         let hover = theme.raised;
+        let dragged = crate::beside::Dragged { sid: one.id.clone(), title: one.name.clone() };
         let card =
             div()
                 .id(id("agent"))
@@ -1666,6 +1682,7 @@ impl Transcript {
                 .cursor_pointer()
                 .hover(move |s| s.bg(hover))
                 .text_size(ui::words(13.5))
+                .on_drag(dragged, |dragged, _, _, cx| cx.new(|_| dragged.clone()))
                 .on_click(cx.listener(move |_, _, _, cx| cx.emit(Asked::Agent(opens.clone()))))
                 .child(
                     div()

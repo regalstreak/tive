@@ -46,7 +46,6 @@ mod motion;
 mod offer;
 mod open_with;
 mod outside;
-mod overview;
 mod palette;
 mod panel;
 #[cfg_attr(not(mac), path = "portable_panes.rs")]
@@ -69,6 +68,7 @@ mod sidebar;
 mod songs;
 mod sound;
 mod ssh_asks;
+mod tab_card;
 mod tabs;
 mod talk;
 mod terminal;

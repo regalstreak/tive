@@ -164,7 +164,7 @@ impl Workspace {
         match offer {
             Offer::Shell => match self.offered_place() {
                 Some(beside) => self.new_shell(Some(beside), None, cx),
-                None => self.new_shell(None, Some(Side::Right), cx),
+                None => self.new_shell(None, None, cx),
             },
             Offer::Page => match self.offered_place() {
                 Some(beside) => self.new_page_with(&beside, window, cx),

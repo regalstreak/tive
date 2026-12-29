@@ -9,7 +9,7 @@ use futures::channel::mpsc::{UnboundedReceiver, unbounded};
 use gpui::{App, Context, MenuItem, Window, WindowHandle};
 use tive_core::replica::SessionRow;
 
-use crate::keys::{NewChat, NewWindow, NextWaiting, SeeAllTabs};
+use crate::keys::{NewChat, NewWindow, NextWaiting};
 use crate::prefs::Prefs;
 use crate::workspace::Workspace;
 
@@ -91,7 +91,6 @@ pub fn follow(mut asked: UnboundedReceiver<Ask>, cx: &mut App) {
         MenuItem::action("New Chat", NewChat),
         MenuItem::action("New Window", NewWindow),
         MenuItem::action("Next Chat That Needs You", NextWaiting),
-        MenuItem::action("See All Tabs", SeeAllTabs),
     ]);
     #[cfg(mac)]
     system::hear_spotlight();

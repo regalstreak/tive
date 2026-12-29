@@ -89,7 +89,6 @@ Agents ask first, and can only do those marked so.
 | `terminal-block` | Terminal as a block of its own |  |  |
 | `save-layout` | Save this tab as a layout |  |  |
 | `use-layout` | Open a saved layout |  |  |
-| `overview` | See all tabs at once | `cmd-shift-\` | yes |
 | `tab-menu` | What can be done to this tab |  | yes |
 
 ### Window

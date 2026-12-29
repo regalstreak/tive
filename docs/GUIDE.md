@@ -37,7 +37,6 @@ name to a side of another, onto its tabs, or let it float. A project can have se
 | What | How |
 |---|---|
 | New tab for the project | ⌥⌘N |
-| See all tabs at once | ⇧⌘\ or pinch two fingers together |
 | Fill the window with a block, and back | ⌥⌘Return, or spread two fingers |
 | Go to the block beside this one | ⌥⌘ and an arrow |
 | Bring back what was closed | ⇧⌘T |
@@ -121,7 +120,7 @@ tive run --name dev -- npm run dev        # a terminal of its own, which goes on
 tive wait dev --for port                  # until it listens
 tive agent --name "Fix the tests" --copy -- fix the failing test
 tive block open files --side left         # arrange what is on the screen
-tive action overview                      # whatever a key can do
+tive action files                         # whatever a key can do
 tive action set text-size 16
 tive events                               # what happens, as it does
 ```

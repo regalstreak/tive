@@ -80,7 +80,7 @@ pub struct HeldTab {
 impl Render for HeldTab {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let title = self.title.clone();
-        cx.new(|_| Held { id: String::new(), title, icon: "panel" })
+        cx.new(|_| Held { id: String::new(), title, icon: "panel", others: Vec::new() })
     }
 }
 
@@ -932,7 +932,7 @@ impl Workspace {
         };
         let deep = if matches!(&*prefs.tabs_at, "left" | "right") { COLUMN } else { BAR };
         let hides_list = prefs.sidebar_hidden && prefs.sidebar_peeks && !self.has_list_block();
-        let hides_tabs = prefs.tabs_hide && self.blocks.layout.tabs().len() > 1 && self.overview.is_none();
+        let hides_tabs = prefs.tabs_hide && self.blocks.layout.tabs().len() > 1;
         let now = match self.peeks {
             _ if self.page != Page::Chat => None,
             Some(Peek::List) if hides_list && from_list < prefs.sidebar_width + 24. => Some(Peek::List),

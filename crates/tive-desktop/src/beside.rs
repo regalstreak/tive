@@ -28,7 +28,7 @@ use tive_core::layout::{Layout, Side, Spot};
 /// More would leave no room to read any.
 const MOST: usize = 4;
 /// Of what stands in for the message box in the chats not looked at.
-const STAND_IN: f32 = 44.;
+const STAND_IN: f32 = 48.;
 
 pub struct Column {
     pub id: u64,
@@ -80,7 +80,7 @@ pub fn fades(theme: &Theme) -> [gpui::Div; 2] {
 
 /// What a chat is taken by, in its header.
 pub fn chat_handle(id: u64, title: &str) -> gpui::Stateful<gpui::Div> {
-    let held = Held { id: Block::Chat(id).id(), title: title.to_owned(), icon: "chat" };
+    let held = Held { id: Block::Chat(id).id(), title: title.to_owned(), icon: "chat", others: Vec::new() };
     div()
         .id(("chat-handle", id))
         .min_w_0()
@@ -92,21 +92,51 @@ pub fn chat_handle(id: u64, title: &str) -> gpui::Stateful<gpui::Div> {
 }
 
 /// In the place of the message box, which is somewhere else or has to make way.
-pub fn stand_in(typed: String, theme: &Theme) -> gpui::Div {
-    div().absolute().left(px(24.)).right(px(24.)).bottom(px(MARGIN)).flex().justify_center().child(
+/// It looks the same, with what the chat is set to, and has the line that says what works for it.
+pub fn stand_in(
+    typed: String,
+    [model, thinking, access]: [String; 3],
+    busy: bool,
+    pill: Option<gpui::Stateful<gpui::Div>>,
+    theme: &Theme,
+) -> gpui::Div {
+    let round = |icon: &'static str| {
         div()
-            .w_full()
-            .max_w(px(COLUMN + 34.))
-            .h(px(STAND_IN))
-            .px(px(17.))
+            .flex_none()
+            .size(px(28.))
+            .rounded_full()
             .flex()
             .items_center()
-            .glass(Glass::Card, STAND_IN / 2., theme)
-            .text_size(ui::words(13.5))
-            .text_color(if typed.is_empty() { theme.faint } else { theme.muted })
-            .cursor_text()
-            .child(div().min_w_0().truncate().child(if typed.is_empty() { "Message".into() } else { typed })),
-    )
+            .justify_center()
+            .child(ui::icon(icon, theme).size(px(14.)).text_color(theme.muted))
+    };
+    let said = [(model, theme.text), (thinking, theme.muted), (access, theme.muted)];
+    let said = said.into_iter().filter(|(text, _)| !text.is_empty());
+    let said = said.map(|(text, color)| div().flex_none().text_size(ui::words(12.)).text_color(color).child(text));
+    let field = div()
+        .w_full()
+        .h(px(STAND_IN))
+        .pl(px(10.))
+        .pr(px(8.))
+        .flex()
+        .items_center()
+        .gap(px(8.))
+        .glass(Glass::Card, STAND_IN / 2., theme)
+        .text_size(ui::words(14.))
+        .text_color(if typed.is_empty() { theme.faint } else { theme.text })
+        .cursor_text()
+        .overflow_hidden()
+        .child(round("plus").bg(theme.active))
+        .child(div().flex_1().min_w(px(70.)).truncate().child(match typed.is_empty() {
+            true => crate::lang::tr("Message Tive").to_string(),
+            false => typed,
+        }))
+        .children(said)
+        .child(round("mic"))
+        .child(round(if busy { "stop" } else { "arrow-up" }).size(px(32.)).glass(Glass::Quiet, 16., theme));
+    let all = div().w_full().max_w(px(COLUMN + 34.)).flex().flex_col().items_start().gap(px(6.));
+    let all = all.children(pill).child(field);
+    div().absolute().left(px(24.)).right(px(24.)).bottom(px(MARGIN)).flex().justify_center().child(all)
 }
 
 /// What was arranged around chats, with those there are now: the ones that went are gone from it, and
@@ -322,6 +352,26 @@ impl Workspace {
         title.unwrap_or_else(|| "New chat".into())
     }
 
+    /// Opens the chat of a helper: in the place of the one opened that way before, so that one can go
+    /// through them. The first comes beside the chat.
+    pub fn open_helper(&mut self, sid: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let is_there = |id: &u64| self.columns.iter().any(|column| column.id == *id);
+        match self.side_chat.filter(|id| self.is_split() && is_there(id)) {
+            Some(side) if self.column_of(sid, cx).is_none() => {
+                self.page = Page::Chat;
+                self.look_at(side, window, cx);
+                self.open(sid, window, cx);
+            }
+            _ => {
+                let made = self.columns_made;
+                self.open_beside(Some(sid), window, cx);
+                if self.columns_made > made {
+                    self.side_chat = Some(self.columns_made);
+                }
+            }
+        }
+    }
+
     /// Opens a chat next to the one looked at, or a new one there.
     pub fn open_beside(&mut self, sid: Option<&str>, window: &mut Window, cx: &mut Context<Self>) {
         self.open_at(sid, None, window, cx);
@@ -458,9 +508,15 @@ impl Workspace {
     ) -> Option<AnyElement> {
         let column = self.columns.iter().find(|column| column.id == id)?;
         let transcript = column.transcript.clone();
-        let inset = px(STAND_IN + MARGIN + 24.);
+        let blocks = transcript.read(cx).replica.blocks();
+        let pill = if blocks.is_empty() { 0. } else { crate::waiting::HEAD + 6. };
+        let inset = px(STAND_IN + MARGIN + 24. + pill);
         transcript.update(cx, |t, _| t.set_bottom_inset(inset));
         let meta = &transcript.read(cx).replica.meta;
+        let model = meta.model.as_ref().map_or_else(|| "Model".into(), |m| crate::palette::short_model(&m.label));
+        let thinking = meta.thinking_level.as_deref().map(crate::palette::capitalized).unwrap_or_default();
+        let access = meta.access.as_deref().map_or("", crate::palette::access_label);
+        let busy = meta.busy;
         let title = self.title_of(id, cx);
         let folder = meta.worktree.as_ref().map(|tree| tree.project.clone()).or(meta.cwd.clone()).unwrap_or_default();
         let header = div()
@@ -490,7 +546,15 @@ impl Workspace {
             .child(self.render_close_column(id, theme, cx))
             .children(is_last.then(|| self.render_panel_button(theme, cx)));
         let typed = column.typed.lines().next().unwrap_or_default().to_owned();
-        let stand_in = stand_in(typed, &theme);
+        let says = [model, thinking, access.to_owned()];
+        let pill = crate::waiting::pill(&blocks, &theme).map(|pill| {
+            pill.on_click(cx.listener(move |this, _, window, cx| {
+                this.look_at(id, window, cx);
+                this.all_blocks = true;
+                cx.notify();
+            }))
+        });
+        let stand_in = stand_in(typed, says, busy, pill, &theme);
         let body = div()
             .flex_1()
             .min_h_0()

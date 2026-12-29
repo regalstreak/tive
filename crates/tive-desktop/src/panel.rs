@@ -43,12 +43,23 @@ const TOOLS: [(Tool, &str, &str, &str); 5] = [
     (Tool::Plugins, "plugins", "puzzle", "Blocks"),
 ];
 
+/// The tool that a terminal or a page is behind, in the panel.
+fn group_of(id: &str) -> Option<Tool> {
+    match Block::parse(id) {
+        Some(Block::Shell(_)) => Some(Tool::Terminal),
+        Some(Block::Page(_)) => Some(Tool::Browser),
+        _ => None,
+    }
+}
+
 /// A block that is held by its tab.
 #[derive(Clone)]
 pub struct Held {
     pub id: String,
     pub title: String,
     pub icon: &'static str,
+    /// What comes along: the other terminals or pages behind the same tab.
+    pub others: Vec<String>,
 }
 
 impl Render for Held {
@@ -356,8 +367,168 @@ impl Workspace {
         }
     }
 
+    /// Whether a stack is the panel: it always has the tabs of all tools, and one row more for the
+    /// terminals or the pages. Others only have what was put there.
+    pub fn is_panel(&self, stack: &tive_core::layout::Placed) -> bool {
+        let holds =
+            stack.blocks.iter().any(|id| !matches!(Block::parse(id), Some(Block::Chat(_) | Block::List) | None));
+        holds && stack.layer.is_none() && (self.blocks.offers(stack.shown()) || self.blocks.leaves(stack.shown()))
+    }
+
+    /// The terminals or pages behind one tab of the panel, and those of the project that are nowhere.
+    fn within(&self, tool: Tool, stack: &[String], cx: &gpui::App) -> Vec<String> {
+        let mut all: Vec<_> = stack.iter().filter(|id| group_of(id) == Some(tool)).cloned().collect();
+        match tool {
+            Tool::Terminal => {
+                let shells = self.transcript.read(cx).replica.shells().map(|shell| Block::Shell(shell.id.clone()).id());
+                all.extend(shells.filter(|id| !self.blocks.layout.has(id)).collect::<Vec<_>>());
+            }
+            Tool::Browser => all.extend(self.pages_unseen().into_iter().map(|(id, _)| id)),
+            _ => {}
+        }
+        all
+    }
+
+    /// Goes to a tool of the panel: to what was used last behind its tab, or to a new one.
+    fn open_in_panel(&mut self, tool: Tool, anchor: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let stack = self.blocks.stack_of(anchor);
+        let here: Vec<_> = stack.into_iter().filter(|id| group_of(id) == Some(tool)).collect();
+        let last = self.own_of(tool).into_iter().find(|id| here.contains(id)).or_else(|| here.first().cloned());
+        if let Some(last) = last {
+            return self.choose_block(&last, window, cx);
+        }
+        let is_one = |id: &String| group_of(id) == Some(tool);
+        // Those that were taken elsewhere stay there.
+        let all_taken = self.within(tool, &[], cx).is_empty() && self.blocks.layout.blocks().iter().any(is_one);
+        match tool {
+            Tool::Terminal if all_taken => return self.new_shell(Some(anchor.to_owned()), None, cx),
+            Tool::Browser if all_taken => return self.new_page_with(anchor, window, cx),
+            _ => {}
+        }
+        let id = Block::Tool(tool).id();
+        if !self.blocks.layout.has(&id) {
+            self.blocks.layout.place(&id, &Spot::With(anchor.to_owned()));
+        }
+        self.choose_block(&id, window, cx);
+    }
+
+    /// Puts the panel away with all that is in it, which goes on. The button for it brings it back.
+    fn put_away_panel(&mut self, anchor: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let kept = self.blocks.kept(self.active);
+        for id in self.blocks.stack_of(anchor) {
+            if !matches!(Block::parse(&id), Some(Block::Chat(_))) {
+                self.blocks.layout.remove(&id);
+            }
+        }
+        self.leave_empty(cx);
+        self.put_away = Some(kept);
+        self.focus_main(window, cx);
+        self.keep_layout(cx);
+        cx.notify();
+    }
+
+    /// The row in the panel with a tab for each terminal, or for each page.
+    fn render_within(
+        &self,
+        tool: Tool,
+        stack: &[String],
+        shown: &str,
+        theme: &Theme,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let shells = &self.transcript.read(cx).replica.terminals;
+        let rang: Vec<_> =
+            shells.iter().filter(|shell| shell.rang).map(|shell| Block::Shell(shell.id.clone()).id()).collect();
+        let theme = *theme;
+        let tabs = self.within(tool, stack, cx).into_iter().map(|id| {
+            let (title, icon) = self.name_of(&id, cx);
+            let chosen = id == shown;
+            let held = Held { id: id.clone(), title: title.clone(), icon, others: Vec::new() };
+            let group = gpui::SharedString::from(format!("within {id}"));
+            let (menu, closes, anchor) = (id.clone(), id.clone(), shown.to_owned());
+            let close = ui::icon_button(gpui::ElementId::Name(format!("close {id}").into()), "close", &theme)
+                .size(px(18.))
+                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    cx.stop_propagation();
+                    this.close_block(&closes, window, cx);
+                }));
+            let rings = !chosen && rang.contains(&id);
+            div()
+                .id(gpui::ElementId::Name(format!("within {id}").into()))
+                .reachable(&theme)
+                .aria_label(title.clone())
+                .group(group.clone())
+                .flex_none()
+                .h(ui::row(26.))
+                .max_w(px(190.))
+                .pl(px(9.))
+                .pr(px(4.))
+                .flex()
+                .items_center()
+                .gap(px(4.))
+                .rounded(px(7.))
+                .cursor_pointer()
+                .text_color(if chosen { theme.text } else { theme.muted })
+                .hover(move |s| s.text_color(theme.text))
+                .when(chosen, |d| d.bg(theme.raised))
+                .on_hover(|over, window, _| crate::mac::hold_window(window, *over))
+                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                .on_mouse_down(
+                    MouseButton::Right,
+                    cx.listener(move |this, event: &MouseDownEvent, _, cx| {
+                        if this.blocks.layout.has(&menu) {
+                            this.show_block_menu(menu.clone(), event.position, cx);
+                        }
+                    }),
+                )
+                .child(div().min_w_0().truncate().child(title))
+                .children(rings.then(|| ui::dot(theme.working)))
+                .child(
+                    div().flex_none().when(!chosen, |d| d.invisible().group_hover(group, |s| s.visible())).child(close),
+                )
+                .on_drag(held, |held, _, _, cx| cx.new(|_| held.clone()))
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    if !this.blocks.layout.has(&id) {
+                        this.blocks.layout.place(&id, &Spot::With(anchor.clone()));
+                    }
+                    this.choose_block(&id, window, cx);
+                }))
+        });
+        let tabs: Vec<_> = tabs.collect();
+        let anchor = shown.to_owned();
+        let add = ui::icon_button("add-within", "plus", &theme)
+            .size(px(24.))
+            .hint(if tool == Tool::Terminal { "New terminal" } else { "New page" })
+            .on_click(cx.listener(move |this, _, window, cx| match tool {
+                Tool::Terminal => this.new_shell(Some(anchor.clone()), None, cx),
+                _ => this.new_page_with(&anchor, window, cx),
+            }));
+        let buttons = match Block::parse(shown) {
+            Some(Block::Shell(id)) => self.render_shell_buttons(&id, &theme, cx),
+            _ => Vec::new(),
+        };
+        div()
+            .flex_none()
+            .h(px(34.))
+            .w_full()
+            .pl(px(EDGE))
+            .pr(px(4.))
+            .flex()
+            .items_center()
+            .gap(px(2.))
+            .text_size(ui::words(12.5))
+            .child(
+                div().id("tabs-within").min_w_0().overflow_x_scroll().flex().items_center().gap(px(2.)).children(tabs),
+            )
+            .child(add.flex_none())
+            .child(div().flex_1())
+            .children(buttons)
+            .into_any_element()
+    }
+
     /// The tabs of a stack, by which its blocks are taken elsewhere, and what
-    /// can be done to it. Tools that are nowhere can be added to it.
+    /// can be done to it. In the panel, each tool has one, whatever is open.
     pub fn render_head(
         &self,
         drawn: &Drawn,
@@ -368,30 +539,36 @@ impl Workspace {
     ) -> AnyElement {
         let stack = &drawn.stack;
         let shown = stack.shown().to_owned();
-        let everywhere = self.blocks.layout.blocks();
-        let is_tool = |id: &String| matches!(Block::parse(id), Some(Block::Tool(_)));
-        let has_tools = stack.blocks.iter().any(|id| !matches!(Block::parse(id), Some(Block::Chat(_)) | None));
-        // Tools are always in the same order, wherever they were dropped.
-        let mut ids: Vec<_> = stack.blocks.iter().filter(|id| !is_tool(id)).cloned().collect();
+        let is_panel = self.is_panel(stack);
+        let is_tool =
+            |id: &String| matches!(Block::parse(id), Some(Block::Tool(_))) || is_panel && group_of(id).is_some();
+        // Tools are always in the same order, wherever they were dropped, and the first ones in the panel.
+        let others: Vec<_> = stack.blocks.iter().filter(|id| !is_tool(id)).cloned().collect();
         let tools = TOOLS.iter().map(|(tool, ..)| *tool);
-        // Those that are nowhere are offered in one place, and all kinds under the + of any.
-        let offers = has_tools && stack.bounds.w >= ROOMY && self.blocks.offers(&shown);
-        let is_offered = |tool: &Tool| {
-            offers
-                && *tool != Tool::Plugins
-                && !everywhere.contains(&Block::Tool(*tool).id())
-                && self.own_of(*tool).is_empty()
-        };
-        let tools = tools.filter(|tool| stack.blocks.contains(&Block::Tool(*tool).id()) || is_offered(tool));
-        ids.extend(tools.map(|tool| Block::Tool(tool).id()));
+        let is_there = |tool: &Tool| stack.blocks.contains(&Block::Tool(*tool).id());
+        let tools = tools.filter(|tool| is_there(tool) || is_panel && *tool != Tool::Plugins);
+        let tools = tools.map(|tool| Block::Tool(tool).id());
+        let ids: Vec<_> =
+            if is_panel { tools.chain(others).collect() } else { others.into_iter().chain(tools).collect() };
         let add = self.render_offer(&shown, &theme, cx);
-        let named = stack.bounds.w >= NAMED;
+        let named = stack.bounds.w >= if is_panel { ROOMY } else { NAMED };
         let shells = self.transcript.read(cx).replica.terminals.clone();
         let slide = self.blocks.slide(&shown);
         let tabs = ids.into_iter().map(|id| {
+            let tool = match Block::parse(&id) {
+                Some(Block::Tool(tool)) if is_panel => Some(tool),
+                _ => None,
+            };
             let (title, icon) = self.name_of(&id, cx);
-            let chosen = id == shown;
-            let held = Held { id: id.clone(), title: title.clone(), icon };
+            let chosen = id == shown || tool.is_some() && group_of(&shown) == tool;
+            // The tab of a tool takes along all that is behind it.
+            let mut behind: Vec<_> = stack.blocks.iter().filter(|_| tool.is_some()).cloned().collect();
+            behind.retain(|one| group_of(one) == tool);
+            let first = behind.iter().position(|one| *one == shown).unwrap_or(0);
+            let held = match behind.is_empty() {
+                true => Held { id: id.clone(), title: title.clone(), icon, others: Vec::new() },
+                false => Held { id: behind.remove(first), title: title.clone(), icon, others: behind },
+            };
             let tip = match Block::parse(&id) {
                 Some(Block::Tool(tool)) => crate::sidebar::tip(TOOLS[tool as usize].1, cx),
                 _ => title.clone(),
@@ -432,9 +609,10 @@ impl Workspace {
                 .hover(move |s| s.text_color(theme.text))
                 .when(chosen, |d| d.font_weight(FontWeight::MEDIUM).child(slide.chosen(cx.entity_id())))
                 .hint(tip)
+                .on_hover(|over, window, _| crate::mac::hold_window(window, *over))
                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                 .on_mouse_down(MouseButton::Right, {
-                    let id = id.clone();
+                    let id = held.id.clone();
                     cx.listener(move |this, event: &MouseDownEvent, _, cx| {
                         if this.blocks.layout.has(&id) {
                             this.show_block_menu(id.clone(), event.position, cx);
@@ -445,16 +623,16 @@ impl Workspace {
                 .when(named || chosen, |d| d.child(div().min_w_0().truncate().child(title)))
                 .children(mark)
                 .on_drag(held, |held, _, _, cx| cx.new(|_| held.clone()))
-                .on_click(cx.listener(move |this, _, window, cx| {
-                    if !this.blocks.layout.has(&id) {
-                        this.blocks.layout.place(&id, &Spot::With(anchor.clone()));
-                    }
-                    this.choose_block(&id, window, cx);
+                .on_click(cx.listener(move |this, _, window, cx| match tool {
+                    Some(tool) => this.open_in_panel(tool, &anchor, window, cx),
+                    None => this.choose_block(&id, window, cx),
                 }))
         });
         let tabs: Vec<_> = tabs.collect();
         let is_full = self.blocks.layout.is_zoomed();
         let is_roomy = stack.bounds.w >= 300.;
+        let row = group_of(&shown).filter(|_| is_panel);
+        let row = row.map(|tool| self.render_within(tool, &stack.blocks, &shown, &theme, cx));
         let (zooms, floats, closes) = (shown.clone(), shown.clone(), shown);
         let layer = stack.layer;
         let float = ui::icon_button("float", if layer.is_some() { "dock" } else { "float" }, &theme)
@@ -490,7 +668,7 @@ impl Workspace {
         };
         let beside = closes.clone();
         let of_shell = match Block::parse(&closes) {
-            Some(Block::Shell(id)) if is_roomy => self.render_shell_buttons(&id, &theme, cx),
+            Some(Block::Shell(id)) if is_roomy && !is_panel => self.render_shell_buttons(&id, &theme, cx),
             _ => Vec::new(),
         };
         let page = port.map(|port| {
@@ -503,6 +681,7 @@ impl Workspace {
         let close =
             ui::icon_button("close-panel", "close", &theme).on_click(cx.listener(move |this, _, window, cx| {
                 match Block::parse(&closes) {
+                    _ if is_panel => this.put_away_panel(&closes, window, cx),
                     Some(Block::Tool(tool)) => this.hide_tool(tool, window, cx),
                     _ => this.close_block(&closes, window, cx),
                 }
@@ -542,13 +721,22 @@ impl Workspace {
             None => head.on_mouse_down(MouseButton::Left, crate::sidebar::drag_window),
         };
         let mark = slide.mark(&theme, window, cx);
-        head.child(
-            div().relative().min_w_0().overflow_hidden().flex().items_center().gap(px(2.)).child(mark).children(tabs),
-        )
-        .child(add.flex_none().size(px(24.)))
-        .child(div().flex_1())
-        .children(buttons)
-        .into_any_element()
+        let head = head
+            .child(
+                div()
+                    .relative()
+                    .min_w_0()
+                    .overflow_hidden()
+                    .flex()
+                    .items_center()
+                    .gap(px(2.))
+                    .child(mark)
+                    .children(tabs),
+            )
+            .child(add.flex_none().size(px(24.)))
+            .child(div().flex_1())
+            .children(buttons);
+        div().flex_none().w_full().flex().flex_col().child(head).children(row).into_any_element()
     }
 
     pub fn toggle_float(&mut self, id: &str, cx: &mut Context<Self>) {
@@ -693,6 +881,9 @@ impl Workspace {
             }))
             .on_drop(cx.listener(|this, held: &Held, window, cx| {
                 if this.blocks.release(&held.id) {
+                    for other in &held.others {
+                        this.blocks.layout.place(other, &Spot::With(held.id.clone()));
+                    }
                     this.choose_block(&held.id, window, cx);
                     this.tools_shown(window, cx);
                 }

@@ -59,6 +59,8 @@ pub enum Row {
         terminal: bool,
     },
     Chat(SessionRow, Option<Mark>),
+    /// An agent that works for the chat above it.
+    Helper(SessionRow, Option<Mark>),
     /// A chat away from its project, with something it said if that was found.
     Found(SessionRow, Option<Mark>, Option<String>),
     Label(&'static str),
@@ -81,7 +83,7 @@ impl Row {
     fn key(&self) -> SharedString {
         match self {
             Row::Project { name, path, .. } => format!("project {name} {path}").into(),
-            Row::Chat(s, _) | Row::Found(s, ..) => s.sid.clone().into(),
+            Row::Chat(s, _) | Row::Helper(s, _) | Row::Found(s, ..) => s.sid.clone().into(),
             Row::Label(label) => format!("label {label}").into(),
             Row::Archived { .. } => "archived".into(),
             Row::Later { .. } => "later".into(),
@@ -107,7 +109,7 @@ impl Row {
 
     fn session(&self) -> Option<&SessionRow> {
         match self {
-            Row::Chat(session, _) | Row::Found(session, ..) => Some(session),
+            Row::Chat(session, _) | Row::Helper(session, _) | Row::Found(session, ..) => Some(session),
             _ => None,
         }
     }
@@ -341,7 +343,18 @@ impl Workspace {
             rows.push(Row::Project { name: name.to_owned(), path: path.to_owned(), folded, mark, more, terminal });
             if !folded {
                 let shown = chats.iter().enumerate().filter(|(ix, s)| all || brief((*ix, s)));
-                rows.extend(shown.map(|(_, s)| Row::Chat((*s).clone(), self.mark_of(s))));
+                for (_, session) in shown {
+                    rows.push(Row::Chat((*session).clone(), self.mark_of(session)));
+                    if self.with_helpers.contains(&session.sid) {
+                        let own = replica
+                            .sessions
+                            .iter()
+                            .filter(|one| one.by.as_ref() == Some(&session.sid) && !one.archived);
+                        let mut own: Vec<_> = own.collect();
+                        own.sort_by(|a, b| b.busy.cmp(&a.busy).then(b.mtime.total_cmp(&a.mtime)));
+                        rows.extend(own.into_iter().take(12).map(|one| Row::Helper(one.clone(), self.mark_of(one))));
+                    }
+                }
             }
         }
         if older > 0 && !self.show_older {
@@ -848,7 +861,35 @@ impl Workspace {
                     let icon = ui::icon("parallel", &theme).size(px(12.)).text_color(theme.muted);
                     let count =
                         div().text_size(ui::words(11.5)).text_color(theme.muted).child(session.helpers.to_string());
-                    div().flex().items_center().gap(px(3.)).child(icon).child(count)
+                    let (sid, is_open) = (session.sid.clone(), self.with_helpers.contains(&session.sid));
+                    let says =
+                        format!("{} agent{} working", session.helpers, if session.helpers == 1 { "" } else { "s" });
+                    div()
+                        .id("helpers")
+                        .reachable(&theme)
+                        .aria_label(says.clone())
+                        .aria_expanded(is_open)
+                        .hint(says)
+                        .h(px(20.))
+                        .px(px(5.))
+                        .flex()
+                        .items_center()
+                        .gap(px(3.))
+                        .rounded(px(6.))
+                        .hover(move |s| s.bg(theme.active))
+                        .child(icon)
+                        .child(count)
+                        .child(ui::icon(if is_open { "down" } else { "right" }, &theme).size(px(9.)))
+                        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                        .when(live, |d| {
+                            d.on_click(cx.listener(move |this, _, _, cx| {
+                                cx.stop_propagation();
+                                if !this.with_helpers.remove(&sid) {
+                                    this.with_helpers.insert(sid.clone());
+                                }
+                                cx.notify();
+                            }))
+                        })
                 });
                 let end = match mark {
                     Some(mark) => render_mark(mark, &theme),
@@ -871,6 +912,23 @@ impl Workspace {
                             .children(agent)
                             .child(end),
                     )
+                    .into_any_element()
+            }
+            Row::Helper(session, mark) => {
+                let end = match mark {
+                    Some(mark) => render_mark(mark, &theme),
+                    None => quiet(ago(session.mtime)).into_any_element(),
+                };
+                let icon = ui::agent_icon(&session.agent, &theme).size(px(12.)).text_color(theme.faint);
+                let title = div().flex_1().min_w_0().truncate().child(tidy_title(session.title()));
+                self.chat_row(line, &session, live, theme, cx)
+                    .aria_description(Self::chat_says(mark))
+                    .pl(px(24.))
+                    .gap(px(8.))
+                    .text_size(ui::words(12.5))
+                    .child(icon)
+                    .child(title)
+                    .child(end)
                     .into_any_element()
             }
             Row::Found(session, mark, snippet) => {
