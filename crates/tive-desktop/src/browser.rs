@@ -299,7 +299,7 @@ impl Workspace {
                 address: input,
                 servers: Vec::new(),
                 strip: ui::Strip::default(),
-                forwards: Forwards::default(),
+                forwards: self.forwards.clone(),
                 wishes,
                 turn: RefCell::default(),
                 out: HashSet::new(),

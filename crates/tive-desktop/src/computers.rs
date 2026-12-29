@@ -5,8 +5,10 @@
 //! A window looks at one of them. What needs files or programs of this computer
 //! asks [`Workspace::is_here`] first.
 
+use std::cell::RefCell;
 use std::collections::HashMap;
 use std::path::PathBuf;
+use std::rc::Rc;
 
 use gpui::{App, Context, Entity, Global, Subscription, Window, div, prelude::*, px};
 use serde_json::{Value, json};
@@ -141,9 +143,9 @@ pub struct Adding {
     _typed: Subscription,
 }
 
-/// Ports of the other computer that are ports here.
-#[derive(Default)]
-pub struct Forwards(HashMap<u16, Forward>);
+/// Ports of the other computer that are ports here, for its pages and for its links.
+#[derive(Clone, Default)]
+pub struct Forwards(Rc<RefCell<HashMap<u16, Forward>>>);
 
 type Later = Box<dyn FnOnce(&mut Workspace, &mut Window, &mut Context<Workspace>)>;
 
@@ -183,9 +185,14 @@ fn with_port(address: &str, port: u16) -> String {
 }
 
 impl Forwards {
+    fn here(&self, port: u16) -> Option<u16> {
+        self.0.borrow().get(&port)?.here
+    }
+
     /// As the other computer would write an address of here.
     pub fn there(&self, address: &str) -> String {
-        let found = own_port(address).and_then(|port| self.0.iter().find(|(_, forward)| forward.here == Some(port)));
+        let open = self.0.borrow();
+        let found = own_port(address).and_then(|port| open.iter().find(|(_, forward)| forward.here == Some(port)));
         match found {
             Some((there, forward)) if forward.here != Some(*there) => with_port(address, *there),
             _ => address.to_owned(),
@@ -238,6 +245,7 @@ impl Workspace {
         self.forget_terminals();
         self.forget_views();
         self.logos = Default::default();
+        self.forwards = Forwards::default();
         (self.browser, self.changes, self.files, self.find) = (None, None, None, None);
         (self.palette, self.slash, self.row_menu, self.icon_panel, self.form) = (None, None, None, None, None);
         (self.editing, self.filter, self.refused, self.removing_phone) = (None, None, None, None);
@@ -388,11 +396,12 @@ impl Workspace {
         again: impl FnOnce(&mut Self, &mut Window, &mut Context<Self>) + 'static,
     ) -> Option<String> {
         // Elsewhere than on a Mac, pages are loaded by the bridge and so are there already.
-        let port = own_port(address).filter(|_| crate::panes::ARE_OURS && !self.is_here());
+        let own = own_port(address);
+        let port = own.or_else(|| tive_core::links::returns_to(address));
+        let port = port.filter(|_| crate::panes::ARE_OURS && !self.is_here());
         let Some(port) = port else { return Some(address.to_owned()) };
-        let open = self.browser.as_ref().and_then(|browser| browser.forwards.0.get(&port));
-        if let Some(here) = open.and_then(|forward| forward.here) {
-            return Some(with_port(address, here));
+        if let Some(here) = self.forwards.here(port) {
+            return Some(if own.is_some() { with_port(address, here) } else { address.to_owned() });
         }
         self.forward(port, Some(Box::new(again)), window, cx);
         None
@@ -402,29 +411,59 @@ impl Workspace {
     pub fn forward(&mut self, port: u16, then: Option<Later>, window: &mut Window, cx: &mut Context<Self>) {
         let home = self.columns.iter().find(|column| column.id == self.home);
         let tunnels = home.and_then(|column| column.tunnels.clone());
-        let Some((tunnels, browser)) = tunnels.zip(self.browser.as_mut()) else { return };
-        if let Some(forward) = browser.forwards.0.get_mut(&port) {
+        let Some(tunnels) = tunnels else { return };
+        if let Some(forward) = self.forwards.0.borrow_mut().get_mut(&port) {
             return forward.waiting.extend(then.filter(|_| forward.here.is_none()));
         }
-        browser.forwards.0.insert(port, Forward { waiting: then.into_iter().collect(), ..Forward::default() });
+        let forward = Forward { waiting: then.into_iter().collect(), ..Forward::default() };
+        self.forwards.0.borrow_mut().insert(port, forward);
+        // Those of a computer that was left meanwhile are nobody's.
+        let forwards = self.forwards.clone();
         let opening = crate::runtime().spawn(async move { tunnels.open(port).await });
         cx.spawn_in(window, async move |this, cx| {
             let opened = opening.await;
             this.update_in(cx, |this, window, cx| {
-                let Some(browser) = &mut this.browser else { return };
+                if !Rc::ptr_eq(&this.forwards.0, &forwards.0) {
+                    return;
+                }
                 let Ok(Ok((here, serving))) = opened else {
-                    browser.forwards.0.remove(&port);
+                    forwards.0.borrow_mut().remove(&port);
                     return this.show_toast(format!("Could not reach port {port} there"), cx);
                 };
-                let forward = browser.forwards.0.entry(port).or_default();
-                (forward.here, forward.serving) = (Some(here), Some(Serving(serving)));
-                for then in std::mem::take(&mut forward.waiting) {
+                let waiting = {
+                    let mut open = forwards.0.borrow_mut();
+                    let forward = open.entry(port).or_default();
+                    (forward.here, forward.serving) = (Some(here), Some(Serving(serving)));
+                    std::mem::take(&mut forward.waiting)
+                };
+                for then in waiting {
                     then(this, window, cx);
                 }
             })
             .ok();
         })
         .detach();
+    }
+
+    /// Opens a link of the computer looked at in the browser of this one. Its own ports
+    /// are made ports here first, and so are those that a sign-in comes back to.
+    pub fn follow_there(&mut self, target: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let (own, back) = (own_port(target), tive_core::links::returns_to(target));
+        let Some(port) = own.or(back).filter(|_| !self.is_here()) else { return cx.open_url(target) };
+        let Some(here) = self.forwards.here(port) else {
+            let target = target.to_owned();
+            let again: Later = Box::new(move |this, window, cx| this.follow_there(&target, window, cx));
+            return self.forward(port, Some(again), window, cx);
+        };
+        match own {
+            Some(_) => cx.open_url(&with_port(target, here)),
+            // What it comes back to is written into it, so no other port will do.
+            None if here != port => {
+                let why = format!("This sign-in comes back to port {port}, which something else uses on this computer");
+                self.show_toast(why, cx);
+            }
+            None => cx.open_url(target),
+        }
     }
 
     // --- drawing ---
@@ -610,10 +649,10 @@ mod tests {
         assert_eq!(with_port("http://localhost:3000/a?b=http://c", 41000), "http://localhost:41000/a?b=http://c");
         assert_eq!(with_port("http://127.0.0.1?q", 5), "http://localhost:5?q");
 
-        let forwards = Forwards(HashMap::from([
+        let forwards = Forwards(Rc::new(RefCell::new(HashMap::from([
             (3000, Forward { here: Some(41000), ..Forward::default() }),
             (5173, Forward { here: Some(5173), ..Forward::default() }),
-        ]));
+        ]))));
         assert_eq!(forwards.there("http://localhost:41000/a"), "http://localhost:3000/a");
         assert_eq!(forwards.there("http://localhost:5173/a"), "http://localhost:5173/a");
         assert_eq!(forwards.there("https://example.com/"), "https://example.com/");

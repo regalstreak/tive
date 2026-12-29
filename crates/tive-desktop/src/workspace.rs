@@ -222,6 +222,8 @@ pub struct Workspace {
     pub computer: Option<String>,
     /// Why it does not let this app in.
     pub refused: Option<String>,
+    /// Ports of the computer looked at that are ports here.
+    pub forwards: crate::computers::Forwards,
     pub adding: Option<crate::computers::Adding>,
     /// Someone speaks, or did a moment ago.
     pub voice: Option<crate::voice::Voice>,
@@ -393,6 +395,7 @@ impl Workspace {
             sidebar_glass: mac::sidebar_glass(window, cx),
             computer,
             refused: None,
+            forwards: Default::default(),
             adding: None,
             voice: None,
             wants_voice: false,

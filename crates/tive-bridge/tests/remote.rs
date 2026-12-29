@@ -147,7 +147,20 @@ async fn a_phone_pairs_chats_and_is_removed() {
     let (mut again, ..) = remote::connect(place(key, None));
     next(&mut again, "to come back", is("hello")).await;
 
+    // Commands of that computer have keys of their own, which it named itself, and so
+    // get in beside the app.
+    drop(again);
+    let mut naming = place(key, None);
+    naming.also = tive_core::computers::command_ids(&key);
+    let (mut again, ..) = remote::connect(naming);
+    next(&mut again, "to be let in", is("hello")).await;
+    again.commands.send(json!({"type": "ping"})).unwrap();
+    next(&mut again, "what was said before to have arrived", is("pong")).await;
+    let (mut command, ..) = remote::connect(place(tive_core::computers::command_key(&key, 3), None));
+    next(&mut command, "to be let in as well", is("hello")).await;
+
     let device: &Value = &paired["devices"][0]["id"];
     app.send(json!({"type": "remove_device", "device": device}));
     next(&mut again, "to be thrown out", |event| matches!(event, Event::Refused(_))).await;
+    next(&mut command, "to be thrown out with it", |event| matches!(event, Event::Refused(_))).await;
 }

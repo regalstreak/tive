@@ -51,6 +51,21 @@ pub fn is_plain(target: &str) -> bool {
     place.is_ascii() && !place.contains('@') && !place.to_lowercase().split('.').any(|part| part.starts_with("xn--"))
 }
 
+/// The port of the computer itself that a page is told to come back to, as when one
+/// signs in for a program in a terminal: `…&redirect_uri=http%3A%2F%2Flocalhost%3A1455%2Fcallback`.
+pub fn returns_to(target: &str) -> Option<u16> {
+    let (_, query) = target.split_once('?')?;
+    // Some are packed twice.
+    let mut query = query.to_owned();
+    for _ in 0..2 {
+        query = percent_encoding::percent_decode_str(&query).decode_utf8_lossy().into_owned();
+    }
+    let at = ["http://localhost:", "http://127.0.0.1:", "http://[::1]:"];
+    let rest = at.iter().find_map(|at| query.split_once(at).map(|(_, rest)| rest))?;
+    let port: String = rest.chars().take_while(char::is_ascii_digit).collect();
+    port.parse().ok().filter(|port| *port > 0)
+}
+
 /// Whether it opens in a browser, rather than in some other app.
 pub fn is_web(target: &str) -> bool {
     let target = target.trim_start().to_lowercase();
@@ -113,6 +128,19 @@ fn trimmed(word: &str) -> &str {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_sign_in_says_where_it_comes_back_to() {
+        let login = "https://auth.example.com/authorize?a=b&redirect_uri=http%3A%2F%2Flocalhost%3A1455%2Fcb&c=d";
+        assert_eq!(returns_to(login), Some(1455));
+        assert_eq!(returns_to("https://a.example/?to=http://127.0.0.1:80/x"), Some(80));
+        assert_eq!(returns_to("https://a.example/?next=%2Fx%3Fr%3Dhttp%253A%252F%252Flocalhost%253A99"), Some(99));
+        for none in
+            ["https://a.example/", "https://a.example/?q=localhost:3000", "https://a.example/?r=http://b.example:80"]
+        {
+            assert_eq!(returns_to(none), None);
+        }
+    }
 
     #[test]
     fn links_that_say_another_place_are_told() {

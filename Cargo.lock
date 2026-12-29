@@ -7699,6 +7699,7 @@ dependencies = [
  "notify",
  "percent-encoding",
  "portable-pty",
+ "qrcode",
  "reqwest",
  "rustls",
  "serde",

@@ -333,6 +333,10 @@ goes to everyone, and content ops go to that session's viewers.
   round (`lends.rs`), also for the ssh agent. An agent is asked about first, once for each chat and computer (`hub/far.rs`).
   Two connections with one key would push each other off a relay, so commands have keys of their own, made from the first
   one; the app names them (`also`) to the computers it is paired with, and they go when it is removed there.
+- **`tive pair`** (`cli/device.rs`) shows the code in a terminal, for a computer without a screen; `tive device` lists and removes
+  who may connect. Never for an agent. `packaging/docker/Dockerfile` is such a computer.
+- **Links of another computer** open in the browser of this one (`follow_there`): its own ports are made ports here first, and so
+  is the port that a sign-in is told to come back to (`links::returns_to`).
 - **`tive computer setup user@host`** (`cli/setup.rs`) puts the bridge there with one ssh and a small shell script, and makes it a service
   where it can (`tive service`, `service.rs` in the core). For another kind of computer it needs a bridge built for that.
 - **Pages of another computer** load through tunnels on a Mac, whose browser is the app's. Only

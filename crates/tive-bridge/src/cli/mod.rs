@@ -14,6 +14,7 @@ mod browser;
 mod commands;
 mod complete;
 mod computer;
+mod device;
 mod events;
 mod far;
 pub mod help;
@@ -228,6 +229,8 @@ async fn command(mut words: Words, out: &Out) -> anyhow::Result<()> {
         "computer" => computer::run(words, out).await,
         "copy" => computer::copy(words, out).await,
         "forward" => computer::forward(words, out).await,
+        "pair" => device::pair(words, out).await,
+        "device" => device::run(words, out).await,
         "service" => service::run(words, out),
         "run" => commands::start(Bridge::connect().await?, words, out).await,
         "agent" => commands::agent(Bridge::connect().await?, words, out).await,

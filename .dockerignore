@@ -1,0 +1,6 @@
+target
+dist
+.git
+.work
+apps/android
+apps/ios

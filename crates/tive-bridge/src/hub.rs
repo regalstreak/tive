@@ -4316,7 +4316,11 @@ impl State {
             {
                 self.send(conn, &error("only on the computer itself"));
             }
-            "devices" => self.send(conn, &self.remote.wire()),
+            "devices" => {
+                let mut wire = self.remote.wire();
+                wire["id"] = id;
+                self.send(conn, &wire);
+            }
             "pair" => {
                 let (hub, remote) = (self.hub.clone(), self.remote.clone());
                 tokio::spawn(async move {
@@ -4328,10 +4332,18 @@ impl State {
                     hub.send(Msg::Reply { conn, frame });
                 });
             }
-            "unpair" => self.remote.withdraw(),
+            "unpair" => {
+                self.remote.withdraw();
+                if !id.is_null() {
+                    self.send(conn, &json!({"type": "unpaired", "id": id}));
+                }
+            }
             "remove_device" => {
                 self.remote.remove(text_of(&command, "device"));
                 self.hub.send(Msg::Devices);
+                if !id.is_null() {
+                    self.send(conn, &json!({"type": "device_removed", "id": id}));
+                }
             }
             "mark" => {
                 if let Some(pinned) = command["pinned"].as_bool() {

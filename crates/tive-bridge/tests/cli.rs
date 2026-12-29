@@ -74,6 +74,19 @@ fn a_failure_says_its_kind_and_a_script_gets_a_number_for_it() {
 }
 
 #[test]
+fn only_a_person_lets_others_in() {
+    let (bridge, project) = ready();
+    let mut app = bridge.connect();
+    let (sid, _) = app.new_chat(&bridge.project("a"));
+    for words in [&["pair"][..], &["device", "remove", "x"], &["service", "stop"], &["computer", "setup", "a@b"]] {
+        let (code, _, why) = tive_in(&bridge, &project, &sid, words);
+        assert_eq!(code, 4, "tive {}: {why}", words.join(" "));
+    }
+    let (code, said, _) = tive(&bridge, &project, &["device", "list"]);
+    assert!(code == 0 && said.contains("tive pair"), "{said}");
+}
+
+#[test]
 fn a_program_gets_one_value_and_a_person_gets_a_table() {
     let (bridge, project) = ready();
     tive(&bridge, &project, &["run", "--name", "dev", "--", "sleep", "20"]);
