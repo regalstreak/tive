@@ -283,10 +283,7 @@ fn said_as(name: &str, wanted: &str) -> bool {
     name.to_lowercase().starts_with(&wanted.to_lowercase())
 }
 
-/// The id of what is looked at, as the start of it, which is enough to type.
-pub fn short(id: &str) -> &str {
-    id.get(..8).unwrap_or(id)
-}
+pub use super::out::short;
 
 /// Whether this is one of ours, and so one of the two words that follow.
 pub fn one_of<'a>(wanted: &str, all: &[&'a str]) -> Option<&'a str> {

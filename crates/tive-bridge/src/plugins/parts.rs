@@ -244,6 +244,14 @@ pub fn outline(tree: &Value) -> String {
     out
 }
 
+/// Enough for the squares and the pieces of a large board.
+const MOST_TOLD: usize = 400;
+
+/// Whoever reads it must not take a part for all of it.
+fn left_out(all: usize, most: usize) -> String {
+    if all > most { format!("… and {} more", all - most) } else { String::new() }
+}
+
 fn draw(part: &Value, depth: usize, out: &mut String) {
     let text = |key: &str| part[key].as_str().unwrap_or_default().to_owned();
     let mut line = |text: String| {
@@ -278,7 +286,11 @@ fn draw(part: &Value, depth: usize, out: &mut String) {
         "tree" => {
             line("[tree]".into());
             let mut left = 200;
-            return branches(&part["items"], depth, &mut left, out);
+            branches(&part["items"], depth, &mut left, out);
+            if left == 0 {
+                out.push_str(&format!("{}… there may be more\n", "  ".repeat(depth)));
+            }
+            return;
         }
         "panes" => {
             for pane in part["items"].as_array().into_iter().flatten() {
@@ -291,7 +303,8 @@ fn draw(part: &Value, depth: usize, out: &mut String) {
         "drawing" => {
             let all = part["items"].as_array().map(Vec::as_slice).unwrap_or_default();
             line(format!("[drawing, {}] {}", all.len(), text("name")));
-            for one in all.iter().filter(|one| !one["id"].is_null() || one["text"].is_string()).take(80) {
+            let told = || all.iter().filter(|one| !one["id"].is_null() || one["text"].is_string());
+            for one in told().take(MOST_TOLD) {
                 let of = |key: &str| one[key].as_str().unwrap_or_default();
                 let name = [of("name"), of("text"), of("title")].into_iter().find(|name| !name.is_empty());
                 let number = |key: &str| one[key].as_f64().unwrap_or(0.).round();
@@ -299,6 +312,11 @@ fn draw(part: &Value, depth: usize, out: &mut String) {
                 let (shape, name) = (of("shape"), name.unwrap_or_default());
                 line(format!("- {shape}{id} at {},{}  {name}", number("x"), number("y")));
             }
+            let unnamed = all.len() - told().count();
+            if unnamed > 0 {
+                line(format!("({unnamed} without an id or a text are not listed)"));
+            }
+            line(left_out(told().count(), MOST_TOLD));
             return;
         }
         _ => line(format!("[{kind}] {title}")),
@@ -312,6 +330,7 @@ fn draw(part: &Value, depth: usize, out: &mut String) {
         let name = [of("title"), of("label"), of("name")].into_iter().find(|text| !text.is_empty()).unwrap_or_default();
         line(format!("{mark}{name}{}{}", if more.is_empty() { "" } else { "  ·  " }, more.join("  ·  ")));
     }
+    line(left_out(part["items"].as_array().map_or(0, Vec::len), MOST));
     if kind == "table" {
         let cells = |row: &Value| row.as_array().into_iter().flatten().map(cell).collect::<Vec<_>>().join(" | ");
         let names = part["columns"].as_array().into_iter().flatten();
@@ -324,6 +343,7 @@ fn draw(part: &Value, depth: usize, out: &mut String) {
         for row in part["rows"].as_array().into_iter().flatten().take(MOST) {
             line(cells(if row.is_array() { row } else { &row["cells"] }));
         }
+        line(left_out(part["rows"].as_array().map_or(0, Vec::len), MOST));
     }
     if kind == "board" {
         for column in part["columns"].as_array().into_iter().flatten() {
@@ -331,6 +351,8 @@ fn draw(part: &Value, depth: usize, out: &mut String) {
             for item in column["items"].as_array().into_iter().flatten().take(MOST) {
                 line(format!("  - {}", item["title"].as_str().unwrap_or_default()));
             }
+            let left = left_out(column["items"].as_array().map_or(0, Vec::len), MOST);
+            line(if left.is_empty() { left } else { format!("  {left}") });
         }
     }
     for part in part["children"].as_array().into_iter().flatten() {
@@ -372,6 +394,27 @@ fn cell_text(value: &Value) -> String {
 #[cfg(test)]
 mod tests {
     use serde_json::json;
+
+    #[test]
+    fn the_outline_says_what_it_leaves_out() {
+        let shapes: Vec<_> =
+            (0..450).map(|ix| json!({"shape": "rect", "id": ix})).chain([json!({"shape": "line"})]).collect();
+        let said = super::outline(&json!({"type": "drawing", "items": shapes}));
+        assert!(said.contains("- rect 399 ") && !said.contains("- rect 400 "), "{said}");
+        assert!(
+            said.contains("… and 50 more") && said.contains("(1 without an id or a text are not listed)"),
+            "{said}"
+        );
+        let items: Vec<_> = (0..31).map(|ix| json!({"title": format!("row {ix}")})).collect();
+        assert!(super::outline(&json!({"type": "list", "items": items})).ends_with("… and 1 more\n"));
+        assert!(!super::outline(&json!({"type": "list", "items": items[..30]})).contains('…'));
+        let rows: Vec<_> = (0..40).map(|ix| json!([ix])).collect();
+        assert!(super::outline(&json!({"type": "table", "columns": ["n"], "rows": rows})).ends_with("… and 10 more\n"));
+        let board = json!({"type": "board", "columns": [{"title": "Now", "items": items}]});
+        assert!(super::outline(&board).ends_with("  … and 1 more\n"));
+        let tree: Vec<_> = (0..300).map(|ix| json!({"title": ix.to_string()})).collect();
+        assert!(super::outline(&json!({"type": "tree", "items": tree})).contains("there may be more"));
+    }
 
     use super::*;
 

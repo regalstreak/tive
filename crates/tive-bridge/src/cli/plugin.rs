@@ -96,8 +96,12 @@ pub async fn run(mut bridge: Bridge, mut words: Words, out: &Out) -> anyhow::Res
                 )
                 .await?;
             let id = made["view"].as_str().or(made["terminal"].as_str()).unwrap_or_default().to_owned();
-            out.value(&json!({"id": id}));
+            out.value(&json!({"id": id, "waits": made["waits"]}));
             out.line(out.id(&id));
+            // Beside the id, which a script may read.
+            if let Some(why) = made["waits"].as_str().filter(|_| !out.json) {
+                eprintln!("{name} is open, but shows nothing: {why}");
+            }
         }
         "look" => {
             let wanted = words.next("which one")?;
@@ -149,8 +153,13 @@ pub async fn run(mut bridge: Bridge, mut words: Words, out: &Out) -> anyhow::Res
             let there = bridge.ask("plugin_gallery", json!({})).await?;
             let is_known = there["plugins"].as_array().into_iter().flatten().any(|one| one["id"] == *from);
             if is_known && path.is_none() && name.is_none() {
-                bridge.ask("plugin_get", json!({"plugin": from})).await?;
+                let is_agent = std::env::var("TIVE_CHAT").is_ok_and(|chat| !chat.is_empty());
+                bridge.ask("plugin_get", json!({"plugin": from, "asks": is_agent})).await?;
                 out.value(&json!({"plugin": from}));
+                if is_agent {
+                    out.line(format!("Got {from}. It does not run until the user allows it, in Tive. Show it with: tive block open {from}"));
+                    return Ok(());
+                }
                 out.line(format!("Got {from}. Show it with: tive block open {from}"));
                 return Ok(());
             }

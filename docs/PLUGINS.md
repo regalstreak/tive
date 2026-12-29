@@ -94,10 +94,10 @@ that an app does not know is left out there, and nothing else breaks.
 | Frame | |
 |---|---|
 | `plugins {plugins[], openers}` | All there are and how they stand; on every change |
-| `plugin_set {plugin, allowed?, on?}`, `plugin_get {plugin}`, `plugin_remove {plugin}` | Settings |
+| `plugin_set {plugin, allowed?, on?}`, `plugin_get {plugin, asks?}` (with `asks`, as from an agent, the user has yet to allow it), `plugin_remove {plugin}` | Settings |
 | `opener_set {ext, plugin}` | Who opens such files |
 | `views {views[]}` | What is open: plugin, title, icon, state, note, folder, chat |
-| `view_open {plugin, view?, params?, sid}` → `view_opened {view}` | |
+| `view_open {plugin, view?, params?, sid}` → `view_opened {view, waits?}` | `waits` says that the user has yet to allow it |
 | `view_look {view, wide}` / `view_leave {view}` | Starts and ends `view_shown` |
 | `view_shown {view, seq, tree}`, `view_changed {view, seq, changes}` | All of it, then what changed: `[path, value]`. After a gap in `seq`, look again |
 | `view_event {view, action, value?}` | Someone did something. `action` is what the part said, untouched |

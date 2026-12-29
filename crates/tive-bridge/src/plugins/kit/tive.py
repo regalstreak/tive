@@ -472,7 +472,11 @@ def serve(render=None, open=None, close=None, views=None, methods=None, start=No
             if "id" in frame:
                 _say(id=frame["id"], result=result)
         except Exception as error:
-            traceback.print_exc()
+            # A method that refuses is no fault of the program: one line. The rest is told whole.
+            if frame["method"] == "call" and type(error) is Exception:
+                print(f"{frame['params'].get('method')}: {error}", file=sys.stderr, flush=True)
+            else:
+                traceback.print_exc()
             if "id" in frame:
                 _say(id=frame["id"], error={"code": -32000, "message": str(error) or type(error).__name__})
 

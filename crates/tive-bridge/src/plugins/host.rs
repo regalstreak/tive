@@ -237,6 +237,7 @@ async fn read_list(address: &str) -> Result<Vec<Entry>, String> {
     Ok(gallery::entries(&list))
 }
 
+const WAITS: &str = "the user has not allowed it yet, and nothing of it runs before. It waits for them, in Tive: tell them so, and wait. Only they can allow it";
 const IN_TERMINAL: &str = "it is a program in a terminal, and has no view to look at";
 
 fn text<'a>(value: &'a Value, key: &str) -> &'a str {
@@ -757,7 +758,7 @@ impl Plugins {
         let manifest = plugin.manifest.clone()?;
         match standing {
             "off" => return Err("the plugin is switched off".into()),
-            "new" => return Err("the user has not allowed this plugin yet".into()),
+            "new" => return Err(WAITS.into()),
             _ => {}
         }
         if let Some(program) = &plugin.program {
@@ -1334,6 +1335,13 @@ impl Plugins {
                         return Err(format!("a view cannot be shown at “{at}”: beside, float, tab or window"));
                     }
                     let mut frame = json!({"type": "view_opened", "view": made["view"], "terminal": made["terminal"]});
+                    {
+                        let state = self.lock();
+                        let plugin = state.views.get(text(&made, "view")).map(|view| view.plugin.clone());
+                        if plugin.is_some_and(|plugin| self.waits(&state, &plugin)) {
+                            frame["waits"] = WAITS.into();
+                        }
+                    }
                     (frame["from"], frame["at"]) = (view.into(), at.into());
                     to_lookers(frame)?;
                 }
@@ -1527,7 +1535,7 @@ impl Plugins {
                 match state.standing(&id, plugin) {
                     "on" => {}
                     "off" => return Err("the plugin is switched off".into()),
-                    _ => return Err("the user has not allowed this plugin yet".into()),
+                    _ => return Err(WAITS.into()),
                 }
             }
             (id, manifest)
@@ -1773,6 +1781,11 @@ impl Plugins {
         last.map(|(_, id, view)| (id.clone(), view.title.clone()))
     }
 
+    /// Whether the user has yet to allow it.
+    fn waits(&self, state: &State, id: &str) -> bool {
+        state.plugins.get(id).is_some_and(|plugin| state.standing(id, plugin) == "new")
+    }
+
     /// What it shows, in words.
     pub fn outline(&self, id: &str) -> Option<String> {
         let state = self.lock();
@@ -1780,6 +1793,7 @@ impl Plugins {
         let problem = state.plugins.get(&view.plugin).and_then(|plugin| plugin.problem.clone());
         Some(match problem {
             Some(why) => format!("{} does not run:\n{why}", view.title),
+            None if self.waits(&state, &view.plugin) => format!("{} shows nothing: {WAITS}", view.title),
             None if view.tree.is_null() => format!("{} shows nothing yet", view.title),
             None => {
                 let about = [&view.state, &view.note].into_iter().filter(|text| !text.is_empty() && *text != "open");
@@ -1951,7 +1965,7 @@ impl Plugins {
     }
 
     /// Something new lies among the blocks. Whatever was allowed under that name was another one.
-    async fn arrived(&self, id: &str, is_ours: bool) {
+    async fn arrived(&self, id: &str, is_allowed: bool) {
         {
             let mut state = self.lock();
             state.settings.allowed.remove(id);
@@ -1959,8 +1973,8 @@ impl Plugins {
         }
         let plugins = self.clone();
         tokio::task::spawn_blocking(move || plugins.scan()).await.ok();
-        if is_ours {
-            // Whoever asks for one of ours has decided.
+        if is_allowed {
+            // A user who asks for one of ours has decided.
             let place = self.folder().join(id);
             self.lock().allow(id, place, None);
         }
@@ -2054,7 +2068,8 @@ impl Plugins {
             "plugin_get" => {
                 let (id, blocks) = (wanted_plugin.clone(), self.folder());
                 let entry = self.lock().listed.iter().find(|one| one.id == id).cloned();
-                let is_ours = kit::fresh(&id).is_some();
+                // An agent may get it, but only the user allows it, in the app.
+                let is_allowed = kit::fresh(&id).is_some() && command["asks"] != true;
                 let got = blocking(move || {
                     let got = match (kit::fresh(&id), entry) {
                         (Some(got), _) => got?,
@@ -2064,7 +2079,7 @@ impl Plugins {
                     gallery::install(&got, &blocks, Some(&id)).map(|id| (id, got.manifest.clone()))
                 });
                 let (id, _) = got.await?;
-                self.arrived(&id, is_ours).await;
+                self.arrived(&id, is_allowed).await;
                 Ok(self.wire())
             }
             // From an address. It lies there until the user has read what it may do.
@@ -2261,6 +2276,13 @@ impl Plugins {
                 let name = wanted(&command, "name");
                 let made = self.open_any(&wanted_plugin, name, command["params"].clone(), &here, by.as_deref()).await?;
                 let mut frame = json!({"type": "view_opened", "view": made["view"], "terminal": made["terminal"]});
+                {
+                    let state = self.lock();
+                    let plugin = state.views.get(text(&made, "view")).map(|view| view.plugin.clone());
+                    if plugin.is_some_and(|plugin| self.waits(&state, &plugin)) {
+                        frame["waits"] = WAITS.into();
+                    }
+                }
                 // One that an agent opens is shown where the user is.
                 if command["show"] == true {
                     if let Some(view) = self.lock().views.get_mut(text(&made, "view")) {

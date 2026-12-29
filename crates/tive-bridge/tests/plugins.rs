@@ -197,7 +197,12 @@ fn a_plugin_is_written_allowed_used_and_changed_while_it_shows() {
     };
     stands(&mut app, from, "new");
     app.send(json!({"type": "view_open", "id": 2, "sid": sid, "plugin": "my-counter"}));
-    let view = text(&app.wait(from, "the view", |frame| frame["id"] == 2), "view").to_owned();
+    let opened = app.wait(from, "the view", |frame| frame["id"] == 2);
+    assert!(text(&opened, "waits").contains("user has not allowed it yet"), "{opened}");
+    let view = text(&opened, "view").to_owned();
+    app.send(json!({"type": "view_text", "id": 20, "sid": sid, "view": view}));
+    let looked = app.wait(from, "what it shows", |frame| frame["id"] == 20);
+    assert!(text(&looked, "text").contains("user has not allowed it yet"), "{looked}");
     let mut seen = Seen::look(&mut app, &view);
     app.send(json!({"type": "plugin_call", "id": 3, "sid": sid, "plugin": "My Counter", "method": "add", "params": {"by": 1}}));
     let why = app.wait(from, "a refusal", |frame| frame["id"] == 3);
@@ -459,6 +464,11 @@ fn ours_from_the_gallery_work() {
     };
     let there = ask(&mut app, json!({"type": "plugin_gallery"}));
     let ids: Vec<_> = there["plugins"].as_array().unwrap().iter().map(|one| text(one, "id").to_owned()).collect();
+    // An agent can get one, and no more: the user has to allow it.
+    let got = ask(&mut app, json!({"type": "plugin_get", "plugin": ids[0], "asks": true}));
+    let stands = got["plugins"].as_array().unwrap().iter().find(|one| one["id"] == *ids[0]).unwrap();
+    assert_eq!(stands["state"], "new");
+    ask(&mut app, json!({"type": "plugin_remove", "plugin": ids[0]}));
     for id in &ids {
         let got = ask(&mut app, json!({"type": "plugin_get", "plugin": id}));
         assert!(

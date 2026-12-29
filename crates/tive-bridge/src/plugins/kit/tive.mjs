@@ -412,7 +412,9 @@ export function serve(plugin) {
       const result = await (answers[method] ?? hears[method])?.(params ?? {});
       if (id !== undefined) say({ id, result: result ?? null });
     } catch (error) {
-      console.error(error?.stack ?? error);
+      // A method that refuses is no fault of the program: one line. What the system or the language throws is told whole.
+      const refuses = method === "call" && error?.constructor === Error && error.code === undefined;
+      console.error(refuses ? `${params?.method}: ${error.message}` : (error?.stack ?? error));
       if (id !== undefined) say({ id, error: { code: -32000, message: error?.message ?? String(error) } });
     }
     // Tive is gone, and there is nobody to do anything for.

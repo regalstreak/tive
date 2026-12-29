@@ -15,9 +15,13 @@ methods that agents call.
     tive block check todo          # opens all its views unseen, wide and narrow, and says what is wrong
     tive block picture todo        # four pictures: wide and as on a phone, dark and light. Look at them
 
+Nothing of a plugin runs before the user has allowed it, also with `"may": []`, and not for `check`, `picture` or a method either.
+`open` asks them, in the app. When a command says that it waits for the user, tell them so and wait. Only they can allow it: never try to do it for them.
+
 Save a file and what is on screen changes: the plugin starts again, and what it had `keep` is there
 again. So write a little, `look`, read the `log`, and go on. Nothing has to be built. Before you say that it is done,
 let `check` find nothing and look at the pictures, as the user will: is anything cut off, crowded, or hard to read?
+`check` does not see colours, nor what lies on what: only the pictures show that. For them the app has to be open on the computer; `check` and `look` need no app.
 
 `main.ts` and `main.mjs` are run by the Node of the computer (or Bun) and `main.py` by its Python 3, as the user:
 `node:fs`, `node:os`, `node:child_process`, `fetch` and all the rest are there. The kits are found by themselves. Packages
@@ -70,6 +74,8 @@ it is on screen right now: narrow while a phone or a narrow panel has it open, a
   does. Do not change parts afterwards. Tive sends only what is different.
 - Give what is in lists an `id`, so that a row stays the same row.
 - Functions in parts just work, and may be `async`. An error in one shows as a toast and is in the log.
+- To refuse, a method throws: `throw new Error("e1e3 is not a legal move. Legal from there: e1f1 e1e2")`, in Python `raise Exception("..")`. Whoever called
+  gets these words, and `tive block call` fails.
 - `print` and `console.log` go to the log.
 
 In Python it is the same: `from tive import ui, serve`, `serve(render=.., open=.., methods={..})`,
@@ -145,7 +151,7 @@ project, in `.tive/plugins` of a project for whoever works on that.
 
 ## What it may do
 
-The user reads it before they agree, so ask for little: a plugin that wants nothing is allowed without a thought.
+The user reads it before they agree, so ask for little. They are asked for every plugin, also for one that wants nothing, but that one is easy to allow.
 
 | `"may": [..]` | |
 |---|---|
@@ -170,7 +176,7 @@ What runs in a terminal can be a block without any code: `tive block new "Git" -
     {"name": "Git", "description": "Branches and commits, with the keyboard", "icon": "branch",
      "terminal": "lazygit", "install": "brew install lazygit"}
 
-It opens at + as other blocks do, once in each project, and in the project's folder. It goes away when the program ends well, and stays
+The user opens it at + the first time, and allows it there. It opens as other blocks do, once in each project, and in the project's folder. It goes away when the program ends well, and stays
 to be read when it fails. `install` is told to those who lack the program. To show files with it, name them and say where the
 path goes: `"opens": ["md"], "terminal": "glow -p {file}"`. Such a block has no methods and shares nothing: agents use the program itself.
 
@@ -199,6 +205,7 @@ that shows it is drawn again. Tive keeps it over restarts, up to 4 MB for each p
     view.undo(); view.redo();                                         // the last change, whoever made it
 
 Methods get the same as their second argument: `add: (card, { shared, share }) => share({ cards: [...shared.cards, card] })`.
+After `await share(..)`, `shared` has the new values, so a method can answer with what came of it.
 In Python: `view.share(turn="black")`, `view.share({"live": True}, pointer=[x, y])`, and a method's third argument has
 `shared` and `share`. Agents read and change it without a method, too: `tive block state NAME`, `tive block set NAME KEY
 JSON`, `tive block undo NAME`. So give things names and shapes that explain themselves, such as `{"e4": "white pawn"}`.
@@ -320,7 +327,7 @@ With `move`, cards can be dragged, and their menu offers the other columns by it
     })
 
 `items` lie on ground measured in points, where `y` goes down; those at the end lie above the others. The app shows all of it
-at first (or `view: [x, y, w, h]`), and one moves the ground and zooms it without you hearing of it. Say where things are,
+at first (or `view: [x, y, w, h]`), and one moves the ground and zooms it without you hearing of it. A small drawing is not made larger by itself: to fill the room, say `view`. Say where things are,
 never how to get there: with an `id`, a shape glides to its new place.
 
 - `draw.rect({x, y, w, h, round, text})`, `draw.circle({x, y, w, h, text})`, `draw.text(text, {x, y, w, size, align})` broken at `w`,
@@ -328,8 +335,13 @@ never how to get there: with an `id`, a shape glides to its new place.
   `draw.icon(name, {x, y, size})`.
 - How they look: `fill` and `line` are tones, or `text`, `line`, `raised`, `page`, `white`, `black`, `none`; `soft` lets the ground through;
   `thick`, `fade` from 0 to 1, and for words `size`, `tone`, `strong`, `mono`. Words in a filled shape get a colour that can be read by themselves.
+  `white` and `black` are the same in dark and light, also as the `tone` of words, while `soft`, `page` and `raised` change. So white or black words straight on
+  the ground vanish in one of the two: put them in a filled shape.
+- `draw.picture` takes SVG as well, for pieces and signs of your own. What is clear in it stays clear, so think of both lights there too.
 - What they do: `do`, `menu`, `drag: true` with `move` of the drawing (`on` is the `id` of what it was let go on, or null),
   `resize: true` with `size` of the drawing. Give what does something a `name` or a text, for whoever cannot see it.
+- Of shapes that lie on each other the top one gets the tap, if it has an `id` or does something. Without a `do` of its own that of the drawing is called
+  with its `id`, never that of the shape below: so give a piece the same `do` as its square. What has neither, as a mark, lets the tap through.
 - The drawing: `do({x, y, id})` for a tap elsewhere, `drop({paths, x, y})` for files that are let go on it, `tool: "pen"|"line"|"rect"` with `made({tool, points | x, y, w, h})` for what is drawn
   by hand, `chosen: [ids]` marks some, `grid: "dots"|"lines"`, `moves: false` keeps it still, `height` if it does not `grow`.
 

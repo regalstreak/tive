@@ -7803,6 +7803,7 @@ dependencies = [
  "portable-pty",
  "qrcode",
  "reqwest",
+ "resvg",
  "rustls",
  "serde",
  "serde_json",

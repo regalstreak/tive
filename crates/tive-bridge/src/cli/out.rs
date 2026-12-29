@@ -182,9 +182,10 @@ fn width() -> usize {
     columns.filter(|columns| *columns >= 20).unwrap_or(100)
 }
 
-/// A short id, for people and for the start of what they type.
+/// A short id, for people and for the start of what they type. Those of views begin
+/// with the time, so that several made on one day would look the same.
 pub fn short(id: &str) -> &str {
-    id.get(..8).unwrap_or(id)
+    id.get(..8).filter(|_| !id.starts_with("v-")).unwrap_or(id)
 }
 
 #[cfg(test)]
@@ -199,5 +200,6 @@ mod tests {
         assert_eq!(cut_to("a long title", 6), "a lon…");
         assert_eq!(cut_to("short", 8), "short");
         assert_eq!(short("0123456789"), "01234567");
+        assert_eq!(short("v-01a2c33069bdb3af"), "v-01a2c33069bdb3af");
     }
 }

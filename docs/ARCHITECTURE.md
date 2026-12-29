@@ -1026,6 +1026,8 @@ author needs. What matters elsewhere:
   (`tive-bridge plugin files`), which speak the same protocol.
 - **`GET /file?path=&was=HEAD`** (or a commit, with `^` for the one before) gives a file as it was in git, also as a `thumb`: Changes shows
   both sides of a picture with it. The tree of Files takes its colours from what Changes knows.
+- **Who allows a plugin:** only the user, in an app. `tive` has no command for it, and what an agent gets with it (`tive block add`) waits,
+  also one of ours. A `thumb` of an SVG is drawn by the bridge (`resvg`), clear where it is clear, and without other files it names.
 - **Blocks of others** (`gallery.rs`) come from git, a folder, a zip, or a list that somebody keeps (`plugin_list`: JSON with `blocks`, each with
   `id`, `name`, `description`, `icon`, `by`, `from`, `path` and the `commit` that is got, whatever its author does later). They are only
   files until the user allows them: no hook, link or install script of theirs does anything. `.tive-source.json` says where one came from and what

@@ -18,6 +18,8 @@ use crate::connection::Request;
 
 /// Of a file in an archive, which is unpacked into memory.
 const MOST_UNPACKED: u64 = 256 << 20;
+/// Of an SVG.
+const MOST_DRAWN: u64 = 32 << 20;
 /// Between two pieces that go out.
 const PIECE: usize = 128 << 10;
 /// Whoever they were for has copied them long before.
@@ -118,7 +120,7 @@ fn find(state: &Path, asked: &Request) -> Result<Found> {
         let mut bytes = before(&path, asked.field("was"))?;
         let mut mime = mime(&path.to_string_lossy());
         if let Ok(side) = asked.field("thumb").parse::<u32>() {
-            bytes = shrink(std::io::Cursor::new(bytes), side.clamp(16, 4096))?;
+            bytes = small_of(&path.to_string_lossy(), bytes, side.clamp(16, 4096))?;
             mime = if bytes.starts_with(b"\x89PNG") { "image/png" } else { "image/jpeg" };
         }
         let tag = sha2::Sha256::digest(&bytes).iter().take(16).map(|byte| format!("{byte:02x}")).collect();
@@ -162,7 +164,7 @@ fn thumb(state: &Path, path: &Path, entry: &str, side: u32, tag: &str) -> Result
         entry => {
             let (bytes, is_all) = crate::archive::read(path, entry, MOST_UNPACKED)?;
             ensure!(is_all, "it is too large to be shown from the archive");
-            shrink(std::io::Cursor::new(bytes), side)?
+            small_of(entry, bytes, side)?
         }
     };
     crate::config::private_folder(&folder)?;
@@ -180,7 +182,44 @@ fn forget_old(folder: &Path, kept: Duration) {
     }
 }
 
+fn is_svg(name: &str) -> bool {
+    mime(name) == "image/svg+xml"
+}
+
+/// A small picture of what was read already.
+fn small_of(name: &str, bytes: Vec<u8>, side: u32) -> Result<Vec<u8>> {
+    if is_svg(name) { drawn(&bytes, side) } else { shrink(std::io::Cursor::new(bytes), side) }
+}
+
+/// An SVG as a picture whose longer side is that long. What is clear in it stays clear.
+fn drawn(svg: &[u8], side: u32) -> Result<Vec<u8>> {
+    use resvg::{tiny_skia, usvg};
+    static FONTS: std::sync::LazyLock<std::sync::Arc<usvg::fontdb::Database>> = std::sync::LazyLock::new(|| {
+        let mut fonts = usvg::fontdb::Database::new();
+        fonts.load_system_fonts();
+        fonts.into()
+    });
+    let mut options = usvg::Options { fontdb: FONTS.clone(), ..usvg::Options::default() };
+    // It may name other files, which whoever made it may not be allowed to read.
+    options.image_href_resolver.resolve_string = Box::new(|_, _| None);
+    let tree = usvg::Tree::from_data(svg, &options)?;
+    let (wide, high) = (tree.size().width(), tree.size().height());
+    let scale = side as f32 / wide.max(high);
+    let pixels = |length: f32| ((length * scale).round() as u32).clamp(1, side);
+    let mut picture = tiny_skia::Pixmap::new(pixels(wide), pixels(high)).context("it has no size")?;
+    resvg::render(&tree, tiny_skia::Transform::from_scale(scale, scale), &mut picture.as_mut());
+    let (wide, high) = (picture.width(), picture.height());
+    let picture = image::RgbaImage::from_raw(wide, high, picture.take_demultiplied()).context("it has no size")?;
+    let mut out = std::io::Cursor::new(Vec::new());
+    picture.write_to(&mut out, image::ImageFormat::Png)?;
+    Ok(out.into_inner())
+}
+
 fn small(path: &Path, side: u32) -> Result<Vec<u8>> {
+    if is_svg(&path.to_string_lossy()) {
+        ensure!(path.metadata()?.len() <= MOST_DRAWN, "it is too large");
+        return drawn(&std::fs::read(path)?, side);
+    }
     shrink(std::io::BufReader::new(std::fs::File::open(path)?), side)
 }
 
@@ -422,6 +461,24 @@ mod tests {
         assert_eq!(range(Some("bytes=10-"), 10), Err(()));
         assert_eq!(range(Some("bytes=0-1,4-5"), 10), Ok(None));
         assert_eq!(range(Some("bytes=0-0"), 0), Err(()));
+    }
+
+    #[test]
+    fn what_is_clear_in_a_drawing_stays_clear() {
+        let folder = std::env::temp_dir().join(format!("tive-svg-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&folder).unwrap();
+        image::RgbaImage::from_pixel(8, 8, image::Rgba([0, 0, 255, 255])).save(folder.join("other.png")).unwrap();
+        let other = folder.join("other.png").display().to_string();
+        let svg = format!(
+            r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 10"><rect width="10" height="10" fill="#ff0000"/><image href="{other}" x="10" width="10" height="10"/></svg>"##
+        );
+        let file = folder.join("a.svg");
+        std::fs::write(&file, svg).unwrap();
+        let picture = image::load_from_memory(&small(&file, 200).unwrap()).unwrap().to_rgba8();
+        assert_eq!(picture.dimensions(), (200, 100), "sharp, and in its own shape");
+        assert_eq!(picture.get_pixel(20, 50).0, [255, 0, 0, 255]);
+        assert_eq!(picture.get_pixel(150, 50).0, [0, 0, 0, 0], "clear, and nothing of another file");
+        std::fs::remove_dir_all(folder).unwrap();
     }
 
     #[test]
