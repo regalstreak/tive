@@ -125,6 +125,7 @@ pub enum Change {
     Report(String),
     /// Which MCP servers and skills the agents have.
     Kit,
+    Accounts,
     /// Open issues of the project, or why that is not known.
     Issues(Vec<Issue>, Option<String>),
     /// What the user chose for all devices.
@@ -620,6 +621,15 @@ pub struct Plan {
     pub limits: Vec<Limit>,
 }
 
+/// One of several accounts of an agent.
+#[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq)]
+#[serde(default)]
+pub struct Account {
+    pub id: String,
+    pub agent: String,
+    pub name: String,
+}
+
 impl Plan {
     /// "62% left", of what is closest to its end.
     pub fn left(&self, now: i64) -> Option<String> {
@@ -725,6 +735,8 @@ pub struct Meta {
     pub agent: String,
     /// `ask`, `edits` or `full`; nothing for an agent that never asks.
     pub access: Option<String>,
+    /// Of its agent, if not the usual one.
+    pub account: Option<String>,
     pub usage: Option<Usage>,
     /// Of the plan of its agent; empty if that does not say.
     pub limits: Vec<Limit>,
@@ -1247,6 +1259,9 @@ pub struct Replica {
     pub comments: Vec<LineComment>,
     /// What is left for each agent, and what all chats cost in the last 30 days, in dollars.
     pub plans: Vec<Plan>,
+    /// Further accounts, and the agents that can have some.
+    pub accounts: Vec<Account>,
+    pub with_accounts: Vec<String>,
     pub saved_tabs: Vec<SavedTab>,
     pub updates: Vec<Update>,
     /// None until it was asked for.
@@ -1598,10 +1613,17 @@ impl Replica {
     /// Until the agent of this chat says how much is left, what it last said elsewhere holds.
     fn know_limits(&mut self) {
         if self.meta.limits.is_empty()
-            && let Some(plan) = self.plans.iter().find(|plan| plan.agent == self.meta.agent)
+            && let Some(plan) = self.plan_of(&self.meta.agent, self.meta.account.as_deref())
+            && let Some(limits) = Some(plan.limits.clone())
         {
-            self.meta.limits.clone_from(&plan.limits);
+            self.meta.limits = limits;
         }
+    }
+
+    /// What is left for an account; the usual one of the agent has no name.
+    pub fn plan_of(&self, agent: &str, account: Option<&str>) -> Option<&Plan> {
+        let payer = account.map_or_else(|| agent.to_owned(), |account| format!("{agent}@{account}"));
+        self.plans.iter().find(|plan| plan.agent == payer)
     }
 
     /// The chat that the open one was started from.
@@ -1850,6 +1872,11 @@ impl Replica {
                 self.month = frame["cost"]["month"]["all"].as_f64().unwrap_or(0.);
                 self.know_limits();
                 vec![Change::Usage]
+            }
+            "accounts" => {
+                self.accounts = parse(&frame["accounts"]);
+                self.with_accounts = parse(&frame["agents"]);
+                vec![Change::Accounts]
             }
             "kit" => {
                 self.kit = Some(parse(&frame));

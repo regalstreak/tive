@@ -969,3 +969,68 @@ fn an_agent_is_added_by_its_command_or_from_the_registry_and_removed() {
     assert!(!frame["agents"].as_array().unwrap().iter().any(|a| a["id"] == "my-own"));
     assert!(ask(&mut app, &sid, "still?").ends_with("still?"), "its chats go on");
 }
+
+#[cfg(unix)]
+#[test]
+fn a_chat_goes_on_with_another_account_and_new_ones_of_its_project_begin_with_it() {
+    use std::os::unix::fs::PermissionsExt as _;
+    let folder = std::env::temp_dir().join(format!("tive-claude-{}", uuid::Uuid::new_v4()));
+    let home = folder.join("home");
+    std::fs::create_dir_all(&home).unwrap();
+    std::fs::write(home.join("CLAUDE.md"), "be kind").unwrap();
+    std::fs::write(home.join(".credentials.json"), "only of the usual one").unwrap();
+    let claude = folder.join("claude");
+    // Says where its own things are, and what it was asked to do besides chatting.
+    let script = r#"#!/bin/sh
+[ "$1" = auth ] && { echo "signing in at $CLAUDE_CONFIG_DIR with $*"; sleep 30; exit; }
+while read -r line; do
+  id=$(echo "$line" | sed -n 's/.*"request_id":"\([^"]*\)".*/\1/p')
+  case "$line" in
+    *control_request*) echo "{\"type\":\"control_response\",\"response\":{\"subtype\":\"success\",\"request_id\":\"$id\",\"response\":{}}}" ;;
+    *) echo "{\"type\":\"assistant\",\"message\":{\"content\":[{\"type\":\"text\",\"text\":\"at $CLAUDE_CONFIG_DIR\"}]}}"
+       echo "{\"type\":\"result\",\"subtype\":\"success\",\"result\":\"\"}" ;;
+  esac
+done
+"#;
+    std::fs::write(&claude, script).unwrap();
+    std::fs::set_permissions(&claude, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let mut bridge = Bridge::start_with(vec![
+        ("TIVE_CLAUDE_BIN".into(), claude.to_string_lossy().into_owned()),
+        ("CLAUDE_CONFIG_DIR".into(), home.to_string_lossy().into_owned()),
+    ]);
+    let mut app = bridge.connect();
+    let project = bridge.project("a");
+    let sid = new_chat(&mut app, json!({"agent": "claude", "cwd": project}));
+    let usual = format!("at {}", home.display());
+    assert_eq!(ask(&mut app, &sid, "hello"), usual);
+
+    let from = app.mark();
+    app.send(json!({"type": "account_add", "sid": sid, "agent": "claude", "name": "Work"}));
+    let told = app.wait_type(from, "accounts");
+    let account = told["accounts"][0]["id"].clone();
+    let own = bridge.dir.join("state/accounts").join(account.as_str().unwrap());
+    assert_eq!(std::fs::read_to_string(own.join("CLAUDE.md")).unwrap(), "be kind");
+    assert!(own.join("projects").is_dir() && !own.join(".credentials.json").exists());
+    // The user signs in by the agent's own command, in a terminal.
+    let is_open =
+        |f: &Value| f["terminals"].as_array().is_some_and(|all| all.iter().any(|one| one["name"] == "Sign in: Work"));
+    app.wait(from, "a terminal to sign in", is_open);
+    let at = format!("at {}", own.display());
+    assert_eq!(ask(&mut app, &sid, "go on"), at, "the same chat");
+    let next = new_chat(&mut app, json!({"agent": "claude", "cwd": project}));
+    assert_eq!(ask(&mut app, &next, "hello"), at);
+    let other = new_chat(&mut app, json!({"agent": "claude", "cwd": bridge.project("b")}));
+    assert_eq!(ask(&mut app, &other, "hello"), usual, "another project");
+
+    bridge.restart();
+    let mut app = bridge.connect();
+    assert_eq!(app.open(&sid)["meta"]["account"], account);
+    assert_eq!(ask(&mut app, &sid, "again"), at);
+    // Without it, the chat goes on with the usual one, whose things are all still there.
+    let from = app.mark();
+    app.send(json!({"type": "account_remove", "account": account}));
+    app.wait(from, "it to go", |f| f["type"] == "accounts" && f["accounts"] == json!([]));
+    assert!(!own.exists() && home.join("CLAUDE.md").exists() && home.join("projects").exists());
+    assert_eq!(ask(&mut app, &sid, "and now"), usual);
+    std::fs::remove_dir_all(folder).ok();
+}

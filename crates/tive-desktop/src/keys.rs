@@ -52,6 +52,7 @@ actions!(
         ChooseModel,
         ChooseThinking,
         ChooseAccess,
+        ChooseAccount,
         ChooseFolder,
         ShowIssues,
         CopyMode,
@@ -170,6 +171,7 @@ shortcuts! {
     "model", "Choose model", "cmd-shift-m", Some("model"), ChooseModel;
     "thinking", "Choose thinking level", "", Some("thinking"), ChooseThinking;
     "access", "Choose what the agent may do", "cmd-shift-a", Some("access"), ChooseAccess;
+    "account", "Choose account", "", Some("account"), ChooseAccount;
     "parallel", "Do what is typed in parallel", "cmd-shift-enter", None, InParallel;
     "folder", "Choose folder", "cmd-o", Some("folder"), ChooseFolder;
     "compare", "Give what is typed to several agents", "", Some("compare"), CompareAgents;

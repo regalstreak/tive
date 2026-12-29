@@ -562,6 +562,14 @@ shell command, it falls under whatever the agent has to ask for before it runs o
 - **Pages** cannot change what an agent reads: scripts of ours run in a world of their own.
   Only `eval` runs in that of the page.
 
+## 5v. Several accounts of an agent (`hub/accounts.rs`)
+
+Claude Code and Codex keep all of theirs in one folder, which a variable names (`CLAUDE_CONFIG_DIR`, `CODEX_HOME`). A
+further account is a folder in `accounts/` with a sign-in of its own; settings, skills and the chats in it are links to
+the usual one, so a chat goes on under another account. The user signs in in a terminal by the agent's own command, and
+the bridge never reads what that writes. `account_use {sid, account}` is for the chat and the new ones of its project;
+`meta.account` says which it has, and plans are told apart as `agent@account`.
+
 ## 5u. Only the device in use makes a noise (`hub/attention.rs`)
 
 Apps say `used {phone?}` every half minute while the user does something there: a computer goes by the system (any app,

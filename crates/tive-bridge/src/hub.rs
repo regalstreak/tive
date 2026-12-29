@@ -1,5 +1,6 @@
 //! The one task that owns all chat state. See the crate docs.
 
+mod accounts;
 mod api;
 mod apps;
 mod attention;
@@ -326,6 +327,8 @@ struct Session {
     /// It went from one agent to another, and is kept by us alone.
     moved: bool,
     access: Access,
+    /// The account of its agent, if that is not the usual one.
+    account: Option<String>,
     /// Tokens in the context, how many fit, and the cost so far.
     usage: Value,
     /// An earlier chat this one goes on from, told with the first prompt.
@@ -428,6 +431,7 @@ impl Session {
             native: None,
             moved: false,
             access: Access::default(),
+            account: None,
             usage: Value::Null,
             carried: None,
             fork: None,
@@ -511,6 +515,7 @@ impl Session {
         session.thinking = head.thinking;
         session.access = head.access.as_deref().and_then(Access::parse).unwrap_or_default();
         session.origin = head.origin;
+        session.account = head.account;
         session.usage = head.usage;
         session
     }
@@ -575,6 +580,7 @@ impl Session {
             thinking: self.thinking.clone(),
             access: Some(self.access.name().into()),
             origin: self.origin.clone(),
+            account: self.account.clone(),
             usage: self.usage.clone(),
             is_listed_only: false,
         }
@@ -636,6 +642,7 @@ impl Session {
             "attached": self.terminal.is_some(),
             "agent": self.kind.id,
             "access": self.access(sid, marks).name(),
+            "account": self.account,
             "usage": self.usage,
             "limits": self.limits,
             "undone": self.undone.as_ref().map(back::Undone::wire),
@@ -712,6 +719,7 @@ struct State {
     settings: settings::Settings,
     secrets: secrets::Secrets,
     attention: attention::Attention,
+    accounts: accounts::Accounts,
     triggers: triggers::Triggers,
     /// Pages of projects, for the browser.
     sites: crate::site::Sites,
@@ -844,6 +852,7 @@ pub async fn run(config: Config) -> anyhow::Result<()> {
         settings,
         secrets: secrets::Secrets::default(),
         attention: attention::Attention::default(),
+        accounts: accounts::Accounts::load(&config.state_dir),
         triggers: triggers::Triggers::load(config.state_dir.join("triggers.json")),
         pages: crate::pages::Pages::new(&config.state_dir, hub.clone()),
         sites: crate::site::Sites::load(&config.state_dir),
@@ -1011,6 +1020,7 @@ impl State {
                 self.send(id, &self.prompts.wire());
                 self.send(id, &self.settings.wire());
                 self.send(id, &self.used.wire());
+                self.send(id, &self.accounts.wire());
                 self.send(id, &self.saved_tabs.wire());
                 self.send(id, &self.updates_wire());
                 self.send(id, &json!({"type": "schedules", "schedules": self.schedules.wire(self.config.port)}));
@@ -1219,7 +1229,7 @@ impl State {
             Msg::WentBack { conn, command, files } => self.files_went_back(conn, command, files),
             Msg::Limits { agent, list } => {
                 self.plans.insert(agent, (Instant::now(), list.clone()));
-                self.limits_said(agent, &list);
+                self.limits_said(agent, translate::kind(agent).name, &list);
                 let chats = self.sessions.iter_mut().filter(|(_, session)| session.kind.id == agent);
                 let chats: Vec<_> = chats.map(|(sid, session)| (sid.clone(), session.limits = list.clone())).collect();
                 chats.iter().for_each(|(sid, ())| self.emit_meta(sid));
@@ -2010,6 +2020,7 @@ impl State {
             self.kill(&sid);
         }
         let guide = self.guide(sid);
+        let account = self.account_env(sid);
         let Some(session) = self.sessions.get_mut(sid) else { return false };
         let kind = session.kind;
         let Some(program) = self.programs.get(kind.id).cloned() else {
@@ -2048,7 +2059,7 @@ impl State {
         let spawn = Spawn {
             program: &program,
             args: &args,
-            env: launch.env(),
+            env: launch.env().into_iter().chain(account).collect(),
             cwd: &session.cwd,
             state: &self.config.state_dir,
             translator: launch.translator(),
@@ -2710,8 +2721,10 @@ impl State {
                 }
                 let Some(session) = self.sessions.get_mut(sid) else { return };
                 session.limits = event["list"].as_array().cloned().unwrap_or_default();
-                let (agent, limits) = (session.kind.id, session.limits.clone());
-                self.limits_said(agent, &limits);
+                let limits = session.limits.clone();
+                let Some(session) = self.sessions.get(sid) else { return };
+                let (payer, name) = self.payer(session);
+                self.limits_said(&payer, &name, &limits);
                 return self.emit_meta(sid);
             }
             "usage" => {
@@ -3592,6 +3605,7 @@ impl State {
             || self.secret_command(conn, &command)
             || self.roster_command(conn, &command)
             || self.used_command(conn, &command)
+            || self.account_command(conn, &command)
         {
             return;
         }

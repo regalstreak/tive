@@ -29,6 +29,9 @@ pub struct Head {
     pub access: Option<String>,
     pub origin: Value,
     pub usage: Value,
+    /// Whose plan it uses, if not that of the usual account.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub account: Option<String>,
     /// It went from one agent to another, and is kept by us alone.
     pub moved: bool,
     /// Found in the agent's own list; its messages have not been fetched.

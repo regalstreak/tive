@@ -192,7 +192,7 @@ const GROUPS: [(&str, &[&str]); 5] = [
         ],
     ),
     ("Message", &["composer", "add", "attach", "voice", "stop"]),
-    ("Agent", &["model", "thinking", "access", "folder", "issues", "compare"]),
+    ("Agent", &["model", "thinking", "access", "account", "folder", "issues", "compare"]),
     (
         "Tabs and blocks",
         &[
@@ -962,6 +962,44 @@ impl Workspace {
                 row(ui::agent_icon(&agent.id, &theme), agent.name, detail, control, ready, theme)
             })
             .collect();
+        let accounts = self.transcript.read(cx).replica.accounts.clone().into_iter().enumerate().map(|(at, one)| {
+            let replica = &self.transcript.read(cx).replica;
+            let left =
+                replica.plan_of(&one.agent, Some(&one.id)).and_then(|p| p.left(chrono::Utc::now().timestamp_millis()));
+            let sure = self.deleting.as_ref() == Some(&one.id);
+            let (login, gone) = (one.id.clone(), one.id.clone());
+            let tools = div()
+                .flex()
+                .gap_2()
+                .child(ui::button(("account-login", at), "Sign in", &theme).on_click(cx.listener(
+                    move |this, _, _, cx| {
+                        this.command("account_login", json!({"account": login}), cx);
+                        this.show_toast("It asks in a terminal of the open project".into(), cx);
+                    },
+                )))
+                .child(
+                    ui::button(("account-gone", at), if sure { "Click again" } else { "Remove" }, &theme)
+                        .when(sure, |d| d.text_color(theme.removed))
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            if this.deleting.as_ref() == Some(&gone) {
+                                this.deleting = None;
+                                this.request(json!({"type": "account_remove", "account": gone}), cx);
+                            } else {
+                                this.deleting = Some(gone.clone());
+                            }
+                            cx.notify();
+                        })),
+                );
+            row(
+                ui::agent_icon(&one.agent, &theme),
+                one.name,
+                left.unwrap_or_default(),
+                tools.into_any_element(),
+                true,
+                theme,
+            )
+        });
+        let accounts: Vec<_> = accounts.collect();
         let browses = ui::setting(
             "Agents may use the browser",
             Some("In tabs beside the chat, with the logins you have there. Each chat asks before it clicks or types, unless it has full access".into()),
@@ -1012,6 +1050,9 @@ impl Workspace {
                         },
                     ))),
             )
+            .when(!accounts.is_empty(), |d| {
+                d.child(ui::section("Further accounts", &theme)).child(ui::card(accounts, &theme))
+            })
             .child(div().h(px(14.)))
             .child(ui::card([browses], &theme))
             .children(self.render_kit(theme, cx))

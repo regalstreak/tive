@@ -37,6 +37,8 @@ pub enum Choice {
     Model(Model),
     Thinking(String),
     Access(&'static str),
+    /// Of the agent of the chat; none is the usual one.
+    Account(Option<String>),
     /// Look for agents, and ask them what they offer, again.
     Refresh,
     Folder(String),
@@ -96,6 +98,7 @@ pub enum Kind {
     ScheduleModel,
     Thinking,
     Access,
+    Accounts,
     Folders,
     /// Folders of another computer, one after the other.
     Browse,
@@ -211,6 +214,7 @@ impl Workspace {
             Kind::Models | Kind::ScheduleModel => ("Search models", String::new()),
             Kind::Thinking => ("Thinking level", String::new()),
             Kind::Access => ("Access", String::new()),
+            Kind::Accounts => ("Choose an account, or name a new one", String::new()),
             Kind::Folders => ("Choose a folder, or type a path", String::new()),
             Kind::Browse => ("Search folders", String::new()),
             Kind::Computers => ("Switch computer", String::new()),
@@ -248,6 +252,12 @@ impl Workspace {
         };
         if kind == Kind::Access && self.transcript.read(cx).replica.meta.access.is_none() {
             return self.show_toast("Pi never asks, so there is nothing to choose".into(), cx);
+        }
+        if kind == Kind::Accounts {
+            let replica = &self.transcript.read(cx).replica;
+            if !replica.with_accounts.contains(&replica.meta.agent) {
+                return self.show_toast("Only Claude Code and Codex can have several accounts here".into(), cx);
+            }
         }
         let input = cx.new(|cx| TextInput::new(placeholder, &text, cx).keeping_tab());
         let events = cx.subscribe_in(&input, window, |this, _, event, window, cx| match event {
@@ -516,6 +526,21 @@ impl Workspace {
                     choice: Choice::Access(id),
                 })
                 .collect(),
+            Kind::Accounts => {
+                let agent = &replica.meta.agent;
+                let now = chrono::Utc::now().timestamp_millis();
+                let item = |label: &str, id: Option<&str>| Item {
+                    label: label.to_owned(),
+                    detail: replica.plan_of(agent, id).and_then(|plan| plan.left(now)).unwrap_or_default(),
+                    icon: Some("user"),
+                    current: replica.meta.account.as_deref() == id,
+                    choice: Choice::Account(id.map(str::to_owned)),
+                };
+                let more = replica.accounts.iter().filter(|one| one.agent == *agent);
+                std::iter::once(item("Usual account", None))
+                    .chain(more.map(|one| item(&one.name, Some(&one.id))))
+                    .collect()
+            }
             Kind::Folders => {
                 let mut folders = vec![replica.default_cwd.clone()];
                 folders.extend(replica.sessions.iter().filter_map(|s| s.cwd.clone()));
@@ -754,6 +779,15 @@ impl Workspace {
             }
             return self.close_palette(window, cx);
         }
+        if palette.kind == Kind::Accounts && palette.shown.is_empty() {
+            if !typed.is_empty() {
+                let agent = self.transcript.read(cx).replica.meta.agent.clone();
+                self.command("account_add", json!({"agent": agent, "name": typed}), cx);
+                self.show_tool(crate::panel::Tool::Terminal, window, cx);
+                self.show_toast(format!("Sign in as {typed} in the terminal"), cx);
+            }
+            return self.close_palette(window, cx);
+        }
         if palette.kind == Kind::SaveTab {
             if !typed.is_empty() {
                 self.about_saved("tab_save", &typed, cx);
@@ -833,6 +867,10 @@ impl Workspace {
             }
             Choice::View(plugin, name) => self.open_view_of(&plugin, &name, cx),
             Choice::Method(plugin, method) => self.call_plugin(&plugin, &method, cx),
+            Choice::Account(account) => {
+                self.command("account_use", json!({"account": account}), cx);
+                self.show_toast("This chat goes on with it, and so do new ones of this project".into(), cx);
+            }
             Choice::Model(model) if kind == Kind::ScheduleModel => self.set_schedule_model(model, cx),
             Choice::Model(model) => {
                 Prefs::change(cx, |prefs| {
@@ -1242,6 +1280,7 @@ impl Workspace {
         );
         let searches = !matches!(kind, Kind::Thinking | Kind::Access);
         let hint = (count == 0 && !renames).then(|| match (&kind, &self.issues) {
+            (Kind::Accounts, _) => "Return adds this account, and lets you sign in".to_owned(),
             (Kind::Issues, None) => "Asking GitHub…".to_owned(),
             (Kind::Issues, Some((_, Some(why)))) => why.clone(),
             (Kind::SavedTabs, _) if palette.items.is_empty() => {

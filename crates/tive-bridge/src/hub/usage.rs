@@ -18,6 +18,9 @@ struct Plan {
     /// When it said so, in milliseconds.
     at: i64,
     limits: Vec<Value>,
+    /// With the account, if there are several.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    name: String,
 }
 
 #[derive(Debug, Default, Serialize, Deserialize)]
@@ -61,16 +64,17 @@ impl Usage {
     }
 
     /// Whether that is news.
-    pub(super) fn said(&mut self, agent: &str, limits: &[Value]) -> bool {
+    pub(super) fn said(&mut self, agent: &str, name: &str, limits: &[Value]) -> bool {
         if limits.is_empty() {
             return false;
         }
         let plan = self.book.plans.entry(agent.to_owned()).or_default();
         plan.at = now_ms();
-        if plan.limits == limits {
+        if plan.limits == limits && plan.name == name {
             return false;
         }
         plan.limits = limits.to_vec();
+        plan.name = name.to_owned();
         self.save();
         true
     }
@@ -100,6 +104,7 @@ impl Usage {
     pub(super) fn wire(&self) -> Value {
         let plans = self.book.plans.iter().map(|(agent, plan)| {
             let name = translate::KINDS.iter().find(|kind| kind.id == agent).map_or(&**agent, |kind| kind.name);
+            let name = if plan.name.is_empty() { name } else { &plan.name };
             json!({"agent": agent, "name": name, "at": plan.at, "limits": plan.limits})
         });
         json!({"type": "usage", "plans": plans.collect::<Vec<_>>(),
@@ -108,8 +113,8 @@ impl Usage {
 }
 
 impl State {
-    pub(super) fn limits_said(&mut self, agent: &str, limits: &[Value]) {
-        if self.used.said(agent, limits) {
+    pub(super) fn limits_said(&mut self, agent: &str, name: &str, limits: &[Value]) {
+        if self.used.said(agent, name, limits) {
             self.broadcast(&self.used.wire());
         }
     }
@@ -129,7 +134,11 @@ mod tests {
         usage.cost("pi", None, 0.25);
         usage.cost("pi", Some(0.25), 0.25);
         let limits = [json!({"name": "Week", "used": 0.4})];
-        assert!(usage.said("claude", &limits) && !usage.said("claude", &limits) && !usage.said("claude", &[]));
+        assert!(
+            usage.said("claude", "Claude Code", &limits)
+                && !usage.said("claude", "Claude Code", &limits)
+                && !usage.said("claude", "", &[])
+        );
         let wire = Usage::load(file.clone()).wire();
         assert_eq!(
             (&wire["cost"]["today"]["all"], &wire["cost"]["week"]["agents"]["claude"]),

@@ -1636,6 +1636,9 @@ impl Workspace {
                 this.show_palette(Kind::Thinking, window, cx);
             }))
             .on_action(cx.listener(|this, _: &ChooseAccess, window, cx| this.show_palette(Kind::Access, window, cx)))
+            .on_action(cx.listener(|this, _: &crate::keys::ChooseAccount, window, cx| {
+                this.show_palette(Kind::Accounts, window, cx)
+            }))
             .on_action(|_: &FocusNext, window, cx| window.focus_next(cx))
             .on_action(|_: &FocusPrevious, window, cx| window.focus_prev(cx))
             .on_action(cx.listener(|this, _: &InParallel, _, cx| this.send_beside(cx)))
