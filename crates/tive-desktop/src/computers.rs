@@ -530,14 +530,14 @@ impl Workspace {
             .reachable(&theme)
             .aria_label(self.computer_name(cx))
             .min_w_0()
-            .h(px(26.))
+            .h(ui::row(26.))
             .px(px(8.))
             .flex()
             .items_center()
             .gap(px(7.))
             .rounded(px(8.))
             .cursor_pointer()
-            .text_size(px(12.))
+            .text_size(ui::words(12.))
             .text_color(theme.muted)
             .hover(move |s| s.bg(theme.hover).text_color(theme.text))
             .hint("Switch computer")
@@ -648,7 +648,7 @@ impl Workspace {
         let near = adding.near.iter().map(|near| {
             let address = near.address.clone();
             ui::button(gpui::ElementId::Name(format!("near {address}").into()), near.name.clone(), &theme)
-                .tooltip(ui::tip_of(format!("{address}, from {}", near.from)))
+                .hint(format!("{address}, from {}", near.from))
                 .on_click(cx.listener(move |this, _, _, cx| {
                     // A name alone could be one that is only begun, so it is said whole.
                     let text = format!("ssh {address}");
@@ -672,7 +672,7 @@ impl Workspace {
                     .flex()
                     .items_center()
                     .gap_2()
-                    .child(div().flex_1().min_w_0().text_size(px(12.)).text_color(theme.muted).child(said))
+                    .child(div().flex_1().min_w_0().text_size(ui::words(12.)).text_color(theme.muted).child(said))
                     .child(ui::button("cancel-adding", "Cancel", &theme).on_click(cx.listener(|this, _, _, cx| {
                         this.adding = None;
                         cx.notify();

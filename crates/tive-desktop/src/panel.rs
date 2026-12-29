@@ -61,7 +61,7 @@ impl Render for Held {
             .items_center()
             .gap(px(7.))
             .glass(Glass::Menu, 9., &theme)
-            .text_size(px(13.))
+            .text_size(ui::words(13.))
             .text_color(theme.text)
             .child(ui::icon(self.icon, &theme).size(px(14.)).text_color(theme.text))
             .child(div().min_w_0().truncate().child(self.title.clone()))
@@ -327,7 +327,7 @@ impl Workspace {
                 .aria_label(title.clone())
                 .relative()
                 .flex_none()
-                .h(px(28.))
+                .h(ui::row(28.))
                 .max_w(px(190.))
                 .px(px(8.))
                 .flex()
@@ -431,7 +431,7 @@ impl Workspace {
             .flex()
             .items_center()
             .gap(px(2.))
-            .text_size(px(12.5));
+            .text_size(ui::words(12.5));
         // Beside its tabs, it moves the layer, or the window at the top of it.
         let head = match layer {
             Some(layer) => head.cursor(CursorStyle::OpenHand).on_mouse_down(
@@ -564,7 +564,7 @@ impl Workspace {
                 .gap(px(7.))
                 .glass(Glass::Menu, 10., &theme)
                 .cursor_pointer()
-                .text_size(px(12.5))
+                .text_size(ui::words(12.5))
                 .text_color(theme.text)
                 .hint("Bring it back")
                 .child(ui::icon(icon, &theme).size(px(14.)))

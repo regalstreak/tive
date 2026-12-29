@@ -254,7 +254,7 @@ impl Workspace {
             .on_click(cx.listener(|this, _, _, cx| this.finish_voice(true, cx)))
             .child(gpui::img(ui::bead()).absolute().inset_0().size_full())
             .child(ui::icon("arrow-up", &theme).relative().text_color(gpui::white()));
-        let note = |text: String| div().flex_none().text_size(px(12.5)).text_color(theme.muted).child(text);
+        let note = |text: String| div().flex_none().text_size(ui::words(12.5)).text_color(theme.muted).child(text);
         let content = match &voice.stage {
             Stage::Listening(mic) => {
                 window.request_animation_frame();
@@ -296,7 +296,7 @@ impl Workspace {
                     }));
                 vec![
                     cancel.into_any_element(),
-                    div().flex_1().min_w_0().truncate().text_size(px(13.)).child(why.clone()).into_any_element(),
+                    div().flex_1().min_w_0().truncate().text_size(ui::words(13.)).child(why.clone()).into_any_element(),
                     settings.into_any_element(),
                     div().pr(px(4.)).child(again).into_any_element(),
                 ]
@@ -434,7 +434,7 @@ impl Workspace {
         page.child(ui::card(rows, &theme))
             .children(words)
             .children(tidies)
-            .child(div().mt(px(12.)).px(px(4.)).text_size(px(12.)).text_color(theme.faint).child(where_it_goes))
+            .child(div().mt(px(12.)).px(px(4.)).text_size(ui::words(12.)).text_color(theme.faint).child(where_it_goes))
     }
 
     fn render_speech_model(
@@ -511,7 +511,7 @@ impl Workspace {
                         .px(px(6.))
                         .rounded(px(5.))
                         .bg(theme.accent.opacity(0.18))
-                        .text_size(px(11.))
+                        .text_size(ui::words(11.))
                         .text_color(theme.accent)
                         .child("Recommended"),
                 )
@@ -538,7 +538,7 @@ impl Workspace {
                     .flex_1()
                     .min_w_0()
                     .child(name)
-                    .child(div().text_size(px(12.)).text_color(theme.muted).child(detail))
+                    .child(div().text_size(ui::words(12.)).text_color(theme.muted).child(detail))
                     .children(progress),
             )
             .child(div().flex_none().flex().items_center().gap_2().children(controls))
@@ -562,7 +562,7 @@ impl Workspace {
                     .child(
                         div()
                             .flex_1()
-                            .text_size(px(12.))
+                            .text_size(ui::words(12.))
                             .text_color(theme.muted)
                             .child("It stays on this computer, readable only by you."),
                     )
@@ -626,7 +626,7 @@ fn wave(levels: Vec<f32>, along: f32, written: Option<Duration>, theme: &Theme) 
             window.paint_quad(fill(bar, color).corner_radii(px(BAR.0 / 2.)));
         }
     };
-    canvas(|_, _, _| {}, draw).flex_1().h(px(28.))
+    canvas(|_, _, _| {}, draw).flex_1().h(ui::row(28.))
 }
 
 #[cfg(test)]

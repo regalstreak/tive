@@ -77,7 +77,7 @@ impl Workspace {
             if !one.lacks.is_empty() {
                 detail = format!("{detail}. Update Tive there: it lacks {}", one.lacks.join(", "));
             }
-            let version = div().text_size(px(12.)).text_color(theme.faint).child(one.version.clone());
+            let version = div().text_size(ui::words(12.)).text_color(theme.faint).child(one.version.clone());
             crate::settings::row(
                 ui::icon(icon, &theme),
                 one.name.clone(),
@@ -91,7 +91,7 @@ impl Workspace {
         let lacks = replica.lacks();
         // What this app could do, if the bridge were not older than it.
         let older = (replica.connected && !lacks.is_empty()).then(|| {
-            div().mt(px(10.)).text_size(px(12.5)).text_color(theme.muted).child(format!(
+            div().mt(px(10.)).text_size(ui::words(12.5)).text_color(theme.muted).child(format!(
                 "The Tive this window is connected to is older. Until it is updated, there is no {}.",
                 lacks.join(", no ")
             ))
@@ -167,7 +167,7 @@ impl Workspace {
                                 cx.notify();
                             }))),
                     )
-                    .child(div().text_size(px(12.)).text_color(theme.muted).child(about))
+                    .child(div().text_size(ui::words(12.)).text_color(theme.muted).child(about))
                     .child(
                         div()
                             .flex()

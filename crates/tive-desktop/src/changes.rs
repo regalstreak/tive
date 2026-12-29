@@ -683,13 +683,13 @@ impl Workspace {
         let button = div()
             .id("changes")
             .flex_none()
-            .h(px(26.))
+            .h(ui::row(26.))
             .px(px(8.))
             .flex()
             .items_center()
             .gap(px(6.))
             .rounded(px(8.))
-            .text_size(px(12.))
+            .text_size(ui::words(12.))
             .cursor_pointer()
             .when(is_open, |d| d.glass(Glass::Row, 9., &theme))
             .hover(move |s| s.bg(theme.hover))
@@ -724,7 +724,7 @@ impl Workspace {
                 .items_center()
                 .justify_center()
                 .gap_2()
-                .text_size(px(12.5))
+                .text_size(ui::words(12.5))
                 .text_color(theme.muted)
                 .child(ui::working("changes-loading", &theme))
                 .child("Reading the repository…")
@@ -741,7 +741,7 @@ impl Workspace {
                     .px_6()
                     .text_center()
                     .child(div().font_weight(FontWeight::MEDIUM).text_color(theme.soft).child(title))
-                    .child(div().text_size(px(12.5)).text_color(theme.faint).child(detail))
+                    .child(div().text_size(ui::words(12.5)).text_color(theme.faint).child(detail))
                     .into_any_element(),
                 None => {
                     let row = cx.processor(move |this: &mut Self, ix, _, cx| this.render_change_row(ix, &theme, cx));
@@ -792,13 +792,13 @@ impl Workspace {
         let files = if at > 1 { &[][..] } else { &files[..] };
         div()
             .flex_none()
-            .h(px(32.))
+            .h(ui::row(32.))
             .pl(px(EDGE))
             .pr(px(2. * EDGE))
             .flex()
             .items_center()
             .gap(px(8.))
-            .text_size(px(12.))
+            .text_size(ui::words(12.))
             .text_color(theme.faint)
             .child(ui::tabs("scopes", &changes.strip, at, scopes, &theme, window, cx))
             .child(div().flex_1())
@@ -863,7 +863,7 @@ impl Workspace {
                                 .id(("undo", at))
                                 .cursor_pointer()
                                 .px(px(6.))
-                                .text_size(px(12.))
+                                .text_size(ui::words(12.))
                                 .text_color(theme.removed)
                                 .child("Click again to undo")
                                 .on_click(cx.listener(move |this, _, _, cx| {
@@ -888,7 +888,7 @@ impl Workspace {
                     .aria_label(format!("{}, {} added, {} removed", file.path, file.additions, file.deletions))
                     .group("file")
                     .mx(px(EDGE))
-                    .h(px(30.))
+                    .h(ui::row(30.))
                     .px(px(EDGE))
                     .flex()
                     .items_center()
@@ -915,7 +915,7 @@ impl Workspace {
                             .min_w_0()
                             .flex_1()
                             .truncate()
-                            .text_size(px(12.))
+                            .text_size(ui::words(12.))
                             .text_color(theme.faint)
                             .child(folder.to_owned()),
                     )
@@ -928,7 +928,7 @@ impl Workspace {
             Row::More(count) => div()
                 .px(px(32.))
                 .py(px(10.))
-                .text_size(px(12.5))
+                .text_size(ui::words(12.5))
                 .text_color(theme.faint)
                 .child(format!("and {count} more. Is there a folder that git should leave out, in .gitignore?"))
                 .into_any_element(),
@@ -1116,10 +1116,10 @@ impl Workspace {
             .py(px(5.))
             .cursor_pointer()
             .glass(Glass::Card, 9., &theme)
-            .text_size(px(13.))
+            .text_size(ui::words(13.))
             .text_color(theme.text)
             .child(ui::icon("chat", &theme).size(px(13.)).mt(px(3.)).text_color(theme.faint))
-            .child(div().flex_1().min_w_0().line_height(px(19.)).child(comment.text))
+            .child(div().flex_1().min_w_0().line_height(ui::words(19.)).child(comment.text))
             .child(remove)
             .on_click(cx.listener(move |this, _, window, cx| this.write_comment(edits.clone(), window, cx)));
         div().pl(px(44.)).pr(px(12.)).py(px(4.)).child(card).into_any_element()
@@ -1141,7 +1141,7 @@ impl Workspace {
             .flex()
             .items_center()
             .gap(px(6.))
-            .text_size(px(13.))
+            .text_size(ui::words(13.))
             .child(field)
             .child(add)
             .into_any_element()
@@ -1167,7 +1167,7 @@ impl Workspace {
             .items_center()
             .gap(px(8.))
             .glass(Glass::Card, 14., &theme)
-            .text_size(px(12.5))
+            .text_size(ui::words(12.5))
             .text_color(theme.soft)
             .child(ui::icon("chat", &theme).size(px(14.)))
             .child(says)
@@ -1226,22 +1226,29 @@ impl Workspace {
                 .glass(Glass::Card, 14., &theme)
                 .when(asks, |d| {
                     let message = changes.message.clone();
-                    d.child(div().px(px(7.)).pt(px(5.)).text_size(px(13.)).line_height(px(20.)).child(message))
+                    d.child(
+                        div()
+                            .px(px(7.))
+                            .pt(px(5.))
+                            .text_size(ui::words(13.))
+                            .line_height(ui::words(20.))
+                            .child(message),
+                    )
                 })
                 .child(
                     div()
-                        .h(px(28.))
+                        .h(ui::row(28.))
                         .pl(px(7.))
                         .flex()
                         .items_center()
                         .gap(px(6.))
-                        .text_size(px(12.))
+                        .text_size(ui::words(12.))
                         .text_color(theme.muted)
                         .child(
                             div()
                                 .id("branch")
                                 .min_w_0()
-                                .h(px(24.))
+                                .h(ui::row(24.))
                                 .px(px(6.))
                                 .ml(px(-6.))
                                 .flex()
@@ -1345,13 +1352,14 @@ fn subject(title: &str) -> String {
 /// "+12 −3", without the parts that are zero.
 pub fn counts(added: u32, removed: u32, theme: &Theme) -> Vec<gpui::Div> {
     let count = |number: u32, sign: &str, color| {
-        (number > 0).then(|| div().flex_none().text_size(px(11.5)).text_color(color).child(format!("{sign}{number}")))
+        (number > 0)
+            .then(|| div().flex_none().text_size(ui::words(11.5)).text_color(color).child(format!("{sign}{number}")))
     };
     [count(added, "+", theme.added), count(removed, "−", theme.removed)].into_iter().flatten().collect()
 }
 
 pub fn note(text: &'static str, theme: &Theme) -> gpui::Div {
-    div().pl(px(32.)).py(px(6.)).text_size(px(12.5)).text_color(theme.faint).child(text)
+    div().pl(px(32.)).py(px(6.)).text_size(ui::words(12.5)).text_color(theme.faint).child(text)
 }
 
 fn line_height(size: f32) -> f32 {
@@ -1364,7 +1372,7 @@ fn render_line(shown: &Shown, language: &str, theme: &Theme, size: f32) -> gpui:
         let hidden = if line.number == 1 { "1 line".into() } else { format!("{} lines", line.number) };
         let rule = || div().flex_1().h(px(1.)).bg(theme.hairline);
         return div()
-            .h(px(24.))
+            .h(ui::row(24.))
             .px(px(14.))
             .flex()
             .items_center()

@@ -295,7 +295,7 @@ impl Workspace {
             .px(px(16.))
             .py(px(12.))
             .glass(Glass::Menu, 13., &theme)
-            .text_size(px(12.5))
+            .text_size(crate::ui::words(12.5))
             .child(div().pb(px(8.)).text_color(theme.faint).child(title))
             .child(list);
         Some(div().absolute().left_0().right_0().bottom(px(24.)).flex().justify_center().child(card).into_any_element())

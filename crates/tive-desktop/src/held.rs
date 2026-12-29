@@ -198,8 +198,8 @@ impl Workspace {
             .text_center()
             .hover(move |s| s.bg(hover))
             .child(ui::icon(icon, theme).size(px(20.)))
-            .child(div().max_w_full().truncate().text_size(px(13.)).text_color(theme.text).child(name))
-            .child(div().text_size(px(11.5)).text_color(theme.faint).child(why))
+            .child(div().max_w_full().truncate().text_size(ui::words(13.)).text_color(theme.text).child(name))
+            .child(div().text_size(ui::words(11.5)).text_color(theme.faint).child(why))
             .on_click(cx.listener(move |this, _, window, cx| this.open_any_block(&opened, window, cx)))
             .into_any_element()
     }

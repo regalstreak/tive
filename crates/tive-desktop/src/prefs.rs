@@ -263,6 +263,7 @@ impl Prefs {
     pub fn take_effect(&self) {
         self.show_appearance();
         crate::theme::set_accent(self.accent);
+        crate::ui::set_text_size(self.text_size);
         crate::theme::set_glass(self.see_through, self.high_contrast || crate::mac::wants_contrast());
         crate::motion::set_quick(self.motion == "quick");
     }

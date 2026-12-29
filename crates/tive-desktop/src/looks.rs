@@ -171,7 +171,7 @@ impl Workspace {
             .flex()
             .gap(px(12.))
             .font_family(MONO)
-            .text_size(px(12.))
+            .text_size(ui::words(12.))
             .children(words.map(|(word, at)| div().text_color(rgb(*color_at(&mut sample, at))).child(word)));
         let done = cx.listener(|this: &mut Self, _: &gpui::ClickEvent, _, cx| {
             this.making = None;
@@ -208,7 +208,7 @@ impl Workspace {
             .children((making.look.is_dark() != making.dark).then(|| {
                 let other = if making.dark { "light" } else { "dark" };
                 let says = format!("With this behind the text, it is used in the {other}");
-                div().text_size(px(12.)).text_color(theme.working).child(says)
+                div().text_size(ui::words(12.)).text_color(theme.working).child(says)
             }))
     }
 
@@ -243,7 +243,7 @@ impl Workspace {
             ui::setting(label, about, control, &theme).into_any_element()
         };
         let appearance = [("System", Appearance::System), ("Dark", Appearance::Dark), ("Light", Appearance::Light)];
-        let sizes = [("Small", 13.), ("Default", 14.), ("Large", 16.)];
+        let sizes = [("Small", 13.), ("Default", 14.), ("Large", 16.), ("Larger", 18.), ("Largest", 20.)];
         let motions = [("Natural", "natural"), ("Quick", "quick"), ("Off", "off")];
         let one_of = |all: &[(&'static str, &'static str)], now: &str| {
             all.iter().find(|(_, value)| *value == now).map_or(all[0].1, |(_, value)| *value)

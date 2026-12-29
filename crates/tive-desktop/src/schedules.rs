@@ -148,8 +148,8 @@ impl Workspace {
                     .flex_1()
                     .child(
                         div()
-                            .text_size(px(22.))
-                            .line_height(px(30.))
+                            .text_size(ui::words(22.))
+                            .line_height(ui::words(30.))
                             .font_weight(FontWeight::SEMIBOLD)
                             .child("Schedules"),
                     )
@@ -178,7 +178,12 @@ impl Workspace {
                         .glass(Glass::Button, 15., &theme)
                         .child(ui::icon("clock", &theme).size(px(24.)).text_color(theme.soft)),
                 )
-                .child(div().text_size(px(15.)).font_weight(FontWeight::MEDIUM).child("Let an agent work on its own"))
+                .child(
+                    div()
+                        .text_size(ui::words(15.))
+                        .font_weight(FontWeight::MEDIUM)
+                        .child("Let an agent work on its own"),
+                )
                 .child(
                     div()
                         .max_w(px(340.))
@@ -246,7 +251,7 @@ impl Workspace {
                     .reachable(&theme)
                     .aria_label("Click again to delete")
                     .px(px(8.))
-                    .text_size(px(12.))
+                    .text_size(ui::words(12.))
                     .text_color(theme.removed)
                     .child("Click again to delete")
                     .on_click(cx.listener(move |this, _, _, cx| {
@@ -281,7 +286,9 @@ impl Workspace {
                     .flex_1()
                     .when(!enabled, |d| d.opacity(0.55))
                     .child(div().truncate().font_weight(FontWeight::MEDIUM).child(s.name.clone()))
-                    .child(div().truncate().text_size(px(12.)).text_color(theme.muted).child(detail.join(" · "))),
+                    .child(
+                        div().truncate().text_size(ui::words(12.)).text_color(theme.muted).child(detail.join(" · ")),
+                    ),
             )
             .child(tools)
             .child(ui::toggle(("enabled", ix), enabled, &theme).aria_label("This schedule is on").on_click(
@@ -294,7 +301,8 @@ impl Workspace {
     }
 
     fn render_form(&self, form: &ScheduleForm, theme: Theme, cx: &mut Context<Self>) -> gpui::Div {
-        let label = |text: &'static str| div().mt_4().mb_1().text_size(px(12.)).text_color(theme.muted).child(text);
+        let label =
+            |text: &'static str| div().mt_4().mb_1().text_size(ui::words(12.)).text_color(theme.muted).child(text);
         let presets = PRESETS.iter().enumerate().map(|(ix, (label, cadence))| {
             let when = form.when.clone();
             ui::button(("preset", ix), *label, &theme)

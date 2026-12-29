@@ -445,7 +445,7 @@ impl Parts {
             .items_center()
             .gap(px(6.))
             .min_h(px(22.))
-            .text_size(px(12.))
+            .text_size(ui::words(12.))
             .when(folds, |d| {
                 d.cursor_pointer().child(ui::turning_arrow(element("turn", key), !is_folded, theme)).on_click(
                     cx.listener(move |this, _, _, cx| {
@@ -525,14 +525,16 @@ impl Parts {
             ui::tab(element("tab", &format!("{key}/{ix}")), "", ix == chosen, theme)
                 .children(some(option, "icon").map(|icon| ui::icon(ui::known_icon(icon), theme).size(px(13.))))
                 .child(div().min_w_0().truncate().child(text(option, "title").to_owned()))
-                .children(count.map(|count| div().ml(px(3.)).text_size(px(11.)).text_color(theme.faint).child(count)))
+                .children(
+                    count.map(|count| div().ml(px(3.)).text_size(ui::words(11.)).text_color(theme.faint).child(count)),
+                )
                 .on_click(cx.listener(move |this, _, _, cx| this.act(&action, value.clone(), cx)))
         });
         let tabs = tabs.collect();
         let strip = self.strips.entry(key.to_owned()).or_default();
         div()
             .flex()
-            .text_size(px(12.))
+            .text_size(ui::words(12.))
             .child(ui::tabs("part-tabs", strip, chosen, tabs, theme, window, cx))
             .into_any_element()
     }
@@ -565,7 +567,7 @@ impl Parts {
             .child(
                 div()
                     .max_w(px(420.))
-                    .text_size(px(12.5))
+                    .text_size(ui::words(12.5))
                     .text_color(theme.faint)
                     .child(text(part, "detail").to_owned()),
             )
@@ -586,7 +588,7 @@ impl Parts {
         let size = gpui::size(px(self.width), px(part["height"].as_f64().unwrap_or(260.) as f32));
         let inner = self.held(&id, size, theme, window, cx);
         let title = some(part, "title").map(|title| {
-            let title = div().truncate().text_size(px(12.)).text_color(theme.muted).child(title.to_owned());
+            let title = div().truncate().text_size(ui::words(12.)).text_color(theme.muted).child(title.to_owned());
             title.flex_none().px(px(11.)).pt(px(8.)).pb(px(2.))
         });
         let room = div().id(element("block", key)).w_full().flex().flex_col().overflow_hidden();
@@ -690,7 +692,7 @@ impl Parts {
                 .reachable(theme)
                 .aria_label(title.to_owned())
                 .flex_none()
-                .h(px(28.))
+                .h(ui::row(28.))
                 .px(px(9.))
                 .flex()
                 .items_center()
@@ -721,7 +723,7 @@ impl Parts {
             .p_1()
             .occlude()
             .glass(Glass::Menu, 12., theme)
-            .text_size(px(12.5))
+            .text_size(ui::words(12.5))
             .on_mouse_down_out(cx.listener(|this, _, _, cx| {
                 this.menu = None;
                 cx.notify();
@@ -749,8 +751,8 @@ impl Render for Parts {
             .size_full()
             .track_focus(&self.focus)
             .on_key_down(cx.listener(Self::key_down))
-            .text_size(px(13.))
-            .line_height(px(19.))
+            .text_size(ui::words(13.))
+            .line_height(ui::words(19.))
             .text_color(theme.text)
             // Where it is, since a menu is told in places of the window.
             .child(canvas(move |bounds, _, _| origin.set(bounds.origin), |_, (), _, _| {}).absolute().size_full())

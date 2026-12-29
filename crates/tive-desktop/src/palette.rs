@@ -22,7 +22,10 @@ use crate::theme::Theme;
 use crate::ui::{self, Hinted as _};
 use crate::workspace::{Page, Workspace};
 
-const ROW: f32 = 30.;
+/// The height of a row, which grows with its words.
+fn row_height() -> f32 {
+    f32::from(ui::row(30.))
+}
 const FIELD: f32 = 42.;
 /// The row of agents above their models.
 const TABS: f32 = 44.;
@@ -1257,7 +1260,7 @@ impl Workspace {
             let tab = div()
                 .id(gpui::ElementId::Name(format!("agent {id}").into()))
                 .relative()
-                .h(px(28.))
+                .h(ui::row(28.))
                 .px(px(8.))
                 .flex()
                 .flex_none()
@@ -1265,7 +1268,7 @@ impl Workspace {
                 .gap(px(6.))
                 .rounded(px(8.))
                 .cursor_pointer()
-                .text_size(px(12.5))
+                .text_size(ui::words(12.5))
                 .child(ui::agent_icon(&id, &theme).size(px(15.)).text_color(color))
                 .on_click(cx.listener(move |this, _, _, cx| this.show_agent(&id, cx)));
             match is_chosen {
@@ -1308,14 +1311,14 @@ impl Workspace {
                 let (choice, kind) = (item.choice, kind.clone());
                 div()
                     .id(gpui::ElementId::NamedInteger(title.into(), ix as u64))
-                    .h(px(24.))
+                    .h(ui::row(24.))
                     .px(px(8.))
                     .flex()
                     .flex_none()
                     .items_center()
                     .rounded(px(7.))
                     .cursor_pointer()
-                    .text_size(px(12.))
+                    .text_size(ui::words(12.))
                     .when(item.current, |d| d.glass(Glass::Row, 7., &theme))
                     .when(!item.current, |d| d.text_color(theme.muted).hover(|s| s.bg(theme.hover)))
                     .when(!item.detail.is_empty(), |d| d.hint(item.detail))
@@ -1327,7 +1330,7 @@ impl Workspace {
             });
             let chips: Vec<_> = chips.collect();
             let line = div().h(px(WAY)).pl(px(14.)).pr(px(6.)).flex().items_center().gap(px(2.));
-            let title = div().w(px(62.)).flex_none().text_size(px(12.)).text_color(theme.faint).child(title);
+            let title = div().w(px(62.)).flex_none().text_size(ui::words(12.)).text_color(theme.faint).child(title);
             (!chips.is_empty()).then(|| line.child(title).children(chips).into_any_element())
         })
         .collect()
@@ -1385,7 +1388,7 @@ impl Workspace {
                             let tint = if name == "spark" { theme.accent } else { theme.muted };
                             ui::icon(name, &theme).size(px(14.)).text_color(tint)
                         });
-                        let detail = div().min_w_0().truncate().text_size(px(12.5)).text_color(theme.faint);
+                        let detail = div().min_w_0().truncate().text_size(ui::words(12.5)).text_color(theme.faint);
                         let said = [&*item.label, &*item.detail].join(". ");
                         let detail = detail.when(detailed, |d| d.child(item.detail));
                         let label = div().min_w_0().truncate().child(item.label);
@@ -1400,7 +1403,7 @@ impl Workspace {
                                     .aria_label(said)
                                     .aria_selected(selected)
                                     .when(selected, |d| d.aria_active_descendant())
-                                    .h(px(ROW))
+                                    .h(px(row_height()))
                                     .px(px(9.))
                                     .flex()
                                     .items_center()
@@ -1471,8 +1474,10 @@ impl Workspace {
         let ways_height = if ways.is_empty() { 0. } else { ways.len() as f32 * WAY + 11. };
         let top = if docked { 60. } else { 96. };
         let floor = if self.page == Page::Chat { self.composer_at.top - 8. } else { height - 24. };
-        let list =
-            (count as f32 * ROW).min(ROW * MOST_ROWS).min(floor - top - field_height - ways_height - 12.).max(ROW);
+        let list = (count as f32 * row_height())
+            .min(row_height() * MOST_ROWS)
+            .min(floor - top - field_height - ways_height - 12.)
+            .max(row_height());
 
         let input = palette.input.clone();
         let field = match searches {
@@ -1485,7 +1490,7 @@ impl Workspace {
                 .border_b_1()
                 .border_color(if renames { gpui::transparent_black() } else { theme.hairline })
                 .child(div().flex_1().min_w_0().child(input))
-                .when(renames, |d| d.child(div().text_size(px(12.)).text_color(theme.faint).child("↩ to save"))),
+                .when(renames, |d| d.child(div().text_size(ui::words(12.)).text_color(theme.faint).child("↩ to save"))),
             // Out of sight, but it still takes the arrow keys.
             false => div().absolute().size(px(1.)).overflow_hidden().opacity(0.).child(input),
         };
@@ -1496,14 +1501,14 @@ impl Workspace {
             .w(px(wide))
             .glass(Glass::Menu, 13., &theme)
             .overflow_hidden()
-            .text_size(px(13.))
-            .line_height(px(20.))
+            .text_size(ui::words(13.))
+            .line_height(ui::words(20.))
             .text_color(theme.text)
             .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .children(tabs)
             .child(field)
             .children(problem.flatten().map(|problem| {
-                div().px(px(14.)).pt(px(10.)).text_size(px(12.5)).text_color(theme.muted).child(problem)
+                div().px(px(14.)).pt(px(10.)).text_size(ui::words(12.5)).text_color(theme.muted).child(problem)
             }))
             .children(hint.map(|hint| div().px(px(14.)).py(px(10.)).text_color(theme.muted).child(hint)))
             .when(count > 0, |d| {
@@ -1514,7 +1519,9 @@ impl Workspace {
                 let rows = div().relative().left(px(left)).opacity(done).child(rows.h(px(list)));
                 d.child(div().h(px(high)).my(px(5.)).overflow_hidden().child(rows))
             })
-            .when(ways.is_empty() && count as f32 * ROW > list + 1., |d| d.child(more_below(&palette.scroll, &theme)))
+            .when(ways.is_empty() && count as f32 * row_height() > list + 1., |d| {
+                d.child(more_below(&palette.scroll, &theme))
+            })
             .when(!ways.is_empty(), |d| {
                 d.child(div().border_t_1().border_color(theme.hairline).py(px(5.)).children(ways))
             });
@@ -1650,7 +1657,7 @@ impl Workspace {
                             .child(
                                 div()
                                     .id(ix)
-                                    .h(px(ROW))
+                                    .h(px(row_height()))
                                     .px(px(9.))
                                     .flex()
                                     .items_center()
@@ -1676,7 +1683,7 @@ impl Workspace {
                                             .min_w_0()
                                             .flex_1()
                                             .truncate()
-                                            .text_size(px(12.5))
+                                            .text_size(ui::words(12.5))
                                             .text_color(theme.faint)
                                             .child(label.lines().next().unwrap_or_default().to_owned()),
                                     ),
@@ -1692,9 +1699,9 @@ impl Workspace {
                 .occlude()
                 .glass(Glass::Menu, 13., &theme)
                 .overflow_hidden()
-                .text_size(px(13.))
+                .text_size(ui::words(13.))
                 .text_color(theme.text)
-                .child(rows.h(px((count as f32 * ROW).min(ROW * 8.5))).my(px(5.)))
+                .child(rows.h(px((count as f32 * row_height()).min(row_height() * 8.5))).my(px(5.)))
                 .when(count > 8, |d| d.child(more_below(&menu.scroll, &theme))),
         )
     }

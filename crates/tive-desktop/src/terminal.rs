@@ -371,15 +371,15 @@ impl Terminal {
             }))
         };
         let bar =
-            div().absolute().top(px(6.)).right(px(10.)).w(px(270.)).max_w_full().h(px(32.)).pl(px(10.)).pr(px(4.));
+            div().absolute().top(px(6.)).right(px(10.)).w(px(270.)).max_w_full().h(ui::row(32.)).pl(px(10.)).pr(px(4.));
         let bar = bar
             .flex()
             .items_center()
             .gap(px(2.))
             .occlude()
             .glass(Glass::Menu, 10., &theme)
-            .text_size(px(12.5))
-            .line_height(px(18.))
+            .text_size(ui::words(12.5))
+            .line_height(ui::words(18.))
             .text_color(theme.text)
             .child(ui::icon("search", &theme).size(px(12.)))
             .child(div().flex_1().min_w_0().px(px(5.)).child(field))
@@ -387,7 +387,7 @@ impl Terminal {
                 div()
                     .flex_none()
                     .pr(px(3.))
-                    .text_size(px(11.5))
+                    .text_size(ui::words(11.5))
                     .text_color(theme.faint)
                     .child(self.engine.found_says()),
             )
@@ -901,7 +901,7 @@ impl Render for Terminal {
                 .px(px(9.))
                 .py(px(3.))
                 .glass(Glass::Menu, 9., &theme)
-                .text_size(px(12.))
+                .text_size(ui::words(12.))
                 .text_color(theme.accent)
                 .child(format!("Typing in {} terminals", self.together))
         });
@@ -917,7 +917,7 @@ impl Render for Terminal {
                 .occlude()
                 .cursor_pointer()
                 .glass(Glass::Menu, 9., &theme)
-                .text_size(px(12.))
+                .text_size(ui::words(12.))
                 .text_color(theme.text)
                 .child(format!("As large as on {name}. Use it here"))
                 .on_click(cx.listener(|this, _, _, cx| {
@@ -1004,7 +1004,7 @@ impl Render for Terminal {
             )
             .children(says.map(|(says, is_low)| {
                 let hint = div().absolute().right(px(10.)).px(px(10.)).py(px(4.)).glass(Glass::Menu, 9., &theme);
-                let hint = hint.text_size(px(12.)).text_color(theme.soft).child(says);
+                let hint = hint.text_size(ui::words(12.)).text_color(theme.soft).child(says);
                 // Never on the line that is looked at.
                 if is_low { hint.top(px(6.)) } else { hint.bottom(px(8.)) }
             }));
@@ -2012,13 +2012,13 @@ impl Workspace {
         let selected = terminal.as_ref().and_then(|terminal| terminal.read(cx).selected());
         let bar = div()
             .flex_none()
-            .h(px(32.))
+            .h(ui::row(32.))
             .pl(px(EDGE))
             .pr(px(6.))
             .flex()
             .items_center()
             .gap(px(2.))
-            .text_size(px(12.))
+            .text_size(ui::words(12.))
             .child(ui::tabs("terminal-tabs", &self.terminals.strip, at, tabs, &theme, window, cx))
             .child(
                 ui::icon_button("new-terminal", "plus", &theme)
@@ -2029,11 +2029,12 @@ impl Workspace {
             )
             .child(div().flex_1())
             .children(selected.map(|text| {
-                ui::button("terminal-to-chat", "Add to message", &theme).h(px(24.)).text_size(px(12.)).on_click(
-                    cx.listener(move |this, _, window, cx| {
+                ui::button("terminal-to-chat", "Add to message", &theme)
+                    .h(ui::row(24.))
+                    .text_size(ui::words(12.))
+                    .on_click(cx.listener(move |this, _, window, cx| {
                         this.quote("From the terminal:", "", &text, window, cx);
-                    }),
-                )
+                    }))
             }))
             .child(
                 ui::icon_button("split-right", "split-right", &theme)

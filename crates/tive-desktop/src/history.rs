@@ -192,7 +192,7 @@ impl Workspace {
             return div().into_any_element();
         };
         let empty = |what: &'static str| {
-            let page = div().flex_1().flex().items_center().justify_center().text_size(px(12.5));
+            let page = div().flex_1().flex().items_center().justify_center().text_size(ui::words(12.5));
             page.text_color(theme.faint).child(what).into_any_element()
         };
         if past.count() == 0 {
@@ -231,7 +231,7 @@ impl Workspace {
                 .px(px(6.))
                 .rounded(px(5.))
                 .bg(theme.active)
-                .text_size(px(11.))
+                .text_size(ui::words(11.))
                 .text_color(theme.soft)
                 .child(name)
         });
@@ -294,12 +294,12 @@ impl Workspace {
             .gap(px(2.))
             .child(
                 div()
-                    .text_size(px(13.5))
+                    .text_size(ui::words(13.5))
                     .font_weight(FontWeight::MEDIUM)
                     .text_color(theme.text)
                     .child(one.title.clone()),
             )
-            .child(div().text_size(px(12.)).text_color(theme.faint).child(one.about.clone()))
+            .child(div().text_size(ui::words(12.)).text_color(theme.faint).child(one.about.clone()))
             .when(!more.is_empty(), |d| {
                 d.child(
                     div()
@@ -307,7 +307,7 @@ impl Workspace {
                         .mt(px(4.))
                         .max_h(px(160.))
                         .overflow_y_scroll()
-                        .text_size(px(12.5))
+                        .text_size(ui::words(12.5))
                         .text_color(theme.soft)
                         .font_family(MONO)
                         .child(more),
@@ -335,12 +335,12 @@ impl Workspace {
     pub fn render_sides(&self, at: usize, path: &str, theme: &Theme, cx: &Context<Self>) -> gpui::Div {
         let side = |id: &'static str, label: &'static str, tip: &'static str, theirs: bool| {
             let path = path.to_owned();
-            ui::button((id, at), label, theme).h(px(22.)).text_size(px(12.)).hint(tip).on_click(cx.listener(
-                move |this, _, _, cx| {
+            ui::button((id, at), label, theme).h(ui::row(22.)).text_size(ui::words(12.)).hint(tip).on_click(
+                cx.listener(move |this, _, _, cx| {
                     cx.stop_propagation();
                     this.command("take_side", json!({"path": path, "theirs": theirs}), cx);
-                },
-            ))
+                }),
+            )
         };
         div()
             .flex_none()
@@ -375,7 +375,7 @@ impl Workspace {
             .items_center()
             .gap(px(8.))
             .glass(Glass::Card, 14., &theme)
-            .text_size(px(12.5))
+            .text_size(ui::words(12.5))
             .text_color(theme.soft)
             .child(ui::dot(if count > 0 { theme.working } else { theme.added }))
             .child(says)
@@ -406,7 +406,7 @@ impl Workspace {
 }
 
 fn faint(text: impl Into<gpui::SharedString>, theme: &Theme) -> gpui::Div {
-    div().flex_none().text_size(px(12.)).text_color(theme.faint).child(text.into())
+    div().flex_none().text_size(ui::words(12.)).text_color(theme.faint).child(text.into())
 }
 
 fn row(ix: usize, icon: &'static str, title: &str, theme: &Theme) -> gpui::Stateful<gpui::Div> {
@@ -416,7 +416,7 @@ fn row(ix: usize, icon: &'static str, title: &str, theme: &Theme) -> gpui::State
         .reachable(&theme)
         .aria_label(title.to_owned())
         .mx(px(crate::panel::EDGE))
-        .h(px(30.))
+        .h(ui::row(30.))
         .px(px(crate::panel::EDGE))
         .flex()
         .items_center()
@@ -426,5 +426,13 @@ fn row(ix: usize, icon: &'static str, title: &str, theme: &Theme) -> gpui::State
         .hover(move |s| s.bg(theme.hover))
         .active(move |s| s.bg(theme.pressed))
         .child(ui::icon(icon, &theme).size(px(13.)).text_color(theme.faint))
-        .child(div().flex_1().min_w_0().truncate().text_size(px(13.)).text_color(theme.text).child(title.to_owned()))
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .truncate()
+                .text_size(ui::words(13.))
+                .text_color(theme.text)
+                .child(title.to_owned()),
+        )
 }

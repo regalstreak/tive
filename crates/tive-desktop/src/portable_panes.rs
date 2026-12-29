@@ -148,10 +148,11 @@ impl Editor {
         let count = crate::find::places(input.read(cx).text(), &words).len();
         let says = if words.is_empty() { String::new() } else { format!("{count} found") };
         let button = |id: &'static str, label: &'static str| {
-            crate::ui::button(id, label, &theme).flex_none().h(px(24.)).text_size(px(12.))
+            crate::ui::button(id, label, &theme).flex_none().h(crate::ui::row(24.)).text_size(crate::ui::words(12.))
         };
         let [next, one, all] = [(); 3].map(|()| (find.clone(), with.clone(), input.clone(), self.scroll.clone()));
-        let bar = div().flex_none().px(px(8.)).py(px(5.)).flex().items_center().gap(px(5.)).text_size(px(12.));
+        let bar =
+            div().flex_none().px(px(8.)).py(px(5.)).flex().items_center().gap(px(5.)).text_size(crate::ui::words(12.));
         let field = |input: &Entity<TextInput>| crate::ui::field(input, &theme).py(px(2.));
         Some(
             bar.child(div().flex_1().min_w_0().child(field(&find)))

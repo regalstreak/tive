@@ -145,10 +145,10 @@ impl Workspace {
             .flex_col()
             .gap(px(12.))
             .glass(Glass::Menu, 16., &theme)
-            .text_size(px(13.5))
+            .text_size(ui::words(13.5))
             .text_color(theme.text)
             .child(div().font_weight(gpui::FontWeight::SEMIBOLD).child(title))
-            .child(div().text_size(px(12.5)).text_color(theme.muted).child(worded(&asking.question.text)))
+            .child(div().text_size(ui::words(12.5)).text_color(theme.muted).child(worded(&asking.question.text)))
             .child(field)
             .child(buttons);
         let page = div().absolute().inset_0().occlude().flex().justify_center().items_start().pt(px(130.));

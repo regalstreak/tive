@@ -1276,11 +1276,11 @@ impl Workspace {
             .flex_none()
             .pl(px(EDGE))
             .pr(px(5.))
-            .h(px(32.))
+            .h(ui::row(32.))
             .flex()
             .items_center()
             .gap(px(2.))
-            .text_size(px(12.))
+            .text_size(ui::words(12.))
             .child(ui::tabs("page-tabs", &browser.strip, at, pages.collect(), &theme, window, cx))
             .child(plus());
         let more = (!several && tab.web.is_some()).then(|| plus().into_any_element());
@@ -1395,7 +1395,7 @@ impl Workspace {
                 .gap(px(4.))
                 .p_6()
                 .child(div().font_weight(FontWeight::MEDIUM).text_color(theme.soft).child("This page did not load"))
-                .child(div().text_size(px(12.5)).text_center().text_color(theme.faint).child(why.clone()))
+                .child(div().text_size(ui::words(12.5)).text_center().text_color(theme.faint).child(why.clone()))
                 .child(ui::button("load-again", "Try again", &theme).mt_3().on_click(cx.listener(
                     move |this, _, window, cx| {
                         this.visit_in(id, &again, window, cx);
@@ -1424,7 +1424,7 @@ impl Workspace {
                 .child(div().font_weight(FontWeight::MEDIUM).text_color(theme.soft).child("Nothing is running yet"))
                 .child(
                     div()
-                        .text_size(px(12.5))
+                        .text_size(ui::words(12.5))
                         .text_center()
                         .text_color(theme.faint)
                         .child("Start your app, in the terminal or by asking the agent, and it shows up here"),
@@ -1458,7 +1458,7 @@ impl Workspace {
                         .min_w_0()
                         .truncate()
                         .text_right()
-                        .text_size(px(12.))
+                        .text_size(ui::words(12.))
                         .text_color(theme.faint)
                         .child(server.name.clone()),
                 )

@@ -837,14 +837,21 @@ impl Transcript {
                     .group("code")
                     .glass(Glass::Card, 12., theme)
                     .when(labelled, |d| {
-                        d.child(div().px_3().pt_2().text_size(px(11.)).text_color(theme.faint).child(language.clone()))
+                        d.child(
+                            div()
+                                .px_3()
+                                .pt_2()
+                                .text_size(ui::words(11.))
+                                .text_color(theme.faint)
+                                .child(language.clone()),
+                        )
                     })
                     .child(
                         div()
                             .absolute()
                             .top_2()
                             .right_3()
-                            .text_size(px(11.))
+                            .text_size(ui::words(11.))
                             .text_color(theme.muted)
                             .invisible()
                             .group_hover("code", |s| s.visible())
@@ -856,8 +863,8 @@ impl Transcript {
                             .pt(px(if labelled { 4. } else { 12. }))
                             .pb_3()
                             .font_family(MONO)
-                            .text_size(px(12.))
-                            .line_height(px(18.))
+                            .text_size(ui::words(12.))
+                            .line_height(ui::words(18.))
                             .child(code),
                     )
                     .into_any_element()
@@ -873,7 +880,13 @@ impl Transcript {
                         .when(r > 0, |d| d.border_t_1().border_color(theme.hairline))
                         .when(r == 0, |d| d.bg(theme.code).font_weight(FontWeight::SEMIBOLD))
                         .children(row.iter().map(|cell| {
-                            div().flex_1().min_w_0().px_3().py(px(6.)).text_size(px(13.)).child(cell.text.clone())
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .px_3()
+                                .py(px(6.))
+                                .text_size(ui::words(13.))
+                                .child(cell.text.clone())
                         }))
                 }))
                 .into_any_element(),
@@ -938,8 +951,8 @@ impl Transcript {
                         .p_3()
                         .glass(Glass::Card, 12., theme)
                         .font_family(MONO)
-                        .text_size(px(11.5))
-                        .line_height(px(17.))
+                        .text_size(ui::words(11.5))
+                        .line_height(ui::words(17.))
                         .children(lines),
                 )
             })
@@ -1045,7 +1058,7 @@ impl Transcript {
         let label = if message.is_streaming && message.text.is_empty() { "Thinking…" } else { "Thought" };
         Some(
             div()
-                .text_size(px(13.))
+                .text_size(ui::words(13.))
                 .text_color(theme.muted)
                 .child(
                     activity_row(("thinking", ix), "thought", label, theme)
@@ -1079,7 +1092,7 @@ impl Transcript {
                     .px_3()
                     .py(px(6.))
                     .rounded(px(10.))
-                    .text_size(px(13.))
+                    .text_size(ui::words(13.))
                     .cursor_pointer()
                     .map(|d| {
                         if ix == 0 && !is_secret {
@@ -1152,16 +1165,22 @@ impl Transcript {
                                     .child(ui::dot(theme.removed))
                                     .child(div().font_weight(FontWeight::SEMIBOLD).child(problem.title.clone())),
                             )
-                            .child(div().text_size(px(13.)).text_color(theme.muted).child(problem.advice.clone()))
                             .child(
-                                div().mt_1().text_size(px(12.)).text_color(theme.faint).child(problem.detail.clone()),
+                                div().text_size(ui::words(13.)).text_color(theme.muted).child(problem.advice.clone()),
+                            )
+                            .child(
+                                div()
+                                    .mt_1()
+                                    .text_size(ui::words(12.))
+                                    .text_color(theme.faint)
+                                    .child(problem.detail.clone()),
                             ),
                     )
                     .child(ui::button("continue", "Continue", theme).on_click(continues))
                     .into_any_element(),
             )
         } else if let Some(note) = &meta.note {
-            Some(div().text_size(px(12.5)).text_color(theme.muted).child(note.clone()).into_any_element())
+            Some(div().text_size(ui::words(12.5)).text_color(theme.muted).child(note.clone()).into_any_element())
         } else if self.replica.is_loading() && self.replica.messages.is_empty() {
             // A chat just opened: say so rather than leave the page blank.
             Some(
@@ -1170,7 +1189,7 @@ impl Transcript {
                     .items_center()
                     .gap_2()
                     .h(px(20.))
-                    .text_size(px(13.))
+                    .text_size(ui::words(13.))
                     .text_color(theme.muted)
                     .child(ui::working("tail-loading", theme))
                     .into_any_element(),
@@ -1187,7 +1206,7 @@ impl Transcript {
                     .flex()
                     .items_center()
                     .gap_2()
-                    .text_size(px(13.))
+                    .text_size(ui::words(13.))
                     .text_color(theme.muted)
                     .h(px(20.))
                     .child(ui::working("tail-working", theme))
@@ -1236,7 +1255,7 @@ impl Transcript {
             return div().w_full().children(head).child(activity).into_any_element();
         }
         if let Some(notice) = self.replica.messages[ix].notice() {
-            let line = div().flex().items_center().gap_2().text_size(px(12.5)).text_color(theme.faint);
+            let line = div().flex().items_center().gap_2().text_size(ui::words(12.5)).text_color(theme.faint);
             let line =
                 line.child(ui::icon("check", theme).size(px(12.)).text_color(theme.faint)).child(notice.to_owned());
             return row(px(8.), line.into_any_element());
@@ -1361,7 +1380,7 @@ impl Transcript {
                 let copy = (answered && !message.is_streaming && !self.is_page).then(|| {
                     let text = message.text.clone();
                     div()
-                        .h(px(26.))
+                        .h(ui::row(26.))
                         .ml(px(-6.))
                         .pt_1()
                         .flex()
@@ -1423,7 +1442,7 @@ impl Transcript {
             .flex()
             .items_center()
             .gap(px(2.))
-            .text_size(px(12.))
+            .text_size(ui::words(12.))
             .text_color(theme.muted)
             .child(step("version-before", "back", "What came of it before", at - 1))
             .child(format!("{at} of {count}"))
@@ -1449,7 +1468,7 @@ impl Transcript {
             .flex()
             .items_center()
             .gap(px(7.))
-            .text_size(px(12.5))
+            .text_size(ui::words(12.5))
             .font_weight(FontWeight::MEDIUM)
             .text_color(theme.muted)
             .child(ui::agent_icon(id, theme).size(px(14.)).text_color(theme.soft))
@@ -1489,7 +1508,7 @@ impl Transcript {
                 )
                 .child(
                     div().flex_1().min_w_0().child(div().truncate().font_weight(FontWeight::MEDIUM).child(name)).child(
-                        div().text_size(px(12.5)).text_color(theme.faint).child(crate::files::weight(file.size)),
+                        div().text_size(ui::words(12.5)).text_color(theme.faint).child(crate::files::weight(file.size)),
                     ),
                 )
                 .child(button("Open").on_click(cx.listener(move |_, _, _, cx| {
@@ -1562,7 +1581,7 @@ impl Transcript {
                     .min_w_0()
                     .truncate()
                     .text_color(theme.text)
-                    .when(is_code, |d| d.font_family(MONO).text_size(px(12.)))
+                    .when(is_code, |d| d.font_family(MONO).text_size(ui::words(12.)))
                     .child(one.about.lines().next().unwrap_or_default().to_owned()),
             );
         // What it came to is only worth a line if there is no picture to see.
@@ -1589,54 +1608,55 @@ impl Transcript {
             div().mt(px(10.)).ml(px(39.)).flex().flex_wrap().gap_2().children(buttons.collect::<Vec<_>>())
         });
         let hover = theme.raised;
-        let card = div()
-            .id(id("agent"))
-            .group("agent")
-            .reachable(theme)
-            .aria_label(format!("{} {} {}", one.name, one.verb, one.about.lines().next().unwrap_or_default()))
-            .px(px(12.))
-            .py(px(10.))
-            .glass(Glass::Card, 14., theme)
-            .cursor_pointer()
-            .hover(move |s| s.bg(hover))
-            .text_size(px(13.5))
-            .on_click(cx.listener(move |_, _, _, cx| cx.emit(Asked::Agent(opens.clone()))))
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(px(11.))
-                    .child(sign)
-                    .child(div().flex_1().min_w_0().child(sentence).children(
-                        detail.map(|text| div().truncate().text_size(px(12.5)).text_color(theme.faint).child(text)),
-                    ))
-                    .when(one.state == Working, |d| {
-                        d.child(div().flex_none().text_size(px(12.5)).text_color(theme.faint).child(time))
-                            .child(ui::working("agent-working", theme))
-                    })
-                    .when(one.state == Failed, |d| {
-                        d.child(ui::button(id("again"), "Try again", theme).on_click(cx.listener(
-                            move |this, _, _, cx| {
-                                cx.stop_propagation();
-                                this.replica.command(
-                                    "block_tell",
-                                    json!({"block": again, "text": "Try again.", "tells": true}),
-                                );
-                                cx.notify();
-                            },
-                        )))
-                    })
-                    .when(runs, |d| {
-                        d.child(ui::icon_button(id("stop"), "stop", theme).size(px(24.)).hint("Stop it").on_click(
-                            cx.listener(move |this, _, _, cx| {
-                                cx.stop_propagation();
-                                this.replica.command("block_close", json!({"block": stops}));
-                                cx.notify();
-                            }),
-                        ))
-                    }),
-            )
-            .children(answers);
+        let card =
+            div()
+                .id(id("agent"))
+                .group("agent")
+                .reachable(theme)
+                .aria_label(format!("{} {} {}", one.name, one.verb, one.about.lines().next().unwrap_or_default()))
+                .px(px(12.))
+                .py(px(10.))
+                .glass(Glass::Card, 14., theme)
+                .cursor_pointer()
+                .hover(move |s| s.bg(hover))
+                .text_size(ui::words(13.5))
+                .on_click(cx.listener(move |_, _, _, cx| cx.emit(Asked::Agent(opens.clone()))))
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(11.))
+                        .child(sign)
+                        .child(div().flex_1().min_w_0().child(sentence).children(detail.map(|text| {
+                            div().truncate().text_size(ui::words(12.5)).text_color(theme.faint).child(text)
+                        })))
+                        .when(one.state == Working, |d| {
+                            d.child(div().flex_none().text_size(ui::words(12.5)).text_color(theme.faint).child(time))
+                                .child(ui::working("agent-working", theme))
+                        })
+                        .when(one.state == Failed, |d| {
+                            d.child(ui::button(id("again"), "Try again", theme).on_click(cx.listener(
+                                move |this, _, _, cx| {
+                                    cx.stop_propagation();
+                                    this.replica.command(
+                                        "block_tell",
+                                        json!({"block": again, "text": "Try again.", "tells": true}),
+                                    );
+                                    cx.notify();
+                                },
+                            )))
+                        })
+                        .when(runs, |d| {
+                            d.child(ui::icon_button(id("stop"), "stop", theme).size(px(24.)).hint("Stop it").on_click(
+                                cx.listener(move |this, _, _, cx| {
+                                    cx.stop_propagation();
+                                    this.replica.command("block_close", json!({"block": stops}));
+                                    cx.notify();
+                                }),
+                            ))
+                        }),
+                )
+                .children(answers);
         div().child(card).children(pictures.into_iter().map(|one| div().mt_2().child(one))).into_any_element()
     }
 
@@ -1663,7 +1683,7 @@ impl Transcript {
                 .flex()
                 .items_center()
                 .gap(px(6.))
-                .text_size(px(13.))
+                .text_size(ui::words(13.))
                 .text_color(theme.muted)
                 .cursor_pointer()
                 .hover(|s| s.text_color(theme.text))
@@ -1893,7 +1913,7 @@ const PICTURE: (f32, f32) = (620., 460.);
 const ATTACHED: (f32, f32) = (360., 280.);
 
 fn file_label(name: String, theme: &Theme) -> AnyElement {
-    let row = div().flex().items_center().gap_2().text_size(px(12.)).text_color(theme.muted);
+    let row = div().flex().items_center().gap_2().text_size(ui::words(12.)).text_color(theme.muted);
     row.child(ui::file_icon(&name, theme)).child(name).into_any_element()
 }
 
@@ -1944,7 +1964,7 @@ fn activity_row(
         .items_center()
         .gap_2()
         .py(px(2.))
-        .text_size(px(13.))
+        .text_size(ui::words(13.))
         .text_color(theme.muted)
         .cursor_pointer()
         .hover(move |s| s.text_color(theme.text))

@@ -49,9 +49,9 @@ impl DraggedFile {
 impl Render for DraggedFile {
     fn render(&mut self, window: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
         let theme = Theme::new(window.appearance());
-        let chip = div().px(px(10.)).h(px(28.)).flex().items_center().gap(px(7.)).glass(Glass::Menu, 9., &theme);
+        let chip = div().px(px(10.)).h(ui::row(28.)).flex().items_center().gap(px(7.)).glass(Glass::Menu, 9., &theme);
         chip.font_family(SANS)
-            .text_size(px(12.5))
+            .text_size(ui::words(12.5))
             .text_color(theme.text)
             .child(ui::file_icon(&self.name, &theme).size(px(14.)))
             .child(self.name.clone())
@@ -70,7 +70,7 @@ impl Render for DraggedCard {
     fn render(&mut self, window: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
         let theme = Theme::new(window.appearance());
         let card = div().w(px(200.)).px(px(11.)).py(px(9.)).glass(Glass::Menu, 11., &theme);
-        card.font_family(SANS).text_size(px(12.5)).text_color(theme.text).child(self.title.clone())
+        card.font_family(SANS).text_size(ui::words(12.5)).text_color(theme.text).child(self.title.clone())
     }
 }
 
@@ -178,7 +178,7 @@ impl Parts {
         if count == 0 {
             let words = some(part, "empty").unwrap_or("Nothing here").to_owned();
             let empty = div().id(element("list", key)).w_full().py(px(26.)).flex().justify_center().text_center();
-            let empty = empty.text_size(px(12.5)).text_color(theme.faint).child(words);
+            let empty = empty.text_size(ui::words(12.5)).text_color(theme.faint).child(words);
             return self.drops(empty.when(grows, |d| d.flex_1().h_full()), drop, theme, cx).into_any_element();
         }
         let has_pictures = items.as_ref().is_some_and(|items| items.iter().any(|item| item["picture"].is_string()));
@@ -205,7 +205,7 @@ impl Parts {
             range.map(one).collect::<Vec<_>>()
         };
         let rows = uniform_list(element("rows", key), count, cx.processor(make)).size_full().track_scroll(&scroll);
-        let room = div().id(element("list", key)).w_full().text_size(px(12.5)).child(rows);
+        let room = div().id(element("list", key)).w_full().text_size(ui::words(12.5)).child(rows);
         let room = match grows {
             true => room.flex_1().min_h_0().h_full(),
             false => room.h(px((count as f32 * row).min(520.))),
@@ -275,13 +275,15 @@ impl Parts {
             .map(|detail| div().min_w_0().truncate().text_color(theme.faint).child(detail.to_owned()));
         let words = div().flex_1().min_w_0();
         let words = match place.is_tall {
-            true => words.child(title).children(detail.map(|detail| detail.text_size(px(11.5)).line_height(px(16.)))),
+            true => words
+                .child(title)
+                .children(detail.map(|detail| detail.text_size(ui::words(11.5)).line_height(ui::words(16.)))),
             false => {
                 words.flex().items_center().gap(px(8.)).child(title).children(detail.map(|detail| detail.flex_1()))
             }
         };
         let note = some(item, "note")
-            .map(|note| div().flex_none().text_size(px(11.5)).text_color(theme.faint).child(note.to_owned()));
+            .map(|note| div().flex_none().text_size(ui::words(11.5)).text_color(theme.faint).child(note.to_owned()));
         // Rows of a tree line up, whether they unfold or not.
         let turn = match item["open"].as_bool() {
             Some(open) => Some(ui::turning_arrow(element("turn", &key), open, &theme)),
@@ -381,7 +383,7 @@ impl Parts {
                 })
         });
         let heads: Vec<_> = heads.collect();
-        let head = div().relative().left(aside).h_full().w(px(whole)).min_w_full().flex().text_size(px(11.5));
+        let head = div().relative().left(aside).h_full().w(px(whole)).min_w_full().flex().text_size(ui::words(11.5));
         let head = head.font_weight(FontWeight::MEDIUM).children(heads);
         let head = div()
             .flex_none()
@@ -417,7 +419,7 @@ impl Parts {
                         .items_center()
                         .gap(px(5.))
                         .when(text(column, "align") == "end", |d| d.justify_end())
-                        .when(column["mono"] == true, |d| d.font_family(MONO).text_size(px(12.)))
+                        .when(column["mono"] == true, |d| d.font_family(MONO).text_size(ui::words(12.)))
                         .when(cell["strong"] == true, |d| d.font_weight(FontWeight::MEDIUM))
                         .text_color(color)
                         .children(icon)
@@ -463,7 +465,8 @@ impl Parts {
                 .child(words)
         });
         let room = div().relative().w_full().flex().flex_col().glass(Glass::Card, 11., &theme).overflow_hidden();
-        let room = room.text_size(px(12.5)).child(head).child(div().flex_1().min_h_0().child(body)).children(empty);
+        let room =
+            room.text_size(ui::words(12.5)).child(head).child(div().flex_1().min_h_0().child(body)).children(empty);
         match part["grow"] == true {
             true => room.flex_1().min_h_0().h_full().into_any_element(),
             false => room.h(px((count.max(2) as f32 * CELLS + HEAD + 2.).min(460.))).into_any_element(),
@@ -475,7 +478,7 @@ impl Parts {
         let wide = ((self.width - 24.) / columns.len().max(1) as f32 - 8.).clamp(196., 320.);
         let made: Vec<_> = columns.iter().map(|column| self.board_column(part, column, key, wide, theme, cx)).collect();
         let room = div().id(element("board", key)).size_full().min_h(px(260.)).overflow_x_scroll();
-        room.flex().gap(px(8.)).text_size(px(12.5)).children(made).into_any_element()
+        room.flex().gap(px(8.)).text_size(ui::words(12.5)).children(made).into_any_element()
     }
 
     fn board_column(
@@ -502,13 +505,13 @@ impl Parts {
         });
         let head = div()
             .flex_none()
-            .h(px(34.))
+            .h(ui::row(34.))
             .pl(px(12.))
             .pr(px(6.))
             .flex()
             .items_center()
             .gap(px(7.))
-            .text_size(px(12.))
+            .text_size(ui::words(12.))
             .child(ui::dot(tone(text(column, "tone"), theme).unwrap_or(theme.muted)))
             .child(div().font_weight(FontWeight::MEDIUM).text_color(theme.soft).child(text(column, "title").to_owned()))
             .child(div().flex_1().text_color(theme.faint).child(items.len().to_string()))
@@ -582,11 +585,11 @@ impl Parts {
         let (hover, line) = (theme.hover, theme.accent);
         let detail = some(item, "detail").map(|detail| {
             let detail = div().line_clamp(3).child(detail.to_owned());
-            detail.text_size(px(11.5)).line_height(px(16.)).text_color(theme.muted)
+            detail.text_size(ui::words(11.5)).line_height(ui::words(16.)).text_color(theme.muted)
         });
         let (badge, note) = (pill(&item["badge"], theme), some(item, "note").map(str::to_owned));
         let foot = (badge.is_some() || note.is_some()).then(|| {
-            let foot = div().flex().items_center().gap(px(6.)).text_size(px(11.5)).text_color(theme.faint);
+            let foot = div().flex().items_center().gap(px(6.)).text_size(ui::words(11.5)).text_color(theme.faint);
             foot.children(badge).children(note)
         });
         let card = div()

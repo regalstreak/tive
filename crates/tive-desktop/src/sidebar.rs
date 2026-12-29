@@ -95,12 +95,13 @@ impl Row {
     }
 
     fn height(&self) -> f32 {
-        match self {
+        let usual = match self {
             Row::Project { .. } | Row::Older { .. } | Row::Archived { .. } | Row::Later { .. } => 40.,
             Row::Label(_) => 34.,
             row if row.has_detail() => 48.,
             _ => 30.,
-        }
+        };
+        f32::from(ui::row(usual))
     }
 
     fn session(&self) -> Option<&SessionRow> {
@@ -515,7 +516,7 @@ impl Workspace {
             .h_full()
             .flex()
             .flex_col()
-            .text_size(px(13.))
+            .text_size(ui::words(13.))
             .text_color(theme.text)
             .children((!in_block).then(|| {
                 div()
@@ -570,7 +571,9 @@ impl Workspace {
                     .map(|d| match self.render_computer(theme, cx) {
                         Some(computer) => d.child(computer),
                         None if connected => d,
-                        None => d.child(div().pr_2().text_size(px(12.)).text_color(theme.working).child("Connecting…")),
+                        None => d.child(
+                            div().pr_2().text_size(ui::words(12.)).text_color(theme.working).child("Connecting…"),
+                        ),
                     }),
             )
     }
@@ -657,17 +660,17 @@ impl Workspace {
         let keys = crate::keys::find("search").map(|s| s.display(cx.global::<Prefs>())).unwrap_or_default();
         div().flex_none().px(px(10.)).pb(px(6.)).child(
             div()
-                .h(px(32.))
+                .h(ui::row(32.))
                 .px(px(9.))
                 .flex()
                 .items_center()
                 .gap_2()
                 .well(&self.search, 11., &theme)
-                .line_height(px(20.))
+                .line_height(ui::words(20.))
                 .child(ui::icon("search", &theme).size(px(14.)))
                 .child(div().flex_1().min_w_0().child(self.search.clone()))
                 .child(if empty {
-                    div().text_size(px(11.5)).text_color(theme.faint).child(keys).into_any_element()
+                    div().text_size(ui::words(11.5)).text_color(theme.faint).child(keys).into_any_element()
                 } else {
                     ui::icon_button("clear-search", "close", &theme)
                         .size(px(20.))
@@ -693,10 +696,10 @@ impl Workspace {
             .cursor_pointer();
         // Headings stand closer to what they are about.
         let heading = |line: gpui::Stateful<gpui::Div>| {
-            let line = line.h(px(26.)).text_size(px(12.)).text_color(theme.muted);
+            let line = line.h(ui::row(26.)).text_size(ui::words(12.)).text_color(theme.muted);
             line.font_weight(FontWeight::MEDIUM).hover(move |s| s.text_color(theme.text))
         };
-        let quiet = |text: String| div().flex_none().text_size(px(11.5)).text_color(theme.faint).child(text);
+        let quiet = |text: String| div().flex_none().text_size(ui::words(11.5)).text_color(theme.faint).child(text);
         match row {
             Row::Project { name, path, folded, mark, more, terminal } => {
                 let [project, listed] = [(); 2].map(|()| name.clone());
@@ -787,7 +790,7 @@ impl Workspace {
             Row::Label(label) => div()
                 .px(px(18.))
                 .pt(px(12.))
-                .text_size(px(12.))
+                .text_size(ui::words(12.))
                 .font_weight(FontWeight::MEDIUM)
                 .text_color(theme.muted)
                 .child(label)
@@ -831,7 +834,7 @@ impl Workspace {
                 let color = if mark == Some(Mark::Blocked) { theme.soft } else { theme.faint };
                 let detail = has_detail.then(|| {
                     let doing = doing(&session.activity).to_owned();
-                    div().truncate().text_size(px(12.)).text_color(color).child(doing)
+                    div().truncate().text_size(ui::words(12.)).text_color(color).child(doing)
                 });
                 // pi is the usual one here, so only others are marked.
                 let agent = (!matches!(&*session.agent, "" | "pi"))
@@ -841,7 +844,8 @@ impl Workspace {
                 // How many agents work for it right now.
                 let helpers = (session.helpers > 0).then(|| {
                     let icon = ui::icon("parallel", &theme).size(px(12.)).text_color(theme.muted);
-                    let count = div().text_size(px(11.5)).text_color(theme.muted).child(session.helpers.to_string());
+                    let count =
+                        div().text_size(ui::words(11.5)).text_color(theme.muted).child(session.helpers.to_string());
                     div().flex().items_center().gap(px(3.)).child(icon).child(count)
                 });
                 let end = match mark {
@@ -853,7 +857,7 @@ impl Workspace {
                     .aria_description(Self::chat_says(mark))
                     .gap(px(10.))
                     .when(mark.is_some(), |d| d.text_color(theme.text))
-                    .child(div().min_w_0().flex_1().line_height(px(18.)).child(title).children(detail))
+                    .child(div().min_w_0().flex_1().line_height(ui::words(18.)).child(title).children(detail))
                     .child(
                         div()
                             .flex_none()
@@ -871,7 +875,8 @@ impl Workspace {
                 let icon = self.project_icon(folder_of(&session), 18., &theme, cx);
                 let color = if mark == Some(Mark::Blocked) { theme.soft } else { theme.faint };
                 let detail = snippet.or_else(|| has_detail.then(|| doing(&session.activity).to_owned()));
-                let detail = detail.map(|text| div().truncate().text_size(px(12.)).text_color(color).child(text));
+                let detail =
+                    detail.map(|text| div().truncate().text_size(ui::words(12.)).text_color(color).child(text));
                 let end = match mark {
                     Some(mark) => render_mark(mark, &theme),
                     None => quiet(ago(session.mtime)).into_any_element(),
@@ -881,7 +886,7 @@ impl Workspace {
                     .aria_description(Self::chat_says(mark))
                     .gap(px(8.))
                     .child(icon)
-                    .child(div().min_w_0().flex_1().line_height(px(18.)).child(title).children(detail))
+                    .child(div().min_w_0().flex_1().line_height(ui::words(18.)).child(title).children(detail))
                     .child(end)
                     .into_any_element()
             }
@@ -908,7 +913,7 @@ impl Workspace {
                 .id(one)
                 .reachable(&theme)
                 .aria_label(format!("{count} {}", if count == 1 { one } else { many }))
-                .h(px(24.))
+                .h(ui::row(24.))
                 .px(px(9.))
                 .flex()
                 .flex_none()
@@ -916,7 +921,7 @@ impl Workspace {
                 .gap(px(6.))
                 .glass(if is_on { Glass::Row } else { Glass::Quiet }, 12., &theme)
                 .cursor_pointer()
-                .text_size(px(12.))
+                .text_size(ui::words(12.))
                 .text_color(if is_on { theme.text } else { theme.muted })
                 .hover(move |s| s.text_color(theme.text))
                 .child(render_mark(mark, &theme))
@@ -995,7 +1000,7 @@ impl Workspace {
                 .reachable(&theme)
                 .aria_label(label)
                 .px_3()
-                .h(px(30.))
+                .h(ui::row(30.))
                 .flex()
                 .items_center()
                 .rounded(px(8.))
@@ -1039,7 +1044,7 @@ impl Workspace {
                 .p_1()
                 .occlude()
                 .glass(Glass::Menu, 12., &theme)
-                .text_size(px(13.))
+                .text_size(ui::words(13.))
                 .text_color(theme.text)
                 .on_mouse_down_out(cx.listener(|this, _, _, cx| {
                     this.row_menu = None;

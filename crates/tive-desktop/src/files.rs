@@ -735,7 +735,7 @@ impl Workspace {
             .size_full()
             .flex()
             .flex_col()
-            .text_size(px(12.5))
+            .text_size(ui::words(12.5))
             .child(search)
             .when(none, |d| d.child(div().p_4().text_color(theme.faint).child("No file fits")))
             .child(list.flex_1().min_h_0().pb_2())
@@ -808,17 +808,19 @@ impl Workspace {
     ) -> impl IntoElement + use<> {
         let (folder, name) = shown.path.rsplit_once('/').unwrap_or(("", &shown.path));
         let editing = shown.editing;
-        let small = |id: &'static str, label: &'static str| ui::button(id, label, &theme).h(px(24.)).text_size(px(12.));
+        let small = |id: &'static str, label: &'static str| {
+            ui::button(id, label, &theme).h(ui::row(24.)).text_size(ui::words(12.))
+        };
         let opened = shown.path.clone();
         let head = div()
             .flex_none()
-            .h(px(32.))
+            .h(ui::row(32.))
             .pl(px(if has_back { 5. } else { 12. }))
             .pr(px(6.))
             .flex()
             .items_center()
             .gap(px(5.))
-            .text_size(px(12.5))
+            .text_size(ui::words(12.5))
             .when(has_back && !editing, |d| {
                 d.child(ui::icon_button("all-files", "back", &theme).size(px(24.)).on_click(cx.listener(
                     |this, _, _, cx| {
@@ -878,7 +880,8 @@ impl Workspace {
                 })
             })
             .when(editing && shown.is_behind, |d| {
-                let says = div().flex_none().text_size(px(12.)).text_color(theme.accent).child("Changed meanwhile");
+                let says =
+                    div().flex_none().text_size(ui::words(12.)).text_color(theme.accent).child("Changed meanwhile");
                 d.child(says).child(
                     small("save-anyway", "Save over it")
                         .on_click(cx.listener(|this, _, _, cx| this.save_file_over(true, cx))),
@@ -891,8 +894,8 @@ impl Workspace {
                 )
                 .child(
                     ui::primary("save-file", "Save", &theme)
-                        .h(px(24.))
-                        .text_size(px(12.))
+                        .h(ui::row(24.))
+                        .text_size(ui::words(12.))
                         .on_click(cx.listener(|this, _, _, cx| this.save_file(cx))),
                 )
             });

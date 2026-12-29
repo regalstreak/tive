@@ -84,7 +84,7 @@ impl Parts {
                     .reachable(theme)
                     .aria_label(label.clone())
                     .flex_none()
-                    .h(px(24.))
+                    .h(ui::row(24.))
                     .px(px(6.))
                     .flex()
                     .items_center()
@@ -123,7 +123,7 @@ impl Parts {
             d.on_click(cx.listener(move |this, _, _, cx| this.choose(&id, form, &action, (!on).into(), cx)))
         });
         let detail = some(part, "detail")
-            .map(|detail| div().text_size(px(12.)).text_color(theme.muted).child(detail.to_owned()));
+            .map(|detail| div().text_size(ui::words(12.)).text_color(theme.muted).child(detail.to_owned()));
         let words = div().flex_1().min_w_0().child(text(part, "label").to_owned()).children(detail);
         div().w_full().flex().items_center().gap(px(12.)).child(words).child(toggle).into_any_element()
     }
@@ -152,7 +152,7 @@ impl Parts {
                     .id(element("option", &format!("{key}/{ix}")))
                     .reachable(theme)
                     .aria_label(title.clone())
-                    .h(px(22.))
+                    .h(ui::row(22.))
                     .px(px(9.))
                     .flex()
                     .items_center()
@@ -164,7 +164,7 @@ impl Parts {
             });
             let buttons: Vec<_> = buttons.collect();
             let well = div().flex_none().p(px(2.)).flex().gap(px(1.)).glass(Glass::Well { typing: false }, 9., theme);
-            well.text_size(px(12.)).children(buttons).into_any_element()
+            well.text_size(ui::words(12.)).children(buttons).into_any_element()
         } else {
             let chosen = options.iter().find(|(id, _)| *id == value).map_or("Choose", |(_, title)| title).to_owned();
             let item = |(id, title): &(Value, String)| {
@@ -275,8 +275,8 @@ impl Parts {
         let well = ui::field(&input, theme).py(px(if searches { 3. } else { 5. }));
         let lens = searches.then(|| ui::icon("search", theme).size(px(13.)).text_color(theme.faint));
         let lens = lens.map(|lens| div().absolute().left(px(9.)).top_0().bottom_0().flex().items_center().child(lens));
-        let label =
-            some(part, "label").map(|label| div().text_size(px(12.)).text_color(theme.muted).child(label.to_owned()));
+        let label = some(part, "label")
+            .map(|label| div().text_size(ui::words(12.)).text_color(theme.muted).child(label.to_owned()));
         div()
             .w_full()
             .flex()

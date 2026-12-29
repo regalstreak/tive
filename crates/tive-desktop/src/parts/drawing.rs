@@ -609,12 +609,12 @@ impl Parts {
             .bottom(px(8.))
             .occlude()
             .cursor(CursorStyle::Arrow)
-            .h(px(28.))
+            .h(ui::row(28.))
             .px(px(2.))
             .flex()
             .items_center()
             .glass(Glass::Menu, 9., theme)
-            .text_size(px(11.5))
+            .text_size(ui::words(11.5))
             .text_color(theme.muted)
             .child(step("minus", "Further away", 1. / 1.3, cx))
             .child(share)
@@ -803,7 +803,7 @@ impl Parts {
             .when(head > 0., |d| {
                 let title = div().truncate().child(title.unwrap_or_default());
                 let head = div().flex_none().h(px(head)).w_full().px(px(10.)).flex().items_center();
-                d.child(head.text_size(px(12.)).text_color(theme.muted).child(title))
+                d.child(head.text_size(ui::words(12.)).text_color(theme.muted).child(title))
             })
             .child(
                 div()

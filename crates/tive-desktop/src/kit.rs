@@ -89,14 +89,14 @@ impl Workspace {
         let name_of =
             |id: &str| agents.iter().find(|(one, _)| one == id).map_or(id.to_owned(), |(_, name)| name.clone());
         let heading = |text: &'static str| {
-            div().mt(px(26.)).mb(px(10.)).text_size(px(15.)).font_weight(FontWeight::SEMIBOLD).child(text)
+            div().mt(px(26.)).mb(px(10.)).text_size(ui::words(15.)).font_weight(FontWeight::SEMIBOLD).child(text)
         };
         let line = |name: String, says: String| {
             div()
                 .flex_1()
                 .min_w_0()
                 .child(div().truncate().font_weight(FontWeight::MEDIUM).child(name))
-                .child(div().truncate().text_size(px(12.)).text_color(theme.muted).child(says))
+                .child(div().truncate().text_size(ui::words(12.)).text_color(theme.muted).child(says))
         };
         let servers = kit.servers.iter().map(|server| {
             let marks = agents.iter().filter(|(id, _)| kit.can.contains(id)).map(|(id, name)| {
@@ -207,7 +207,13 @@ impl Workspace {
                 .gap(px(12.))
                 .child(line(skill.name.clone(), skill.about.clone()))
                 .child(
-                    div().flex_none().max_w(px(180.)).truncate().text_size(px(12.)).text_color(theme.faint).child(who),
+                    div()
+                        .flex_none()
+                        .max_w(px(180.))
+                        .truncate()
+                        .text_size(ui::words(12.))
+                        .text_color(theme.faint)
+                        .child(who),
                 )
                 .child(div().flex_none().flex().gap(px(4.)).children(marks))
                 .into_any_element()
@@ -219,7 +225,7 @@ impl Workspace {
                 .child(heading("MCP servers"))
                 .child(ui::card(rows, &theme))
                 .when(!problems.is_empty(), |d| {
-                    d.child(div().mt(px(8.)).text_size(px(12.)).text_color(theme.faint).children(problems))
+                    d.child(div().mt(px(8.)).text_size(ui::words(12.)).text_color(theme.faint).children(problems))
                 })
                 .when(!skills.is_empty(), |d| d.child(heading("Skills")).child(ui::card(skills, &theme)))
                 .when(more > 0, |d| {

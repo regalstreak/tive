@@ -166,8 +166,8 @@ pub fn badge(words: &str, tint: &str, icon: &str, theme: &Theme) -> Div {
         .gap(px(4.))
         .rounded(px(6.))
         .bg(color.map_or(theme.active, |color| color.opacity(0.16)))
-        .text_size(px(11.))
-        .line_height(px(15.))
+        .text_size(ui::words(11.))
+        .line_height(ui::words(15.))
         .font_weight(FontWeight::MEDIUM)
         .text_color(color.unwrap_or(theme.soft))
         .children(icon)
@@ -175,8 +175,8 @@ pub fn badge(words: &str, tint: &str, icon: &str, theme: &Theme) -> Div {
 }
 
 pub fn progress(part: &Value, theme: &Theme) -> AnyElement {
-    let label =
-        some(part, "label").map(|label| div().text_size(px(12.)).text_color(theme.muted).child(label.to_owned()));
+    let label = some(part, "label")
+        .map(|label| div().text_size(ui::words(12.)).text_color(theme.muted).child(label.to_owned()));
     let color = tone(text(part, "tone"), theme).unwrap_or(theme.accent);
     let Some(share) = part["value"].as_f64() else {
         let row = div().w_full().py(px(18.)).flex().flex_col().items_center().gap(px(9.));
@@ -289,8 +289,8 @@ pub fn chart(part: &Value, theme: &Theme) -> AnyElement {
         .flex()
         .flex_col()
         .gap(px(6.))
-        .text_size(px(11.))
-        .line_height(px(14.))
+        .text_size(ui::words(11.))
+        .line_height(ui::words(14.))
         .text_color(theme.faint)
         .when(legend.len() > 1, |d| {
             d.child(div().flex().flex_wrap().gap(px(12.)).text_color(theme.muted).children(legend))
@@ -372,8 +372,8 @@ pub fn markdown(part: &Value, key: &str, theme: &Theme) -> AnyElement {
                 .glass(Glass::Card, 11., theme)
                 .overflow_x_scroll()
                 .font_family(MONO)
-                .text_size(px(12.))
-                .line_height(px(18.))
+                .text_size(ui::words(12.))
+                .line_height(ui::words(18.))
                 .text_color(theme.soft)
                 .child(styled(text.clone().into(), tokens, theme))
                 .into_any_element(),
@@ -398,7 +398,7 @@ pub fn markdown(part: &Value, key: &str, theme: &Theme) -> AnyElement {
         }
     });
     let blocks: Vec<_> = blocks.collect();
-    div().w_full().flex().flex_col().gap(px(8.)).line_height(px(20.)).children(blocks).into_any_element()
+    div().w_full().flex().flex_col().gap(px(8.)).line_height(ui::words(20.)).children(blocks).into_any_element()
 }
 
 impl Parts {
@@ -444,7 +444,7 @@ impl Parts {
         .with_horizontal_sizing_behavior(ListHorizontalSizingBehavior::Unconstrained)
         .track_scroll(&scroll)
         .font_family(MONO)
-        .text_size(px(12.))
+        .text_size(ui::words(12.))
         .line_height(px(HIGH))
         .text_color(theme.soft);
         let room = div().w_full().py(px(6.)).glass(Glass::Card, 11., &theme).overflow_hidden().child(rows);
@@ -573,7 +573,7 @@ impl Parts {
                 .child(div().flex_none().w(px(112.)).truncate().text_color(theme.muted).child(said(&item["label"])))
                 .child(
                     value
-                        .when(item["mono"] == true, |d| d.font_family(MONO).text_size(px(12.)))
+                        .when(item["mono"] == true, |d| d.font_family(MONO).text_size(ui::words(12.)))
                         .child(said(&item["value"])),
                 )
                 .when(!action.is_null(), |d| {
@@ -586,8 +586,8 @@ impl Parts {
             .flex()
             .flex_col()
             .gap(px(6.))
-            .text_size(px(12.5))
-            .line_height(px(18.))
+            .text_size(ui::words(12.5))
+            .line_height(ui::words(18.))
             .children(rows)
             .into_any_element()
     }

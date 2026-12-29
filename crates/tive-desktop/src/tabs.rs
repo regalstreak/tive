@@ -315,7 +315,7 @@ impl Workspace {
             .p_1()
             .occlude()
             .glass(crate::glass::Glass::Menu, 12., &theme)
-            .text_size(px(13.))
+            .text_size(ui::words(13.))
             .text_color(theme.text)
             .on_mouse_down_out(cx.listener(|this, _, _, cx| {
                 this.tab_menu = None;
@@ -328,7 +328,7 @@ impl Workspace {
                 .reachable(&theme)
                 .aria_label(label.clone())
                 .px(px(9.))
-                .h(px(30.))
+                .h(ui::row(30.))
                 .flex()
                 .items_center()
                 .rounded(px(8.))
@@ -490,7 +490,7 @@ impl Workspace {
             .size_full()
             .flex()
             .gap(px(2.))
-            .text_size(px(12.5))
+            .text_size(ui::words(12.5))
             .border_color(theme.hairline)
             .map(|d| match is_column {
                 // Below the buttons of the window, if those are here.
@@ -529,7 +529,7 @@ impl Workspace {
             div()
                 .id(("start", ix))
                 .w(px(220.))
-                .h(px(34.))
+                .h(ui::row(34.))
                 .px(px(12.))
                 .flex()
                 .items_center()
@@ -557,7 +557,14 @@ impl Workspace {
         });
         let list = div().flex().flex_col().gap(px(2.)).children(rows);
         let list = list.with_animation("empty-tab", motion::fade(), |d, t| d.opacity(t));
-        div().size_full().flex().items_center().justify_center().text_size(px(13.)).child(list).into_any_element()
+        div()
+            .size_full()
+            .flex()
+            .items_center()
+            .justify_center()
+            .text_size(ui::words(13.))
+            .child(list)
+            .into_any_element()
     }
 
     // --- closing, and back ---

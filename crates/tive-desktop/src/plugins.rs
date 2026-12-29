@@ -371,7 +371,14 @@ impl Workspace {
             .flex_col()
             .gap(px(8.))
             .glass(Glass::Card, 12., theme)
-            .child(div().line_clamp(6).text_size(px(12.)).line_height(px(17.)).text_color(theme.removed).child(why))
+            .child(
+                div()
+                    .line_clamp(6)
+                    .text_size(ui::words(12.))
+                    .line_height(ui::words(17.))
+                    .text_color(theme.removed)
+                    .child(why),
+            )
             .child(div().flex().gap(px(6.)).child(again).children(fix))
     }
 
@@ -380,7 +387,14 @@ impl Workspace {
             .flex_1()
             .min_w_0()
             .child(div().truncate().font_weight(FontWeight::MEDIUM).text_color(theme.text).child(title))
-            .child(div().line_clamp(2).text_size(px(12.)).line_height(px(16.)).text_color(theme.muted).child(detail));
+            .child(
+                div()
+                    .line_clamp(2)
+                    .text_size(ui::words(12.))
+                    .line_height(ui::words(16.))
+                    .text_color(theme.muted)
+                    .child(detail),
+            );
         let row = div().w_full().px(px(8.)).py(px(7.)).flex().items_center().gap(px(11.)).rounded(px(11.));
         row.child(tile(ui::icon(ui::known_icon(icon), theme), true, theme)).child(words)
     }
@@ -414,7 +428,7 @@ impl Workspace {
                 .px(px(8.))
                 .pt(px(16.))
                 .pb(px(4.))
-                .text_size(px(12.))
+                .text_size(ui::words(12.))
                 .font_weight(FontWeight::MEDIUM)
                 .text_color(theme.muted)
                 .child(title)
@@ -500,8 +514,9 @@ impl Workspace {
     fn render_plugin_setting(&self, plugin: &Plugin, theme: Theme, cx: &mut Context<Self>) -> AnyElement {
         let id = plugin.id.clone();
         let named = |what: &str| SharedString::from(format!("{what} {id}"));
-        let small =
-            |what: &str, label: &'static str| ui::button(named(what), label, &theme).h(px(24.)).text_size(px(12.));
+        let small = |what: &str, label: &'static str| {
+            ui::button(named(what), label, &theme).h(ui::row(24.)).text_size(ui::words(12.))
+        };
         let is_on = plugin.state == "on";
         let toggled = id.clone();
         let control = match &*plugin.state {
@@ -570,7 +585,7 @@ impl Workspace {
             .flex()
             .flex_col()
             .gap(px(8.))
-            .text_size(px(12.))
+            .text_size(ui::words(12.))
             .text_color(theme.muted)
             .children(problem)
             .children(files)

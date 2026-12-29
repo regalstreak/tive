@@ -37,7 +37,7 @@ impl Workspace {
                     rows.into_iter().take(MOST).map(|row| self.render_roster_card(row, at, theme, cx)).collect();
                 let head = div()
                     .flex_none()
-                    .h(px(34.))
+                    .h(ui::row(34.))
                     .px(px(4.))
                     .flex()
                     .items_center()
@@ -55,20 +55,34 @@ impl Workspace {
                     .gap(px(8.))
                     .pb(px(20.))
                     .when(count == 0, |d| {
-                        d.child(div().px(px(4.)).py(px(8.)).text_size(px(12.5)).text_color(theme.faint).child(nothing))
+                        d.child(
+                            div()
+                                .px(px(4.))
+                                .py(px(8.))
+                                .text_size(ui::words(12.5))
+                                .text_color(theme.faint)
+                                .child(nothing),
+                        )
                     })
                     .children(cards);
                 div().flex_1().min_w(px(210.)).max_w(px(420.)).h_full().flex().flex_col().child(head).child(list)
             })
             .collect();
-        let page =
-            div().id("roster").size_full().px_6().flex().flex_col().text_size(px(13.)).text_color(theme.text).child(
+        let page = div()
+            .id("roster")
+            .size_full()
+            .px_6()
+            .flex()
+            .flex_col()
+            .text_size(ui::words(13.))
+            .text_color(theme.text)
+            .child(
                 div()
                     .flex_none()
                     .pt_2()
                     .pb_3()
-                    .text_size(px(22.))
-                    .line_height(px(30.))
+                    .text_size(ui::words(22.))
+                    .line_height(ui::words(30.))
                     .font_weight(FontWeight::SEMIBOLD)
                     .child("All agents"),
             );
@@ -116,7 +130,7 @@ impl Workspace {
             .flex()
             .items_center()
             .gap(px(8.))
-            .text_size(px(12.))
+            .text_size(ui::words(12.))
             .text_color(theme.faint)
             .child(div().min_w_0().truncate().child(place))
             .child(div().flex_none().child(when))
@@ -160,10 +174,10 @@ impl Workspace {
                     div()
                         .max_h(px(if column == 0 { 110. } else { 38. }))
                         .overflow_hidden()
-                        .text_size(px(12.5))
-                        .line_height(px(18.))
+                        .text_size(ui::words(12.5))
+                        .line_height(ui::words(18.))
                         .text_color(theme.muted)
-                        .when(is_command, |d| d.font_family(MONO).text_size(px(12.)))
+                        .when(is_command, |d| d.font_family(MONO).text_size(ui::words(12.)))
                         .child(says),
                 )
             })

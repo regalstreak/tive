@@ -329,6 +329,29 @@ pub fn turning_arrow(id: impl Into<ElementId>, open: bool, theme: &Theme) -> gpu
 
 /// Can be pressed: with a hand for a cursor, or got to with the Tab key, which
 /// a ring shows. Return and space press it.
+/// How much larger than usual the user wants to read, in thousandths.
+static SCALE: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(1000);
+
+/// From the text size of the settings, of which 14 is usual. Beyond this, rows would not hold it.
+pub fn set_text_size(size: f32) {
+    let scale = (size / 14.).clamp(0.85, 1.5);
+    SCALE.store((scale * 1000.) as u32, std::sync::atomic::Ordering::Relaxed);
+}
+
+pub fn scale() -> f32 {
+    SCALE.load(std::sync::atomic::Ordering::Relaxed) as f32 / 1000.
+}
+
+/// The size of words, which grows with what the user chose.
+pub fn words(size: f32) -> gpui::Pixels {
+    px((size * scale() * 2.).round() / 2.)
+}
+
+/// The height of a row of words. Small ones stay as they are, as there is room around them.
+pub fn row(height: f32) -> gpui::Pixels {
+    px((height * (1. + (scale() - 1.).max(0.) * 0.7)).round())
+}
+
 /// A few words that show while the mouse rests on it, and that a screen reader says after its name.
 pub trait Hinted: StatefulInteractiveElement + Sized {
     fn hint(self, text: impl Into<SharedString>) -> Self {
@@ -412,10 +435,10 @@ fn plain_button(id: impl Into<ElementId>, label: impl Into<SharedString>) -> Sta
         .when(!label.is_empty(), |d| d.aria_label(label.clone()))
         .flex_none()
         .px_3()
-        .h(px(28.))
+        .h(row(28.))
         .flex()
         .items_center()
-        .text_size(px(12.5))
+        .text_size(words(12.5))
         .cursor_pointer()
         // One with an icon in front has its words from whoever makes it.
         .children(Some(label).filter(|label: &SharedString| !label.is_empty()))
@@ -466,7 +489,7 @@ impl Render for Tip {
             .py(px(3.))
             .glass(Glass::Card, 7., &theme)
             .font_family(crate::theme::SANS)
-            .text_size(px(12.))
+            .text_size(words(12.))
             .text_color(theme.soft)
             .child(self.0.clone())
     }
@@ -514,7 +537,7 @@ pub fn toggle(id: impl Into<ElementId>, on: bool, theme: &Theme) -> Stateful<Div
         .aria_toggled(if on { gpui::Toggled::True } else { gpui::Toggled::False })
         .flex_none()
         .w(px(38.))
-        .h(px(22.))
+        .h(row(22.))
         .p(px(2.))
         .flex()
         .rounded_full()
@@ -535,14 +558,14 @@ pub fn field(input: &Entity<TextInput>, theme: &Theme) -> Div {
         .px_3()
         .py(px(7.))
         .well(input, 10., theme)
-        .text_size(px(13.))
-        .line_height(px(20.))
+        .text_size(words(13.))
+        .line_height(words(20.))
         .child(input.clone())
 }
 
 /// What a page is written in.
 pub fn column(theme: &Theme) -> Div {
-    div().w_full().max_w(px(640.)).mx_auto().px_6().pb_8().text_size(px(13.)).text_color(theme.text)
+    div().w_full().max_w(px(640.)).mx_auto().px_6().pb_8().text_size(words(13.)).text_color(theme.text)
 }
 
 /// A page that takes the place of the transcript.
@@ -551,8 +574,8 @@ pub fn page(title: &'static str, theme: &Theme) -> Div {
         div()
             .pt_2()
             .pb_4()
-            .text_size(px(22.))
-            .line_height(px(30.))
+            .text_size(words(22.))
+            .line_height(words(30.))
             .font_weight(FontWeight::SEMIBOLD)
             .id(title)
             .aria_label(title)
@@ -566,7 +589,7 @@ pub fn section(title: &'static str, theme: &Theme) -> Stateful<Div> {
     div()
         .mt_6()
         .mb_2()
-        .text_size(px(12.))
+        .text_size(words(12.))
         .font_weight(FontWeight::MEDIUM)
         .text_color(theme.muted)
         .id(title)
@@ -604,7 +627,7 @@ pub fn setting(label: &'static str, detail: Option<String>, control: impl IntoEl
                 .flex_1()
                 .min_w_0()
                 .child(label)
-                .children(detail.map(|detail| div().text_size(px(12.)).text_color(theme.muted).child(detail))),
+                .children(detail.map(|detail| div().text_size(words(12.)).text_color(theme.muted).child(detail))),
         )
         .child(control)
 }
@@ -663,7 +686,7 @@ pub fn tab(id: impl Into<ElementId>, name: impl Into<SharedString>, chosen: bool
         .aria_selected(chosen)
         .group("tab")
         .flex_none()
-        .h(px(24.))
+        .h(row(24.))
         .max_w(px(170.))
         .px(px(8.))
         .flex()

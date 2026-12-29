@@ -520,7 +520,7 @@ impl Workspace {
                     .min_w_0()
                     .flex_1()
                     .child(div().truncate().font_weight(FontWeight::MEDIUM).child(project(&panel.path).to_owned()))
-                    .child(div().text_size(px(12.)).text_color(theme.faint).child("Project icon")),
+                    .child(div().text_size(ui::words(12.)).text_color(theme.faint).child("Project icon")),
             );
         Some(
             div()
@@ -536,7 +536,7 @@ impl Workspace {
                 .gap(px(12.))
                 .occlude()
                 .glass(Glass::Menu, 14., &theme)
-                .text_size(px(13.))
+                .text_size(ui::words(13.))
                 .text_color(theme.text)
                 .on_mouse_down_out(cx.listener(|this, _, window, cx| {
                     this.icon_panel = None;

@@ -167,7 +167,7 @@ impl Workspace {
                         div()
                             .flex_1()
                             .min_w_0()
-                            .text_size(px(15.))
+                            .text_size(ui::words(15.))
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(theme.text)
                             .child(pull.title.clone()),
@@ -185,7 +185,7 @@ impl Workspace {
                     .flex_wrap()
                     .items_center()
                     .gap(px(7.))
-                    .text_size(px(12.5))
+                    .text_size(ui::words(12.5))
                     .text_color(theme.muted)
                     .child(ui::dot(color))
                     .child(div().text_color(theme.soft).child(format!("{state} · #{}", pull.number)))
@@ -212,7 +212,7 @@ impl Workspace {
         let talk = section("Review", pull.review_says().to_owned(), &theme)
             .when(pull.earlier > 0, |d| {
                 let more = format!("{} earlier comments are on GitHub", pull.earlier);
-                d.child(div().py(px(4.)).text_size(px(12.)).text_color(theme.faint).child(more))
+                d.child(div().py(px(4.)).text_size(ui::words(12.)).text_color(theme.faint).child(more))
             })
             .children(comments.collect::<Vec<_>>())
             .when(is_open && is_own && !pull.comments.is_empty(), |d| {
@@ -246,7 +246,7 @@ impl Workspace {
                         .flex_1()
                         .min_w_0()
                         .child(div().font_weight(FontWeight::MEDIUM).text_color(theme.text).child("Keep an eye on it"))
-                        .child(div().text_size(px(12.)).text_color(theme.muted).child(what)),
+                        .child(div().text_size(ui::words(12.)).text_color(theme.muted).child(what)),
                 )
                 .child(toggle)
         });
@@ -326,7 +326,7 @@ impl Workspace {
             .flex()
             .items_center()
             .gap(px(10.))
-            .text_size(px(12.5))
+            .text_size(ui::words(12.5))
             .text_color(theme.muted)
             .child(div().flex_1().min_w_0().truncate().children(pull.blocks.clone()))
             .when(can, |d| d.child(way))
@@ -357,7 +357,7 @@ impl Workspace {
         let others = self.render_pull_rows(theme, cx);
         let middle = middle
             .child(div().font_weight(FontWeight::MEDIUM).text_color(theme.soft).child(title))
-            .child(div().text_size(px(12.5)).text_color(theme.faint).child(detail))
+            .child(div().text_size(ui::words(12.5)).text_color(theme.faint).child(detail))
             .when(can, |d| {
                 d.child(
                     div().mt(px(8.)).child(
@@ -379,7 +379,7 @@ fn section(title: &'static str, says: String, theme: &Theme) -> gpui::Div {
         .justify_between()
         .pb(px(4.))
         .child(div().font_weight(FontWeight::MEDIUM).text_color(theme.text).child(title))
-        .child(div().text_size(px(12.)).text_color(theme.muted).child(says));
+        .child(div().text_size(ui::words(12.)).text_color(theme.muted).child(says));
     div().flex().flex_col().child(head)
 }
 
@@ -410,17 +410,17 @@ fn render_row(row: &PullRow, theme: &Theme) -> gpui::Stateful<gpui::Div> {
             div()
                 .flex_1()
                 .min_w_0()
-                .child(div().truncate().text_size(px(13.)).text_color(theme.text).child(row.title.clone()))
+                .child(div().truncate().text_size(ui::words(13.)).text_color(theme.text).child(row.title.clone()))
                 .child(
                     div()
                         .truncate()
-                        .text_size(px(12.))
+                        .text_size(ui::words(12.))
                         .text_color(theme.faint)
                         .child(about.collect::<Vec<_>>().join(" · ")),
                 ),
         )
         .children(row.at.map(|at| {
-            div().flex_none().text_size(px(12.)).text_color(theme.faint).child(crate::sidebar::ago(at as f64))
+            div().flex_none().text_size(ui::words(12.)).text_color(theme.faint).child(crate::sidebar::ago(at as f64))
         }))
 }
 
@@ -429,14 +429,14 @@ fn render_check(ix: usize, check: &Check, theme: &Theme) -> AnyElement {
     let of = check.of.as_ref().map(|of| div().flex_none().text_color(theme.faint).child(of.clone()));
     let row = div()
         .id(("check", ix))
-        .h(px(28.))
+        .h(ui::row(28.))
         .mx(px(-8.))
         .px(px(8.))
         .flex()
         .items_center()
         .gap(px(9.))
         .rounded(px(7.))
-        .text_size(px(12.5))
+        .text_size(ui::words(12.5))
         .text_color(if check.state == "failed" { theme.text } else { theme.soft })
         .child(div().w(px(20.)).flex_none().flex().justify_center().child(mark(&check.state, theme)))
         .child(div().flex_1().min_w_0().truncate().child(check.name.clone()))
@@ -465,7 +465,7 @@ fn render_comment(ix: usize, one: &Comment, theme: &Theme) -> AnyElement {
         .flex()
         .flex_col()
         .gap(px(4.))
-        .text_size(px(12.5))
+        .text_size(ui::words(12.5))
         .child(
             div()
                 .flex()
@@ -473,7 +473,7 @@ fn render_comment(ix: usize, one: &Comment, theme: &Theme) -> AnyElement {
                 .gap(px(8.))
                 .child(div().font_weight(FontWeight::MEDIUM).text_color(theme.text).child(one.by.clone()))
                 .children(place.map(|place| {
-                    let line = div().min_w_0().truncate().font_family(MONO).text_size(px(11.));
+                    let line = div().min_w_0().truncate().font_family(MONO).text_size(ui::words(11.));
                     line.text_color(theme.muted).child(place)
                 }))
                 .child(div().flex_1())

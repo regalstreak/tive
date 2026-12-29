@@ -132,7 +132,7 @@ impl Workspace {
                 .reachable(&theme)
                 .aria_label(label)
                 .px_3()
-                .h(px(30.))
+                .h(ui::row(30.))
                 .flex()
                 .items_center()
                 .gap(px(9.))
@@ -161,7 +161,7 @@ impl Workspace {
             .p_1()
             .occlude()
             .glass(Glass::Menu, 12., &theme)
-            .text_size(px(13.))
+            .text_size(ui::words(13.))
             .text_color(theme.text)
             .on_mouse_down_out(cx.listener(|this, _, _, cx| {
                 this.message_menu = None;
@@ -243,7 +243,7 @@ impl Workspace {
                 .items_center()
                 .gap(px(8.))
                 .glass(Glass::Card, 11., &theme)
-                .text_size(px(12.5))
+                .text_size(ui::words(12.5))
                 .text_color(theme.soft)
         };
         let going = self.transcript.read(cx).replica.going.clone();
@@ -278,7 +278,7 @@ impl Workspace {
                 .child(div().flex_1().min_w_0().truncate().child(undone.says()))
                 .child(
                     ui::button("bring-back", "Bring back", &theme)
-                        .h(px(24.))
+                        .h(ui::row(24.))
                         .on_click(cx.listener(|this, _, _, cx| this.command("bring_back", json!({}), cx))),
                 )
         });
@@ -312,7 +312,7 @@ impl Workspace {
                 .flex()
                 .flex_col()
                 .glass(Glass::Card, 14., &theme)
-                .text_size(px(12.5))
+                .text_size(ui::words(12.5))
                 .text_color(theme.text)
                 .child(line("Go back to here?".into(), theme.text).font_weight(FontWeight::SEMIBOLD))
                 .child(line(going.says(), theme.muted))
@@ -368,7 +368,7 @@ impl Workspace {
                 .items_center()
                 .gap(px(8.))
                 .rounded(px(7.))
-                .text_size(px(12.5))
+                .text_size(ui::words(12.5))
                 .reachable(&theme)
                 .aria_label(format!("{}. {}", block.title, detail))
                 .cursor_pointer()
@@ -395,7 +395,7 @@ impl Workspace {
                 .when(block.keeps && changes.is_some(), |d| {
                     d.child(
                         ui::button(SharedString::from(format!("keep {}", block.id)), "Keep", &theme)
-                            .h(px(22.))
+                            .h(ui::row(22.))
                             .hint("Merge it into the project. What the others did stays on their branches")
                             .on_click(cx.listener(move |this, _, _, cx| {
                                 cx.stop_propagation();
@@ -438,7 +438,7 @@ impl Workspace {
                 .items_center()
                 .gap(px(7.))
                 .rounded(px(if is_open { 9. } else { HEAD / 2. }))
-                .text_size(px(12.))
+                .text_size(ui::words(12.))
                 .text_color(theme.soft)
                 .reachable(&theme)
                 .aria_label(says.clone())
@@ -482,7 +482,7 @@ impl Workspace {
                     .reachable(&theme)
                     .aria_label(label)
                     .flex_none()
-                    .h(px(22.))
+                    .h(ui::row(22.))
                     .px(px(7.))
                     .flex()
                     .items_center()
@@ -516,7 +516,7 @@ impl Workspace {
                 .items_center()
                 .gap(px(4.))
                 .rounded(px(7.))
-                .text_size(px(12.5))
+                .text_size(ui::words(12.5))
                 .hover(move |s| s.bg(theme.raised))
                 .child(div().flex_1().min_w_0().truncate().text_color(theme.text).child(line(&queued)))
                 .children(files.map(|files| div().flex_none().text_color(theme.faint).child(files)))
@@ -561,7 +561,7 @@ impl Workspace {
                 .flex()
                 .items_center()
                 .gap(px(7.))
-                .text_size(px(12.))
+                .text_size(ui::words(12.))
                 .text_color(theme.soft)
                 .reachable(&theme)
                 .aria_label(says.clone())
@@ -655,7 +655,7 @@ impl Workspace {
                 .child(line_of(&limit.name, format!("{}% used", (limit.used * 100.).round()), &theme))
                 .child(bar(limit.used, color, &theme))
                 .children(limit.starts_over(now).map(|when| {
-                    div().text_size(px(11.5)).text_color(theme.faint).child(crate::palette::capitalized(&when))
+                    div().text_size(ui::words(11.5)).text_color(theme.faint).child(crate::palette::capitalized(&when))
                 }))
         });
         let limits: Vec<_> = limits.collect();
@@ -677,19 +677,25 @@ impl Workspace {
                 .gap(px(9.))
                 .occlude()
                 .glass(Glass::Menu, 14., &theme)
-                .text_size(px(12.5))
+                .text_size(ui::words(12.5))
                 .text_color(theme.text)
                 .on_mouse_down_out(cx.listener(|this, _, _, cx| {
                     this.usage_open = false;
                     cx.notify();
                 }))
-                .child(div().text_size(px(13.)).font_weight(FontWeight::MEDIUM).text_color(theme.text).child("Context"))
+                .child(
+                    div()
+                        .text_size(ui::words(13.))
+                        .font_weight(FontWeight::MEDIUM)
+                        .text_color(theme.text)
+                        .child("Context"),
+                )
                 .child(bar(share, color, &theme))
                 .child(line("Used", format!("{} of {}", thousands(usage.used), thousands(usage.size))))
                 .child(line("Left", format!("{}%", (left * 100.).round())))
                 .children(usage.cost.filter(|cost| *cost > 0.).map(|cost| line("Cost", dollars(cost))))
                 .child(div().h(px(1.)).bg(theme.hairline))
-                .child(div().text_size(px(13.)).font_weight(FontWeight::MEDIUM).child("Your plan"))
+                .child(div().text_size(ui::words(13.)).font_weight(FontWeight::MEDIUM).child("Your plan"))
                 .when(limits.is_empty(), |d| {
                     d.child(div().text_color(theme.muted).child(format!("{agent} does not say how much is left")))
                 })

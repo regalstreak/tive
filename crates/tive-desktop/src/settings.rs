@@ -49,11 +49,11 @@ pub fn choices<T: Copy + PartialEq + 'static>(
             .role(gpui::Role::RadioButton)
             .aria_toggled(if value == current { gpui::Toggled::True } else { gpui::Toggled::False })
             .px_3()
-            .h(px(24.))
+            .h(ui::row(24.))
             .flex()
             .items_center()
             .rounded(px(7.))
-            .text_size(px(12.5))
+            .text_size(ui::words(12.5))
             .cursor_pointer()
             .when(value == current, |d| d.glass(Glass::Chosen, 8., &theme).font_weight(FontWeight::MEDIUM))
             .when(value != current, |d| d.text_color(theme.muted).hover(move |s| s.bg(theme.hover)))
@@ -132,11 +132,9 @@ pub fn row(
         .gap(px(12.))
         .child(tile)
         .child(
-            div()
-                .flex_1()
-                .min_w_0()
-                .child(div().font_weight(FontWeight::MEDIUM).child(name))
-                .child(div().line_clamp(2).text_ellipsis().text_size(px(12.)).text_color(theme.muted).child(detail)),
+            div().flex_1().min_w_0().child(div().font_weight(FontWeight::MEDIUM).child(name)).child(
+                div().line_clamp(2).text_ellipsis().text_size(ui::words(12.)).text_color(theme.muted).child(detail),
+            ),
         )
         .child(control)
         .into_any_element()
@@ -294,7 +292,7 @@ impl Workspace {
                 .id(label)
                 .reachable(&theme)
                 .aria_label(label)
-                .h(px(32.))
+                .h(ui::row(32.))
                 .px(px(10.))
                 .flex()
                 .items_center()
@@ -337,7 +335,7 @@ impl Workspace {
             .id("leave-settings")
             .reachable(&theme)
             .aria_label("Leave the settings")
-            .h(px(26.))
+            .h(ui::row(26.))
             .px(px(8.))
             .flex()
             .items_center()
@@ -353,7 +351,7 @@ impl Workspace {
         div()
             .w(px(width))
             .h_full()
-            .text_size(px(13.))
+            .text_size(ui::words(13.))
             .text_color(theme.text)
             .child(
                 div()
@@ -397,11 +395,11 @@ impl Workspace {
                 .reachable(&theme)
                 .aria_label(label)
                 .px_3()
-                .h(px(24.))
+                .h(ui::row(24.))
                 .flex()
                 .items_center()
                 .rounded(px(7.))
-                .text_size(px(12.5))
+                .text_size(ui::words(12.5))
                 .cursor_pointer()
                 .when(value == waits, |d| d.glass(Glass::Chosen, 8., &theme).font_weight(FontWeight::MEDIUM))
                 .when(value != waits, |d| d.text_color(theme.muted).hover(move |s| s.bg(theme.hover)))
@@ -897,7 +895,7 @@ impl Workspace {
     }
 
     fn render_new_agent(&self, adding: &NewAgent, theme: Theme, cx: &mut Context<Self>) -> gpui::Div {
-        let faint = |text: String| div().py(px(10.)).text_size(px(12.)).text_color(theme.faint).child(text);
+        let faint = |text: String| div().py(px(10.)).text_size(ui::words(12.)).text_color(theme.faint).child(text);
         let rows = adding.listed.iter().flatten().map(|one| {
             let detail = one.needs.clone().unwrap_or_else(|| one.about.clone());
             let under = [one.runs.clone(), one.license.clone()].into_iter().flatten().collect::<Vec<_>>().join("  ·  ");
@@ -924,9 +922,16 @@ impl Workspace {
                 .flex_1()
                 .min_w_0()
                 .child(div().font_weight(FontWeight::MEDIUM).child(one.name.clone()))
-                .child(div().truncate().text_size(px(12.)).text_color(theme.muted).child(detail))
+                .child(div().truncate().text_size(ui::words(12.)).text_color(theme.muted).child(detail))
                 .when(!under.is_empty(), |d| {
-                    d.child(div().truncate().text_size(px(11.)).font_family(MONO).text_color(theme.faint).child(under))
+                    d.child(
+                        div()
+                            .truncate()
+                            .text_size(ui::words(11.))
+                            .font_family(MONO)
+                            .text_color(theme.faint)
+                            .child(under),
+                    )
                 });
             let row = div().px(px(14.)).py(px(10.)).flex().items_center().gap(px(12.));
             row.child(words).child(control).into_any_element()
@@ -1099,7 +1104,7 @@ impl Workspace {
                     .flex()
                     .items_center()
                     .gap_2()
-                    .child(div().flex_1().min_w_0().text_size(px(12.)).text_color(theme.faint).child(
+                    .child(div().flex_1().min_w_0().text_size(ui::words(12.)).text_color(theme.faint).child(
                         match others.is_empty() {
                             true => String::new(),
                             false => format!("Also works with {}, once installed", others.join(" and ")),
@@ -1147,7 +1152,7 @@ impl Workspace {
                     .flex()
                     .flex_col()
                     .gap(px(8.))
-                    .child(div().text_size(px(15.)).font_weight(FontWeight::MEDIUM).child("Scan this with Tive"))
+                    .child(div().text_size(ui::words(15.)).font_weight(FontWeight::MEDIUM).child("Scan this with Tive"))
                     .child(
                         div()
                             .text_color(theme.muted)
@@ -1155,7 +1160,7 @@ impl Workspace {
                     )
                     .children(key_start(&link).map(|start| {
                         div()
-                            .text_size(px(12.))
+                            .text_size(ui::words(12.))
                             .text_color(theme.faint)
                             .child(format!("The other one should show {start}"))
                     }))
@@ -1447,7 +1452,11 @@ impl Workspace {
             div().pt_4().pb_6().flex().items_center().gap_4().child(gpui::img(ui::app_icon()).size(px(64.))).child(
                 div()
                     .child(
-                        div().text_size(px(20.)).line_height(px(28.)).font_weight(FontWeight::SEMIBOLD).child("Tive"),
+                        div()
+                            .text_size(ui::words(20.))
+                            .line_height(ui::words(28.))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .child("Tive"),
                     )
                     .child(div().text_color(theme.muted).child(concat!("Version ", env!("CARGO_PKG_VERSION")))),
             );
@@ -1498,10 +1507,9 @@ impl Workspace {
             .flex()
             .items_center()
             .gap_2()
-            .children(
-                (!elsewhere.is_empty())
-                    .then(|| div().flex_none().text_size(px(12.)).text_color(theme.faint).child(elsewhere.join(", "))),
-            )
+            .children((!elsewhere.is_empty()).then(|| {
+                div().flex_none().text_size(ui::words(12.)).text_color(theme.faint).child(elsewhere.join(", "))
+            }))
             .when(changed, |d| {
                 d.child(ui::button(("reset", id.len() * 31 + id.as_bytes()[0] as usize), "Reset", &theme).on_click(
                     cx.listener(move |this, _, _, cx| {

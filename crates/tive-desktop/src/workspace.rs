@@ -1354,7 +1354,7 @@ impl Workspace {
             .flex()
             .items_center()
             .gap_2()
-            .text_size(px(13.))
+            .text_size(ui::words(13.))
             .text_color(theme.text)
             .on_mouse_down(MouseButton::Left, drag_window);
         if self.page != Page::Chat {
@@ -1405,7 +1405,14 @@ impl Workspace {
             }))
             .child(div().flex_1())
             .when(attached, |d| {
-                d.child(div().flex_none().pr(px(10.)).text_size(px(12.)).text_color(theme.faint).child("In terminal"))
+                d.child(
+                    div()
+                        .flex_none()
+                        .pr(px(10.))
+                        .text_size(ui::words(12.))
+                        .text_color(theme.faint)
+                        .child("In terminal"),
+                )
             })
             .children(self.render_usage_button(theme, cx))
             .children(self.render_changes_button(theme, cx))
@@ -1435,12 +1442,12 @@ impl Workspace {
                 .flex_col()
                 .items_center()
                 .gap(px(4.))
-                .text_size(px(24.))
-                .line_height(px(32.))
+                .text_size(ui::words(24.))
+                .line_height(ui::words(32.))
                 .font_weight(FontWeight::MEDIUM)
                 .text_color(theme.text)
                 .child(headline)
-                .child(div().max_w_full().truncate().text_size(px(13.)).text_color(theme.muted).child(detail));
+                .child(div().max_w_full().truncate().text_size(ui::words(13.)).text_color(theme.muted).child(detail));
         }
         // Nothing is known of changes outside of a repository.
         let can_copy = replica.meta.changes.is_some() && replica.open.is_some();
@@ -1451,7 +1458,7 @@ impl Workspace {
                 .reachable(&theme)
                 .aria_label(if copies { "Works in its own copy" } else { "Works in the project" })
                 .occlude()
-                .h(px(26.))
+                .h(ui::row(26.))
                 .px(px(10.))
                 .flex()
                 .items_center()
@@ -1459,8 +1466,8 @@ impl Workspace {
                 .rounded_full()
                 .cursor_pointer()
                 .bg(if copies { theme.active } else { gpui::transparent_black() })
-                .text_size(px(12.5))
-                .line_height(px(18.))
+                .text_size(ui::words(12.5))
+                .line_height(ui::words(18.))
                 .font_weight(FontWeight::NORMAL)
                 .text_color(if copies { theme.text } else { theme.muted })
                 .hover(move |s| s.text_color(theme.text).bg(theme.hover))
@@ -1474,8 +1481,8 @@ impl Workspace {
             .justify_center()
             .items_center()
             .gap(px(8.))
-            .text_size(px(24.))
-            .line_height(px(32.))
+            .text_size(ui::words(24.))
+            .line_height(ui::words(32.))
             .font_weight(FontWeight::MEDIUM)
             .text_color(theme.text)
             .child("What should we build in")
@@ -1517,7 +1524,7 @@ impl Workspace {
                     .id(("recent", ix))
                     .reachable(&theme)
                     .aria_label(tidy_title(chat.title()))
-                    .h(px(34.))
+                    .h(ui::row(34.))
                     .px(px(14.))
                     .flex()
                     .items_center()
@@ -1544,7 +1551,7 @@ impl Workspace {
                             .flex_none()
                             .w(px(28.))
                             .text_right()
-                            .text_size(px(12.))
+                            .text_size(ui::words(12.))
                             .text_color(theme.faint)
                             .child(ago(chat.mtime)),
                     )
@@ -1554,10 +1561,10 @@ impl Workspace {
             let label = div()
                 .px(px(14.))
                 .pb(px(6.))
-                .text_size(px(12.))
+                .text_size(ui::words(12.))
                 .text_color(theme.faint)
                 .child("Pick up where you left off");
-            div().text_size(px(13.)).child(label).children(rows)
+            div().text_size(ui::words(13.)).child(label).children(rows)
         })
     }
 
@@ -1578,7 +1585,7 @@ impl Workspace {
                     .p(px(5.))
                     .pl_2()
                     .glass(Glass::Card, 12., &theme)
-                    .text_size(px(12.))
+                    .text_size(ui::words(12.))
                     .text_color(theme.text)
                     .child(picture.unwrap_or_else(|| ui::file_icon(&attachment.name, &theme).into_any_element()))
                     .child(div().max_w(px(180.)).truncate().child(attachment.name.clone()))
@@ -2122,8 +2129,8 @@ impl Render for Workspace {
                 .px_4()
                 .py_3()
                 .glass(Glass::Menu, 14., &theme)
-                .text_size(px(13.))
-                .line_height(px(19.))
+                .text_size(ui::words(13.))
+                .line_height(ui::words(19.))
                 .text_color(theme.text)
                 .cursor_pointer()
                 .on_click(cx.listener(|this, _, _, cx| {
@@ -2318,7 +2325,8 @@ impl Render for Workspace {
             // It is laid out as large as it will be, and shows as much as there is room for.
             let inner = div().w(px(to.w)).h(px(to.h)).flex().flex_col().children(head).children(content).children(foot);
             let inner = inner.relative().children(over).when(is_dim, |d| d.opacity(1. - dims));
-            let stack = placed(one.now).id(("stack", ix)).overflow_hidden().text_size(px(13.)).text_color(theme.text);
+            let stack =
+                placed(one.now).id(("stack", ix)).overflow_hidden().text_size(ui::words(13.)).text_color(theme.text);
             let stack = stack.when(has_cards && one.stack.layer.is_none(), |d| {
                 d.rounded(px(RADIUS)).bg(theme.canvas.opacity(1. - page_through)).border_1().border_color(
                     if used.as_deref() == Some(one.stack.shown()) { theme.text.opacity(0.2) } else { theme.hairline },

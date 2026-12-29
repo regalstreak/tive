@@ -168,7 +168,7 @@ impl Workspace {
                 .items_center()
                 .gap(px(12.))
                 .glass(Glass::Menu, 13., &theme)
-                .text_size(px(12.5))
+                .text_size(ui::words(12.5))
                 .text_color(theme.text)
                 .child(ui::dot(theme.working))
                 .child(

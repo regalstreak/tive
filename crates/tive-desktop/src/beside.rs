@@ -55,7 +55,7 @@ impl Render for Dragged {
             .px_3()
             .py(px(6.))
             .glass(Glass::Menu, 9., &theme)
-            .text_size(px(13.))
+            .text_size(ui::words(13.))
             .text_color(theme.text)
             .truncate()
             .child(self.title.clone())
@@ -72,7 +72,7 @@ pub fn fades(theme: &Theme) -> [gpui::Div; 2] {
             linear_color_stop(theme.canvas, solid_at),
         ))
     };
-    [fade(0., 1.).top_0().h(px(28.)), fade(180., 36. / height).bottom_0().h(px(height)).rounded_b(px(RADIUS - 1.))]
+    [fade(0., 1.).top_0().h(ui::row(28.)), fade(180., 36. / height).bottom_0().h(px(height)).rounded_b(px(RADIUS - 1.))]
 }
 
 /// What a chat is taken by, in its header.
@@ -99,7 +99,7 @@ pub fn stand_in(typed: String, theme: &Theme) -> gpui::Div {
             .flex()
             .items_center()
             .glass(Glass::Card, STAND_IN / 2., theme)
-            .text_size(px(13.5))
+            .text_size(ui::words(13.5))
             .text_color(if typed.is_empty() { theme.faint } else { theme.muted })
             .cursor_text()
             .child(div().min_w_0().truncate().child(if typed.is_empty() { "Message".into() } else { typed })),
@@ -383,7 +383,7 @@ impl Workspace {
             .flex()
             .items_center()
             .gap_2()
-            .text_size(px(13.))
+            .text_size(ui::words(13.))
             .text_color(theme.faint)
             .on_mouse_down(MouseButton::Left, drag_window)
             .child(

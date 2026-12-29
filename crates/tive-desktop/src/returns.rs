@@ -92,7 +92,8 @@ impl Workspace {
                 };
                 let folder = one.folder.trim_end_matches(['/', '\\']).rsplit(['/', '\\']).next().unwrap_or_default();
                 let color = if one.comes == "program" { theme.added } else { theme.faint };
-                let what = div().max_w(px(260.)).truncate().text_size(px(12.5)).text_color(theme.muted).child(what);
+                let what =
+                    div().max_w(px(260.)).truncate().text_size(ui::words(12.5)).text_color(theme.muted).child(what);
                 crate::settings::row(
                     ui::icon("terminal", &theme).text_color(color),
                     format!("{} in {folder}", one.name),

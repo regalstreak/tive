@@ -99,7 +99,7 @@ pub fn more_below(list: &UniformListScrollHandle, theme: &Theme) -> gpui::Div {
     }
     let end = theme.gray(if theme.dark { 0x0c0c0e } else { 0xfbfbfc });
     let fade = linear_gradient(180., linear_color_stop(end.opacity(0.), 0.), linear_color_stop(end, 1.));
-    gpui::div().absolute().left_0().right_0().bottom_0().h(px(34.)).rounded_b(px(12.)).bg(fade)
+    gpui::div().absolute().left_0().right_0().bottom_0().h(crate::ui::row(34.)).rounded_b(px(12.)).bg(fade)
 }
 
 /// Paints a rim whose light falls off from `top` to `side` on its way down.

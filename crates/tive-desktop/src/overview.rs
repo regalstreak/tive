@@ -70,7 +70,11 @@ impl Render for Card {
                         .child(div().truncate().text_color(theme.text).child(line.name.clone()))
                         .when(!line.about.is_empty(), |d| {
                             d.child(
-                                div().truncate().text_size(px(11.5)).text_color(theme.muted).child(line.about.clone()),
+                                div()
+                                    .truncate()
+                                    .text_size(ui::words(11.5))
+                                    .text_color(theme.muted)
+                                    .child(line.about.clone()),
                             )
                         }),
                 )
@@ -85,8 +89,8 @@ impl Render for Card {
             .gap(px(9.))
             .glass(Glass::Menu, 12., &theme)
             .font_family(crate::theme::SANS)
-            .text_size(px(12.5))
-            .line_height(px(17.))
+            .text_size(ui::words(12.5))
+            .line_height(ui::words(17.))
             .children(lines)
     }
 }
@@ -267,7 +271,7 @@ impl Workspace {
                         .flex()
                         .items_center()
                         .justify_center()
-                        .text_size(px(12.5))
+                        .text_size(ui::words(12.5))
                         .text_color(if is_chosen { theme.text } else { theme.muted })
                         .child(div().truncate().child(name)),
                 )

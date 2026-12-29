@@ -118,7 +118,7 @@ impl Workspace {
             div()
                 .id(("block-menu", ix))
                 .px(px(9.))
-                .h(px(28.))
+                .h(crate::ui::row(28.))
                 .flex()
                 .items_center()
                 .gap(px(10.))
@@ -126,7 +126,7 @@ impl Workspace {
                 .cursor_pointer()
                 .hover(move |s| s.bg(theme.active))
                 .child(div().flex_1().min_w_0().truncate().child(label))
-                .child(div().flex_none().text_size(px(12.)).text_color(theme.faint).child(key))
+                .child(div().flex_none().text_size(crate::ui::words(12.)).text_color(theme.faint).child(key))
                 .on_click(cx.listener(move |this, _, window, cx| this.do_in_block(&id, &does, window, cx)))
         });
         let menu = div()
@@ -137,7 +137,7 @@ impl Workspace {
             .p_1()
             .occlude()
             .glass(Glass::Menu, 12., &theme)
-            .text_size(px(13.))
+            .text_size(crate::ui::words(13.))
             .text_color(theme.text)
             .on_mouse_down_out(cx.listener(|this, _, _, cx| {
                 this.block_menu = None;
@@ -172,7 +172,8 @@ impl Workspace {
             })
             .collect();
         let line = div().flex_none().h(px(FOOT)).px(px(10.)).flex().items_center().gap(px(16.)).overflow_hidden();
-        let line = line.text_size(px(11.)).text_color(theme.faint).border_t_1().border_color(theme.hairline);
+        let line =
+            line.text_size(crate::ui::words(11.)).text_color(theme.faint).border_t_1().border_color(theme.hairline);
         let keys = all.into_iter().filter(|_| is_used).map(|(key, label)| {
             div().flex_none().flex().gap(px(6.)).child(div().text_color(theme.muted).child(key)).child(label)
         });
