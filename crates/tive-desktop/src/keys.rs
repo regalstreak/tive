@@ -358,6 +358,12 @@ const FIXED: &[&str] = &[
 ];
 
 impl Shortcut {
+    /// The keys it has unless someone chose others, as on a Mac.
+    #[cfg(test)]
+    pub fn usual(&self) -> &'static str {
+        self.keys
+    }
+
     pub fn icon(&self) -> &'static str {
         match self.id {
             "new-chat" | "beside" => "compose",

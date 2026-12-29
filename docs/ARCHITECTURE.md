@@ -474,6 +474,10 @@ with the bridge, and are the same on every device. The bridge keeps the last
   drawn meanwhile, so none has two sizes. Pages show a picture, chats their last words. The card of a tab is there as well.
 - **The hand anywhere in the window** (`Workspace::listen_to_hand`): the background of the window takes the mouse from what is below it, and
   the window itself is that, so moves, pinches and swipes are listened to from a canvas, before anyone else.
+- **The guide** is `GUIDE.md`, whose examples a test tries. `REFERENCE.md` and `COMMANDS.md` are made from the tables in the code:
+  `TIVE_WRITE_DOCS=1 cargo test` writes them again, and without it the test fails when they are old.
+- **The first page** (`first.rs`) comes once, where no `desktop.json` was. `bringing.rs` looks for the files of other terminals and turns those
+  of iTerm (by `plutil`) and kitty into what Ghostty would say, which `setup.rs` reads.
 - **Languages** (`lang.rs`). Words are written in English where they are said, and `tr` finds the translation by them; `{name}` stands for what
   differs. Buttons, hints, settings, fields and toasts go through it by themselves (`ui.rs`), other words need it. German is in
   `assets/languages`, others and one's own changes in `~/.tivecode/languages`. A test fails when a translated word is said no more, or

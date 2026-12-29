@@ -158,6 +158,7 @@ pub enum SettingsTab {
 
 /// The key of the quick window, while a new one is recorded.
 pub const QUICK_KEY: &str = "quick window";
+const GUIDE: &str = "https://github.com/regalstreak/tive/blob/plugins/docs/GUIDE.md";
 const NETWORK: &str = "https://github.com/regalstreak/tive/blob/plugins/docs/NETWORK.md";
 
 const TABS: [(SettingsTab, &str, &str); 10] = [
@@ -174,7 +175,7 @@ const TABS: [(SettingsTab, &str, &str); 10] = [
 ];
 
 /// Shortcuts by what they are about.
-const GROUPS: [(&str, &[&str]); 5] = [
+pub const GROUPS: [(&str, &[&str]); 5] = [
     (
         "Chats",
         &[
@@ -1466,6 +1467,13 @@ impl Workspace {
                 Some("Copies what helps to find out: versions, what runs, and the end of the log. No keys, and nothing from your chats".into()),
                 ui::button("copy-report", "Copy a report", &theme)
                     .on_click(cx.listener(|this, _, _, cx| this.request(json!({"type": "report"}), cx))),
+                &theme,
+            )
+            .into_any_element(),
+            ui::setting(
+                "How to use Tive",
+                Some("A guide, with every key, setting and command".into()),
+                ui::button("guide", "Read", &theme).on_click(|_, _, cx| cx.open_url(GUIDE)),
                 &theme,
             )
             .into_any_element(),

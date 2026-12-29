@@ -742,6 +742,35 @@ pub fn on(tool: &str) -> String {
     find(tool).map_or_else(all, one)
 }
 
+/// `docs/COMMANDS.md`, made from the same table.
+#[cfg(test)]
+fn markdown() -> String {
+    let mut said = String::from(
+        "# The command `tive`\n\nMade from the table that `tive help` goes by; a test keeps it so. `--json` with any of them gives one value for a program.\n",
+    );
+    let mut groups: Vec<&str> = Vec::new();
+    COMMANDS.iter().for_each(|one| {
+        if !groups.contains(&one.group) {
+            groups.push(one.group)
+        }
+    });
+    for group in groups {
+        said += &format!("\n## {group}\n");
+        for one in COMMANDS.iter().filter(|one| one.group == group) {
+            said += &format!("\n### `tive {}`\n\n{}\n\n```\n", one.tool, one.about);
+            one.usage.iter().for_each(|line| said += &format!("tive {line}\n"));
+            said += "```\n";
+            if !one.more.is_empty() {
+                said += "\n";
+                one.more.iter().for_each(|line| said += &format!("{line}\n"));
+            }
+            said += &format!("\nAs in `{}`\n", one.example);
+        }
+    }
+    said += &format!("\n## How it ends\n\n```\n{}\n```\n", EXITS.trim());
+    said
+}
+
 /// How many letters are wrong, missing, too many or swapped with the next.
 pub fn apart(a: &str, b: &str) -> usize {
     let (a, b): (Vec<char>, Vec<char>) = (a.chars().collect(), b.chars().collect());
@@ -818,6 +847,19 @@ pub fn no_such(tool: &str, action: &str) -> anyhow::Error {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_commands_are_what_the_table_says() {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/COMMANDS.md");
+        if std::env::var_os("TIVE_WRITE_DOCS").is_some() {
+            std::fs::write(&path, markdown()).unwrap();
+        }
+        let have = std::fs::read_to_string(&path).unwrap_or_default().replace("\r\n", "\n");
+        assert!(
+            have == markdown(),
+            "docs/COMMANDS.md is old: TIVE_WRITE_DOCS=1 cargo test -p tive-bridge commands_are"
+        );
+    }
 
     #[test]
     fn each_action_says_how_it_is_written() {

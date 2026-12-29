@@ -18,6 +18,8 @@ can, and are always encrypted.
 
 For a server or another computer: `docs/SERVER.md`.
 
+`docs/GUIDE.md` is how to use it, `docs/REFERENCE.md` has every key and setting, `docs/COMMANDS.md` the command `tive`.
+
 Sessions you start with `pi` in a terminal show up in the app too.
 
 ## Plugins

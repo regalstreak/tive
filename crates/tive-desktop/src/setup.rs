@@ -304,6 +304,45 @@ fn template(prefs: &Prefs) -> String {
     text
 }
 
+/// `docs/REFERENCE.md`: every action, key and setting, out of the tables that the app goes by.
+#[cfg(test)]
+fn reference() -> String {
+    let prefs = Prefs::default();
+    let mut said = String::from(
+        "# Actions, keys and settings\n\nMade from the tables in the code; a test keeps it so. `GUIDE.md` shows how to use them.\n\n\
+         ## Actions\n\nA name is what `keys.conf`, `tive action NAME` and agents use. Keys are those of a Mac; elsewhere Ctrl stands for cmd.\n\
+         Agents ask first, and can only do those marked so.\n",
+    );
+    for (title, ids) in crate::settings::GROUPS {
+        said += &format!("\n### {title}\n\n| Name | What it does | Keys | Agents |\n|---|---|---|---|\n");
+        for one in ids.iter().filter_map(|id| keys::find(id)) {
+            let keys = if one.usual().is_empty() { String::new() } else { format!("`{}`", one.usual()) };
+            let agents = if crate::actions::is_for_agents(one.id) { "yes" } else { "" };
+            said += &format!("| `{}` | {} | {keys} | {agents} |\n", one.id, one.label);
+        }
+    }
+    said += "\n### Told something\n\n| Name | What it does | What follows it | Agents |\n|---|---|---|---|\n";
+    for one in crate::actions::TELLINGS {
+        let agents = if crate::actions::is_for_agents(one.id) { "yes" } else { "" };
+        said += &format!("| `{}` | {} | {} | {agents} |\n", one.id, one.label, one.takes);
+    }
+    said += "\n## Settings\n\nFor `settings.conf` as `name = value`, and `tive action set NAME VALUE`. A switch also takes `toggle` there.\n\n\
+             | Name | What it is | Values | Usual |\n|---|---|---|---|\n";
+    let all = json!(prefs);
+    for one in SETTINGS {
+        let values = match &one.kind {
+            Kind::Switch => "on, off".to_owned(),
+            Kind::Number(least, most) => format!("{least} to {most}"),
+            Kind::One(all) => all.iter().map(|(name, _)| *name).collect::<Vec<_>>().join(", "),
+            Kind::Colour => ACCENTS.iter().map(|(name, ..)| name.to_lowercase()).collect::<Vec<_>>().join(", "),
+            Kind::Text => "text".to_owned(),
+        };
+        let usual = written(one, &all[one.key]);
+        said += &format!("| `{}` | {} | {values} | {usual} |\n", one.name, one.about);
+    }
+    said
+}
+
 // --- to take along ---
 
 const SETTINGS_PART: &str = "[settings]";
@@ -683,6 +722,35 @@ impl Workspace {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_reference_is_what_the_tables_say() {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/REFERENCE.md");
+        if std::env::var_os("TIVE_WRITE_DOCS").is_some() {
+            std::fs::write(&path, reference()).unwrap();
+        }
+        let have = std::fs::read_to_string(&path).unwrap_or_default().replace("\r\n", "\n");
+        assert!(
+            have == reference(),
+            "docs/REFERENCE.md is old: TIVE_WRITE_DOCS=1 cargo test -p tive-desktop reference"
+        );
+    }
+
+    /// What the guide shows has to work.
+    #[test]
+    fn the_examples_of_the_guide_are_right() {
+        let guide = include_str!("../../../docs/GUIDE.md").replace("\r\n", "\n");
+        let examples: Vec<_> = guide.split("```conf\n").skip(1).filter_map(|rest| rest.split("```").next()).collect();
+        let [keys, settings] = examples[..] else { panic!("one of keys and one of settings") };
+        let file = KeyFile::read(keys);
+        assert!(file.problems.is_empty() && file.lines.len() > 8, "{:?}", file.problems);
+        let (set, problems) = read(settings);
+        assert!(problems.is_empty() && set.len() > 3, "{problems:?}");
+        for action in guide.lines().filter_map(|line| line.strip_prefix("tive action ")) {
+            let action = action.split('#').next().unwrap_or_default();
+            assert!(crate::actions::named(action).is_ok(), "{action}");
+        }
+    }
 
     #[test]
     fn settings_are_read_and_mistakes_have_their_line() {

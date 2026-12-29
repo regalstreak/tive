@@ -99,6 +99,11 @@ const FOR_AGENTS: &[&str] = &[
     "tab-menu",
 ];
 
+#[cfg(test)]
+pub fn is_for_agents(id: &str) -> bool {
+    FOR_AGENTS.contains(&id)
+}
+
 /// The action that some words name, such as `new-chat` or `tab 2`.
 pub fn named(words: &str) -> Result<Box<dyn Action>, String> {
     let (id, said) = words.trim().split_once(char::is_whitespace).unwrap_or((words.trim(), ""));
