@@ -1740,6 +1740,7 @@ impl Workspace {
                 if !this.find_in_file(true) {
                     this.show_toast("Edit a file first".into(), cx);
                 }
+                cx.notify();
             }))
             .on_action(cx.listener(|this, _: &keys::OwnLogins, window, cx| this.toggle_own_logins(window, cx)))
             .on_action(cx.listener(|this, _: &keys::TypeInAll, window, cx| this.type_in_all(window, cx)))
@@ -1750,6 +1751,7 @@ impl Workspace {
                 if !this.find_in_file(false) {
                     this.show_find(window, cx);
                 }
+                cx.notify();
             }))
             .on_action(cx.listener(|this, _: &NextWaiting, window, cx| this.next_waiting(window, cx)))
             .on_action(cx.listener(|this, _: &Dictate, window, cx| this.toggle_voice(window, cx)))

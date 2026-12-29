@@ -268,15 +268,22 @@ fn here(keys: &str) -> String {
     if cfg!(mac) || keys.is_empty() {
         return keys.to_owned();
     }
-    let keys = match keys {
+    let keys = with_ctrl(keys);
+    Keystroke::parse_with_os(&keys, HERE).map_or(keys, |keystroke| keystroke.unparse(HERE))
+}
+
+/// The keys of a Mac for a keyboard without ⌘.
+fn with_ctrl(keys: &str) -> String {
+    match keys {
+        // As everywhere there. With Ctrl for both, it would take the search.
+        "ctrl-cmd-f" => "f11".to_owned(),
         // Ctrl and D ends what runs in a terminal, and Shift alone leaves too little.
         "cmd-d" => "ctrl-alt-d".to_owned(),
         "cmd-shift-d" => "ctrl-alt-shift-d".to_owned(),
         // Pastes in terminals.
         "cmd-shift-v" => "ctrl-alt-v".to_owned(),
         keys => keys.replace("cmd", "ctrl"),
-    };
-    Keystroke::parse_with_os(&keys, HERE).map_or(keys, |keystroke| keystroke.unparse(HERE))
+    }
 }
 
 /// `⇧⌘K` on a Mac, `Ctrl+Shift+K` elsewhere.
@@ -582,6 +589,22 @@ mod tests {
             assert_eq!(parsed.unparse(OperatingSystem::Mac), shortcut.keys);
             assert!(!seen.contains(&shortcut.keys), "{} is taken", shortcut.keys);
             seen.push(shortcut.keys);
+        }
+    }
+
+    #[test]
+    fn nor_do_they_where_ctrl_stands_for_command() {
+        let mut seen: Vec<(gpui::Modifiers, String, &str)> = Vec::new();
+        for (id, keys) in FIXED.iter().map(|keys| ("fixed", *keys)).chain(SHORTCUTS.iter().map(|s| (s.id, s.keys))) {
+            let keys = with_ctrl(keys);
+            if keys.is_empty() {
+                continue;
+            }
+            assert!(keys.matches("ctrl").count() < 2, "{id} has Ctrl twice");
+            let keys = Keystroke::parse_with_os(&keys, OperatingSystem::Linux).unwrap();
+            let taken = seen.iter().find(|(held, key, _)| (*held, key) == (keys.modifiers, &keys.key));
+            assert!(taken.is_none(), "{id} has the keys of {}", taken.unwrap().2);
+            seen.push((keys.modifiers, keys.key, id));
         }
     }
 }

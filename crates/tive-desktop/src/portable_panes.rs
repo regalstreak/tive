@@ -8,7 +8,7 @@ use std::sync::Arc;
 use futures::channel::mpsc::UnboundedSender;
 use gpui::{
     App, Bounds, Entity, FocusHandle, Focusable as _, IntoElement, KeyDownEvent, Modifiers, MouseButton, ObjectFit,
-    Pixels, Point, RenderImage, Window, div, img, prelude::*, px,
+    Pixels, Point, RenderImage, ScrollHandle, Window, div, img, prelude::*, px,
 };
 use serde_json::{Value, json};
 
@@ -25,6 +25,12 @@ pub struct Editor {
     wants_keyboard: Cell<bool>,
     has_keyboard: Cell<bool>,
     text_size: Cell<f32>,
+    wants_find: Cell<bool>,
+    /// Someone is done with it.
+    ends_find: Rc<Cell<bool>>,
+    /// What is looked for, and what goes in its place.
+    finding: RefCell<Option<(Entity<TextInput>, Entity<TextInput>)>>,
+    scroll: ScrollHandle,
 }
 
 impl Editor {
@@ -42,6 +48,10 @@ impl Editor {
             wants_keyboard: Cell::new(false),
             has_keyboard: Cell::new(false),
             text_size: Cell::new(12.),
+            wants_find: Cell::new(false),
+            ends_find: Rc::default(),
+            finding: RefCell::default(),
+            scroll: ScrollHandle::new(),
         })
     }
 
@@ -54,9 +64,10 @@ impl Editor {
         *self.start.borrow_mut() = Some(text.to_owned());
     }
 
-    /// Not here yet.
+    /// Opens the bar above the text, or closes it.
     pub fn find(&self, _: bool) -> bool {
-        false
+        self.wants_find.set(true);
+        true
     }
 
     pub fn undo(&self, _: bool) {}
@@ -65,8 +76,9 @@ impl Editor {
         self.is_visible.set(visible);
     }
 
+    /// Or it gets it as soon as it is drawn.
     pub fn has_keyboard(&self) -> bool {
-        self.is_visible.get() && self.has_keyboard.get()
+        self.is_visible.get() && (self.has_keyboard.get() || self.wants_keyboard.get() || self.wants_find.get())
     }
 
     pub fn focus(&self) {
@@ -74,7 +86,8 @@ impl Editor {
     }
 
     fn element(&self, window: &mut Window, cx: &mut App) -> impl IntoElement + use<> {
-        let input = self.input.borrow().clone().unwrap_or_else(|| {
+        let known = self.input.borrow().clone();
+        let input = known.unwrap_or_else(|| {
             let input = cx.new(|cx| TextInput::new("", "", cx).multiline());
             let text = self.text.clone();
             let changes = cx.observe(&input, move |input, cx| *text.borrow_mut() = input.read(cx).text().to_owned());
@@ -89,11 +102,91 @@ impl Editor {
         if self.wants_keyboard.take() {
             window.focus(&focus, cx);
         }
-        self.has_keyboard.set(focus.is_focused(window));
-        let page = div().id("editor").size_full().overflow_y_scroll().px(px(14.)).py(px(8.));
-        let page = page.text_color(crate::theme::Theme::new(window.appearance()).text);
+        let bar = self.find_bar(&input, window, cx);
+        let fields = self.finding.borrow().clone();
+        let in_bar = fields
+            .is_some_and(|(find, with)| [find, with].iter().any(|field| field.focus_handle(cx).is_focused(window)));
+        self.has_keyboard.set(in_bar || focus.is_focused(window));
+        let page = div().id("editor").flex_1().min_h_0().overflow_y_scroll().track_scroll(&self.scroll);
+        let page = page.px(px(14.)).py(px(8.)).text_color(crate::theme::Theme::new(window.appearance()).text);
         let size = self.text_size.get();
-        page.text_size(px(size)).line_height(px((size * 1.5).round())).font_family(crate::theme::MONO).child(input)
+        let page = page.text_size(px(size)).line_height(px((size * 1.5).round())).font_family(crate::theme::MONO);
+        div().size_full().flex().flex_col().children(bar).child(page.child(input))
+    }
+
+    /// Search and replace, as the system has it on a Mac.
+    fn find_bar(&self, input: &Entity<TextInput>, window: &mut Window, cx: &mut App) -> Option<gpui::Div> {
+        use crate::input::InputEvent;
+        let theme = crate::theme::Theme::new(window.appearance());
+        if self.ends_find.take() {
+            self.finding.take();
+            window.focus(&input.focus_handle(cx), cx);
+        }
+        if self.wants_find.take() {
+            let known = self.finding.borrow().clone();
+            let (find, with) = known.unwrap_or_else(|| {
+                let find = cx.new(|cx| TextInput::new("Find", "", cx).selecting_all());
+                let with = cx.new(|cx| TextInput::new("Replace with", "", cx));
+                let (text, scroll, ends) = (input.clone(), self.scroll.clone(), self.ends_find.clone());
+                cx.subscribe(&find, move |find, event, cx| match event {
+                    InputEvent::Submit | InputEvent::Down => step(&find, &text, 1, &scroll, cx),
+                    InputEvent::Up => step(&find, &text, -1, &scroll, cx),
+                    InputEvent::Cancel => {
+                        ends.set(true);
+                        cx.refresh_windows();
+                    }
+                    _ => {}
+                })
+                .detach();
+                (find, with)
+            });
+            window.focus(&find.focus_handle(cx), cx);
+            *self.finding.borrow_mut() = Some((find, with));
+        }
+        let (find, with) = self.finding.borrow().clone()?;
+        let words = find.read(cx).text().to_owned();
+        let count = crate::find::places(input.read(cx).text(), &words).len();
+        let says = if words.is_empty() { String::new() } else { format!("{count} found") };
+        let button = |id: &'static str, label: &'static str| {
+            crate::ui::button(id, label, &theme).flex_none().h(px(24.)).text_size(px(12.))
+        };
+        let [next, one, all] = [(); 3].map(|()| (find.clone(), with.clone(), input.clone(), self.scroll.clone()));
+        let bar = div().flex_none().px(px(8.)).py(px(5.)).flex().items_center().gap(px(5.)).text_size(px(12.));
+        let field = |input: &Entity<TextInput>| crate::ui::field(input, &theme).py(px(2.));
+        Some(
+            bar.child(div().flex_1().min_w_0().child(field(&find)))
+                .child(div().flex_1().min_w_0().child(field(&with)))
+                .child(div().flex_none().text_color(theme.faint).child(says))
+                .child(button("find-next", "Next").on_click(move |_, _, cx| step(&next.0, &next.2, 1, &next.3, cx)))
+                .child(button("replace-one", "Replace").on_click(move |_, _, cx| {
+                    let (words, new) = (one.0.read(cx).text().to_owned(), one.1.read(cx).text().to_owned());
+                    one.2.update(cx, |input, cx| input.replace_chosen(&words, &new, cx));
+                    step(&one.0, &one.2, 1, &one.3, cx);
+                }))
+                .child(button("replace-all", "All").on_click(move |_, _, cx| {
+                    let (words, new) = (all.0.read(cx).text().to_owned(), all.1.read(cx).text().to_owned());
+                    all.2.update(cx, |input, cx| input.replace_all(&words, &new, cx));
+                }))
+                .child({
+                    let ends = self.ends_find.clone();
+                    crate::ui::icon_button("find-ends", "close", &theme).size(px(22.)).on_click(move |_, _, cx| {
+                        ends.set(true);
+                        cx.refresh_windows();
+                    })
+                }),
+        )
+    }
+}
+
+/// To the next place with the words, or the one before, and round at the ends.
+fn step(find: &Entity<TextInput>, input: &Entity<TextInput>, by: isize, scroll: &ScrollHandle, cx: &mut App) {
+    let words = find.read(cx).text().to_owned();
+    input.update(cx, |input, cx| input.choose_next(&words, by, cx));
+    // A little above the middle, or not at all if it is in sight.
+    let (Some(top), room) = (input.read(cx).cursor_top(), f32::from(scroll.bounds().size.height)) else { return };
+    let above = -f32::from(scroll.offset().y);
+    if top < above || top > above + room - 30. {
+        scroll.set_offset(gpui::point(px(0.), px(-(top - room * 0.4).max(0.))));
     }
 }
 

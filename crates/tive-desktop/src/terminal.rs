@@ -161,6 +161,8 @@ pub struct Terminal {
     scrolled: f32,
     /// By this part of a line everything is drawn higher, as fingers scroll by less than one.
     rise: f32,
+    /// Lines that the steps of a mouse wheel still have to go.
+    glides: f32,
     /// Drawn smaller, text and all, while it comes or goes.
     zoom: f32,
     /// The text size, from the settings, set as it is drawn.
@@ -224,6 +226,7 @@ impl Terminal {
             selecting: false,
             scrolled: 0.,
             rise: 0.,
+            glides: 0.,
             zoom: 1.,
             size: TEXT,
             tall: 1.42,
@@ -566,18 +569,42 @@ impl Terminal {
         }
     }
 
+    fn scroll_by(&mut self, lines: f32) {
+        use alacritty_terminal::grid::Dimensions as _;
+        let grid = self.engine.term.grid();
+        let (now, most) = (grid.display_offset() as i32, grid.history_size() as f32);
+        let to = (now as f32 - self.rise + lines).clamp(0., most);
+        // The line that is only partly in sight is the first one.
+        let whole = to.ceil();
+        self.rise = if whole - to < 0.02 { 0. } else { whole - to };
+        self.engine.term.scroll_display(Scroll::Delta(whole as i32 - now));
+    }
+
+    /// A part of what the wheel asked for, with every frame.
+    fn glide(&mut self, window: &mut Window) {
+        if self.glides == 0. {
+            return;
+        }
+        let step = if self.glides.abs() < 0.05 { self.glides } else { self.glides * 0.3 };
+        self.glides -= step;
+        self.scroll_by(step);
+        if self.glides != 0. {
+            window.request_animation_frame();
+        }
+    }
+
     fn scroll(&mut self, event: &ScrollEvent, cx: &mut Context<Self>) {
         cx.stop_propagation();
         let by = f32::from(event.delta.pixel_delta(px(line(self.size, self.tall))).y) / line(self.size, self.tall);
         if !self.engine.is_full_screen() && (!self.engine.takes_mouse() || event.modifiers.shift) {
-            use alacritty_terminal::grid::Dimensions as _;
-            let grid = self.engine.term.grid();
-            let (now, most) = (grid.display_offset() as i32, grid.history_size() as f32);
-            let to = (now as f32 - self.rise + by).clamp(0., most);
-            // The line that is only partly in sight is the first one.
-            let whole = to.ceil();
-            self.rise = if whole - to < 0.02 { 0. } else { whole - to };
-            self.engine.term.scroll_display(Scroll::Delta(whole as i32 - now));
+            // Fingers lead it themselves; a wheel goes in steps, which are made smooth.
+            match event.delta {
+                gpui::ScrollDelta::Lines(_) if !cx.reduce_motion() => self.glides += by,
+                _ => {
+                    self.glides = 0.;
+                    self.scroll_by(by);
+                }
+            }
             return cx.notify();
         }
         self.scrolled += by;
@@ -724,7 +751,7 @@ impl Terminal {
         };
         if let Some(page) = page.filter(|_| !self.engine.is_full_screen()) {
             self.engine.term.scroll_display(page);
-            self.rise = 0.;
+            (self.rise, self.glides) = (0., 0.);
             cx.stop_propagation();
             return cx.notify();
         }
@@ -837,6 +864,7 @@ impl Render for Terminal {
         if self.finding.is_some() {
             self.engine.look_again();
         }
+        self.glide(window);
         // At the end there is nothing below, and so no part of a line.
         if self.engine.term.grid().display_offset() == 0 {
             self.rise = 0.;

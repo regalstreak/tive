@@ -314,6 +314,51 @@ impl TextInput {
         self.move_to(within(text, caret), cx);
     }
 
+    /// Chooses the next place with these words after what is chosen, or before it.
+    #[cfg(any(not(mac), test))]
+    pub fn choose_next(&mut self, words: &str, by: isize, cx: &mut Context<Self>) {
+        let places = crate::find::places(&self.text, words);
+        let next = match by > 0 {
+            true => places.iter().find(|place| place.start >= self.selected.end).or(places.first()),
+            false => places.iter().rev().find(|place| place.end <= self.selected.start).or(places.last()),
+        };
+        if let Some(next) = next {
+            (self.selected, self.reversed) = (next.clone(), false);
+            cx.notify();
+        }
+    }
+
+    /// Only what is one of the places, and not whatever else is chosen.
+    #[cfg(any(not(mac), test))]
+    pub fn replace_chosen(&mut self, words: &str, with: &str, cx: &mut Context<Self>) {
+        if crate::find::places(&self.text, words).contains(&self.selected) {
+            self.replace(self.selected.clone(), with, cx);
+        }
+    }
+
+    /// All of them at once, which is one step to undo.
+    #[cfg(any(not(mac), test))]
+    pub fn replace_all(&mut self, words: &str, with: &str, cx: &mut Context<Self>) {
+        let places = crate::find::places(&self.text, words);
+        if places.is_empty() {
+            return;
+        }
+        let (mut text, mut at) = (String::new(), 0);
+        for place in places {
+            text += &self.text[at..place.start];
+            text += with;
+            at = place.end;
+        }
+        text += &self.text[at..];
+        self.replace(0..self.text.len(), &text, cx);
+    }
+
+    /// How far down the cursor is, as it was drawn last.
+    #[cfg(not(mac))]
+    pub fn cursor_top(&self) -> Option<f32> {
+        Some(f32::from(self.layout.as_ref()?.position(self.cursor()).y))
+    }
+
     /// Of all its lines, as they were drawn last.
     #[cfg(not(mac))]
     pub fn height(&self) -> f32 {

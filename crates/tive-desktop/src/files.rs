@@ -211,6 +211,7 @@ impl Files {
 
     pub fn is_typing(&self, window: &Window, cx: &gpui::App) -> bool {
         gpui::Focusable::focus_handle(self.search.read(cx), cx).is_focused(window)
+            || self.editor().is_some_and(Editor::has_keyboard)
     }
 
     pub fn show_editor(&self, visible: bool) {
@@ -605,8 +606,12 @@ impl Workspace {
             shown.editing = true;
             editor.set_text(&shown.text);
             let editor = editor.clone();
-            // Once it is placed and visible.
-            window.on_next_frame(move |_, _| editor.focus());
+            // Ours takes it as it is drawn; that of the system has to be placed and visible first.
+            if cfg!(mac) {
+                window.on_next_frame(move |_, _| editor.focus());
+            } else {
+                editor.focus();
+            }
         }
         cx.notify();
     }
@@ -848,6 +853,16 @@ impl Workspace {
                     d.child(
                         small("edit-file", "Edit")
                             .on_click(cx.listener(|this, _, window, cx| this.edit_file(window, cx))),
+                    )
+                })
+                .when(!self.is_here(), |d| {
+                    let project = files.folder.clone().unwrap_or_default();
+                    let whole = Path::new(&project).join(&shown.path).to_string_lossy().into_owned();
+                    d.child(
+                        ui::icon_button("save-copy", "download", &theme)
+                            .size(px(24.))
+                            .tooltip(ui::tip_of("Save it to Downloads here"))
+                            .on_click(cx.listener(move |this, _, _, cx| this.save_copy(&whole, cx))),
                     )
                 })
                 .when(self.is_here(), |d| {

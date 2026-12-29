@@ -3,7 +3,7 @@
 //!
 //! `TIVE_KEYS` is a list of steps: a keystroke for GPUI (`cmd-k`), a keystroke
 //! through AppKit (`!cmd-k`), `=text_to_put` in the composer, `+/file/to/attach`,
-//! `scroll@x,y,by`, `rest@x,y`, `pinch@x,y,by`, `swipe@x,y,by`, `click@x,y` (or `,twice` or `,right`), `drag@x,y,to_x`, `visit@address`, `link@of_another_computer`, `echo@40` and `draw@40` to measure the terminal and the window, `js@script_for_the_page()`, `tap@x,y` and `type@some_text` by way of the system, `edit@text_of_the_open_file`, `page@/file.png` for a picture of the web page, `wait`, or with the `pictures` feature `shot@/file.png`.
+//! `scroll@x,y,by`, `rest@x,y`, `pinch@x,y,by`, `swipe@x,y,by`, `wheel@x,y,steps`, `click@x,y` (or `,twice` or `,right`), `drag@x,y,to_x`, `visit@address`, `link@of_another_computer`, `echo@40` and `draw@40` to measure the terminal and the window, `js@script_for_the_page()`, `tap@x,y` and `type@some_text` by way of the system, `edit@text_of_the_open_file`, `page@/file.png` for a picture of the web page, `wait`, or with the `pictures` feature `shot@/file.png`.
 
 use std::path::PathBuf;
 use std::time::Duration;
@@ -78,6 +78,17 @@ pub fn press_keys(workspace: Entity<Workspace>, window: &Window, cx: &mut App) {
                             }),
                         };
                         cx.update(|window, cx| window.dispatch_event(event, cx)).ok();
+                    }
+                    // The wheel of a mouse, by so many steps.
+                    _ if step.starts_with("wheel@") => {
+                        let mut at = step["wheel@".len()..].split(',').filter_map(|n| n.parse::<f32>().ok());
+                        let (x, y, by) = (at.next().unwrap_or(0.), at.next().unwrap_or(0.), at.next().unwrap_or(3.));
+                        let event = ScrollEvent {
+                            position: point(px(x), px(y)),
+                            delta: ScrollDelta::Lines(point(0., by)),
+                            ..Default::default()
+                        };
+                        cx.update(|window, cx| window.dispatch_event(PlatformInput::Scroll(event), cx)).ok();
                     }
                     #[cfg(feature = "pictures")]
                     _ if step.starts_with("shot@") => {
