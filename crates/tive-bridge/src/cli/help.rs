@@ -322,6 +322,36 @@ pub const COMMANDS: &[Command] = &[
         ],
     },
     Command {
+        tool: "app",
+        group: "Files for the user",
+        about: "The apps and phones that are connected right now, and asking one of them to show something.",
+        usage: &[
+            "app list",
+            "app show NAME BLOCK          brings a block in front there",
+            "app open NAME FILE|ADDRESS   opens it there",
+            "app tell NAME TEXT...        a line for whoever is at it",
+        ],
+        example: "tive app open mini localhost:3000",
+        more: &["NAME is that of the device or a part of it, or phone or computer if there is only one."],
+        actions: &["list", "show", "open", "tell"],
+    },
+    Command {
+        tool: "guest",
+        group: "The bridge",
+        about: "Apps of others, and web pages, that you let in. Each has a key of its own.",
+        usage: &[
+            "guest list",
+            "guest add NAME [--page https://…] [--acts]   prints its key, once",
+            "guest remove NAME|ID",
+        ],
+        example: "tive guest add Deck",
+        more: &[
+            "It sees your chats, terminals and files. With --acts it can use them as well, as you could.",
+            "It never gets at your keys, your settings, or who may come in. Agents cannot let anyone in.",
+        ],
+        actions: &["list", "add", "remove"],
+    },
+    Command {
         tool: "computer",
         group: "Other computers",
         about: "The other computers this one knows, how each is reached, and whether it is.",

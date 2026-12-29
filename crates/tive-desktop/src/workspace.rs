@@ -235,6 +235,7 @@ pub struct Workspace {
     /// Ports of the computer looked at that are ports here.
     pub forwards: crate::computers::Forwards,
     pub adding: Option<crate::computers::Adding>,
+    pub new_guest: Option<crate::guests::NewGuest>,
     /// Someone speaks, or did a moment ago.
     pub voice: Option<crate::voice::Voice>,
     /// The microphone was pressed before it was known what listens.
@@ -415,6 +416,7 @@ impl Workspace {
             refused: None,
             forwards: Default::default(),
             adding: None,
+            new_guest: None,
             voice: None,
             wants_voice: false,
             speech_key: None,
@@ -490,6 +492,8 @@ impl Workspace {
             match change {
                 Change::Toast(text) => self.show_toast(text, cx),
                 Change::TerminalClosed(id, name) => self.show_closed(id, &name, cx),
+                Change::Clients => cx.notify(),
+                Change::Asked(frame) if self.active == self.home => self.device_asked(&frame, window, cx),
                 Change::ProjectClosed(folder, name) => {
                     self.show_toast_with(format!("Closed {name}"), Some(ToastAct::UndoProject(folder)), cx);
                 }

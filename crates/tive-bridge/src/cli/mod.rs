@@ -8,6 +8,7 @@
 
 mod action;
 pub mod api;
+mod app;
 mod block;
 mod bridge;
 mod browser;
@@ -226,6 +227,8 @@ async fn command(mut words: Words, out: &Out) -> anyhow::Result<()> {
         }
     }
     match &*tool {
+        "app" => app::run(Bridge::connect().await?, words, out).await,
+        "guest" => app::guest(Bridge::connect().await?, words, out).await,
         "computer" => computer::run(words, out).await,
         "copy" => computer::copy(words, out).await,
         "forward" => computer::forward(words, out).await,

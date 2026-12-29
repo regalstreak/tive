@@ -6,6 +6,7 @@ mod attention;
 mod back;
 mod blocks;
 mod board;
+mod clients;
 mod comments;
 mod compare;
 mod events;
@@ -74,8 +75,6 @@ const TRANSCRIPT_TTL: Duration = Duration::from_secs(30 * 60);
 /// Chats nobody has open that stay in memory, so switching back is instant.
 const MAX_RESTING: usize = 4;
 const MAX_LISTED: usize = 300;
-/// What this bridge knows that older ones do not, for apps to ask before they use it.
-const CAN: [&str; 3] = ["layouts", "board", "block_call"];
 /// How long what an agent said about its plan is good for.
 const PLAN_AGE: Duration = Duration::from_secs(60);
 
@@ -112,6 +111,11 @@ pub enum Msg {
     Command {
         conn: u64,
         command: Value,
+    },
+    /// Of whoever just connected: not one of ours.
+    Guest {
+        conn: u64,
+        guest: crate::guests::Guest,
     },
     Disconnected {
         conn: u64,
@@ -271,6 +275,10 @@ struct Connection {
     paged: bool,
     /// Agents may use the browser in it.
     has_browser: bool,
+    /// What it said of itself.
+    who: Option<clients::Who>,
+    /// It is not one of ours, and may do less.
+    guest: Option<crate::guests::Guest>,
     /// An app with a window, and when that was in front last, as a number that goes up.
     app: u64,
     /// It can make pictures of views.
@@ -986,7 +994,17 @@ impl State {
             Msg::Connected { id, sender, local } => {
                 self.connections.insert(
                     id,
-                    Connection { sender, viewing: None, local, paged: false, has_browser: false, app: 0, draws: false },
+                    Connection {
+                        sender,
+                        viewing: None,
+                        local,
+                        paged: false,
+                        has_browser: false,
+                        who: None,
+                        guest: None,
+                        app: 0,
+                        draws: false,
+                    },
                 );
                 self.send(id, &self.hello());
                 self.send(id, &self.layouts.wire());
@@ -1001,10 +1019,21 @@ impl State {
                 self.send(id, &self.plugins.views());
                 self.send(id, &self.session_list());
             }
+            Msg::Guest { conn, guest } => {
+                if let Some(connection) = self.connections.get_mut(&conn) {
+                    connection.guest = Some(guest);
+                }
+                self.clients_changed();
+            }
+            Msg::Command { conn, command } if self.is_refused(conn, &command) => {}
             Msg::Command { conn, command } => self.command(conn, command, false),
             Msg::Disconnected { conn } => {
                 self.set_viewing(conn, None);
-                self.connections.remove(&conn);
+                let was_known =
+                    self.connections.remove(&conn).is_some_and(|one| one.who.is_some() || one.guest.is_some());
+                if was_known {
+                    self.clients_changed();
+                }
                 self.shells.disconnected(conn);
                 self.pages.disconnected(conn);
                 self.plugins.disconnected(conn);
@@ -1306,7 +1335,9 @@ impl State {
         hello["defaultCwd"] = json!(self.config.cwd);
         hello["protocol"] = 2.into();
         hello["paging"] = true.into();
-        hello["can"] = json!(CAN);
+        hello["can"] = tive_proto::features::names().collect();
+        hello["version"] = env!("CARGO_PKG_VERSION").into();
+        hello["name"] = crate::config::hostname().into();
         // It lets in other keys of a computer that was let in.
         hello["also"] = true.into();
         hello["home"] = json!(std::env::home_dir());
@@ -3548,6 +3579,7 @@ impl State {
                 "localId": command["localId"], "message": message})
         };
         if self.api_command(conn, &command)
+            || self.client_command(conn, &command)
             || self.prompt_command(conn, &command)
             || self.comment_command(conn, &command)
             || self.watch_command(conn, &command)

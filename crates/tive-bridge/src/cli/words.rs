@@ -43,6 +43,13 @@ impl Words {
     }
 
     /// All that is left, as one line.
+    /// Two words that belong together, as an array.
+    pub fn next_two(&mut self, one: &str, other: &str) -> anyhow::Result<serde_json::Value> {
+        let pair = [self.next(one)?, self.next(other)?];
+        self.nothing_left("help")?;
+        Ok(serde_json::json!(pair))
+    }
+
     pub fn rest(&mut self) -> String {
         self.0.join(" ")
     }

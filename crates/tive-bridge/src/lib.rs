@@ -20,6 +20,7 @@ mod ears;
 mod failure;
 mod files;
 mod git;
+pub mod guests;
 mod held;
 mod holder;
 mod hub;

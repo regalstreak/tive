@@ -42,6 +42,10 @@ pub enum Change {
     Layouts,
     /// One project's layout, changed here or on another device.
     Layout(Value),
+    /// Who is connected, or may be.
+    Clients,
+    /// Someone asks this device to do something: `do` is show, open or tell.
+    Asked(Value),
     /// All of a project was closed, by its folder and name. `undo` with that folder brings it back.
     ProjectClosed(String, String),
     /// Blocks came, went or are different, for an app that follows the board.
@@ -823,6 +827,33 @@ pub enum BlockKind {
     View,
 }
 
+/// A device or program that is connected.
+#[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq)]
+#[serde(default)]
+pub struct Connected {
+    pub device: String,
+    pub name: String,
+    /// computer, phone, tablet, command or app.
+    pub kind: String,
+    pub version: String,
+    pub since: i64,
+    pub windows: usize,
+    pub does: Vec<String>,
+    /// What it is too old for, in words.
+    pub lacks: Vec<String>,
+}
+
+/// An app of others that the user lets in.
+#[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq)]
+#[serde(default)]
+pub struct Guest {
+    pub id: String,
+    pub name: String,
+    /// Of a web page, where it may come from.
+    pub page: Option<String>,
+    pub acts: bool,
+}
+
 /// A page in the browser that belongs to the bridge.
 #[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq)]
 #[serde(default)]
@@ -1245,6 +1276,13 @@ pub struct Replica {
     pub layouts: Vec<Value>,
     /// The bridge keeps layouts, so the app follows it instead of its own settings.
     pub layouts_known: bool,
+    /// Who is connected to the bridge.
+    pub clients: Vec<Connected>,
+    /// Apps of others that may come in, and the key of one that was just made.
+    pub guests: Vec<Guest>,
+    pub guest_key: Option<(Guest, String, u64)>,
+    /// What this app says of itself on every connection.
+    introduction: Option<Value>,
     /// Every block there is, once `follows_board` was set before connecting.
     pub board: crate::board::Board,
     follows_board: bool,
@@ -1284,6 +1322,20 @@ impl Replica {
     /// One that wants to know of every block, also of those that are not in sight.
     pub fn following() -> Self {
         Self { follows_board: true, ..Self::default() }
+    }
+
+    /// What this device is, for the bridge and all others: its id and name, what
+    /// kind it is, and what it can be asked to do besides what every app knows.
+    pub fn introduce(&mut self, device: &str, name: &str, kind: &str, does: &[&str]) {
+        let features = tive_proto::features::names().map(str::to_owned);
+        let can: Vec<_> = features.chain(does.iter().map(|does| format!("do:{does}"))).collect();
+        self.introduction = Some(json!({"type": "introduce", "device": device, "name": name, "kind": kind,
+            "version": env!("CARGO_PKG_VERSION"), "can": can}));
+    }
+
+    /// What the bridge does not know that this app could use, in words.
+    pub fn lacks(&self) -> Vec<&'static str> {
+        tive_proto::features::lacking(self.can.iter().map(String::as_str))
     }
 
     /// Whether the bridge knows something that older ones do not.
@@ -1751,6 +1803,7 @@ impl Replica {
                 self.missing = parse(&frame["missing"]);
                 if kind == "hello" {
                     self.can = parse(&frame["can"]);
+                    self.outbox.extend(self.introduction.clone());
                     if self.follows_board && self.can("board") {
                         self.outbox.push(json!({"type": "board_follow"}));
                     }
@@ -1837,6 +1890,18 @@ impl Replica {
                 self.terminal_tabs = parse(&frame["tabs"]);
                 vec![Change::Terminals]
             }
+            "clients" => {
+                self.clients = parse(&frame["clients"]);
+                vec![Change::Clients]
+            }
+            "guests" => {
+                self.guests = parse(&frame["guests"]);
+                self.guest_key = frame["key"]
+                    .as_str()
+                    .map(|key| (parse(&frame["added"]), key.to_owned(), frame["port"].as_u64().unwrap_or_default()));
+                vec![Change::Clients]
+            }
+            "device_asked" => vec![Change::Asked(frame)],
             "project_closed" => vec![Change::ProjectClosed(parse(&frame["folder"]), parse(&frame["name"]))],
             "board" | "board_changed" => {
                 self.board.hear(&frame);

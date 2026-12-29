@@ -5,6 +5,7 @@
 //! invent identity or ordering.
 
 pub mod address;
+pub mod features;
 pub mod link;
 mod message;
 pub mod patch;

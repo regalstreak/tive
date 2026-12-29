@@ -306,6 +306,7 @@ impl Workspace {
                     }
                     if tab == SettingsTab::Devices {
                         this.request(serde_json::json!({"type": "devices"}), cx);
+                        this.request(serde_json::json!({"type": "guests"}), cx);
                     } else {
                         this.stop_pairing(cx);
                     }

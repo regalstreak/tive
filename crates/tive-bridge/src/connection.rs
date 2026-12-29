@@ -20,6 +20,7 @@ use tokio_tungstenite::tungstenite::protocol::{Role, WebSocketConfig};
 use tokio_tungstenite::tungstenite::{Message, Utf8Bytes};
 
 use crate::config::Config;
+use crate::guests::Guest;
 use crate::hub::{Hub, Msg};
 
 const HEAD_LIMIT: usize = 64 * 1024;
@@ -50,12 +51,10 @@ pub struct Request {
 }
 
 impl Request {
-    /// Browsers say which site asks, and none has any business here. Another host
-    /// is a site whose name was made to lead to this computer.
-    fn is_from_a_site(&self, port: u16) -> bool {
+    /// Another host is a site whose name was made to lead to this computer.
+    fn is_for_us(&self, port: u16) -> bool {
         let ours = ["127.0.0.1", "localhost", "[::1]"].map(|host| format!("{host}:{port}"));
-        let is_ours = self.headers.get("host").is_some_and(|host| ours.contains(&host.to_lowercase()));
-        !is_ours || self.headers.contains_key("origin")
+        self.headers.get("host").is_some_and(|host| ours.contains(&host.to_lowercase()))
     }
 
     pub fn field(&self, name: &str) -> &str {
@@ -64,6 +63,10 @@ impl Request {
 
     pub fn header(&self, name: &str) -> Option<&str> {
         self.headers.get(name).map(String::as_str)
+    }
+
+    fn is_upgrade(&self) -> bool {
+        self.header("upgrade").is_some_and(|to| to.eq_ignore_ascii_case("websocket"))
     }
 
     fn token(&self) -> &str {
@@ -136,12 +139,20 @@ pub async fn listen(config: Arc<Config>, hub: Hub, health: watch::Receiver<Healt
             let (config, hub, health) = (config.clone(), hub.clone(), health.clone());
             tokio::spawn(async move {
                 let Ok(request) = read_request(&mut stream).await else { return };
-                if request.is_from_a_site(config.port) {
+                // Browsers say which site asks. None has any business here, but for those that
+                // the user let in, each with a key of its own.
+                let from = request.header("origin");
+                let guest = crate::guests::admit(&config.state_dir, request.token(), from);
+                if !request.is_for_us(config.port) || (from.is_some() && guest.is_none()) {
                     return respond(&mut stream, "403 Forbidden", &json!({"error": "not for websites"})).await;
                 }
                 let state = health.borrow().clone();
                 let allowed = config.allows(request.token());
-                let upgrading = request.headers.get("upgrade").is_some_and(|u| u.eq_ignore_ascii_case("websocket"));
+                if let Some(guest) = guest.filter(|_| state.held && request.is_upgrade()) {
+                    upgrade(stream, request, hub, Some(guest)).await.ok();
+                    return;
+                }
+                let upgrading = request.is_upgrade();
                 if !upgrading && matches!(&*request.path, "/" | "/health") {
                     let status = if state.held { "200 OK" } else { "409 Conflict" };
                     if !allowed {
@@ -183,7 +194,7 @@ pub async fn listen(config: Arc<Config>, hub: Hub, health: watch::Receiver<Healt
                 if !upgrading {
                     return respond(&mut stream, "404 Not Found", &json!({"error": "not found"})).await;
                 }
-                upgrade(stream, request, hub).await.ok();
+                upgrade(stream, request, hub, None).await.ok();
             });
         }
     });
@@ -216,7 +227,7 @@ async fn hooked<S: AsyncRead + AsyncWrite + Unpin>(mut stream: S, request: &Requ
     respond(&mut stream, status, &said).await;
 }
 
-async fn upgrade<S>(mut stream: S, request: Request, hub: Hub) -> io::Result<()>
+async fn upgrade<S>(mut stream: S, request: Request, hub: Hub, guest: Option<Guest>) -> io::Result<()>
 where
     S: AsyncRead + AsyncWrite + Unpin + Send + 'static,
 {
@@ -232,15 +243,18 @@ where
     stream.write_all(head.as_bytes()).await?;
     let limits = WebSocketConfig::default().max_message_size(Some(MESSAGE_LIMIT)).max_frame_size(Some(MESSAGE_LIMIT));
     let socket = WebSocketStream::from_partially_read(stream, request.rest, Role::Server, Some(limits)).await;
-    serve(socket, hub).await;
+    serve(socket, hub, guest).await;
     Ok(())
 }
 
-async fn serve<S: AsyncRead + AsyncWrite + Unpin>(mut socket: WebSocketStream<S>, hub: Hub) {
+async fn serve<S: AsyncRead + AsyncWrite + Unpin>(mut socket: WebSocketStream<S>, hub: Hub, guest: Option<Guest>) {
     static NEXT: AtomicU64 = AtomicU64::new(1);
     let id = NEXT.fetch_add(1, Ordering::Relaxed);
     let (sender, mut frames) = mpsc::unbounded_channel::<Frame>();
     hub.send(Msg::Connected { id, sender, local: true });
+    if let Some(guest) = guest {
+        hub.send(Msg::Guest { conn: id, guest });
+    }
     let mut ping = tokio::time::interval(PING_EVERY);
     ping.reset();
     let mut alive = true;

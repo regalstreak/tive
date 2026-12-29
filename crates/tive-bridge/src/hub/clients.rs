@@ -1,0 +1,213 @@
+//! Who is connected: every app, phone and program with a name of its own, what it
+//! is and what it can do. One of them can be asked to show something, and those of
+//! others only come in with a key that the user made (`guests.rs`).
+
+use serde_json::{Value, json};
+
+use super::{State, string, text_of};
+use crate::guests;
+
+/// What an app said of itself with `introduce`.
+#[derive(Clone, Debug, Default)]
+pub(super) struct Who {
+    /// The same for all connections of one device.
+    device: String,
+    name: String,
+    /// computer, phone, tablet, command or app.
+    kind: String,
+    version: String,
+    can: Vec<String>,
+    since: i64,
+}
+
+/// What can be asked of a device.
+const DOES: [&str; 3] = ["show", "open", "tell"];
+
+fn short_text(value: &Value, key: &str, most: usize) -> String {
+    text_of(value, key).chars().filter(|c| !c.is_control()).take(most).collect()
+}
+
+impl State {
+    /// `introduce`, `clients`, `device_ask {device, do, ..}`, and `guests`, `guest_add`, `guest_remove`.
+    pub(super) fn client_command(&mut self, conn: u64, command: &Value) -> bool {
+        let kind = text_of(command, "type").to_owned();
+        let id = command["id"].clone();
+        let answer = match &*kind {
+            "introduce" => {
+                let can = command["can"].as_array().into_iter().flatten().filter_map(Value::as_str);
+                let who = Who {
+                    device: short_text(command, "device", 80),
+                    name: short_text(command, "name", 80),
+                    kind: short_text(command, "kind", 20),
+                    version: short_text(command, "version", 40),
+                    can: can.take(60).map(str::to_owned).collect(),
+                    since: crate::now_ms(),
+                };
+                if let Some(connection) = self.connections.get_mut(&conn).filter(|_| !who.name.is_empty()) {
+                    connection.who = Some(who);
+                    self.clients_changed();
+                }
+                return true;
+            }
+            "clients" => {
+                let mut wire = self.clients_wire();
+                wire["id"] = id;
+                Ok(wire)
+            }
+            "device_ask" => self.ask_device(command),
+            "guests" | "guest_add" | "guest_remove" => self.guest_command(conn, &kind, command),
+            _ => return false,
+        };
+        let mut answer = answer.unwrap_or_else(|why| json!({"type": "error", "cmd": kind, "message": why}));
+        answer["id"] = command["id"].clone();
+        self.send(conn, &answer);
+        true
+    }
+
+    /// One row for each device, however many connections it has.
+    pub(super) fn clients_wire(&self) -> Value {
+        let mut rows: Vec<Value> = Vec::new();
+        let mut connections: Vec<_> = self.connections.iter().collect();
+        connections.sort_by_key(|(id, _)| **id);
+        for (id, connection) in connections {
+            let guest = connection.guest.as_ref();
+            let Some(who) = connection.who.clone().or_else(|| {
+                // One that says nothing is still one of others, and has the name the user gave it.
+                guest.map(|guest| Who { name: guest.name.clone(), kind: "app".into(), ..Who::default() })
+            }) else {
+                continue;
+            };
+            let device = match guest {
+                Some(guest) => format!("guest-{}", guest.id),
+                None if who.device.is_empty() => format!("c{id}"),
+                None => who.device.clone(),
+            };
+            if let Some(row) = rows.iter_mut().find(|row| row["device"] == *device) {
+                row["windows"] = (row["windows"].as_u64().unwrap_or(1) + 1).into();
+                continue;
+            }
+            // One of others does not choose its own name.
+            let name = guest.map_or(&who.name, |guest| &guest.name);
+            let lacks = if matches!(&*who.kind, "computer" | "phone" | "tablet") {
+                tive_proto::features::lacking(who.can.iter().map(String::as_str))
+            } else {
+                Vec::new()
+            };
+            rows.push(json!({"device": device, "name": name, "kind": if guest.is_some() { "app" } else { &*who.kind },
+                "version": who.version, "here": connection.local, "since": who.since, "windows": 1,
+                "does": DOES.iter().filter(|does| who.can.iter().any(|can| can.strip_prefix("do:") == Some(**does))).collect::<Vec<_>>(),
+                "lacks": lacks, "guest": guest.map(|guest| guest.wire())}));
+        }
+        json!({"type": "clients", "clients": rows})
+    }
+
+    /// Those who show the list hear of every change.
+    pub(super) fn clients_changed(&self) {
+        let wire = self.clients_wire();
+        let known =
+            self.connections.iter().filter(|(_, one)| one.who.as_ref().is_some_and(|who| who.kind != "command"));
+        known.for_each(|(conn, _)| self.send(*conn, &wire));
+    }
+
+    /// Asks one device to show a block, to open a file or an address, or to tell the user something.
+    fn ask_device(&mut self, command: &Value) -> Result<Value, String> {
+        let does = text_of(command, "do");
+        if !DOES.contains(&does) {
+            return Err(format!("a device can be asked to {}", DOES.join(", ")));
+        }
+        let wanted = text_of(command, "device").trim().to_lowercase();
+        let mut found: Vec<(u64, String, String)> = Vec::new();
+        for (conn, connection) in &self.connections {
+            let Some(who) = &connection.who else { continue };
+            let is_it =
+                who.device.to_lowercase() == wanted || who.name.to_lowercase().contains(&wanted) || who.kind == wanted;
+            if is_it && who.can.iter().any(|can| can.strip_prefix("do:") == Some(does)) {
+                found.push((*conn, who.device.clone(), who.name.clone()));
+            }
+        }
+        found.sort();
+        if found.is_empty() {
+            return Err(format!("no device “{wanted}” is connected that can do that; see: tive app list"));
+        }
+        let mut names: Vec<_> = found.iter().map(|(_, device, name)| (device.clone(), name.clone())).collect();
+        names.sort();
+        names.dedup();
+        if names.len() > 1 {
+            let names: Vec<_> = names.into_iter().map(|(_, name)| name).collect();
+            return Err(format!("several fit “{wanted}”: {}", names.join(", ")));
+        }
+        let sid = text_of(command, "sid").to_owned();
+        let mut asked = json!({"type": "device_asked", "do": does, "sid": command["sid"]});
+        match does {
+            "tell" => asked["text"] = short_text(command, "text", 1000).into(),
+            "open" => {
+                let what = string(command, "what").ok_or("say what to open")?;
+                match what.contains("://") {
+                    true => {
+                        asked["address"] =
+                            tive_proto::address::of(what).ok_or("only http and https addresses can be opened")?.into();
+                    }
+                    false => asked["path"] = what.into(),
+                }
+            }
+            _ => {
+                let folder = self.layout_folder(&sid, command).ok_or("no such project")?;
+                let meant = self.meant_blocks(&folder, command)?;
+                (asked["block"], asked["folder"]) = (meant["block"].clone(), folder.into());
+            }
+        }
+        // The first window of it: that of all blocks, rather than of a chat beside another.
+        let (conn, _, name) = &found[0];
+        self.send(*conn, &asked);
+        Ok(json!({"type": "device_told", "device": name}))
+    }
+
+    /// Who else may come in is decided at this computer, by the user.
+    fn guest_command(&mut self, conn: u64, kind: &str, command: &Value) -> Result<Value, String> {
+        let is_user = self.connections.get(&conn).is_some_and(|one| one.local && one.guest.is_none());
+        if !is_user || !text_of(command, "sid").is_empty() {
+            return Err("only the user decides that, on the computer itself".into());
+        }
+        let state = self.config.state_dir.clone();
+        let mut frame = json!({"type": "guests"});
+        match kind {
+            "guest_add" => {
+                let made =
+                    guests::add(&state, text_of(command, "name"), string(command, "page"), command["acts"] == true);
+                let (guest, key) = made?;
+                (frame["added"], frame["key"]) = (guest.wire(), key.into());
+                frame["port"] = self.config.port.into();
+            }
+            "guest_remove" => {
+                let gone = guests::remove(&state, text_of(command, "guest"))?;
+                // It goes at once, and not only the next time.
+                self.connections.retain(|_, one| one.guest.as_ref().is_none_or(|guest| guest.id != gone.id));
+                self.clients_changed();
+                frame["removed"] = gone.wire();
+            }
+            _ => {}
+        }
+        frame["guests"] = guests::all(&state).iter().map(guests::Guest::wire).collect();
+        Ok(frame)
+    }
+
+    /// Whether one of others asks for something it may not. It is told.
+    pub(super) fn is_refused(&self, conn: u64, command: &Value) -> bool {
+        let Some(guest) = self.connections.get(&conn).and_then(|connection| connection.guest.as_ref()) else {
+            return false;
+        };
+        let kind = text_of(command, "type");
+        if guest.may(kind) {
+            return false;
+        }
+        let why = match guest.acts {
+            true => "apps of others never get to do that",
+            false => "this app may only look; the user can let it act in the settings",
+        };
+        self.send(
+            conn,
+            &json!({"type": "error", "cmd": kind, "id": command["id"], "code": "not_allowed", "message": why}),
+        );
+        true
+    }
+}

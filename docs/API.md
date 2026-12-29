@@ -388,6 +388,36 @@ Answers: at: the message numbers.
 tive api find '{"query": "login"}'
 ```
 
+## `clients`
+
+Who is connected: each device with its name, what it can be asked to do, and what it is too old for.
+
+Takes nothing.
+
+Answers: clients: device, name, kind, version, here, since, windows, does, lacks.
+
+```bash
+tive api clients '{}'
+```
+
+## `device_ask`
+
+Asks one device to show a block, to open a file or an address, or to tell its user something.
+
+| What | Which |
+|---|---|
+| `device` | its name, or a part of it |
+| `do` | show, open or tell |
+| `block` | for show |
+| `what` | for open: a file or an address |
+| `text` | for tell |
+
+Answers: device_told: device, its name.
+
+```bash
+tive api device_ask '{"device": "phone", "do": "tell", "text": "The build is done"}'
+```
+
 ## `events_follow`
 
 Follow what happens: blocks opened, changed state, closed, renamed. One event frame each.

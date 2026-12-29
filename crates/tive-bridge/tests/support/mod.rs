@@ -432,3 +432,10 @@ pub async fn http(address: &str, method: &str, lines: &str, body: &[u8]) -> (Str
     let body = answer.split_off(end + 4);
     (String::from_utf8(answer).unwrap(), body)
 }
+
+impl Client {
+    /// Of a connection that was made in another way.
+    pub fn of(socket: WebSocket<TcpStream>) -> Self {
+        Self { socket, frames: Vec::new() }
+    }
+}

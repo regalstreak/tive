@@ -815,6 +815,18 @@ are gathered; web pages that apps show are kept here, in `blocks.json`, with the
 - `hello` has `can`, a list of what this bridge knows and older ones do not. An app asks
   `Replica::can` before it uses such a thing, and does as before without it.
 
+### Who is connected (`hub/clients.rs`, `guests.rs`, `features.rs` in `tive-proto`)
+
+An app says who it is with `introduce {device, name, kind, version, can}`, and `clients` lists them, told
+to all of them on every change. `can` has the names of `FEATURES`, as does `hello` of the bridge, so each
+side can say in words what the other is too old for (`lacks`); a new thing in the protocol gets a line there.
+`do:show`, `do:open` and `do:tell` in it are what a device can be asked with `device_ask` (`tive app`).
+
+Programs of others and web pages come in as *guests* the user made (Settings, Devices, or `tive guest`):
+each with a key of its own, of which only the hash is kept, a web page only from its one `Origin`. `LOOKS`
+and `ACTS` name every frame they may send; all else is refused before it gets anywhere. What is new in the
+protocol is so not theirs by itself.
+
 ## 5m. The bridge's own browser (`pages.rs`)
 
 A Chromium that is installed anyway (Edge, Chrome, Brave), started without a window when the
@@ -920,8 +932,8 @@ looked at. Columns under 300 points make way for a while.
 
 ## 5f. Who is let in
 
-- **Websites** never: the bridge refuses every request with an `Origin`, or for a host that
-  is not this computer by name. There always is a token (`Config::with_token`).
+- **Websites** never, but for those the user let in as guests (§5l): the bridge refuses every other request with
+  an `Origin`, and all for a host that is not this computer by name. There always is a token (`Config::with_token`).
 - **Folders** (`trust.rs`). A project can make git and agents run things by settings it
   brings. So before either starts in a folder, the chat asks "Do you trust this folder?";
   messages wait until then, and only then does the chat count as waiting. `trusted.json` keeps the answers, which hold for folders further

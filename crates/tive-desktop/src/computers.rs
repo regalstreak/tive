@@ -575,6 +575,8 @@ impl Workspace {
             &theme,
         ))
         .child(phones)
+        .children(self.render_connected(theme, cx))
+        .when(self.is_here(), |d| d.child(self.render_guests(theme, cx)))
     }
 
     fn render_adding(&self, theme: Theme, cx: &mut Context<Self>) -> gpui::AnyElement {

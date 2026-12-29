@@ -110,7 +110,11 @@ impl Transcript {
         let list = ListState::new(0, ListAlignment::Bottom, px(600.));
         list.set_follow_mode(FollowMode::Tail);
         Self {
-            replica: Replica::following(),
+            replica: {
+                let (name, mut replica) = (crate::computers::own_name(), Replica::following());
+                replica.introduce(&format!("computer {name}"), &name, "computer", &["show", "open", "tell"]);
+                replica
+            },
             blocks: HashMap::new(),
             live: None,
             rises: Rc::default(),

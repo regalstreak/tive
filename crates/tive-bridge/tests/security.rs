@@ -174,3 +174,70 @@ fn a_saved_layout_asks_for_what_it_starts_and_a_chat_that_is_not_there_may_nothi
     std::thread::sleep(Duration::from_millis(400));
     assert!(!bridge.project("a").join("sprung").exists());
 }
+
+/// A client with a key of its own, from a web page if it says one.
+fn guest(bridge: &Bridge, key: &str, page: Option<&str>) -> Option<support::Client> {
+    use tokio_tungstenite::tungstenite;
+    use tungstenite::client::IntoClientRequest as _;
+    let stream = std::net::TcpStream::connect(("127.0.0.1", bridge.port())).unwrap();
+    let mut request = format!("ws://127.0.0.1:{}/ws?token={key}", bridge.port()).into_client_request().unwrap();
+    if let Some(page) = page {
+        request.headers_mut().insert("Origin", page.parse().unwrap());
+    }
+    tungstenite::client(request, stream).ok().map(|(socket, _)| support::Client::of(socket))
+}
+
+#[test]
+fn apps_of_others_come_in_with_a_key_and_do_no_more_than_they_may() {
+    let bridge = Bridge::start();
+    let mut app = bridge.connect();
+    app.send(
+        json!({"type": "introduce", "device": "d1", "name": "Mini", "kind": "computer", "can": ["layouts", "do:tell"]}),
+    );
+    let mut add = |name: &str, page: Option<&str>, acts: bool| {
+        let from = app.mark();
+        app.send(json!({"type": "guest_add", "name": name, "page": page, "acts": acts}));
+        text(&app.wait_type(from, "guests"), "key").to_owned()
+    };
+    let (looks, page) = (add("Deck", None, false), add("Board", Some("https://board.example"), true));
+    assert!(guest(&bridge, "tive-guest-wrong", None).is_none());
+    assert!(guest(&bridge, &page, Some("https://evil.example")).is_none() && guest(&bridge, &page, None).is_none());
+    assert!(guest(&bridge, &looks, Some("https://board.example")).is_none());
+
+    // One that may look sees blocks and starts nothing.
+    let mut deck = guest(&bridge, &looks, None).unwrap();
+    deck.send(json!({"type": "board", "id": "1"}));
+    deck.wait(0, "the board", |f| f["id"] == "1" && f["type"] == "board");
+    deck.send(json!({"type": "terminal_new", "id": "2", "cwd": bridge.project("a")}));
+    let refused = deck.wait(0, "a no", |f| f["id"] == "2");
+    assert_eq!((text(&refused, "code"), text(&refused, "type")), ("not_allowed", "error"));
+
+    // One that may act does, but never decides who comes in.
+    let mut board = guest(&bridge, &page, Some("https://board.example")).unwrap();
+    board.send(json!({"type": "terminal_new", "id": "3", "cwd": bridge.project("a")}));
+    board.wait(0, "a terminal", |f| f["id"] == "3" && f["type"] == "terminal_started");
+    for never in ["guest_add", "pair", "settings_set", "secrets"] {
+        let from = board.mark();
+        board.send(json!({"type": never, "id": never, "name": "x"}));
+        assert_eq!(text(&board.wait(from, never, |f| f["id"] == never), "code"), "not_allowed");
+    }
+
+    // All that are connected have a name, and one can be told something.
+    let from = app.mark();
+    app.send(json!({"type": "clients", "id": "4"}));
+    let all = app.wait(from, "who is there", |f| f["id"] == "4")["clients"].clone();
+    let names: Vec<_> = all.as_array().unwrap().iter().map(|one| text(one, "name")).collect();
+    assert_eq!(names, ["Mini", "Deck", "Board"]);
+    assert!(!all[0]["lacks"].as_array().unwrap().is_empty(), "it is older");
+    board.send(json!({"type": "device_ask", "id": "5", "device": "mini", "do": "tell", "text": "hello"}));
+    assert_eq!(text(&app.wait_type(from, "device_asked"), "text"), "hello");
+    let from = board.mark();
+    board.send(json!({"type": "device_ask", "id": "6", "device": "mini", "do": "open", "what": "x"}));
+    assert_eq!(board.wait(from, "a no", |f| f["id"] == "6")["type"], "error");
+
+    // Its key is taken back, and it is out at once.
+    let from = app.mark();
+    app.send(json!({"type": "guest_remove", "guest": "Deck"}));
+    app.wait(from, "it to be gone", |f| f["type"] == "clients" && f["clients"].as_array().unwrap().len() == 2);
+    assert!(guest(&bridge, &looks, None).is_none());
+}
