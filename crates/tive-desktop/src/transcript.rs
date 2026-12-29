@@ -95,6 +95,8 @@ pub struct Transcript {
     pub bottom_inset: Pixels,
     /// Pictures in the open chat by attachment id.
     images: HashMap<String, Picture>,
+    /// One that is looked at over all else, see `large.rs`.
+    pub large: Option<crate::large::Large>,
     /// Where to type when the agent asks for text, with the question's id.
     answer: Option<(String, Entity<TextInput>, Subscription)>,
     /// The stretch of activity looked at last; drawing asks for every row of it.
@@ -137,6 +139,7 @@ impl Transcript {
             focus: cx.focus_handle(),
             bottom_inset: px(0.),
             images: HashMap::new(),
+            large: None,
             answer: None,
             run: RefCell::default(),
             working_since: None,
@@ -304,7 +307,24 @@ impl Transcript {
     }
 
     /// Decodes a picture off the main thread.
-    fn load_image(&self, blob: String, data: String, cx: &mut Context<Self>) {
+    fn load_image(&mut self, blob: String, data: String, cx: &mut Context<Self>) {
+        // It was asked for again to be seen as large as it is.
+        if self.large.as_ref().is_some_and(|large| large.blob == blob) {
+            let decoded = cx.background_spawn(async move { decode_picture(&data, crate::large::MOST) });
+            cx.spawn(async move |this, cx| {
+                let image = decoded.await;
+                this.update(cx, |this, cx| {
+                    if let Some(large) = this.large.as_mut().filter(|large| large.blob == blob) {
+                        large.image = image.or(large.image.take());
+                    }
+                    cx.notify();
+                    cx.emit(Asked::Larger);
+                })
+                .ok();
+            })
+            .detach();
+            return;
+        }
         let decoded = cx.background_spawn(async move { decode_picture(&data, PICTURE) });
         cx.spawn(async move |this, cx| {
             let picture = decoded.await.map_or(Picture::Missing, Picture::Here);
@@ -503,7 +523,18 @@ impl Transcript {
                 let (width, height) = (size.width.0 as f32, size.height.0 as f32);
                 let scale = (most.0 / width).min(most.1 / height).min(1.);
                 let (width, height) = (px(width * scale), px(height * scale));
-                frame.w(width).child(img(image.clone()).w(width).h(height).rounded(px(12.))).into_any_element()
+                let (id, small) = (gpui::ElementId::Name(format!("picture {blob}").into()), image.clone());
+                let picture = img(image.clone()).w(width).h(height).rounded(px(12.));
+                let picture = frame.w(width).id(id).cursor_pointer().child(picture);
+                picture
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        cx.stop_propagation();
+                        this.large = Some(crate::large::Large { blob: blob.clone(), image: Some(small.clone()) });
+                        this.replica.command("blob", json!({"blob": blob}));
+                        cx.notify();
+                        cx.emit(Asked::Larger);
+                    }))
+                    .into_any_element()
             }
             Some(Picture::Missing) => file_label(name, theme),
             _ => frame.w(px(200.)).h(px(120.)).into_any_element(),

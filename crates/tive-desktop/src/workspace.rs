@@ -1248,7 +1248,7 @@ impl Workspace {
             self.answer_ssh(false, window, cx);
         } else if self.palette.is_some() {
             self.close_palette(window, cx);
-        } else if self.end_quick_look(window, cx) {
+        } else if self.close_large(cx) || self.end_quick_look(window, cx) {
         } else if self.voice.is_some() && self.page == Page::Chat {
             self.cancel_voice(window, cx);
         } else if self.find.is_some() {
@@ -1922,7 +1922,9 @@ impl Render for Workspace {
         let has_head = at.is_some_and(|one| one.stack.blocks.len() > 1 || one.stack.layer.is_some());
         let is_held = cx.has_active_drag();
         // What came over the page for a moment would lie below the views of the system.
-        let is_over = self.overview.is_some() || self.peeks.is_some() && (peeks_list || prefs.tabs_at != "top");
+        let is_over = self.shows_large(cx)
+            || self.overview.is_some()
+            || self.peeks.is_some() && (peeks_list || prefs.tabs_at != "top");
         let has_composer = at.is_some_and(|one| !one.covered) && !is_held && !is_over;
         let column_width = place.w;
         // Its text lines up with the messages above.
@@ -2349,6 +2351,7 @@ impl Render for Workspace {
             .children(self.render_tab_menu(theme, window, cx))
             .children(self.render_block_menu(theme, window, cx))
             .children(self.render_message_menu(theme, window, cx))
+            .children(self.render_large(theme, window, cx))
             .children(self.render_icon_panel(theme, window, cx))
             .children(has_strip.then(|| crate::frame::strip(card_left, &theme)))
             .children(toast)

@@ -49,6 +49,8 @@ pub enum Asked {
     Save(String),
     /// Show the chat of an agent that this one started.
     Agent(String),
+    /// A picture is looked at over all of the window, or changed there.
+    Larger,
     /// Something was put on the clipboard; say so.
     Copied,
 }
@@ -75,6 +77,7 @@ impl Workspace {
     pub fn transcript_asked(&mut self, asked: &Asked, window: &mut Window, cx: &mut Context<Self>) {
         match asked {
             // Copying keeps the keyboard where it is, so that it can be done again.
+            Asked::Larger => return cx.notify(),
             Asked::Copied => return self.show_toast("Copied".into(), cx),
             Asked::Continue => self.send("Continue", window, cx),
             Asked::Branch(message) => {

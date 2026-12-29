@@ -27,6 +27,7 @@ mod input;
 mod key_file;
 mod keys;
 mod kit;
+mod large;
 mod looks;
 #[cfg_attr(not(mac), path = "portable.rs")]
 mod mac;
