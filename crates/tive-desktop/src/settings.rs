@@ -232,6 +232,7 @@ pub const GROUPS: [(&str, &[&str]); 5] = [
             "swap-up",
             "swap-down",
             "to-new-tab",
+            "to-window",
             "terminal-block",
             "save-layout",
             "use-layout",

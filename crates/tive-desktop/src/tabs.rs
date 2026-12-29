@@ -174,6 +174,8 @@ impl Workspace {
         self.followed.layout = Some(layout.clone());
         if !self.is_split() {
             self.take_layout(layout, window, cx);
+            self.show_wanted_block(window, cx);
+            self.block_wanted = None;
         }
     }
 
@@ -737,6 +739,54 @@ impl Workspace {
     }
 
     /// The same for one that need not have the keyboard.
+    /// Moves a block to what another window of this project looks at. Without one, it gets a tab
+    /// of its own, and a window that looks at that.
+    fn to_window(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let (folder, here) = (self.followed.folder.clone(), window.window_handle());
+        let is_alone = self.blocks.layout.blocks().len() < 2;
+        if folder.is_empty() || is_alone {
+            return self.show_toast("There is nothing else in this window".into(), cx);
+        }
+        let others = cx.windows().into_iter().filter(|other| *other != here);
+        let others: Vec<_> = others.filter_map(|other| other.downcast::<Self>()).collect();
+        let other = others.into_iter().find_map(|other| {
+            let looks_at = other.read_with(cx, |other, _| {
+                let is_same = other.followed.folder == folder && other.computer == self.computer && !other.is_split();
+                is_same.then(|| other.blocks.layout.tab().blocks())
+            });
+            Some((other, looks_at.ok()??))
+        });
+        let beside = other.as_ref().and_then(|(_, blocks)| blocks.iter().find(|one| *one != id).cloned());
+        let Some(at) = self.blocks.layout.send_away(id, beside.as_deref()) else { return };
+        self.keep_layout(cx);
+        match other {
+            Some((other, _)) => {
+                let block = id.to_owned();
+                other
+                    .update(cx, |other, window, cx| {
+                        other.block_wanted = Some(block);
+                        cx.notify();
+                        window.activate_window();
+                    })
+                    .ok();
+            }
+            None => {
+                let sid = self.transcript.read(cx).replica.open.clone();
+                crate::open_window_at(sid, self.computer.clone(), at, cx);
+            }
+        }
+        self.tools_shown(window, cx);
+        cx.notify();
+    }
+
+    /// One that comes from another window is shown as soon as the bridge says where it is now.
+    fn show_wanted_block(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(at) = self.block_wanted.as_ref().and_then(|id| self.blocks.layout.tab_of(id)) else { return };
+        if at != self.blocks.layout.active() {
+            self.show_tab(at, window, cx);
+        }
+    }
+
     pub fn act_on(&mut self, id: String, action: BlockAction, window: &mut Window, cx: &mut Context<Self>) {
         use BlockAction as Do;
         self.page = Page::Chat;
@@ -796,6 +846,7 @@ impl Workspace {
                     layout.show_tab(tab);
                 }
             }
+            Do::ToWindow => return self.to_window(&id, window, cx),
             Do::FloatNew => return self.new_floating_shell(cx),
             Do::Wider | Do::Narrower => {
                 return self.resize_block(if action == Do::Wider { 0.05 } else { -0.05 }, window, cx);

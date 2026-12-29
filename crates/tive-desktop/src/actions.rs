@@ -72,6 +72,7 @@ const FOR_AGENTS: &[&str] = &[
     "next-tab",
     "previous-tab",
     "to-new-tab",
+    "to-window",
     "fill",
     "float",
     "send-back",

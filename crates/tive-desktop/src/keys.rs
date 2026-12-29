@@ -133,6 +133,7 @@ pub enum BlockAction {
     MoveDown,
     ToNextTab,
     ToPreviousTab,
+    ToWindow,
     Even,
     Only,
     Wider,
@@ -243,6 +244,7 @@ shortcuts! {
     "move-down", "Move this block down", "", None, OnBlock(BlockAction::MoveDown);
     "to-next-tab", "Move this block to the next tab", "", None, OnBlock(BlockAction::ToNextTab);
     "to-previous-tab", "Move this block to the previous tab", "", None, OnBlock(BlockAction::ToPreviousTab);
+    "to-window", "Move this block to another window", "", None, OnBlock(BlockAction::ToWindow);
     "even", "Give all blocks the same room", "alt-cmd-=", None, OnBlock(BlockAction::Even);
     "only", "Close all other blocks of this tab", "", None, OnBlock(BlockAction::Only);
     "larger", "Make this block larger", "", None, OnBlock(BlockAction::Wider);

@@ -171,6 +171,8 @@ pub struct Workspace {
     pub tabs_picked: std::collections::BTreeSet<usize>,
     /// The tab that this window was opened for.
     pub tab_first: Option<usize>,
+    /// A block that another window sent here, to be shown once the layout has it.
+    pub block_wanted: Option<String>,
     /// What was closed lately, the last one at the end.
     pub closed: Vec<crate::tabs::Closed>,
     /// The chats and tabs that were looked at, in order.
@@ -398,6 +400,7 @@ impl Workspace {
             block_menu: None,
             tabs_picked: Default::default(),
             tab_first: None,
+            block_wanted: None,
             closed: Vec::new(),
             trail: Default::default(),
             pointed: None,

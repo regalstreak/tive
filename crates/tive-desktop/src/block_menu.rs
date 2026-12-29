@@ -31,7 +31,7 @@ fn own(block: &Block) -> &'static [&'static str] {
 }
 
 /// Those of every block, and what they do to it.
-const ALL: [(&str, BlockAction); 8] = [
+const ALL: [(&str, BlockAction); 9] = [
     ("fill", BlockAction::Fill),
     ("float", BlockAction::Float),
     ("small", BlockAction::Small),
@@ -39,6 +39,7 @@ const ALL: [(&str, BlockAction); 8] = [
     ("send-back", BlockAction::Back),
     ("to-new-tab", BlockAction::ToNewTab),
     ("to-next-tab", BlockAction::ToNextTab),
+    ("to-window", BlockAction::ToWindow),
     ("only", BlockAction::Only),
 ];
 

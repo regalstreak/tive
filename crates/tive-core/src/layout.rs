@@ -604,6 +604,28 @@ impl Layout {
         true
     }
 
+    /// Moves a block out of sight here: to the tab with `beside` in it, or to one of its own.
+    /// What this window looks at stays, unless nothing would be left of it. Tells which tab it is in.
+    pub fn send_away(&mut self, block: &str, beside: Option<&str>) -> Option<usize> {
+        let stays = self.tab().blocks().into_iter().find(|one| one != block);
+        let from = self.tab_of(block)?;
+        match beside.filter(|one| *one != block).and_then(|one| self.tab_of(one)).filter(|to| *to != from) {
+            Some(to) => {
+                self.move_block_to_tab(block, to);
+            }
+            None if self.tabs[from].blocks().len() < 2 => return Some(from),
+            None => {
+                self.active = self.tabs.len() - 1;
+                self.add_tab("");
+                self.place(block, &Spot::Edge(Side::Left));
+            }
+        }
+        if let Some(at) = stays.and_then(|one| self.tab_of(&one)) {
+            self.show_tab(at);
+        }
+        self.tab_of(block)
+    }
+
     // --- what is in them ---
 
     pub fn is_empty(&self) -> bool {
@@ -953,6 +975,25 @@ pub fn in_room(bounds: Rect, room: Rect) -> Rect {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_block_goes_to_another_window_and_this_one_looks_at_the_same() {
+        let mut layout = Layout::default();
+        layout.place("a", &Spot::Edge(Side::Left));
+        layout.place("b", &Spot::Edge(Side::Right));
+        // To a tab of its own, as no other window is there.
+        assert_eq!(layout.send_away("b", None), Some(1));
+        assert_eq!((layout.active(), layout.tab().blocks()), (0, vec!["a".to_owned()]));
+        // Alone in its tab, there is nothing to move.
+        assert_eq!(layout.send_away("b", None), Some(1));
+        // To what the other window looks at. The tab that it leaves empty goes.
+        layout.place("c", &Spot::Edge(Side::Right));
+        assert_eq!(layout.send_away("c", Some("b")), Some(1));
+        assert_eq!((layout.active(), layout.tabs()[1].blocks().len()), (0, 2));
+        assert_eq!(layout.send_away("a", Some("b")), Some(0));
+        assert_eq!((layout.tabs().len(), layout.blocks().len()), (1, 3));
+        assert_eq!(layout.send_away("nothing", None), None);
+    }
 
     const ROOM: Rect = Rect { x: 0., y: 0., w: 1201., h: 801. };
 
