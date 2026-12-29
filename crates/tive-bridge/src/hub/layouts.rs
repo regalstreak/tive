@@ -90,6 +90,24 @@ impl Layouts {
     }
 }
 
+/// Whether a change is one that shows the user something.
+pub fn is_to_be_seen(op: &str) -> bool {
+    matches!(
+        op,
+        "open"
+            | "move"
+            | "split"
+            | "beside"
+            | "float"
+            | "fill"
+            | "zoom"
+            | "focus"
+            | "tab_new"
+            | "tab_show"
+            | "move_to_tab"
+    )
+}
+
 /// Those that every project has.
 const TOOLS: [&str; 5] = ["changes", "files", "browser", "terminal", "plugins"];
 
@@ -100,9 +118,13 @@ impl super::State {
             let kind = block["kind"].as_str().filter(|kind| *kind != "chat")?;
             Some((super::kinds::place(kind, block["id"].as_str()?), block["title"].clone()))
         });
-        // Older apps only say where a web page is, and not what.
-        let pages = self.layouts.get(folder).layout.blocks().into_iter().filter(|id| id.starts_with("page:"));
-        let pages = pages.map(|id| (id, "Web page".into()));
+        // What is closed already is still in the layout for a moment, and older apps
+        // only say where a web page is, and not what.
+        let pages = self.layouts.get(folder).layout.blocks().into_iter().filter(|id| id.contains(':'));
+        let pages = pages.map(|id| {
+            let name = if id.starts_with("page:") { "Web page" } else { "Closed" };
+            (id, name.into())
+        });
         Value::Object(pages.chain(all).chain([("chat:0".to_owned(), "Chat".into())]).collect())
     }
 
@@ -251,6 +273,17 @@ fn apply(layout: &mut Layout, command: &Value) -> Result<(), String> {
             layout.remove(&id);
             layout.leave_empty();
         }
+        "front" => layout.choose(&asked()?),
+        "back" => layout.lower(&asked()?),
+        "small" => {
+            let id = asked()?;
+            let layer = layout.layer_of(&id).ok_or("only what floats in the tab in front can be made small")?;
+            let is_small = layout.layers().iter().any(|one| one.id == layer && one.small);
+            layout.set_small(layer, !is_small);
+        }
+        "all_small" => layout.all_small(),
+        "even" => layout.even(),
+        "only" => layout.only(&asked()?),
         "tab_new" => {
             layout.add_tab(command["name"].as_str().unwrap_or_default());
         }

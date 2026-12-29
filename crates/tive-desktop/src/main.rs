@@ -125,6 +125,13 @@ pub fn open_window(wanted: Option<String>, computer: Option<String>, cx: &mut Ap
     open_window_as(wanted, computer, None, cx, |_, _| {});
 }
 
+/// The same, to look at one tab of its project there.
+pub fn open_window_at(wanted: Option<String>, computer: Option<String>, tab: usize, cx: &mut App) {
+    open_window_as(wanted, computer, None, cx, move |window, cx| {
+        window.update(cx, |workspace, _, _| workspace.tab_first = Some(tab)).ok();
+    });
+}
+
 /// The same somewhere else and of another kind, and tells which one it is.
 pub fn open_window_as(
     wanted: Option<String>,

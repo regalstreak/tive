@@ -9,6 +9,7 @@ use serde_json::{Value, json};
 use tive_core::layout::{Layout, Side, Spot};
 
 use crate::blocks::Block;
+use crate::glass::Material as _;
 use crate::keys::BlockAction;
 use crate::motion;
 use crate::palette::Kind;
@@ -20,8 +21,6 @@ use crate::workspace::{Page, Workspace};
 
 /// The strip with the tabs, which is only there when there are several.
 pub const BAR: f32 = 38.;
-/// So long the bridge keeps a terminal that was closed.
-pub const UNDO: Duration = Duration::from_secs(60);
 const MOST_UNDO: usize = 20;
 
 /// The layout of the bridge that this window follows.
@@ -44,6 +43,19 @@ pub struct Closed {
     shell: Option<String>,
     /// A web page that is kept for a while.
     page: Option<String>,
+}
+
+/// What the menu of a tab offers.
+#[derive(Clone, Debug)]
+enum TabDo {
+    Rename,
+    Window,
+    Save,
+    /// To another project, by its folder.
+    To(String),
+    Join,
+    Close,
+    Others,
 }
 
 /// A tab that is held.
@@ -91,8 +103,14 @@ impl Workspace {
         }
         self.closed.clear();
         self.put_away = None;
+        self.tabs_picked.clear();
+        let first = self.tab_first.take();
         match layout.filter(|layout| !layout.is_empty()) {
-            Some(layout) => self.take_layout(layout, window, cx),
+            Some(mut layout) => {
+                // A window that was opened for one tab.
+                first.into_iter().for_each(|at| layout.show_tab(at));
+                self.take_layout(layout, window, cx);
+            }
             // A project that nobody arranged looks like the last one, without what belongs to that.
             None if !is_first => {
                 let mut kept = self.blocks.kept(self.active);
@@ -131,8 +149,13 @@ impl Workspace {
         if frame["folder"] != *self.followed.folder || rev < self.followed.rev {
             return;
         }
-        let Ok(layout) = serde_json::from_value::<Layout>(frame["layout"].clone()) else { return };
+        let Ok(mut layout) = serde_json::from_value::<Layout>(frame["layout"].clone()) else { return };
         self.followed.rev = rev;
+        // Another window or device may look at another tab. Only what is meant for the user
+        // to see brings all of them there.
+        if frame["looks"] != true {
+            layout = layout.followed_from(&self.blocks.kept(self.active));
+        }
         if self.followed.layout.as_ref() == Some(&layout) {
             return;
         }
@@ -167,17 +190,172 @@ impl Workspace {
     // --- tabs ---
 
     pub fn tab_name(&self, at: usize, cx: &gpui::App) -> String {
-        let Some(tab) = self.blocks.layout.tabs().get(at) else { return String::new() };
-        if !tab.name.is_empty() {
-            return tab.name.clone();
-        }
+        self.tab_says(at, cx).0
+    }
+
+    /// What a tab is called, by the user or else by what is in it, and the icon of that.
+    fn tab_says(&self, at: usize, cx: &gpui::App) -> (String, &'static str) {
+        let Some(tab) = self.blocks.layout.tabs().get(at) else { return (String::new(), "panel") };
         let blocks = tab.blocks();
-        let is_chat = |id: &&String| matches!(Block::parse(id), Some(Block::Chat(_)));
-        match blocks.iter().find(is_chat).or(blocks.first()) {
-            Some(id) if is_chat(&id) => "Chat".into(),
-            Some(id) => self.name_of(id, cx).0,
-            None => "New tab".into(),
+        // The chat first, then what runs, and the tools last, which every project has.
+        let first = blocks.iter().min_by_key(|id| match Block::parse(id) {
+            Some(Block::Chat(_)) => 0,
+            Some(Block::Shell(_) | Block::Page(_) | Block::View(_)) => 1,
+            _ => 2,
+        });
+        let (name, icon) = first.map_or_else(|| ("New tab".into(), "plus"), |id| self.name_of(id, cx));
+        let name = match () {
+            () if !tab.name.is_empty() => tab.name.clone(),
+            () if name.trim().is_empty() => "Chat".into(),
+            () if blocks.len() > 1 && icon != "chat" => format!("{name} +{}", blocks.len() - 1),
+            () => name,
+        };
+        (name, icon)
+    }
+
+    /// Whether anything in a tab works, or waits for the user.
+    fn tab_stands(&self, at: usize, cx: &gpui::App) -> Option<&'static str> {
+        let home = self.columns.iter().find(|column| column.id == self.home)?;
+        let board = &home.transcript.read(cx).replica.board;
+        let blocks = self.blocks.layout.tabs().get(at)?.blocks();
+        let states = blocks.iter().filter_map(|id| {
+            let id = id.split_once(':').filter(|(kind, _)| *kind != "chat").map(|(_, id)| id)?;
+            board.by_id(id).map(|card| &*card.state)
+        });
+        let states: Vec<_> = states.collect();
+        ["waiting", "failed", "working"].into_iter().find(|state| states.contains(state))
+    }
+
+    /// Takes a tab that was emptied away, unless the user wants it to stay.
+    pub fn leave_empty(&mut self, cx: &gpui::App) {
+        if !cx.global::<Prefs>().keeps_tabs {
+            self.blocks.layout.leave_empty();
         }
+    }
+
+    /// Which tabs something is done to: those that were picked, if this is one of them.
+    fn picked(&self, at: usize) -> Vec<usize> {
+        match self.tabs_picked.contains(&at) {
+            true => self.tabs_picked.iter().copied().filter(|at| *at < self.blocks.layout.tabs().len()).collect(),
+            false => vec![at],
+        }
+    }
+
+    fn close_tabs(&mut self, which: &[usize], window: &mut Window, cx: &mut Context<Self>) {
+        if let [one] = which {
+            return self.close_tab_at(*one, window, cx);
+        }
+        let before = self.blocks.kept(self.active);
+        self.blocks.layout.close_tabs(which);
+        self.keep_chat();
+        self.tab_shown(window, cx);
+        self.remember_closed(before, None, cx);
+        self.show_toast_undo(format!("Closed {} tabs", which.len()), cx);
+    }
+
+    /// The chat is always somewhere.
+    fn keep_chat(&mut self) {
+        let chat = Block::Chat(self.active).id();
+        if !self.blocks.layout.has(&chat) {
+            self.blocks.layout.place(&chat, &Spot::Edge(Side::Left));
+        }
+    }
+
+    /// What can be done to a tab, or to all that were picked.
+    pub fn render_tab_menu(&self, theme: Theme, window: &Window, cx: &mut Context<Self>) -> Option<gpui::AnyElement> {
+        let (at, place) = self.tab_menu?;
+        let which = self.picked(at);
+        let count = which.len();
+        let tabs = self.blocks.layout.tabs().len();
+        let mut items: Vec<(String, TabDo)> = Vec::new();
+        if count == 1 {
+            items.push(("Rename…".into(), TabDo::Rename));
+            items.push(("Open in a window of its own".into(), TabDo::Window));
+            items.push(("Save to use again…".into(), TabDo::Save));
+            let here = self.layout_folder(cx);
+            let replica = &self.transcript.read(cx).replica;
+            let mut folders: Vec<_> = Vec::new();
+            for folder in replica.sessions.iter().filter_map(|row| row.cwd.clone()) {
+                let folder = folder.trim_end_matches('/').to_owned();
+                let is_project = !folder.is_empty() && !tive_core::replica::Replica::is_scratch(&folder);
+                if is_project && Some(&folder) != here.as_ref() && !folders.contains(&folder) {
+                    folders.push(folder);
+                }
+            }
+            let name = |folder: &String| folder.rsplit(['/', '\\']).next().unwrap_or_default().to_owned();
+            items.extend(folders.into_iter().take(5).map(|to| (format!("Move to {}", name(&to)), TabDo::To(to))));
+        } else {
+            items.push((format!("Put {count} tabs together"), TabDo::Join));
+        }
+        if tabs > 1 {
+            items.push((if count == 1 { "Close".into() } else { format!("Close {count} tabs") }, TabDo::Close));
+        }
+        if tabs > count {
+            items.push(("Close all others".into(), TabDo::Others));
+        }
+        let width = 230.;
+        let size = window.viewport_size();
+        let left = f32::from(place.x).min(f32::from(size.width) - width - 8.).max(8.);
+        let menu = div()
+            .absolute()
+            .left(px(left))
+            .top(px(f32::from(place.y)))
+            .w(px(width))
+            .p_1()
+            .occlude()
+            .glass(crate::glass::Glass::Menu, 12., &theme)
+            .text_size(px(13.))
+            .text_color(theme.text)
+            .on_mouse_down_out(cx.listener(|this, _, _, cx| {
+                this.tab_menu = None;
+                cx.notify();
+            }));
+        let items = items.into_iter().enumerate().map(|(ix, (label, does))| {
+            div()
+                .id(("tab-menu", ix))
+                .px(px(9.))
+                .h(px(30.))
+                .flex()
+                .items_center()
+                .rounded(px(8.))
+                .cursor_pointer()
+                .hover(move |s| s.bg(theme.active))
+                .child(div().min_w_0().truncate().child(label))
+                .on_click(cx.listener(move |this, _, window, cx| this.do_to_tab(at, &does, window, cx)))
+        });
+        Some(menu.children(items).into_any_element())
+    }
+
+    fn do_to_tab(&mut self, at: usize, does: &TabDo, window: &mut Window, cx: &mut Context<Self>) {
+        let which = self.picked(at);
+        self.tab_menu = None;
+        self.tabs_picked.clear();
+        match does {
+            TabDo::Rename => self.show_palette(Kind::RenameTab(at), window, cx),
+            TabDo::Save => {
+                self.show_tab(at, window, cx);
+                self.show_palette(Kind::SaveTab, window, cx);
+            }
+            TabDo::Window => {
+                let sid = self.transcript.read(cx).replica.open.clone();
+                crate::open_window_at(sid, self.computer.clone(), at, cx);
+            }
+            TabDo::To(folder) => {
+                let from = self.followed.folder.clone();
+                self.request_home(json!({"type": "tab_to", "folder": from, "at": at, "to": folder}));
+            }
+            TabDo::Join => {
+                self.blocks.layout.join_tabs(&which);
+                self.tab_shown(window, cx);
+            }
+            TabDo::Close => self.close_tabs(&which, window, cx),
+            TabDo::Others => {
+                let others: Vec<_> =
+                    (0..self.blocks.layout.tabs().len()).filter(|other| !which.contains(other)).collect();
+                self.close_tabs(&others, window, cx);
+            }
+        }
+        cx.notify();
     }
 
     pub fn show_tab(&mut self, at: usize, window: &mut Window, cx: &mut Context<Self>) {
@@ -208,14 +386,10 @@ impl Workspace {
         if !self.blocks.layout.close_tab(at) {
             return;
         }
-        // The chat is always somewhere.
-        let chat = Block::Chat(self.active).id();
-        if !self.blocks.layout.has(&chat) {
-            self.blocks.layout.place(&chat, &Spot::Edge(Side::Left));
-        }
+        self.keep_chat();
         self.tab_shown(window, cx);
         if !was_empty {
-            self.remember_closed(before, None);
+            self.remember_closed(before, None, cx);
             self.show_toast_undo(format!("Closed the tab {name}"), cx);
         }
     }
@@ -229,13 +403,28 @@ impl Workspace {
     pub fn render_tabs(&self, beside_buttons: f32, theme: Theme, cx: &mut Context<Self>) -> gpui::AnyElement {
         let layout = &self.blocks.layout;
         let tabs = (0..layout.tabs().len()).map(|at| {
-            let title = self.tab_name(at, cx);
+            let (title, icon) = self.tab_says(at, cx);
+            let mark = match self.tab_stands(at, cx) {
+                Some("working") => Some(ui::working(("tab-works", at), &theme).into_any_element()),
+                Some("waiting") => Some(ui::dot(theme.working).into_any_element()),
+                Some(_) => Some(ui::dot(theme.removed).into_any_element()),
+                None => None,
+            };
+            let is_picked = self.tabs_picked.contains(&at);
             let close = cx.listener(move |this: &mut Self, _: &gpui::ClickEvent, window, cx| {
                 cx.stop_propagation();
                 this.close_tab_at(at, window, cx);
             });
             let held = HeldTab { at, title: title.clone() };
-            ui::open_tab(("tab-of-project", at), title, at == layout.active(), "Close this tab", close, &theme)
+            ui::project_tab(("tab-of-project", at), (icon, title), at == layout.active(), mark, close, &theme)
+                .when(is_picked, |d| d.border_1().border_color(theme.accent.opacity(0.7)))
+                .on_mouse_down(
+                    MouseButton::Right,
+                    cx.listener(move |this, event: &gpui::MouseDownEvent, _, cx| {
+                        this.tab_menu = Some((at, event.position));
+                        cx.notify();
+                    }),
+                )
                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                 .on_drag(held, |held, _, _, cx| cx.new(|_| held.clone()))
                 .drag_over::<HeldTab>(move |s, _, _, _| s.bg(theme.hover))
@@ -251,6 +440,17 @@ impl Workspace {
                     }
                 }))
                 .on_click(cx.listener(move |this, event: &gpui::ClickEvent, window, cx| {
+                    // As in a list: with the command key several are picked.
+                    if event.modifiers().secondary(cx) {
+                        if this.tabs_picked.is_empty() {
+                            this.tabs_picked.insert(this.blocks.layout.active());
+                        }
+                        if !this.tabs_picked.remove(&at) {
+                            this.tabs_picked.insert(at);
+                        }
+                        return cx.notify();
+                    }
+                    this.tabs_picked.clear();
                     if event.click_count() == 2 {
                         return this.show_palette(Kind::RenameTab(at), window, cx);
                     }
@@ -326,12 +526,19 @@ impl Workspace {
 
     // --- closing, and back ---
 
-    pub fn remember_closed(&mut self, before: Layout, shell: Option<String>) {
+    /// So long the bridge keeps what was closed.
+    pub fn undo_time(&self, cx: &gpui::App) -> Duration {
+        Duration::from_secs(self.transcript.read(cx).replica.undo_for.unwrap_or(60))
+    }
+
+    pub fn remember_closed(&mut self, before: Layout, shell: Option<String>, cx: &gpui::App) {
         let mut after = before.clone();
         match &shell {
             Some(shell) => {
                 after.remove(&Block::Shell(shell.clone()).id());
-                after.leave_empty();
+                if !cx.global::<Prefs>().keeps_tabs {
+                    after.leave_empty();
+                }
             }
             None => after = self.blocks.kept(self.active),
         }
@@ -341,8 +548,8 @@ impl Workspace {
         }
     }
 
-    pub fn remember_page(&mut self, before: Layout, page: String) {
-        self.remember_closed(before, None);
+    pub fn remember_page(&mut self, before: Layout, page: String, cx: &gpui::App) {
+        self.remember_closed(before, None, cx);
         if let Some(closed) = self.closed.last_mut() {
             closed.page = Some(page);
         }
@@ -379,7 +586,8 @@ impl Workspace {
 
     /// Brings back what was closed last, or one terminal, to where it was.
     pub fn undo_close(&mut self, shell: Option<&str>, window: &mut Window, cx: &mut Context<Self>) {
-        self.closed.retain(|closed| (closed.shell.is_none() && closed.page.is_none()) || closed.at.elapsed() < UNDO);
+        let time = self.undo_time(cx);
+        self.closed.retain(|closed| (closed.shell.is_none() && closed.page.is_none()) || closed.at.elapsed() < time);
         let at = match shell {
             Some(shell) => self.closed.iter().rposition(|closed| closed.shell.as_deref() == Some(shell)),
             None => self.closed.len().checked_sub(1),
@@ -508,9 +716,38 @@ impl Workspace {
             Do::Only => {
                 let before = self.blocks.kept(self.active);
                 self.blocks.layout.only(&id);
-                self.remember_closed(before, None);
+                self.remember_closed(before, None, cx);
             }
             Do::Back => layout.lower(&id),
+            Do::Front => layout.choose(&id),
+            Do::Small => match layout.layer_of(&id) {
+                Some(layer) => layout.set_small(layer, true),
+                None => return self.show_toast("Only what floats can be made small".into(), cx),
+            },
+            Do::AllSmall => layout.all_small(),
+            Do::MoveLeft | Do::MoveRight | Do::MoveUp | Do::MoveDown => {
+                let side = match action {
+                    Do::MoveLeft => Side::Left,
+                    Do::MoveRight => Side::Right,
+                    Do::MoveUp => Side::Top,
+                    _ => Side::Bottom,
+                };
+                layout.move_towards(&id, side, room);
+            }
+            Do::ToNextTab | Do::ToPreviousTab => {
+                let (at, count) = (layout.active(), layout.tabs().len());
+                if count < 2 {
+                    return self.act_on_block(Do::ToNewTab, window, cx);
+                }
+                let next = if action == Do::ToNextTab { at + 1 } else { at + count - 1 } % count;
+                // The tab it leaves may go, and then the others move up.
+                let goal = layout.tabs()[next].blocks();
+                layout.move_block_to_tab(&id, next);
+                if let Some(tab) = goal.first().and_then(|one| layout.tab_of(one)) {
+                    layout.show_tab(tab);
+                }
+            }
+            Do::FloatNew => return self.new_floating_shell(cx),
             Do::Wider | Do::Narrower => {
                 return self.resize_block(if action == Do::Wider { 0.05 } else { -0.05 }, window, cx);
             }

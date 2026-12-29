@@ -335,9 +335,9 @@ pub const METHODS: &[Method] = &[
     },
     Method {
         name: "undo",
-        about: "Brings back the last terminal of this project that was closed, while it still runs.",
+        about: "Puts back what was closed last in this project where it was: a block, several or a tab.",
         params: &[],
-        answer: "undone: terminal, and what it is called",
+        answer: "undone: blocks, and what it was called",
         example: "{}",
         asks: false,
     },

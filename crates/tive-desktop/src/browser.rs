@@ -22,7 +22,6 @@ use crate::motion::Glide;
 use crate::panel::{EDGE, Held, Tool};
 use crate::panes::{Visit, Web, Wish};
 use crate::prefs::Prefs;
-use crate::tabs::UNDO;
 use crate::theme::Theme;
 use crate::ui::{self, Reachable as _};
 use crate::workspace::Workspace;
@@ -271,9 +270,9 @@ impl Browser {
     }
 
     /// Ends those that nobody wanted back.
-    fn forget_parked(&mut self) {
+    fn forget_parked(&mut self, time: Duration) {
         self.parked.retain(|(at, _, tab)| {
-            let stays = at.elapsed() < UNDO;
+            let stays = at.elapsed() < time;
             if !stays {
                 tab.web.iter().for_each(|web| web.close());
             }
@@ -472,8 +471,9 @@ impl Workspace {
 
     fn look_at_pages(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let is_in_tool = self.shows_tool(Tool::Browser);
+        let time = self.undo_time(cx);
         let Some(browser) = &mut self.browser else { return };
-        browser.forget_parked();
+        browser.forget_parked(time);
         if !is_in_tool && browser.out.is_empty() {
             return;
         }
@@ -802,7 +802,7 @@ impl Workspace {
         let gone: Vec<_> = gone.collect();
         if !gone.is_empty() {
             gone.iter().for_each(|id| self.blocks.layout.remove(id));
-            self.blocks.layout.leave_empty();
+            self.leave_empty(cx);
             self.keep_layout(cx);
         }
         let out: HashSet<_> = self
@@ -1026,11 +1026,11 @@ impl Workspace {
         let before = self.blocks.kept(self.active);
         if before.has(&block) {
             self.blocks.layout.remove(&block);
-            self.blocks.layout.leave_empty();
+            self.leave_empty(cx);
             self.keep_layout(cx);
         }
         if had_page {
-            self.remember_page(before, key);
+            self.remember_page(before, key, cx);
         }
         cx.notify();
     }
@@ -1040,7 +1040,7 @@ impl Workspace {
             Some(id) => self.close_page(id, cx),
             None => {
                 self.blocks.layout.remove(&Block::Page(key.to_owned()).id());
-                self.blocks.layout.leave_empty();
+                self.leave_empty(cx);
                 self.keep_layout(cx);
             }
         }

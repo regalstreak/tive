@@ -1498,7 +1498,7 @@ impl Plugins {
         // As after a restart: the program hears of it anew if it comes back.
         view.lookers.clear();
         (view.opened, view.next) = (None, None);
-        state.closed.retain(|(at, ..)| at.elapsed() < crate::shells::UNDO);
+        state.closed.retain(|(at, ..)| at.elapsed() < crate::shells::undo_time());
         state.closed.push((Instant::now(), id.to_owned(), view));
         let views = state.views_wire();
         drop(state);
@@ -1510,7 +1510,7 @@ impl Plugins {
     /// Brings one back that was closed within the last minute.
     pub fn reopen(&self, id: &str) -> bool {
         let mut state = self.lock();
-        state.closed.retain(|(at, ..)| at.elapsed() < crate::shells::UNDO);
+        state.closed.retain(|(at, ..)| at.elapsed() < crate::shells::undo_time());
         let Some(at) = state.closed.iter().position(|(_, closed, _)| closed == id) else { return false };
         let (_, id, mut view) = state.closed.remove(at);
         view.used = Instant::now();
@@ -1525,7 +1525,7 @@ impl Plugins {
     /// The last one of a project that can come back, and its name.
     pub fn last_closed(&self, folder: &Path) -> Option<(String, String)> {
         let state = self.lock();
-        let mut fresh = state.closed.iter().rev().filter(|(at, ..)| at.elapsed() < crate::shells::UNDO);
+        let mut fresh = state.closed.iter().rev().filter(|(at, ..)| at.elapsed() < crate::shells::undo_time());
         let last = fresh.find(|(.., view)| Path::new(&view.folder) == folder);
         last.map(|(_, id, view)| (id.clone(), view.title.clone()))
     }

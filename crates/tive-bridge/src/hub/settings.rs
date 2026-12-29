@@ -25,6 +25,8 @@ struct Chosen {
     programs_tell: Option<bool>,
     /// How new terminals start.
     terminals: crate::shells::Usual,
+    /// How long what was closed can be brought back, in seconds.
+    undo_for: u64,
 }
 
 impl Default for Chosen {
@@ -38,6 +40,7 @@ impl Default for Chosen {
             quiet: None,
             programs_tell: None,
             terminals: Default::default(),
+            undo_for: 60,
         }
     }
 }
@@ -49,7 +52,9 @@ pub(super) struct Settings {
 
 impl Settings {
     pub(super) fn load(file: PathBuf) -> Self {
-        let chosen = std::fs::read(&file).ok().and_then(|raw| serde_json::from_slice(&raw).ok()).unwrap_or_default();
+        let chosen: Chosen =
+            std::fs::read(&file).ok().and_then(|raw| serde_json::from_slice(&raw).ok()).unwrap_or_default();
+        crate::shells::set_undo_time(chosen.undo_for);
         Self { file, chosen }
     }
 
@@ -57,7 +62,8 @@ impl Settings {
         json!({"type": "settings", "steers": self.chosen.steers, "lookDark": self.chosen.look_dark,
             "lookLight": self.chosen.look_light, "tellsDone": self.chosen.tells_done,
             "tellsNeeds": self.chosen.tells_needs, "quiet": self.chosen.quiet,
-            "programsTell": self.chosen.programs_tell, "terminals": self.chosen.terminals})
+            "programsTell": self.chosen.programs_tell, "terminals": self.chosen.terminals,
+            "undoFor": self.chosen.undo_for})
     }
 
     pub(super) fn terminals(&self) -> crate::shells::Usual {
@@ -117,6 +123,10 @@ impl State {
                 let chosen = &mut self.settings.chosen;
                 for (key, tells) in [("tellsDone", &mut chosen.tells_done), ("tellsNeeds", &mut chosen.tells_needs)] {
                     *tells = command[key].as_bool().unwrap_or(*tells);
+                }
+                if let Some(seconds) = command["undoFor"].as_u64() {
+                    chosen.undo_for = seconds.clamp(5, 60 * 60);
+                    crate::shells::set_undo_time(chosen.undo_for);
                 }
                 if let Some(quiet) = command.get("quiet") {
                     let times: Option<[u16; 2]> = serde_json::from_value(quiet.clone()).ok().flatten();

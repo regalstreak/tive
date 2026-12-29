@@ -22,6 +22,7 @@ mod saved;
 mod scratch;
 mod secrets;
 mod settings;
+mod undo;
 mod updates;
 mod usage;
 mod watching;
@@ -676,6 +677,8 @@ struct State {
     /// The tabs and blocks of every project, which every device follows.
     layouts: layouts::Layouts,
     board: board::Board,
+    /// What was closed in each project, latest last.
+    undo: undo::Undo,
     prompts: prompts::Prompts,
     comments: comments::Comments,
     saved_tabs: saved::SavedTabs,
@@ -805,6 +808,7 @@ pub async fn run(config: Config) -> anyhow::Result<()> {
         schedules: Schedules::load(config.schedules.clone()),
         shells: crate::shells::Shells::restore(link.clone(), &config.state_dir, &held, settings.terminals()),
         layouts: layouts::Layouts::load(&config.state_dir),
+        undo: undo::Undo::default(),
         board: board::Board::load(config.state_dir.join("blocks.json")),
         prompts: prompts::Prompts::load(config.state_dir.join("prompts.json")),
         comments: comments::Comments::load(config.state_dir.join("comments.json")),
@@ -1466,6 +1470,10 @@ impl State {
             return self.send(conn, &error("no such project"));
         };
         match kind {
+            "tab_to" => match self.tab_to(&folder, command) {
+                Ok(()) => self.send(conn, &json!({"type": "tab_moved", "id": id})),
+                Err(why) => self.send(conn, &error(&why)),
+            },
             "layout" => {
                 let mut frame = layouts::Layouts::frame(&folder, &self.layouts.get(&folder));
                 frame["id"] = id.clone();
@@ -1475,9 +1483,11 @@ impl State {
                 let before = self.layouts.get(&folder).layout;
                 match self.meant_blocks(&folder, command).and_then(|command| self.layouts.change(&folder, &command)) {
                     Ok(kept) => {
-                        self.board.placed(&before, &kept.layout);
+                        self.layout_changed(&folder, before, &kept.layout);
                         let mut frame = layouts::Layouts::frame(&folder, &kept);
                         frame["id"] = id.clone();
+                        // Every window goes to where something was put for the user.
+                        frame["looks"] = layouts::is_to_be_seen(text_of(command, "op")).into();
                         frame["names"] = self.block_names(&folder);
                         frame["blocks"] =
                             layouts::summary(&kept.layout, tive_core::layout::Rect::new(0., 0., 1200., 800.));
@@ -1493,7 +1503,7 @@ impl State {
                     .mended(|_| true);
                 let before = self.layouts.get(&folder).layout;
                 let kept = self.layouts.set(&folder, rev, layout);
-                self.board.placed(&before, &kept.layout);
+                self.layout_changed(&folder, before, &kept.layout);
                 let mut frame = layouts::Layouts::frame(&folder, &kept);
                 frame["id"] = id.clone();
                 self.broadcast(&frame);
@@ -3483,7 +3493,7 @@ impl State {
         let id = command["id"].clone();
         let sid = text_of(&command, "sid").to_owned();
         // The layout is about a project, not a chat, and works with no app open.
-        if matches!(kind, "layouts" | "layout" | "layout_set" | "layout_op") {
+        if matches!(kind, "layouts" | "layout" | "layout_set" | "layout_op" | "tab_to") {
             return self.layout_command(conn, &sid, &command);
         }
         // What is about a chat that another asks for needs that one.
@@ -4134,7 +4144,7 @@ impl State {
                         );
                         let hub = self.hub.clone();
                         tokio::spawn(async move {
-                            tokio::time::sleep(crate::shells::UNDO).await;
+                            tokio::time::sleep(crate::shells::undo_time() + Duration::from_millis(50)).await;
                             hub.send(Msg::ClosedOver);
                         });
                     }

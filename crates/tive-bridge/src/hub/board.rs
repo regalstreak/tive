@@ -84,6 +84,15 @@ impl Board {
         self.pages.values().map(|page| PathBuf::from(&page.project))
     }
 
+    /// Another project has it from now on.
+    pub(super) fn move_to(&mut self, page: &str, project: &str) {
+        if let Some(page) = self.pages.get_mut(page) {
+            project.clone_into(&mut page.project);
+            page.closed = false;
+            self.save();
+        }
+    }
+
     pub(super) fn rename(&mut self, page: &str, name: &str) {
         if let Some(page) = self.pages.get_mut(page) {
             page.name = Some(name.to_owned());
@@ -235,7 +244,10 @@ impl State {
     /// `board`, `board_follow`, `kinds`, `page_keep`, `block_open` and `block_call`.
     pub(super) fn board_command(&mut self, conn: u64, command: &Value) -> bool {
         let kind = text_of(command, "type").to_owned();
-        if !matches!(&*kind, "board" | "board_follow" | "kinds" | "page_keep" | "block_open" | "block_call") {
+        if !matches!(
+            &*kind,
+            "board" | "board_follow" | "kinds" | "page_keep" | "block_open" | "block_call" | "project_close"
+        ) {
             return false;
         }
         let sid = text_of(command, "sid").to_owned();
@@ -277,6 +289,7 @@ impl State {
                 }
                 Ok(Some(json!({"type": "board", "project": project, "blocks": self.cards(project.as_deref())})))
             }
+            "project_close" => self.close_project(sid, command).map(Some),
             "page_keep" => self.keep_page(sid, command).map(Some),
             "block_open" => self.open_block(conn, sid, command),
             _ => {
@@ -377,7 +390,12 @@ impl State {
         let Some(page) = self.board.pages.remove(id) else { return };
         self.board.save();
         let close = json!({"op": "close", "block": kinds::place("page", id)});
+        let before = self.layouts.get(&page.project).layout;
+        // It stays known for as long as that can be undone.
+        self.board.pages.insert(id.to_owned(), page.clone());
+        self.board.pages.entry(id.to_owned()).and_modify(|page| page.closed = true);
         if let Ok(kept) = self.layouts.change(&page.project, &close) {
+            self.layout_changed(&page.project, before, &kept.layout);
             self.broadcast(&layouts::Layouts::frame(&page.project, &kept));
         }
     }

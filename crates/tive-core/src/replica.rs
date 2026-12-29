@@ -42,6 +42,8 @@ pub enum Change {
     Layouts,
     /// One project's layout, changed here or on another device.
     Layout(Value),
+    /// All of a project was closed, by its folder and name. `undo` with that folder brings it back.
+    ProjectClosed(String, String),
     /// Blocks came, went or are different, for an app that follows the board.
     Board,
     /// Chats in which `query` was said; more may come unless `complete`.
@@ -1209,6 +1211,8 @@ pub struct Replica {
     pub programs_tell: Option<bool>,
     /// How new terminals start.
     pub usual_terminal: UsualTerminal,
+    /// How long what was closed can be brought back, in seconds.
+    pub undo_for: Option<u64>,
     /// Those there are. None until they were asked for.
     pub looks: Option<Vec<Look>>,
     pub terminals: Vec<Shell>,
@@ -1755,6 +1759,7 @@ impl Replica {
                 self.quiet = parse(&frame["quiet"]);
                 self.programs_tell = parse(&frame["programsTell"]);
                 self.usual_terminal = parse(&frame["terminals"]);
+                self.undo_for = parse(&frame["undoFor"]);
                 vec![Change::Settings]
             }
             "prompts" => {
@@ -1806,6 +1811,7 @@ impl Replica {
                 self.terminal_tabs = parse(&frame["tabs"]);
                 vec![Change::Terminals]
             }
+            "project_closed" => vec![Change::ProjectClosed(parse(&frame["folder"]), parse(&frame["name"]))],
             "board" | "board_changed" => {
                 self.board.hear(&frame);
                 vec![Change::Board]

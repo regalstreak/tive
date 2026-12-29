@@ -512,7 +512,7 @@ impl Workspace {
                 }),
             )
         });
-        let [picture, reset] = [(); 2].map(|()| panel.path.clone());
+        let [picture, reset, closes] = [(); 3].map(|()| panel.path.clone());
         let head =
             div().flex().items_center().gap(px(12.)).child(self.project_icon(&panel.path, 44., &theme, cx)).child(
                 div()
@@ -562,7 +562,15 @@ impl Workspace {
                                     }
                                 },
                             )))
-                        }),
+                        })
+                        .child(div().flex_1())
+                        .child(ui::button("close-project", "Close project", &theme).on_click(cx.listener(
+                            move |this, _, _, cx| {
+                                this.icon_panel = None;
+                                this.request(serde_json::json!({"type": "project_close", "folder": closes}), cx);
+                                cx.notify();
+                            },
+                        ))),
                 ),
         )
     }

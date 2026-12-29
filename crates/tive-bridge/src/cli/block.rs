@@ -51,7 +51,8 @@ pub async fn run(mut bridge: Bridge, mut words: Words, out: &Out) -> anyhow::Res
                 fields["bounds"] = json!(numbers);
             }
         }
-        "fill" | "focus" | "close" => {
+        "even" | "all-small" => fields["op"] = action.replace('-', "_").into(),
+        "fill" | "focus" | "close" | "front" | "back" | "small" | "only" => {
             fields["block"] = words.next("which block")?.into();
         }
         "swap" => {

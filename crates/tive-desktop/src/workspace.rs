@@ -91,6 +91,8 @@ enum ToastAct {
     UndoClose,
     /// Programs in terminals may always tell what they have to say.
     AllowNotices,
+    /// All of a project, by its folder.
+    UndoProject(String),
 }
 
 pub struct Workspace {
@@ -153,6 +155,12 @@ pub struct Workspace {
     pub put_away: Option<tive_core::layout::Layout>,
     /// The layout of the bridge that is followed.
     pub followed: crate::tabs::Followed,
+    /// The menu of a tab, by its place, and where it was asked for.
+    pub tab_menu: Option<(usize, gpui::Point<gpui::Pixels>)>,
+    /// Tabs that were picked with the command key.
+    pub tabs_picked: std::collections::BTreeSet<usize>,
+    /// The tab that this window was opened for.
+    pub tab_first: Option<usize>,
     /// What was closed lately, the last one at the end.
     pub closed: Vec<crate::tabs::Closed>,
     /// The chats and tabs that were looked at, in order.
@@ -349,6 +357,9 @@ impl Workspace {
             last_tool: Tool::Changes,
             put_away: None,
             followed: crate::tabs::Followed::default(),
+            tab_menu: None,
+            tabs_picked: Default::default(),
+            tab_first: None,
             closed: Vec::new(),
             trail: Default::default(),
             pointed: None,
@@ -469,6 +480,9 @@ impl Workspace {
             match change {
                 Change::Toast(text) => self.show_toast(text, cx),
                 Change::TerminalClosed(id, name) => self.show_closed(id, &name, cx),
+                Change::ProjectClosed(folder, name) => {
+                    self.show_toast_with(format!("Closed {name}"), Some(ToastAct::UndoProject(folder)), cx);
+                }
                 // What was asked there can be asked in another way.
                 Change::Views => self.views_listed(cx),
                 Change::Registry(listed, problem) => self.show_registry(listed, problem, cx),
@@ -1168,6 +1182,7 @@ impl Workspace {
         } else if std::mem::take(&mut self.usage_open)
             || self.row_menu.take().is_some()
             || self.message_menu.take().is_some()
+            || self.tab_menu.take().is_some()
             || self.icon_panel.take().is_some()
             || self.form.take().is_some()
         {
@@ -1719,7 +1734,7 @@ impl Render for Workspace {
         self.prepare_pages(window, cx);
         // Views of the system are above all of ours, so they make way.
         let covered = self.palette.is_some() || self.row_menu.is_some() || self.icon_panel.is_some() || self.usage_open;
-        let covered = covered || is_held || !self.ssh_asked.is_empty();
+        let covered = covered || self.tab_menu.is_some() || is_held || !self.ssh_asked.is_empty();
         // A page can leave its picture there.
         let under = covered;
         let covered = covered || !is_chat;
@@ -1880,6 +1895,9 @@ impl Render for Workspace {
                                     this.request(json!({"type": "settings_set", "programsTell": true}), cx);
                                 }
                                 ToastAct::UndoClose => this.undo_close(None, window, cx),
+                                ToastAct::UndoProject(folder) => {
+                                    this.request(json!({"type": "undo", "folder": folder}), cx);
+                                }
                             }
                             cx.notify();
                         },
@@ -2058,6 +2076,7 @@ impl Render for Workspace {
             .children(self.render_palette(theme, window, cx))
             .children(self.render_ssh_question(theme, cx))
             .children(self.render_row_menu(theme, window, cx))
+            .children(self.render_tab_menu(theme, window, cx))
             .children(self.render_message_menu(theme, window, cx))
             .children(self.render_icon_panel(theme, window, cx))
             .children(has_strip.then(|| crate::frame::strip(card_left, &theme)))

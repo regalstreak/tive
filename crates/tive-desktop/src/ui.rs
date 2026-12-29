@@ -445,7 +445,8 @@ pub fn dot(color: gpui::Hsla) -> Div {
 }
 
 /// Something is happening: three dots that light up in turn.
-pub fn working(id: &'static str, theme: &Theme) -> impl IntoElement + use<> {
+pub fn working<I: Into<ElementId>>(id: I, theme: &Theme) -> impl IntoElement + use<I> {
+    let id = id.into();
     const STEPS: usize = 12;
     let color = theme.text;
     // Every step redraws the window, for as long as an agent works.
@@ -604,6 +605,27 @@ pub fn tab(id: impl Into<ElementId>, name: impl Into<SharedString>, chosen: bool
                 .filter(|name: &SharedString| !name.is_empty())
                 .map(|name| div().min_w_0().truncate().child(name)),
         )
+}
+
+/// The tab of a project: what is in it as an icon, its name, and how it stands.
+pub fn project_tab(
+    id: impl Into<ElementId>,
+    (icon_name, name): (&'static str, String),
+    chosen: bool,
+    mark: Option<gpui::AnyElement>,
+    on_close: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+    theme: &Theme,
+) -> Stateful<Div> {
+    let close = icon_button("close-tab", "close", theme).size(px(18.)).rounded(px(5.));
+    let close = close.tooltip(tip_of("Close this tab")).on_click(on_close);
+    let color = if chosen { theme.text } else { theme.muted };
+    tab(id, "", chosen, theme)
+        .pr(px(3.))
+        .gap(px(6.))
+        .child(icon(icon_name, theme).size(px(13.)).text_color(color))
+        .child(div().min_w_0().truncate().child(name))
+        .children(mark)
+        .child(div().flex_none().when(!chosen, |d| d.invisible().group_hover("tab", |s| s.visible())).child(close))
 }
 
 /// One of several things open in a tool, with a button to close it.

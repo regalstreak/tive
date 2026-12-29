@@ -39,6 +39,7 @@ pub fn changes(replica: &Replica, live: Option<&Live>, changes: Vec<Change>, out
             Change::Report(text) => json!({"t": "report", "text": text}),
             Change::SavedTabs => json!({"t": "saved_tabs", "tabs": replica.saved_tabs}),
             Change::Looks => json!({"t": "looks", "looks": replica.looks}),
+            Change::ProjectClosed(folder, name) => json!({"t": "project_closed", "folder": folder, "name": name}),
             Change::Kit => json!({"t": "kit", "kit": replica.kit}),
             Change::Comments => json!({"t": "comments", "comments": replica.comments}),
             Change::Settings => settings(replica),

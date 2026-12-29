@@ -10,6 +10,8 @@
 
 use serde::{Deserialize, Serialize};
 
+mod more;
+
 /// What two blocks have between them.
 pub const GAP: f32 = 1.;
 /// No block gets narrower or lower than this by dragging an edge.
@@ -102,6 +104,14 @@ pub struct Layer {
     pub node: Node,
     #[serde(default)]
     pub small: bool,
+}
+
+impl Layer {
+    pub fn blocks(&self) -> Vec<String> {
+        let mut all = Vec::new();
+        self.node.blocks(&mut all);
+        all
+    }
 }
 
 /// One tab of a project: what is side by side, what floats, and what fills it.

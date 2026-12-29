@@ -117,6 +117,8 @@ pub struct Blocks {
     /// The edge that is being dragged.
     pub dragging: Option<Edge>,
     pub moving: Option<Moving>,
+    /// What was in the tab when its blocks last got the same room.
+    pub evened: Vec<String>,
     /// Where the block that is held would go, and the room it would get there.
     pub target: Option<(Spot, Rect)>,
     /// The mark behind the chosen tab of each stack, by what is in front.

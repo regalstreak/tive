@@ -256,8 +256,8 @@ impl Workspace {
         self.request(json!({"type": "view_close", "view": id}), cx);
         let before = self.blocks.kept(self.active);
         self.blocks.layout.remove(&Block::View(id.to_owned()).id());
-        self.blocks.layout.leave_empty();
-        self.remember_closed(before, None);
+        self.leave_empty(cx);
+        self.remember_closed(before, None, cx);
         self.keep_layout(cx);
         self.tools_shown(window, cx);
         self.focus_main(window, cx);

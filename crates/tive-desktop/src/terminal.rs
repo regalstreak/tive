@@ -1066,6 +1066,8 @@ pub struct Terminals {
     wants_shell: Option<String>,
     /// The next one that starts becomes a block: beside or behind another, if any.
     place_next: Option<(Option<String>, Option<Side>)>,
+    /// And floats there at once.
+    floats_next: bool,
     /// The terminals in sight.
     moving: HashMap<String, Moving>,
     placed: Vec<Placed>,
@@ -1178,7 +1180,7 @@ impl Workspace {
         let blocks: Vec<_> = self.blocks.layout.blocks().into_iter().filter(is_gone).collect();
         if !blocks.is_empty() {
             blocks.iter().for_each(|id| self.blocks.layout.remove(id));
-            self.blocks.layout.leave_empty();
+            self.leave_empty(cx);
             self.keep_layout(cx);
             self.focus_main(window, cx);
         }
@@ -1195,6 +1197,9 @@ impl Workspace {
         if frame["type"] == "terminal_started" {
             if let Some((beside, side)) = self.terminals.place_next.take() {
                 self.place_shell(id, beside.as_deref(), side);
+                if std::mem::take(&mut self.terminals.floats_next) {
+                    self.toggle_float(&Block::Shell(id.to_owned()).id(), cx);
+                }
                 self.focus_shell(id.to_owned());
                 self.keep_layout(cx);
                 return cx.notify();
@@ -1296,6 +1301,11 @@ impl Workspace {
     /// The next one that starts becomes a block there.
     pub fn place_next_shell(&mut self, beside: Option<String>, side: Option<Side>) {
         self.terminals.place_next = Some((beside, side));
+    }
+
+    pub fn new_floating_shell(&mut self, cx: &mut Context<Self>) {
+        self.terminals.floats_next = true;
+        self.new_shell(None, Some(Side::Right), cx);
     }
 
     /// What is in the block of a terminal.
@@ -1561,7 +1571,7 @@ impl Workspace {
     }
 
     pub fn end_terminal(&mut self, id: &str, cx: &mut Context<Self>) {
-        self.remember_closed(self.blocks.kept(self.active), Some(id.to_owned()));
+        self.remember_closed(self.blocks.kept(self.active), Some(id.to_owned()), cx);
         if self.chosen_terminal(cx).as_deref() == Some(id) {
             let tabs = self.terminal_tabs(cx);
             let tab = tabs.get(self.chosen_tab(&tabs, cx)).map(Pane::shells).unwrap_or_default();

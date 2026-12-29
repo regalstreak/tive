@@ -738,6 +738,13 @@ atomically. Every change has a number (`rev`) that goes up with it.
 - Only what a person or an agent did is sent, never the outcome of a small window
   or the end of a drag in between: the app sends the layout when the change is
   done, not on every frame of a drag.
+- **Which tab one looks at** is each window's own: `followed_from` finds its tab again in what another device
+  made of the layout. Only a change that has `looks`, as when `tive block open` puts something there for the
+  user, brings all of them along. The `active` that is kept is the one that was looked at last.
+- **Undo** (`hub/undo.rs`). Whatever leaves a layout is remembered with where it was, whoever did it, and `undo`
+  puts the last of it back: a block, a tab, or a whole project (`project_close {folder}`, which puts away its
+  terminals, views and chats). It all runs on for `undoFor` seconds, a setting. The app has the same for its keys.
+- `tab_to {at, to}` moves a tab to another project; terminals and pages go along, tools and views stay.
 - An older bridge does not know these frames: the app then keeps the layout itself,
   as before. What the app had in its settings is taken over once.
 - `tive block list|open|move|split|float|fill|focus|swap|resize|close` arranges it from

@@ -68,6 +68,10 @@ pub struct Prefs {
     pub terminal_alt: bool,
     /// Typing goes to the block that the mouse is over.
     pub focus_follows: bool,
+    /// Blocks of a tab get the same room again whenever one comes or goes.
+    pub keeps_even: bool,
+    /// A tab stays, empty, when the last block in it is closed.
+    pub keeps_tabs: bool,
     pub sidebar_width: f32,
     pub changes_width: f32,
     pub terminal_height: f32,
@@ -115,6 +119,8 @@ impl Default for Prefs {
             terminal_selects: false,
             terminal_alt: !cfg!(target_os = "macos"),
             focus_follows: false,
+            keeps_even: false,
+            keeps_tabs: false,
             sidebar_width: crate::sidebar::WIDTH,
             changes_width: crate::panel::WIDTH,
             terminal_height: 260.,

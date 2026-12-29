@@ -507,11 +507,11 @@ tive api terminal_reopen '{"terminal": "1a2b3c4d"}'
 
 ## `undo`
 
-Brings back the last terminal of this project that was closed, while it still runs.
+Puts back what was closed last in this project where it was: a block, several or a tab.
 
 Takes nothing.
 
-Answers: undone: terminal, and what it is called.
+Answers: undone: blocks, and what it was called.
 
 ```bash
 tive api undo '{}'

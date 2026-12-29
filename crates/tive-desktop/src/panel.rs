@@ -123,8 +123,8 @@ impl Workspace {
         for block in stack.iter().filter(|block| !matches!(Block::parse(block), Some(Block::Chat(_)))) {
             self.blocks.layout.remove(block);
         }
-        self.blocks.layout.leave_empty();
-        self.remember_closed(before, None);
+        self.leave_empty(cx);
+        self.remember_closed(before, None, cx);
         self.tools_shown(window, cx);
         self.focus_main(window, cx);
         self.keep_layout(cx);
@@ -196,6 +196,14 @@ impl Workspace {
     }
 
     pub fn keep_layout(&mut self, cx: &mut Context<Self>) {
+        if cx.global::<Prefs>().keeps_even {
+            // Only when something came or went, not when an edge was dragged.
+            let mut now = self.blocks.layout.tab().blocks();
+            now.sort();
+            if std::mem::replace(&mut self.blocks.evened, now.clone()) != now {
+                self.blocks.layout.even();
+            }
+        }
         let kept = self.blocks.kept(self.active);
         self.save_layout(kept, cx);
     }
@@ -229,8 +237,8 @@ impl Workspace {
         }
         let before = self.blocks.kept(self.active);
         self.blocks.layout.remove(id);
-        self.blocks.layout.leave_empty();
-        self.remember_closed(before, None);
+        self.leave_empty(cx);
+        self.remember_closed(before, None, cx);
         self.tools_shown(window, cx);
         self.focus_main(window, cx);
         self.keep_layout(cx);
@@ -254,7 +262,14 @@ impl Workspace {
                 let shell = shells.iter().find(|shell| shell.id == id);
                 (shell.map_or_else(|| "Terminal".into(), tive_core::replica::Shell::label), "terminal")
             }
-            Some(Block::Page(page)) => (self.page_name(&page), "globe"),
+            Some(Block::Page(page)) => {
+                // What did not load has no name of its own here, but the bridge knows where it was to go.
+                let board = &self.transcript.read(cx).replica.board;
+                let known = board.by_id(&page).filter(|card| !card.title.is_empty());
+                let name = self.page_name(&page);
+                let is_named = !matches!(&*name, "New tab" | "Page");
+                (known.filter(|_| !is_named).map_or(name, |card| card.title.clone()), "globe")
+            }
             None => (String::new(), "puzzle"),
         }
     }
@@ -341,6 +356,15 @@ impl Workspace {
                 this.toggle_float(&floats, cx);
                 this.tools_shown(window, cx);
             }));
+        let small = layer.map(|layer| {
+            ui::icon_button("small", "down", &theme).tooltip(ui::tip_of("Make it small")).on_click(cx.listener(
+                move |this, _, _, cx| {
+                    this.blocks.layout.set_small(layer, true);
+                    this.keep_layout(cx);
+                    cx.notify();
+                },
+            ))
+        });
         let grow = ui::icon_button("full-panel", if is_full { "shrink" } else { "grow" }, &theme)
             .tooltip(ui::tip_of(if is_full { "Back beside the others" } else { "Fill the window" }))
             .on_click(cx.listener(move |this, _, _, cx| {
@@ -369,9 +393,10 @@ impl Workspace {
                     _ => this.close_block(&closes, window, cx),
                 }
             }));
-        let buttons = [page, (!is_full && (is_roomy || layer.is_some())).then_some(float), Some(grow), Some(close)]
-            .into_iter()
-            .flatten();
+        let buttons =
+            [page, small, (!is_full && (is_roomy || layer.is_some())).then_some(float), Some(grow), Some(close)]
+                .into_iter()
+                .flatten();
         let buttons = buttons.map(|button| button.on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation()));
         let head = div()
             .flex_none()
@@ -493,6 +518,35 @@ impl Workspace {
                     }),
                 );
             all.push(corner.into_any_element());
+        }
+        // Those that are small are names in the corner, which bring them back.
+        let small: Vec<_> = self.blocks.layout.layers().iter().filter(|layer| layer.small).collect();
+        let room = self.blocks.room();
+        for (ix, layer) in small.iter().enumerate() {
+            let Some(id) = layer.blocks().first().cloned() else { continue };
+            let (title, icon) = self.name_of(&id, cx);
+            let layer = layer.id;
+            let at = Rect::new(room.x + room.w - 196., room.y + room.h - 40. * (ix as f32 + 1.) - 6., 186., 34.);
+            let chip = placed(at)
+                .id(("small", layer as usize))
+                .occlude()
+                .px(px(10.))
+                .flex()
+                .items_center()
+                .gap(px(7.))
+                .glass(Glass::Menu, 10., &theme)
+                .cursor_pointer()
+                .text_size(px(12.5))
+                .text_color(theme.text)
+                .tooltip(ui::tip_of("Bring it back"))
+                .child(ui::icon(icon, &theme).size(px(14.)))
+                .child(div().min_w_0().truncate().child(title))
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    this.blocks.layout.raise(layer);
+                    this.choose_block(&id, window, cx);
+                    this.tools_shown(window, cx);
+                }));
+            all.push(chip.into_any_element());
         }
         if !cx.has_active_drag() {
             self.blocks.target = None;

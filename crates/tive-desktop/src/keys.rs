@@ -109,6 +109,16 @@ pub enum BlockAction {
     Fill,
     Float,
     Back,
+    Front,
+    Small,
+    AllSmall,
+    FloatNew,
+    MoveLeft,
+    MoveRight,
+    MoveUp,
+    MoveDown,
+    ToNextTab,
+    ToPreviousTab,
     Even,
     Only,
     Wider,
@@ -198,6 +208,16 @@ shortcuts! {
     "fill", "Fill the window with this block", "alt-cmd-enter", None, OnBlock(BlockAction::Fill);
     "float", "Let this block float, or put it back", "", None, OnBlock(BlockAction::Float);
     "send-back", "Send this block behind the others", "", None, OnBlock(BlockAction::Back);
+    "bring-front", "Bring this block to the front", "", None, OnBlock(BlockAction::Front);
+    "float-new", "New terminal that floats", "", None, OnBlock(BlockAction::FloatNew);
+    "small", "Make this floating block small", "", None, OnBlock(BlockAction::Small);
+    "all-small", "Make all that floats small, or bring it back", "", None, OnBlock(BlockAction::AllSmall);
+    "move-left", "Move this block to the left", "", None, OnBlock(BlockAction::MoveLeft);
+    "move-right", "Move this block to the right", "", None, OnBlock(BlockAction::MoveRight);
+    "move-up", "Move this block up", "", None, OnBlock(BlockAction::MoveUp);
+    "move-down", "Move this block down", "", None, OnBlock(BlockAction::MoveDown);
+    "to-next-tab", "Move this block to the next tab", "", None, OnBlock(BlockAction::ToNextTab);
+    "to-previous-tab", "Move this block to the previous tab", "", None, OnBlock(BlockAction::ToPreviousTab);
     "even", "Give all blocks the same room", "alt-cmd-=", None, OnBlock(BlockAction::Even);
     "only", "Close all other blocks of this tab", "", None, OnBlock(BlockAction::Only);
     "larger", "Make this block larger", "", None, OnBlock(BlockAction::Wider);

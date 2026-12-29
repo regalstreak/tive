@@ -206,6 +206,16 @@ const GROUPS: [(&str, &[&str]); 5] = [
             "fill",
             "float",
             "send-back",
+            "bring-front",
+            "float-new",
+            "small",
+            "all-small",
+            "move-left",
+            "move-right",
+            "move-up",
+            "move-down",
+            "to-next-tab",
+            "to-previous-tab",
             "even",
             "only",
             "larger",
@@ -371,6 +381,20 @@ impl Workspace {
                 .child(label)
         });
         div().flex_none().p(px(2.)).flex().glass(Glass::Card, 10., &theme).children(options)
+    }
+
+    /// So is this.
+    fn undo_choice(&self, theme: Theme, cx: &Context<Self>) -> gpui::Div {
+        let now = self.transcript.read(cx).replica.undo_for.unwrap_or(60);
+        let times = [("15 s", 15), ("A minute", 60), ("10 minutes", 600), ("An hour", 3600)];
+        let times = times.into_iter().map(|(label, seconds)| {
+            ui::tab(("undo-for", seconds as usize), label, seconds == now, &theme)
+                .when(seconds == now, |d| d.glass(Glass::Chosen, 8., &theme))
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.request(json!({"type": "settings_set", "undoFor": seconds}), cx);
+                }))
+        });
+        div().flex_none().p(px(2.)).flex().glass(Glass::Card, 10., &theme).children(times)
     }
 
     fn render_terminal_settings(&self, theme: Theme, cx: &Context<Self>) -> gpui::Div {
@@ -576,6 +600,29 @@ impl Workspace {
                 Some("A block is chosen when you point at it, without a click".into()),
                 ui::toggle("focus-follows", prefs.focus_follows, &theme)
                     .on_click(|_, _, cx| Prefs::change(cx, |p| p.focus_follows = !p.focus_follows)),
+                &theme,
+            )
+            .into_any_element(),
+            ui::setting(
+                "Keep blocks even",
+                Some("Those side by side get the same room whenever one comes or goes".into()),
+                ui::toggle("keeps-even", prefs.keeps_even, &theme)
+                    .on_click(|_, _, cx| Prefs::change(cx, |p| p.keeps_even = !p.keeps_even)),
+                &theme,
+            )
+            .into_any_element(),
+            ui::setting(
+                "Keep a tab when its last block is closed",
+                Some("It stays empty, and offers what can be opened in it".into()),
+                ui::toggle("keeps-tabs", prefs.keeps_tabs, &theme)
+                    .on_click(|_, _, cx| Prefs::change(cx, |p| p.keeps_tabs = !p.keeps_tabs)),
+                &theme,
+            )
+            .into_any_element(),
+            ui::setting(
+                "What was closed can come back for",
+                Some("It goes on running that long, out of sight".into()),
+                self.undo_choice(theme, cx),
                 &theme,
             )
             .into_any_element(),

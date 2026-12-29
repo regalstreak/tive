@@ -32,7 +32,16 @@ const PIECE: usize = 64 * 1024;
 const AHEAD: u32 = 6;
 const MOST: usize = 24;
 /// How long one that was closed goes on, for who did not mean to.
-pub const UNDO: Duration = Duration::from_secs(60);
+static UNDO: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(60);
+
+/// The user chooses it, for all that can be closed.
+pub fn undo_time() -> Duration {
+    Duration::from_secs(UNDO.load(Ordering::Relaxed))
+}
+
+pub fn set_undo_time(seconds: u64) {
+    UNDO.store(seconds, Ordering::Relaxed);
+}
 /// Lines an agent can read back.
 const HISTORY: usize = 2000;
 /// How a command ended is worth a mark if it took so long that one may have looked elsewhere.
@@ -1054,7 +1063,7 @@ impl Shells {
             number => format!("Terminal {number}"),
         });
         let tab = self.tabs.remove(at);
-        self.closed.insert(id.to_owned(), Closed { tab: tab.clone(), at, until: Instant::now() + UNDO });
+        self.closed.insert(id.to_owned(), Closed { tab: tab.clone(), at, until: Instant::now() + undo_time() });
         self.tabs.splice(at..at, tab.without(id));
         Some(name)
     }
@@ -1068,6 +1077,13 @@ impl Shells {
             None => self.tabs.insert(at.min(self.tabs.len()), Pane::Shell(id.to_owned())),
         }
         true
+    }
+
+    /// Another project has it from now on. What runs in it goes on where it is.
+    pub fn move_to(&mut self, id: &str, folder: &Path) {
+        if let Some(shell) = self.all.get_mut(id) {
+            shell.folder = folder.to_owned();
+        }
     }
 
     /// Ends what was closed long enough ago.

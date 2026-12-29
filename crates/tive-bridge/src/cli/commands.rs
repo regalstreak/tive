@@ -422,13 +422,14 @@ pub async fn until_done(bridge: &mut Bridge, id: &str, patience: Option<u64>, ou
     }
 }
 
-/// `tive undo`: the last terminal that was closed here, while it is still running.
+/// `tive undo`: what was closed last here, back in its place.
 pub async fn undo(mut bridge: Bridge, words: Words, out: &Out) -> anyhow::Result<()> {
     words.nothing_left("undo")?;
     let made = bridge.ask("undo", json!({})).await?;
-    let id = made["terminal"].as_str().unwrap_or_default().to_owned();
-    out.value(&json!({"id": id, "name": made["name"]}));
-    out.line(format!("{} {} is back", out.id(&id), made["name"].as_str().unwrap_or_default()));
+    let known = [&made["terminal"], &made["view"], &made["blocks"][0]].into_iter().find_map(Value::as_str);
+    let id = known.unwrap_or_default().to_owned();
+    out.value(&json!({"id": id, "name": made["name"], "blocks": made["blocks"]}));
+    out.line(format!("{} {} is back", out.id(&id), made["name"].as_str().unwrap_or_default()).trim_start());
     Ok(())
 }
 

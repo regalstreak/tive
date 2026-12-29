@@ -140,3 +140,92 @@ fn a_saved_tab_starts_its_commands_in_another_project() {
     app.send(json!({"type": "tab_use", "name": "nothing", "folder": two}));
     assert!(support::text(&app.wait_type(from, "error"), "message").contains("nothing is saved"));
 }
+
+fn ask(app: &mut Client, mut command: Value) -> Value {
+    let from = app.mark();
+    let id = format!("ask-{from}");
+    command["id"] = id.clone().into();
+    app.send(command);
+    app.wait(from, "an answer", |f| f["id"] == id)
+}
+
+/// The blocks of each tab.
+fn tabs(app: &mut Client, folder: &std::path::Path) -> Vec<String> {
+    let said = ask(app, json!({"type": "layout_op", "folder": folder, "op": "list"}));
+    let tabs = said["blocks"]["tabs"].as_array().unwrap().iter();
+    tabs.map(|tab| {
+        tab["blocks"].as_array().unwrap().iter().map(|one| one.as_str().unwrap()).collect::<Vec<_>>().join(" ")
+    })
+    .collect()
+}
+
+fn terminal(app: &mut Client, folder: &std::path::Path, more: Value) -> String {
+    let mut command = json!({"type": "block_open", "folder": folder, "kind": "terminal"});
+    more.as_object().into_iter().flatten().for_each(|(key, value)| command[key] = value.clone());
+    support::text(&ask(app, command), "place").to_owned()
+}
+
+#[test]
+fn what_is_closed_comes_back_in_its_place_whoever_closed_it() {
+    let bridge = Bridge::start();
+    let folder = bridge.project("a").canonicalize().unwrap();
+    let mut app = bridge.connect();
+    let one = terminal(&mut app, &folder, json!({"at": "edge", "side": "left"}));
+    let two = terminal(&mut app, &folder, json!({"anchor": one, "at": "beside", "side": "bottom"}));
+    ask(&mut app, json!({"type": "layout_op", "folder": folder, "op": "tab_new", "name": "logs"}));
+    let page = ask(
+        &mut app,
+        json!({"type": "block_open", "folder": folder, "kind": "page", "address": "localhost:1", "at": "edge"}),
+    );
+    let page = support::text(&page, "place").to_owned();
+    assert_eq!(tabs(&mut app, &folder), [format!("{one} {two}"), page.clone()]);
+
+    // A page, as an app closes it: it is off the board, and then on it again.
+    ask(&mut app, json!({"type": "layout_op", "folder": folder, "op": "close", "block": page}));
+    let on_board = |app: &mut Client| ask(app, json!({"type": "board", "folder": folder})).to_string().contains(&page);
+    assert!(!on_board(&mut app));
+    let undone = ask(&mut app, json!({"type": "undo", "cwd": folder}));
+    assert_eq!(undone["type"], "undone", "{undone}");
+    assert!(on_board(&mut app));
+
+    // A whole tab, and in it a terminal that was put away.
+    ask(&mut app, json!({"type": "terminal_close", "terminal": two.trim_start_matches("terminal:"), "undo": true}));
+    ask(&mut app, json!({"type": "layout_op", "folder": folder, "op": "close", "block": two}));
+    assert_eq!(tabs(&mut app, &folder)[0], one);
+    let undone = ask(&mut app, json!({"type": "undo", "cwd": folder}));
+    assert_eq!(undone["type"], "undone", "{undone}");
+    assert_eq!(tabs(&mut app, &folder), [format!("{one} {two}"), page]);
+    let shells = ask(&mut app, json!({"type": "board", "folder": folder})).to_string();
+    assert!(shells.contains(&two), "it runs and is there");
+
+    // All of it: the project goes, and comes back with everything.
+    let before = tabs(&mut app, &folder);
+    let closed = ask(&mut app, json!({"type": "project_close", "folder": folder}));
+    assert_eq!(closed["type"], "project_closed", "{closed}");
+    assert_eq!(tabs(&mut app, &folder), ["chat:0"]);
+    assert_eq!(ask(&mut app, json!({"type": "undo", "cwd": folder}))["type"], "undone");
+    assert_eq!(tabs(&mut app, &folder), before);
+}
+
+#[test]
+fn a_tab_goes_to_another_project_with_what_runs_in_it() {
+    let bridge = Bridge::start();
+    let (one, two) = (bridge.project("one"), bridge.project("two"));
+    for folder in [&one, &two] {
+        std::fs::create_dir_all(folder).unwrap();
+    }
+    let (one, two) = (one.canonicalize().unwrap(), two.canonicalize().unwrap());
+    let mut app = bridge.connect();
+    terminal(&mut app, &two, json!({"at": "edge"}));
+    ask(&mut app, json!({"type": "layout_op", "folder": one, "op": "open", "block": "files", "at": "edge"}));
+    ask(&mut app, json!({"type": "layout_op", "folder": one, "op": "tab_new", "name": "server"}));
+    let server = terminal(&mut app, &one, json!({"at": "edge", "name": "dev"}));
+    let moved = ask(&mut app, json!({"type": "tab_to", "folder": one, "at": 1, "to": two}));
+    assert_eq!(moved["type"], "tab_moved", "{moved}");
+    assert_eq!(tabs(&mut app, &one), ["files"]);
+    assert_eq!(tabs(&mut app, &two).last().unwrap(), &server);
+    let board = ask(&mut app, json!({"type": "board", "folder": two})).to_string();
+    assert!(board.contains(&server) && board.contains("dev"));
+    let refused = ask(&mut app, json!({"type": "tab_to", "folder": one, "at": 0, "to": two}));
+    assert!(support::text(&refused, "message").contains("nothing in this tab"), "{refused}");
+}
