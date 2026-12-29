@@ -646,6 +646,8 @@ in a notification, which only counts for the question it was meant for. Rows and
 its own project only. Rows and `status` carry `since`, `dialog`, `changes` and `outcome` for every chat for this.
 On the desktop it has those of the other computers too (`everywhere.rs`): while the page is open there is a connection to
 each that can be reached without a question, and answers go over that. When it closes, so do they.
+An agent that keeps a plan (`Out::plan`: ACP, Codex, Antigravity's `update_steps`, the todos of Claude Code) has how far it is
+before what it does, as in “2/5 · Running tests”, in every list and notice.
 
 ## 5s. Being heard while an agent writes
 

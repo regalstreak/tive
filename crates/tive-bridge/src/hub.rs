@@ -418,6 +418,8 @@ struct Session {
     busy: bool,
     /// The agent has said the turn started, and not yet that it settled.
     turn_active: bool,
+    /// Of the steps its agent has set itself: so many are done, and there are so many.
+    steps: Option<(u64, u64)>,
     /// The user ended this turn, and knows that it is over.
     was_stopped: bool,
     turn_retried: bool,
@@ -506,6 +508,7 @@ impl Session {
             busy: false,
             turn_active: false,
             was_stopped: false,
+            steps: None,
             turn_retried: false,
             note: None,
             problem: Value::Null,
@@ -659,10 +662,12 @@ impl Session {
         if !self.busy {
             return (false, String::new());
         }
-        if let Some(note) = &self.note {
-            return (false, brief(note));
+        let activity = self.note.clone().or_else(|| self.messages.activity());
+        let activity = activity.map_or_else(|| "Thinking".into(), |activity| brief(&activity));
+        match self.steps {
+            Some((done, all)) if all > 1 => (false, format!("{done}/{all} · {activity}")),
+            _ => (false, activity),
         }
-        (false, self.messages.activity().map_or_else(|| "Thinking".into(), |a| brief(&a)))
     }
 
     /// How the last turn ended, for a notification.
@@ -2889,6 +2894,10 @@ impl State {
         let Some(session) = self.sessions.get_mut(sid) else { return };
         match kind {
             "ready" => return,
+            "steps" => {
+                session.steps = event["done"].as_u64().zip(event["all"].as_u64());
+                return self.announce(sid);
+            }
             "task_started" => return self.task_started(sid, &event),
             "task_output" => {
                 use std::io::Write as _;
@@ -2963,6 +2972,7 @@ impl State {
                 session.turn_retried = false;
                 session.turn_active = true;
                 session.was_stopped = false;
+                session.steps = None;
                 session.busy = true;
                 session.note = None;
                 session.problem = Value::Null;

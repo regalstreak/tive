@@ -495,3 +495,16 @@ fn only_plain_commands_of_ours_go_without_asking() {
         assert!(!is_ours(line), "{line}");
     }
 }
+
+#[test]
+fn the_steps_of_a_plan_are_counted() {
+    let (mut codex, mut out) = open_codex(None);
+    out.events.clear();
+    let plan = json!({"method": "turn/plan/updated", "params": {"turnId": "t1", "plan": [
+        {"step": "Look", "status": "completed"}, {"step": "Build", "status": "inProgress"}, {"step": "Try", "status": "pending"}]}});
+    codex.output(&plan, &mut out);
+    let steps = |out: &Out| out.events.iter().rfind(|one| one["type"] == "steps").cloned();
+    assert_eq!(steps(&out), Some(json!({"type": "steps", "done": 1, "all": 3})));
+    let told = out.events.iter().find(|one| one["type"] == "tool_execution_end").unwrap();
+    assert_eq!(told["result"]["content"][0]["text"], "- [x] Look\n- [ ] Build\n- [ ] Try");
+}

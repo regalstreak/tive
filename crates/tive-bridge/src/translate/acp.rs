@@ -61,6 +61,9 @@ pub struct Acp {
     past_prompt: String,
     commands: Vec<String>,
     cancelled: bool,
+    /// So that each turn has a plan of its own.
+    #[serde(default)]
+    turn: String,
 }
 
 impl Acp {
@@ -88,6 +91,7 @@ impl Acp {
             past_prompt: String::new(),
             commands: Vec::new(),
             cancelled: false,
+            turn: String::new(),
         }
     }
 
@@ -211,6 +215,7 @@ impl Acp {
         content.extend(images(command).cloned());
         self.active = true;
         self.cancelled = false;
+        self.turn = uuid::Uuid::new_v4().simple().to_string();
         out.start_turn();
         self.call("session/prompt", json!({"sessionId": self.session, "prompt": content}), Waiting::Prompt, out);
     }
@@ -380,14 +385,10 @@ impl Acp {
             }
             "plan" => {
                 let entries = update["entries"].as_array().into_iter().flatten();
-                let lines = entries.map(|entry| {
-                    let mark = if entry["status"] == "completed" { "x" } else { " " };
-                    format!("- [{mark}] {}", string(entry, "content").unwrap_or_default())
+                let steps = entries.map(|entry| {
+                    (string(entry, "content").unwrap_or_default().to_owned(), entry["status"] == "completed")
                 });
-                let result = lines.collect::<Vec<_>>().join("\n");
-                let tool = Tool { id: "plan".into(), name: "plan".into(), result, ..Tool::default() };
-                out.start_tool(&tool);
-                out.end_tool(&tool, false);
+                out.plan(&self.turn, &steps.collect::<Vec<_>>());
             }
             _ => {}
         }
@@ -395,6 +396,16 @@ impl Acp {
 
     fn tool(&mut self, update: &Value, out: &mut Out) {
         let Some(id) = string(update, "toolCallId") else { return };
+        // Antigravity keeps its plan with a tool.
+        if let Some(steps) = update["rawInput"]["steps"].as_array().filter(|_| update["name"] == "update_steps") {
+            let steps = steps
+                .iter()
+                .map(|step| (string(step, "title").unwrap_or_default().to_owned(), step["status"] == "done"));
+            if update["sessionUpdate"] == "tool_call" {
+                out.plan(&self.turn, &steps.collect::<Vec<_>>());
+            }
+            return;
+        }
         let is_new = !self.tools.contains_key(id);
         let tool = self.tools.entry(id.to_owned()).or_insert_with(|| Tool { id: id.into(), ..Tool::default() });
         let before = (tool.name.clone(), tool.args.clone());

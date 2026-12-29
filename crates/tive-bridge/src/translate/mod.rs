@@ -596,7 +596,26 @@ impl Out {
         self.event(json!({"type": "limits", "list": list, "plan": plan}));
     }
 
+    /// What an agent has set itself to do, and what of it is done. `turn` tells one list from the next.
+    fn plan(&mut self, turn: &str, steps: &[(String, bool)]) {
+        let lines = steps.iter().map(|(step, done)| format!("- [{}] {step}", if *done { "x" } else { " " }));
+        let result = lines.collect::<Vec<_>>().join("\n");
+        let id = if turn.is_empty() { "plan".into() } else { format!("plan {turn}") };
+        let tool = Tool { id, name: "plan".into(), result, ..Tool::default() };
+        self.start_tool(&tool);
+        self.end_tool(&tool, false);
+        self.steps(steps.iter().filter(|(_, done)| *done).count(), steps.len());
+    }
+
+    fn steps(&mut self, done: usize, all: usize) {
+        self.event(json!({"type": "steps", "done": done, "all": all}));
+    }
+
     fn start_tool(&mut self, tool: &Tool) {
+        // Claude Code keeps its list with a tool.
+        if let Some(todos) = tool.args["todos"].as_array() {
+            self.steps(todos.iter().filter(|todo| todo["status"] == "completed").count(), todos.len());
+        }
         self.spoke = true;
         self.end_message();
         self.event(json!({"type": "tool_execution_start", "toolCallId": tool.id, "toolName": tool.name,

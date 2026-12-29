@@ -527,6 +527,13 @@ impl Translate for Codex {
                     let how = if params["item"]["exitCode"] == 0 { "completed" } else { "failed" };
                     out.event(json!({"type": "task_ended", "task": process, "how": how}));
                 }
+                "turn/plan/updated" => {
+                    let steps =
+                        params["plan"].as_array().into_iter().flatten().map(|one| {
+                            (string(one, "step").unwrap_or_default().to_owned(), one["status"] == "completed")
+                        });
+                    out.plan(string(params, "turnId").unwrap_or_default(), &steps.collect::<Vec<_>>());
+                }
                 "item/started" => self.item(&params["item"], false, out),
                 "item/completed" => self.item(&params["item"], true, out),
                 "item/agentMessage/delta" | "item/plan/delta" => {
