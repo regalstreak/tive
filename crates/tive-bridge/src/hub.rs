@@ -33,6 +33,7 @@ mod secrets;
 mod settings;
 mod triggers;
 mod undo;
+mod unreached;
 mod updates;
 mod usage;
 mod watching;
@@ -786,6 +787,7 @@ struct State {
     trust: crate::trust::Trust,
     /// What waits in every chat, as it is on disk.
     queues: HashMap<String, Vec<Value>>,
+    unreached: unreached::Unreached,
     runs: u64,
     /// When this bridge started, for `status`.
     started: Instant,
@@ -892,6 +894,7 @@ pub async fn run(config: Config) -> anyhow::Result<()> {
             .ok()
             .and_then(|raw| serde_json::from_slice(&raw).ok())
             .unwrap_or_default(),
+        unreached: unreached::Unreached::load(&config.state_dir),
         queues: std::fs::read(config.state_dir.join("queues.json"))
             .ok()
             .and_then(|raw| serde_json::from_slice(&raw).ok())
@@ -2259,6 +2262,7 @@ impl State {
                 std::fs::remove_file(file.with_extension("done")).ok();
                 let (at, through) = (&mark["at"], &mark["through"]);
                 self.link.say(json!({"type": "mark", "id": mark["id"], "at": at, "through": through}));
+                self.unreached.reached(text_of(mark, "last"));
             }
             Err(error) => log!("could not write down {}: {error}", short(sid)),
         }
@@ -2273,6 +2277,8 @@ impl State {
             .filter(|held| held["note"]["kind"] == "agent")
             .map(|held| (text_of(&held, "id").to_owned(), held))
             .collect();
+        let notes = held.values().flat_map(|held| held["notes"].as_array().into_iter().flatten());
+        let reached: Vec<_> = notes.map(|note| text_of(&note["note"]["command"], "id").to_owned()).collect();
         for path in files {
             // Half written when the bridge was killed; the one before it is whole.
             if path.extension().is_some_and(|extension| extension == "tmp") {
@@ -2313,6 +2319,7 @@ impl State {
         for id in held.keys() {
             self.link.end(id);
         }
+        self.send_unreached(&reached);
         self.publish_health();
     }
 
@@ -2492,6 +2499,7 @@ impl State {
         session.tool_asks.clear();
         session.far.forget();
         session.outstanding.clear();
+        self.unreached.over(sid);
         // With nothing live, the file is the truth again.
         session.loaded = !session.is_pi();
         self.end_tasks(sid);
@@ -2857,6 +2865,7 @@ impl State {
         session.outstanding.clear();
         session.problem = problems::explain(why);
         session.problem["title"] = "The message was not delivered".into();
+        self.unreached.over(sid);
         self.toast(sid, &format!("Message not delivered: {why}. Try again."));
         self.emit_meta(sid);
         self.broadcast_status(sid, false);
@@ -4015,6 +4024,7 @@ impl State {
             "abort" => {
                 let mut busy = false;
                 if let Some(session) = self.sessions.get_mut(&sid) {
+                    self.unreached.over(&sid);
                     session.outstanding.clear();
                     session.queue_held = true;
                     session.was_stopped = session.busy;
@@ -4641,6 +4651,7 @@ impl State {
                 }
                 let session = self.sessions.remove(&sid);
                 self.comments.forget(&sid);
+                self.unreached.over(&sid);
                 if session.is_none_or(|s| s.has_file()) {
                     self.hide(&sid);
                 }
@@ -4870,7 +4881,8 @@ impl State {
         // The client's own id, so its optimistic copy and ours are the same row.
         let id = string(command, "localId").and_then(owned).unwrap_or_else(|| format!("u{:x}", now_ms()));
         let ack = json!({"type": "ack", "id": command["id"], "localId": command["localId"], "sid": sid});
-        if self.sessions.get(sid).is_some_and(|s| s.messages.get(&id).is_some()) {
+        let is_known = self.sessions.get(sid).is_some_and(|s| s.messages.get(&id).is_some());
+        if is_known && command["again"] != true {
             // Resent by a client that lost its connection before our answer.
             return self.send(conn, &ack);
         }
@@ -4934,7 +4946,9 @@ impl State {
         for (ix, attachment) in prompt.attachments.iter_mut().enumerate() {
             attachment.blob = format!("{id}/{ix}");
         }
-        self.show_prompt(sid, prompt);
+        if !is_known {
+            self.show_prompt(sid, prompt);
+        }
         if let Some(session) = self.sessions.get_mut(sid) {
             // What is said meanwhile does not start it anew.
             if !session.busy {
@@ -4950,6 +4964,9 @@ impl State {
         }
         self.emit_meta(sid);
         self.broadcast_status(sid, false);
+        if self.sessions.get(sid).is_some_and(|s| s.terminal.is_none()) {
+            self.unreached.given(sid, &id, command);
+        }
         if !self.prompt(sid, &format!("p_{id}"), &message, images) {
             self.fail_turn(sid, "could not start the agent process");
         }

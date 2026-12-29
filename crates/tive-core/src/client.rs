@@ -43,13 +43,14 @@ pub fn connect(endpoint: Endpoint) -> Client {
     tokio::spawn(async move {
         let mut wait = RETRY.0;
         loop {
-            let started = Instant::now();
-            let ended = session(&endpoint, &mut outgoing, &events).await;
+            let mut was_good = false;
+            let ended = session(&endpoint, &mut outgoing, &events, &mut was_good).await;
             let Some(reason) = ended else { return };
             if events.send(Event::Disconnected(reason)).is_err() {
                 return;
             }
-            if started.elapsed() > DEAD_AFTER {
+            // Where something was heard, it is worth trying again at once.
+            if was_good {
                 wait = RETRY.0;
             }
             tokio::time::sleep(wait).await;
@@ -66,6 +67,7 @@ async fn session(
     endpoint: &Endpoint,
     outgoing: &mut UnboundedReceiver<Value>,
     events: &UnboundedSender<Event>,
+    was_good: &mut bool,
 ) -> Option<String> {
     let url = format!("{}?token={}", endpoint.url, utf8_percent_encode(&endpoint.token, NON_ALPHANUMERIC));
     // Sent at once: a key typed in a terminal must not wait for the one before
@@ -90,6 +92,7 @@ async fn session(
                 heard = Instant::now();
                 match message {
                     Some(Ok(Message::Text(text))) => {
+                        *was_good = true;
                         if let Ok(frame) = serde_json::from_str(&text) {
                             events.send(Event::Frame(frame)).ok()?;
                         }

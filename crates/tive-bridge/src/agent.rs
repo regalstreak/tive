@@ -193,6 +193,8 @@ struct Held {
     rest: Vec<u8>,
     /// Commands so far, over all bridges.
     commands: u64,
+    /// What the last of them that has a name is called.
+    last: String,
     marked: u64,
     saved: Instant,
     /// Commands an earlier bridge gave, from after the mark, and where.
@@ -213,6 +215,9 @@ impl Held {
 
     fn command(&mut self, command: &Value, written: bool, on_output: &mut dyn FnMut(Output)) {
         self.commands += 1;
+        if let Some(id) = string(command, "id") {
+            id.clone_into(&mut self.last);
+        }
         match &mut self.translator {
             // The very first is ours.
             Some(translator) if command.is_null() => translator.start(&mut self.out),
@@ -226,8 +231,10 @@ impl Held {
     fn mark(&mut self, on_output: &mut dyn FnMut(Output)) {
         (self.marked, self.saved) = (self.at, Instant::now());
         let state = self.translator.as_ref().map(|translator| translator.state());
-        on_output(Output::Mark(json!({"id": self.id, "at": self.at, "through": self.commands, "state": state,
-            "speaking": self.out.speaking, "spoke": self.out.spoke})));
+        on_output(Output::Mark(
+            json!({"id": self.id, "at": self.at, "through": self.commands, "last": self.last, "state": state,
+            "speaking": self.out.speaking, "spoke": self.out.spoke}),
+        ));
     }
 
     /// Works through what there is. Returns whether a turn ended.
@@ -275,6 +282,7 @@ impl Agent {
             at: 0,
             rest: Vec::new(),
             commands: 0,
+            last: String::new(),
             marked: 0,
             saved: Instant::now(),
             past: VecDeque::new(),

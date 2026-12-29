@@ -1157,7 +1157,9 @@ the object it was given.
 A failing bridge test prints that bridge's log.
 
 `tests/broken.rs` breaks things on purpose: a disk without room (on a Mac, one of its own), and files cut in half. A full disk is
-told to all apps once in ten minutes (`tell_if_full`). `scripts/numbers.sh` measures what must stay fast, with 100 chats and 50
+told to all apps once in ten minutes (`tell_if_full`). `tests/rough.rs` has a line that breaks at any byte and a bridge that is
+killed at any moment: every message has to be there once. What the user sent and the agent does not have yet, as it is only
+starting, is in `unreached.json` until then (`hub/unreached.rs`), and the next bridge sends it. `scripts/numbers.sh` measures what must stay fast, with 100 chats and 50
 terminals, and fails if it is not. On a Mac it also starts the app (`TIVE_CLOCK`, `clock.rs`), which has to have everything in its place
 within half a second and nothing move after that. `kept.rs` sees to it: the lists and the open chat as they were are in the first
 picture, from `kept/` beside `desktop.json`, written when the user turns to another app and at the end. What terminals print has a queue of its own in the hub, behind everything else, so that
