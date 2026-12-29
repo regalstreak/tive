@@ -543,3 +543,90 @@ fn new_terminals_start_as_the_user_wants() {
     run(&mut app, &second, "echo at=$PWD");
     read_until(&mut app, &second, from, "/usual/deep");
 }
+
+#[test]
+fn what_comes_back_after_a_restart_is_known_before_and_so_it_is() {
+    let mut bridge = Bridge::start();
+    let project = bridge.project("back");
+    std::fs::create_dir_all(project.join("deep")).unwrap();
+    let mut app = bridge.connect();
+    app.new_chat(&project);
+    let ask = |app: &mut Client, mut command: Value| {
+        let from = app.mark();
+        let id = format!("ask-{from}");
+        command["id"] = id.clone().into();
+        app.send(command);
+        app.wait(from, "an answer", |f| f["id"] == id)
+    };
+    let new = |app: &mut Client, name: &str| {
+        let made = ask(app, json!({"type": "terminal_new", "cwd": project, "name": name}));
+        text(&made, "terminal").to_owned()
+    };
+    let (said, listed, plain) = (new(&mut app, "said"), new(&mut app, "listed"), new(&mut app, "plain"));
+    ask(&mut app, json!({"type": "terminal_again", "terminal": said, "command": "echo came-$((40+2))"}));
+    ask(&mut app, json!({"type": "returns_set", "programs": ["sleep 77"]}));
+    // As a shell that says what it runs, and where it is.
+    view(&mut app, &listed);
+    run(&mut app, &listed, r"printf '\033]133;C;cmdline_url=sleep%%2077\007'");
+    view(&mut app, &plain);
+    run(&mut app, &plain, r#"cd deep; printf "\033]7;file://$PWD\007"; echo old$((40+2))"#);
+    read_until(&mut app, &plain, 0, "old42");
+    let known = |app: &mut Client| {
+        let said = ask(app, json!({"type": "returns"}));
+        let all = said["terminals"].as_array().unwrap().iter();
+        all.map(|one| (text(one, "id").to_owned(), text(one, "comes").to_owned()))
+            .collect::<std::collections::HashMap<_, _>>()
+    };
+    let end = std::time::Instant::now() + Duration::from_secs(10);
+    while known(&mut app)[&listed] != "program" {
+        assert!(std::time::Instant::now() < end, "the shell never said what it runs");
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    let before = known(&mut app);
+    assert_eq!((&*before[&said], &*before[&plain]), ("program", "shell"));
+    // Nobody stops it nicely: what was said seconds ago is there all the same.
+    std::thread::sleep(Duration::from_secs(6));
+    bridge.kill();
+    bridge.kill_all();
+    bridge.launch();
+
+    let mut app = bridge.connect();
+    view(&mut app, &said);
+    read_until(&mut app, &said, 0, "came-42");
+    view(&mut app, &listed);
+    read_until(&mut app, &listed, 0, "sleep 77");
+    view(&mut app, &plain);
+    read_until(&mut app, &plain, 0, "old42");
+    let from = app.mark();
+    run(&mut app, &plain, "echo in-${PWD##*/}");
+    read_until(&mut app, &plain, from, "in-deep");
+
+    // Nothing starts if that is wanted, and with `none` nothing is left.
+    ask(&mut app, json!({"type": "returns_set", "how": "none"}));
+    bridge.stop();
+    bridge.kill_all();
+    bridge.launch();
+    let mut app = bridge.connect();
+    assert_eq!(ask(&mut app, json!({"type": "returns"}))["terminals"], json!([]));
+}
+
+#[test]
+#[cfg(unix)]
+fn terminals_come_back_by_themselves_when_what_holds_them_crashes() {
+    let bridge = Bridge::start();
+    let project = bridge.project("crash");
+    let mut app = bridge.connect();
+    let (sid, _) = app.new_chat(&project);
+    let from = app.mark();
+    app.send(json!({"type": "terminal_new", "sid": sid}));
+    let id = text(&app.wait_type(from, "terminal_started"), "terminal").to_owned();
+    view(&mut app, &id);
+    run(&mut app, &id, "echo before$((40+2))");
+    read_until(&mut app, &id, from, "before42");
+    let from = app.mark();
+    std::process::Command::new("kill").args(["-9", &bridge.holder().unwrap().to_string()]).status().unwrap();
+    // The one who looks at it sees what was there, and can go on.
+    read_until(&mut app, &id, from, "before42");
+    run(&mut app, &id, "echo after$((40+2))");
+    read_until(&mut app, &id, from, "after42");
+}

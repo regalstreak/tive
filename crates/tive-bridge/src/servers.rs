@@ -141,7 +141,7 @@ pub const TERMINAL: &str = "TIVE_TERMINAL";
 
 /// The mark in the environment of processes, by process.
 #[cfg(not(any(target_os = "linux", windows)))]
-fn marks(pids: &[&str]) -> HashMap<String, String> {
+pub fn marks(pids: &[&str]) -> HashMap<String, String> {
     let mut asked = Command::new("ps");
     asked.args(["-Eww", "-o", "pid=,command=", "-p", &pids.join(",")]);
     let output = asked.stdin(Stdio::null()).stderr(Stdio::null()).output();
@@ -156,7 +156,7 @@ fn marks(pids: &[&str]) -> HashMap<String, String> {
 }
 
 #[cfg(target_os = "linux")]
-fn marks(pids: &[&str]) -> HashMap<String, String> {
+pub fn marks(pids: &[&str]) -> HashMap<String, String> {
     let mark = |pid: &&str| {
         let held = std::fs::read(format!("/proc/{pid}/environ")).ok()?;
         let held =
@@ -168,7 +168,7 @@ fn marks(pids: &[&str]) -> HashMap<String, String> {
 
 /// The environment of other processes is not to be had there.
 #[cfg(windows)]
-fn marks(_: &[&str]) -> HashMap<String, String> {
+pub fn marks(_: &[&str]) -> HashMap<String, String> {
     HashMap::new()
 }
 

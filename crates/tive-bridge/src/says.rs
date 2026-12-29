@@ -51,8 +51,8 @@ pub enum Heard {
         title: String,
         text: String,
     },
-    /// The shell runs a command.
-    Begins,
+    /// The shell runs a command: which one, if it says so.
+    Begins(Option<String>),
     /// It ended, with its code if the shell says that.
     Ends(Option<i64>),
 }
@@ -66,6 +66,17 @@ pub struct Listener {
     skips: bool,
     /// Of a notice that comes in parts: title and text.
     parts: (String, String),
+}
+
+/// The command that begins, as fish and others say it: `C;cmdline_url=npm%20run%20dev`.
+fn command_line(rest: &str) -> Option<String> {
+    let told = rest.split_once(';')?.1;
+    let line = match told.strip_prefix("cmdline_url=") {
+        Some(line) => percent_encoding::percent_decode_str(line).decode_utf8().ok()?.into_owned(),
+        None => told.strip_prefix("cmdline=")?.trim_matches(['\'', '"']).to_owned(),
+    };
+    let line = line.trim();
+    (!line.is_empty() && line.len() < 2000 && !line.contains(char::is_control)).then(|| line.to_owned())
 }
 
 /// Words as they can be shown: one line, and not a long one.
@@ -130,7 +141,7 @@ impl Listener {
             }
             "99" => self.part(rest),
             "133" => match rest.split(';').collect::<Vec<_>>()[..] {
-                ["C", ..] => Some(Heard::Begins),
+                ["C", ..] => Some(Heard::Begins(command_line(rest))),
                 ["D", code, ..] => Some(Heard::Ends(code.parse().ok())),
                 ["D"] => Some(Heard::Ends(None)),
                 _ => None,
@@ -210,7 +221,7 @@ mod tests {
         assert_eq!(all(text), wanted);
         assert_eq!(
             all("\x1b]133;A\x07$ \x1b]133;C;cmdline=x\x07out\x1b]133;D;3\x07\x1b]133;D\x07"),
-            [Heard::Begins, Heard::Ends(Some(3)), Heard::Ends(None)]
+            [Heard::Begins(Some("x".into())), Heard::Ends(Some(3)), Heard::Ends(None)]
         );
     }
 

@@ -668,7 +668,14 @@ leaves when it has nothing to hold and no bridge.
   a question answered twice would be typed into the program.
 - **It outlives versions of the bridge.** Its frames may grow but not change.
 - After a restart of the computer there is no holder. `terminals.json` and `terminals/`
-  have the tabs, names and last output, and a new shell starts below that.
+  have the tabs, names, folders and last output, written with every heartbeat (5 s; those that say
+  much once a minute). `returns.rs` decides for each what becomes of it, and `returns` tells it
+  beforehand with the reason (`tive returns`, and the settings of the terminal). A plain shell starts once someone looks at it.
+  A program comes back only for a reason: `run --again`, `terminal_again` (`tive again`, from the program itself),
+  a command the user listed, which has to be the same word for word as output can claim anything, or an agent that
+  was seen in a terminal (`by_terminal`, every 30 s) and has a way to go on with its conversation. That line is typed into
+  the new shell, for all to see, and only in a trusted folder.
+- If the holder crashes, terminals come back the same way at once, also for whoever looks at them (`holder_lost`).
 - **Agents** are in it as well (`Agent::hold`). What a chat looks like follows from what
   the agent said and was told, in that order. So the bridge writes down a *mark* after each
   command, each turn and every 4 MB: the chat, and what its translator knows at that point

@@ -21,6 +21,7 @@ mod far;
 pub mod help;
 mod out;
 mod plugin;
+mod returns;
 mod say;
 mod secret;
 mod service;
@@ -250,6 +251,8 @@ async fn command(mut words: Words, out: &Out) -> anyhow::Result<()> {
         "forward" => computer::forward(words, out).await,
         "pair" => device::pair(words, out).await,
         "device" => device::run(words, out).await,
+        "returns" => returns::run(Bridge::connect().await?, words, out).await,
+        "again" => returns::again(Bridge::connect().await?, words, out).await,
         "service" => service::run(words, out),
         "run" => commands::start(Bridge::connect().await?, words, out).await,
         "agent" => commands::agent(Bridge::connect().await?, words, out).await,

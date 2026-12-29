@@ -21,6 +21,7 @@ mod notice;
 mod programs;
 mod prompts;
 mod report;
+mod returns;
 mod roster;
 mod saved;
 mod scratch;
@@ -171,6 +172,8 @@ pub enum Msg {
         answer: tokio::sync::oneshot::Sender<(&'static str, Value)>,
     },
     LookAtPorts,
+    /// The agents that run in terminals, by terminal.
+    AgentsIn(HashMap<String, crate::returns::Back>),
     /// By terminal.
     Ports(HashMap<String, Vec<u16>>),
     /// Terminals have these colors from now on.
@@ -722,6 +725,8 @@ struct State {
     board: board::Board,
     /// What was closed in each project, latest last.
     undo: undo::Undo,
+    /// Heartbeats so far.
+    beats: u64,
     prompts: prompts::Prompts,
     comments: comments::Comments,
     saved_tabs: saved::SavedTabs,
@@ -853,9 +858,14 @@ pub async fn run(config: Config) -> anyhow::Result<()> {
             .and_then(|raw| serde_json::from_slice(&raw).ok())
             .unwrap_or_default(),
         schedules: Schedules::load(config.schedules.clone()),
-        shells: crate::shells::Shells::restore(link.clone(), &config.state_dir, &held, settings.terminals()),
+        shells: {
+            let trusts = trusting(&config.state_dir);
+            let (usual, returns) = (settings.terminals(), settings.returns());
+            crate::shells::Shells::restore(link.clone(), &config.state_dir, &held, usual, returns, trusts)
+        },
         layouts: layouts::Layouts::load(&config.state_dir),
         undo: undo::Undo::default(),
+        beats: 0,
         board: board::Board::load(config.state_dir.join("blocks.json")),
         prompts: prompts::Prompts::load(config.state_dir.join("prompts.json")),
         comments: comments::Comments::load(config.state_dir.join("comments.json")),
@@ -956,7 +966,7 @@ pub async fn run(config: Config) -> anyhow::Result<()> {
             break;
         }
     }
-    state.shells.save_output();
+    state.shells.save_output(true);
     state.plugins.write_views();
     state.link.leave();
     tokio::time::sleep(Duration::from_millis(100)).await;
@@ -966,6 +976,12 @@ pub async fn run(config: Config) -> anyhow::Result<()> {
         std::fs::remove_file(&config.live_socket).ok();
     }
     Ok(())
+}
+
+/// Which folders are trusted, before there is a state that knows it.
+fn trusting(state: &Path) -> impl Fn(&Path) -> bool + use<> {
+    let (trust, copies) = (crate::trust::Trust::load(state), Worktrees::load(state));
+    move |folder| trust.has(copies.get(folder).map_or(folder, |tree| &tree.project))
 }
 
 async fn stop_signal() {
@@ -1075,17 +1091,14 @@ impl State {
                     &self.config.state_dir,
                     &held,
                     self.settings.terminals(),
+                    self.settings.returns(),
+                    trusting(&self.config.state_dir),
                 );
                 self.link = link;
                 self.go_on(held);
                 self.terminals_changed();
             }
-            Msg::Held(None) => {
-                for id in self.shells.ids() {
-                    self.shells.ended(&id);
-                }
-                self.terminals_changed();
-            }
+            Msg::Held(None) => self.holder_lost(),
             Msg::ClosedOver => self.shells.end_closed(),
             Msg::FollowedEnded(id, how) => {
                 let frames = self.shells.finish(&id, &how);
@@ -1287,6 +1300,14 @@ impl State {
                 self.publish_health();
                 self.show_secret_asks();
                 self.tell_if_full();
+                if self.lock.held {
+                    self.keep_for_return();
+                }
+            }
+            Msg::AgentsIn(found) => {
+                if self.shells.set_agents(found) {
+                    self.terminals_changed();
+                }
             }
             Msg::ScheduleTick => {
                 if self.lock.held {
@@ -1303,7 +1324,7 @@ impl State {
             Msg::Sweep => {
                 self.sweep();
                 self.board_sweep();
-                self.shells.save_output();
+                self.shells.save_output(true);
             }
             Msg::LookAtIssues => self.look_at_issues(),
             Msg::IssuesSeen { schedules, issues } => self.issues_seen(schedules, &issues),
@@ -1937,7 +1958,7 @@ impl State {
     /// terminals or the browser of the user, which its own limits do not reach.
     fn holds_tool(&mut self, conn: u64, sid: &str, command: &Value) -> bool {
         let acts = match text_of(command, "type") {
-            "terminal_type" => true,
+            "terminal_type" | "terminal_again" => true,
             "block_tell" => !self.sessions.contains_key(text_of(command, "block")),
             "terminal_new" | "block_open" => command["run"].is_string(),
             "tab_use" => !self.saved_tabs.starts(text_of(command, "name")).is_empty(),
@@ -2317,6 +2338,10 @@ impl State {
 
     fn terminals_changed(&self) {
         self.broadcast(&self.shells.wire());
+        self.save_terminals();
+    }
+
+    fn save_terminals(&self) {
         self.shells.save(|id| self.sessions.values().any(|s| s.tasks.values().any(|shown| shown == id)));
     }
 
@@ -3624,6 +3649,7 @@ impl State {
         };
         if self.api_command(conn, &command)
             || self.client_command(conn, &command)
+            || self.returns_command(conn, &command)
             || self.prompt_command(conn, &command)
             || self.comment_command(conn, &command)
             || self.watch_command(conn, &command)

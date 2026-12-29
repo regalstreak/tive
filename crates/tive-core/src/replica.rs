@@ -44,6 +44,8 @@ pub enum Change {
     Layouts,
     /// One project's layout, changed here or on another device.
     Layout(Value),
+    /// What would come back after a restart of the computer.
+    Returns,
     /// Who is connected, or may be.
     Clients,
     /// Someone asks this device to do something: `do` is show, open or tell.
@@ -860,6 +862,30 @@ pub struct Connected {
     pub lacks: Vec<String>,
 }
 
+/// What comes back after a restart of the computer, as the user wants it and as it is now.
+#[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq)]
+#[serde(default)]
+pub struct Returns {
+    /// `all`, `still` or `none`.
+    pub how: String,
+    pub agents: bool,
+    pub programs: Vec<String>,
+    pub terminals: Vec<Fate>,
+}
+
+/// What will become of one terminal.
+#[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq)]
+#[serde(default)]
+pub struct Fate {
+    pub id: String,
+    pub name: String,
+    pub folder: String,
+    /// `program`, `shell`, `text` or `gone`.
+    pub comes: String,
+    pub command: Option<String>,
+    pub why: String,
+}
+
 /// An app of others that the user lets in.
 #[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq)]
 #[serde(default)]
@@ -1296,6 +1322,8 @@ pub struct Replica {
     pub layouts: Vec<Value>,
     /// The bridge keeps layouts, so the app follows it instead of its own settings.
     pub layouts_known: bool,
+    /// None until it was asked for.
+    pub returns: Option<Returns>,
     /// Who is connected to the bridge.
     pub clients: Vec<Connected>,
     /// Apps of others that may come in, and the key of one that was just made.
@@ -1921,6 +1949,10 @@ impl Replica {
                 self.terminals = parse(&frame["terminals"]);
                 self.terminal_tabs = parse(&frame["tabs"]);
                 vec![Change::Terminals]
+            }
+            "returns" => {
+                self.returns = Some(parse(&frame));
+                vec![Change::Returns]
             }
             "clients" => {
                 self.clients = parse(&frame["clients"]);

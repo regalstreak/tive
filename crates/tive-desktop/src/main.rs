@@ -43,6 +43,7 @@ mod prefs;
 mod projects;
 mod pulls;
 mod quick;
+mod returns;
 mod roster;
 mod schedules;
 use tive_core::service;

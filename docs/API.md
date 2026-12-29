@@ -388,6 +388,35 @@ Answers: at: the message numbers.
 tive api find '{"query": "login"}'
 ```
 
+## `returns`
+
+What would come back after a restart of the computer now, and why the rest would not.
+
+Takes nothing.
+
+Answers: terminals: id, name, folder, comes (program, shell, text or gone), command, why; working: chats that would stop; how, agents, programs.
+
+```bash
+tive api returns '{}'
+```
+
+## `terminal_again`
+
+Says how what runs in a terminal starts again after a restart of the computer.
+
+| What | Which |
+|---|---|
+| `terminal` | its id |
+| `command` | what to type into the new shell; empty takes it back |
+
+Answers: terminal_comes_back.
+
+```bash
+tive api terminal_again '{"terminal": "1a2b3c4d", "command": "./server --resume 42"}'
+```
+
+May ask the user first: it acts for them.
+
 ## `clients`
 
 Who is connected: each device with its name, what it can be asked to do, and what it is too old for.

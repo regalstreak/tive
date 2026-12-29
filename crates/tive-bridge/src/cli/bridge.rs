@@ -109,7 +109,9 @@ impl Bridge {
         let patience = match kind {
             "terminal_type" | "terminal_new" | "browser" | "block_tell" | "plugin_call" | "view_open"
             | "plugin_share" | "plugin_undo" | "plugin_picture" | "plugin_check" | "start_beside" | "tab_use"
-            | "secret_request" | "block_open" | "block_call" | "computer_ask" => Duration::from_secs(300),
+            | "secret_request" | "block_open" | "block_call" | "terminal_again" | "computer_ask" => {
+                Duration::from_secs(300)
+            }
             "action" => Duration::from_secs(300),
             _ => PATIENCE,
         };

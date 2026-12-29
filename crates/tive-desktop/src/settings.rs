@@ -307,6 +307,9 @@ impl Workspace {
                     if tab == SettingsTab::Plugins {
                         this.show_plugins(cx);
                     }
+                    if tab == SettingsTab::Terminal {
+                        this.request(serde_json::json!({"type": "returns"}), cx);
+                    }
                     if tab == SettingsTab::Devices {
                         this.request(serde_json::json!({"type": "devices"}), cx);
                         this.request(serde_json::json!({"type": "guests"}), cx);
@@ -622,6 +625,7 @@ impl Workspace {
             .child(ui::card(letters, &theme))
             .child(div().h(px(14.)))
             .child(ui::card(uses, &theme))
+            .children(self.render_returns(theme, cx))
     }
 
     fn render_general(&self, theme: Theme, cx: &Context<Self>) -> gpui::Div {

@@ -27,6 +27,8 @@ struct Chosen {
     terminals: crate::shells::Usual,
     /// How long what was closed can be brought back, in seconds.
     undo_for: u64,
+    /// What comes back after a restart of the computer.
+    returns: crate::returns::Returns,
     /// Only the device that the user is at makes a noise, and the phones later if that did not help.
     one_device: bool,
 }
@@ -43,6 +45,7 @@ impl Default for Chosen {
             programs_tell: None,
             terminals: Default::default(),
             undo_for: 60,
+            returns: Default::default(),
             one_device: true,
         }
     }
@@ -73,6 +76,14 @@ impl Settings {
             "undoFor": self.chosen.undo_for, "oneDevice": self.chosen.one_device})
     }
 
+    pub(super) fn returns(&self) -> &crate::returns::Returns {
+        &self.chosen.returns
+    }
+
+    pub(super) fn set_returns(&mut self, returns: crate::returns::Returns) {
+        self.chosen.returns = returns;
+    }
+
     pub(super) fn terminals(&self) -> crate::shells::Usual {
         self.chosen.terminals.clone()
     }
@@ -83,7 +94,7 @@ impl Settings {
 }
 
 impl State {
-    fn keep_settings(&self) {
+    pub(super) fn keep_settings(&self) {
         let body = serde_json::to_vec(&self.settings.chosen).unwrap_or_default();
         if let Err(error) = crate::config::write_private(&self.settings.file, &body) {
             crate::log!("could not save the settings: {error}");

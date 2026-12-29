@@ -267,6 +267,22 @@ pub const METHODS: &[Method] = &[
         asks: false,
     },
     Method {
+        name: "returns",
+        about: "What would come back after a restart of the computer now, and why the rest would not.",
+        params: &[],
+        answer: "terminals: id, name, folder, comes (program, shell, text or gone), command, why; working: chats that would stop; how, agents, programs",
+        example: "{}",
+        asks: false,
+    },
+    Method {
+        name: "terminal_again",
+        about: "Says how what runs in a terminal starts again after a restart of the computer.",
+        params: &[("terminal", "its id"), ("command", "what to type into the new shell; empty takes it back")],
+        answer: "terminal_comes_back",
+        example: r#"{"terminal": "1a2b3c4d", "command": "./server --resume 42"}"#,
+        asks: true,
+    },
+    Method {
         name: "clients",
         about: "Who is connected: each device with its name, what it can be asked to do, and what it is too old for.",
         params: &[],

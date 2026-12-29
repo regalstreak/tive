@@ -38,6 +38,7 @@ mod problems;
 mod pulls;
 mod reach;
 mod remote;
+pub mod returns;
 mod says;
 mod schedules;
 mod search;

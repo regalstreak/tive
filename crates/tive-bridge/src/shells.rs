@@ -21,6 +21,7 @@ use serde_json::{Value, json};
 
 use crate::held::Link;
 use crate::pictures::{Pictures, Piece};
+use crate::returns::{Back, Fate, Returns, Was, fate};
 use crate::says::{Heard, Listener, Says, Stand};
 
 /// Output kept for whoever looks next.
@@ -212,6 +213,12 @@ struct Shell {
     /// When the command that runs in its shell began.
     began: Option<Instant>,
     noticed: Option<Instant>,
+    /// What its shell says it runs now.
+    runs: Option<String>,
+    /// How that comes back after a restart of the computer.
+    back: Option<Back>,
+    /// Nothing runs in it yet: what to start once someone looks at it, and where.
+    asleep: Option<(Vec<String>, PathBuf)>,
 }
 
 /// A command with a terminal of its own. It stays when it has ended, to be read.
@@ -403,6 +410,8 @@ pub struct Shells {
     used: Option<String>,
     /// Not told yet.
     notices: Vec<Notice>,
+    /// As it was last written down.
+    saved: std::cell::RefCell<String>,
 }
 
 fn size(command: &Value) -> Size {
@@ -505,7 +514,8 @@ impl Shells {
     }
 
     /// Types something.
-    pub fn write(&self, id: &str, bytes: &[u8]) -> bool {
+    pub fn write(&mut self, id: &str, bytes: &[u8]) -> bool {
+        self.wake(id);
         let shell = self.all.get(id);
         if let Some(shell) = shell {
             self.link.input(id, shell.at.load(Ordering::Relaxed), Value::Null, bytes);
@@ -686,6 +696,9 @@ impl Shells {
             window,
             began: None,
             noticed: None,
+            runs: None,
+            back: None,
+            asleep: None,
         };
         self.all.insert(id.to_owned(), shell);
     }
@@ -710,7 +723,16 @@ impl Shells {
 
     /// What there was before this bridge: still running in the holder, or ended
     /// with the computer. Those start again where they were, below what they said.
-    pub fn restore(link: Link, state: &Path, held: &[Value], usual: Usual) -> Self {
+    ///
+    /// `returns` and `is_trusted` decide what starts by itself; a shell starts once someone looks.
+    pub fn restore(
+        link: Link,
+        state: &Path,
+        held: &[Value],
+        usual: Usual,
+        returns: &Returns,
+        is_trusted: impl Fn(&Path) -> bool,
+    ) -> Self {
         let mut shells = Self {
             link,
             state: state.to_owned(),
@@ -721,6 +743,7 @@ impl Shells {
             usual,
             used: None,
             notices: Vec::new(),
+            saved: Default::default(),
         };
         let saved: Value =
             std::fs::read(shells.file()).ok().and_then(|raw| serde_json::from_slice(&raw).ok()).unwrap_or_default();
@@ -730,15 +753,32 @@ impl Shells {
             };
             // One that ended meanwhile is there as well, and says how.
             let running = held.iter().find(|held| held["id"] == id);
+            let job: Option<Job> = serde_json::from_value(one["job"].clone()).ok();
+            let back: Option<Back> = serde_json::from_value(one["back"].clone()).ok();
+            let fate = fate(
+                &Was {
+                    job: job.as_ref().map(|job| (&*job.command, job.has_ended, job.again)),
+                    follows: one["follows"] == true,
+                    back: back.as_ref(),
+                    runs: one["runs"].as_str(),
+                    is_trusted: is_trusted(folder),
+                },
+                returns,
+            );
             // What only followed something ended with it.
-            if running.is_none() && (one["follows"] == true || !folder.is_dir()) {
+            if running.is_none() && (matches!(fate, Fate::Gone(_)) || !folder.is_dir()) {
+                std::fs::remove_file(shells.folder().join(id)).ok();
                 continue;
             }
             let (number, name) = (one["number"].as_u64().unwrap_or(1) as usize, one["name"].as_str());
             let answered = running.and_then(|held| held["at"].as_u64()).unwrap_or(0);
             shells.add(id, folder, number, name.map(str::to_owned), size(one), answered);
-            let job: Option<Job> = serde_json::from_value(one["job"].clone()).ok();
-            shells.all.entry(id.to_owned()).and_modify(|shell| shell.job.clone_from(&job));
+            shells.all.entry(id.to_owned()).and_modify(|shell| {
+                shell.job.clone_from(&job);
+                if running.is_some() {
+                    (shell.runs, shell.back) = (one["runs"].as_str().map(str::to_owned), back.clone());
+                }
+            });
             if running.is_some() {
                 shells.link.say(json!({"type": "attach", "id": id}));
                 continue;
@@ -747,14 +787,25 @@ impl Shells {
                 // Leaves whatever mode a program had put it in.
                 shells.show(id, &[&before, &b"\x1b[?1049l\x1b[!p\x1b[0m\r\n"[..]].concat());
             }
-            match job {
-                None => shells.launch(id, &shells.usual.shell(), folder, size(one)),
-                Some(job) if job.has_ended => {}
-                Some(job) if job.again => {
-                    shells.launch(id, &with_shell(shells.usual.shell(), &job.command, &shells.state), folder, size(one))
+            // Where its shell was last, rather than where it began.
+            let at = one["at"].as_str().map(PathBuf::from).filter(|at| at.is_dir());
+            let at = at.unwrap_or_else(|| folder.to_owned());
+            match fate {
+                Fate::Runs(command) => {
+                    shells.launch(id, &with_shell(shells.usual.shell(), &command, &shells.state), folder, size(one))
+                }
+                Fate::Types(command, _) => {
+                    shells.launch(id, &shells.usual.shell(), &at, size(one));
+                    // As if the user had typed it, who sees what was done.
+                    shells.link.input(id, 0, Value::Null, format!("{command}\r").as_bytes());
+                }
+                Fate::Shell(_) => {
+                    let words = shells.usual.shell();
+                    shells.all.entry(id.to_owned()).and_modify(|shell| shell.asleep = Some((words, at)));
                 }
                 // Twice could do harm.
-                Some(_) => drop(shells.exited(id, None)),
+                Fate::Text(_) if job.is_some_and(|job| !job.has_ended) => drop(shells.exited(id, None)),
+                Fate::Text(_) | Fate::Gone(_) => {}
             }
         }
         // Nobody would ever see those again.
@@ -779,18 +830,78 @@ impl Shells {
             if let Some(shell) = self.all.get(&id) {
                 (one["columns"], one["lines"]) = (shell.size.columns.into(), shell.size.lines.into());
                 one["follows"] = follows(&id).into();
+                (one["runs"], one["back"]) = (json!(shell.runs), json!(shell.back));
+                if let Some((_, at)) = &shell.asleep {
+                    one["at"] = json!(at);
+                }
             }
         }
-        if let Err(error) = crate::config::write_private(&self.file(), frame.to_string().as_bytes()) {
+        let frame = frame.to_string();
+        if *self.saved.borrow() == frame {
+            return;
+        }
+        self.saved.replace(frame.clone());
+        if let Err(error) = crate::config::write_private(&self.file(), frame.as_bytes()) {
             crate::log!("could not save the terminals: {error}");
         }
     }
 
-    /// Writes down what they said, for after a restart of the computer.
-    pub fn save_output(&mut self) {
+    /// What there is to know of each for a restart: its id, name, project and what will become of it.
+    pub fn fates(
+        &self,
+        returns: &Returns,
+        follows: impl Fn(&str) -> bool,
+        is_trusted: impl Fn(&Path) -> bool,
+    ) -> Vec<(String, String, PathBuf, Fate)> {
+        let mut all: Vec<_> = self.all.iter().filter(|(id, _)| !self.closed.contains_key(*id)).collect();
+        all.sort_by_key(|(_, shell)| (&shell.folder, shell.number));
+        let one = |(id, shell): (&String, &Shell)| {
+            let was = Was {
+                job: shell.job.as_ref().map(|job| (&*job.command, job.has_ended, job.again)),
+                follows: follows(id),
+                back: shell.back.as_ref(),
+                runs: shell.runs.as_deref(),
+                is_trusted: is_trusted(&shell.folder),
+            };
+            let name = shell.name.clone().unwrap_or_else(|| format!("Terminal {}", shell.number));
+            (id.clone(), name, shell.folder.clone(), fate(&was, returns))
+        };
+        all.into_iter().map(one).collect()
+    }
+
+    /// How what runs in one comes back, as its program says it; None takes that back.
+    pub fn comes_back(&mut self, id: &str, command: Option<String>) -> bool {
+        let Some(shell) = self.all.get_mut(id) else { return false };
+        shell.back = command.map(|command| {
+            let name = command.split_whitespace().next().unwrap_or_default().to_owned();
+            Back { command: Some(command), by: "said".into(), name }
+        });
+        true
+    }
+
+    /// The agents that run in terminals now. True if that is different from before.
+    pub fn set_agents(&mut self, mut found: HashMap<String, Back>) -> bool {
+        let mut has_changed = false;
+        for (id, shell) in &mut self.all {
+            if shell.back.as_ref().is_some_and(|back| back.by == "said") {
+                continue;
+            }
+            let now = found.remove(id);
+            has_changed |= shell.back != now;
+            shell.back = now;
+        }
+        has_changed
+    }
+
+    /// Writes down what they said, for after a restart of the computer. Those that
+    /// say much are not written each time.
+    pub fn save_output(&mut self, all: bool) {
         let folder = self.folder();
         let closed = &self.closed;
         for (id, shell) in self.all.iter_mut().filter(|(id, shell)| shell.is_new && !closed.contains_key(*id)) {
+            if !all && shell.kept.len() > KEPT / 8 {
+                continue;
+            }
             shell.is_new = false;
             crate::config::private_folder(&folder).ok();
             let from = shell.kept.len().saturating_sub(KEPT);
@@ -798,8 +909,18 @@ impl Shells {
         }
     }
 
+    /// Starts the shell of one that was only there to be read since the computer started.
+    fn wake(&mut self, id: &str) {
+        let Some(shell) = self.all.get_mut(id) else { return };
+        if let Some((words, folder)) = shell.asleep.take() {
+            let size = shell.size;
+            self.launch(id, &words, &folder, size);
+        }
+    }
+
     /// Shows a terminal to an app, from as far back as there is.
     pub fn view(&mut self, id: &str, conn: u64) -> Outgoing {
+        self.wake(id);
         let mut out = Vec::new();
         if let Some(shell) = self.all.get_mut(id) {
             shell
@@ -868,8 +989,13 @@ impl Shells {
             let mut told = shell.told.lock().unwrap_or_else(PoisonError::into_inner);
             match heard {
                 Heard::Stands(says) => told.says = says,
-                Heard::Begins => (shell.began, told.says) = (Some(Instant::now()), None),
+                Heard::Begins(line) => {
+                    (shell.began, told.says) = (Some(Instant::now()), None);
+                    shell.runs = line;
+                }
                 Heard::Ends(code) => {
+                    shell.runs = None;
+                    shell.back.take_if(|back| back.by != "said");
                     // What it said on the way is no longer so, unless it was how it ended.
                     told.says.take_if(|says| !says.stand.is_over());
                     let was_long = shell.began.take().is_some_and(|began| began.elapsed() >= LONG);
@@ -1010,7 +1136,7 @@ impl Shells {
         is_news
     }
 
-    pub fn input(&self, id: &str, data: &str) {
+    pub fn input(&mut self, id: &str, data: &str) {
         if let Ok(bytes) = BASE64_STANDARD.decode(data) {
             self.write(id, &bytes);
         }
@@ -1105,6 +1231,13 @@ impl Shells {
         self.usual = usual;
     }
 
+    /// Who looks at which.
+    pub fn viewers(&self) -> Vec<(String, u64)> {
+        let of =
+            |(id, shell): (&String, &Shell)| shell.viewers.keys().map(|conn| (id.clone(), *conn)).collect::<Vec<_>>();
+        self.all.iter().flat_map(of).collect()
+    }
+
     pub fn ids(&self) -> Vec<String> {
         self.all.keys().cloned().collect()
     }
@@ -1155,7 +1288,7 @@ fn shell() -> Vec<String> {
 
 #[cfg(test)]
 mod tests {
-    use super::{Instant, Link, Pane, Shells, Usual, folder_in, with_shell, worth};
+    use super::{Instant, Link, Pane, Returns, Shells, Usual, folder_in, with_shell, worth};
     use serde_json::json;
 
     #[test]
@@ -1224,7 +1357,7 @@ mod tests {
     #[test]
     fn what_was_closed_comes_back_where_it_was() {
         let state = std::env::temp_dir().join(format!("tive-shells-{}", uuid::Uuid::new_v4()));
-        let mut shells = Shells::restore(Link::none(), &state, &[], Usual::default());
+        let mut shells = Shells::restore(Link::none(), &state, &[], Usual::default(), &Returns::default(), |_| true);
         let mut start = |beside: &str| {
             shells.run(&uuid::Uuid::new_v4().to_string(), &["sh".to_owned()], &state, &json!({"beside": beside}))
         };

@@ -126,6 +126,8 @@ pub enum Kind {
     /// The program of new terminals, and what is set for what runs in them.
     TerminalShell,
     TerminalEnv,
+    /// A command that may start again after a restart of the computer.
+    ReturnsAdd,
     /// The size of a page, by its tab.
     Screens(usize),
 }
@@ -242,6 +244,7 @@ impl Workspace {
                 let usual = &self.transcript.read(cx).replica.usual_terminal;
                 ("A program, such as /bin/zsh. Empty for the usual one", usual.program.clone())
             }
+            Kind::ReturnsAdd => ("A command, such as npm run dev", String::new()),
             Kind::TerminalEnv => {
                 let usual = &self.transcript.read(cx).replica.usual_terminal;
                 ("NAME=value, with spaces between several", usual.env_line())
@@ -651,7 +654,7 @@ impl Workspace {
                 }));
                 all
             }
-            Kind::SaveTab | Kind::TerminalShell | Kind::TerminalEnv => Vec::new(),
+            Kind::SaveTab | Kind::TerminalShell | Kind::TerminalEnv | Kind::ReturnsAdd => Vec::new(),
             Kind::Fonts => {
                 let system = cx.text_system();
                 // All letters are as wide as each other, or it is none for a terminal.
@@ -837,6 +840,13 @@ impl Workspace {
         {
             let screen = crate::browser::Screen::of_own(width, height, width < 900.);
             self.set_screen(id, Some(screen), cx);
+            return self.close_palette(window, cx);
+        }
+        if palette.kind == Kind::ReturnsAdd {
+            let line = palette.input.read(cx).text().trim().to_owned();
+            let returns = self.transcript.read(cx).replica.returns.clone().unwrap_or_default();
+            let programs: Vec<_> = returns.programs.into_iter().chain([line]).filter(|line| !line.is_empty()).collect();
+            self.request(json!({"type": "returns_set", "programs": programs}), cx);
             return self.close_palette(window, cx);
         }
         if let Some(key) = match palette.kind {
@@ -1312,6 +1322,7 @@ impl Workspace {
                 | Kind::SaveTab
                 | Kind::TerminalShell
                 | Kind::TerminalEnv
+                | Kind::ReturnsAdd
         );
         let searches = !matches!(kind, Kind::Thinking | Kind::Access);
         let hint = (count == 0 && !renames).then(|| match (&kind, &self.issues) {

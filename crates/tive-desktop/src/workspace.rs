@@ -510,7 +510,7 @@ impl Workspace {
             match change {
                 Change::Toast(text) => self.show_toast(text, cx),
                 Change::TerminalClosed(id, name) => self.show_closed(id, &name, cx),
-                Change::Clients => cx.notify(),
+                Change::Clients | Change::Returns => cx.notify(),
                 Change::Asked(frame) if self.active == self.home => self.device_asked(&frame, window, cx),
                 Change::ProjectClosed(folder, name) => {
                     self.show_toast_with(format!("Closed {name}"), Some(ToastAct::UndoProject(folder)), cx);
