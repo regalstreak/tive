@@ -46,10 +46,17 @@ enum Content {
     Loading,
     Failed(String),
     Table(Box<Table>),
-    Book { names: Vec<String>, at: usize, sheets: Vec<Table> },
+    Book {
+        names: Vec<String>,
+        at: usize,
+        sheets: Vec<Table>,
+    },
     Json(Box<Json>),
     Archive(Box<Archive>),
-    Text { text: String, language: String },
+    Text {
+        text: String,
+        language: String,
+    },
     /// More than is sent at once.
     Long(Box<Long>),
     Bytes(Bytes),
