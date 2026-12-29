@@ -874,7 +874,7 @@ atomically. Every change has a number (`rev`) that goes up with it.
   pages are the bridge's). What WebKit calls their interaction state stays, so they come back where they were, for a person
   or an agent. One that plays or listens, or in which something was typed, stays loaded.
 - **Dragging out of a block** (`dragging.rs`): files (`DraggedFile`), pictures of a chat, which become a file once they are
-  dragged, and code (`DraggedText`, by its “Copy”). A terminal types them, the chat takes them into the message.
+  dragged, code (`DraggedText`, by its “Copy”), and text that is selected in a chat or a terminal, once the mouse is over it (`lifts`). A terminal types them, the chat takes them into the message.
 - A page whose process ended loads again and says so; the third time within a minute it stays down until one asks.
 - `to-window` moves a block to what another window of the project looks at, or to a tab and a window of its own (`send_away`).
 - **Tabs to use again** (`hub/saved.rs`). `tab_save {name}` keeps the tab in front with what its terminals run, for all projects;

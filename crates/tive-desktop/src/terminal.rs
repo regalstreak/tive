@@ -63,6 +63,10 @@ pub struct Terminal {
     origin: Point<Pixels>,
     cell: Pixels,
     selecting: bool,
+    /// The mouse is over what is selected: this is what it would take along.
+    lifts: Option<String>,
+    /// It was pressed there, and nobody knows yet whether it is dragged.
+    holds: bool,
     /// Lines scrolled that do not make a whole one yet, for programs that scroll themselves.
     scrolled: f32,
     /// By this part of a line everything is drawn higher, as fingers scroll by less than one.
@@ -130,6 +134,8 @@ impl Terminal {
             origin: Point::default(),
             cell: px(7.),
             selecting: false,
+            lifts: None,
+            holds: false,
             scrolled: 0.,
             rise: 0.,
             glides: 0.,
@@ -411,6 +417,11 @@ impl Terminal {
             }
             return;
         }
+        self.holds = event.click_count == 1 && self.lifts.is_some() && self.is_selected_at(event.position);
+        if self.holds {
+            return;
+        }
+        self.lifts = None;
         if self.mouse_goes(Press::Down, Some(MouseButton::Left), event.position, event.modifiers, cx) {
             return;
         }
@@ -451,7 +462,20 @@ impl Terminal {
         .detach();
     }
 
+    fn is_selected_at(&self, position: Point<Pixels>) -> bool {
+        let range = self.engine.term.selection.as_ref().and_then(|selection| selection.to_range(&self.engine.term));
+        range.is_some_and(|range| range.contains(self.cell_at(position).0))
+    }
+
     fn mouse_up(&mut self, event: &MouseUpEvent, cx: &mut Context<Self>) {
+        if std::mem::take(&mut self.holds) {
+            // It was only a click.
+            if !cx.has_active_drag() {
+                (self.engine.term.selection, self.lifts) = (None, None);
+                cx.notify();
+            }
+            return;
+        }
         if !self.selecting && self.mouse_goes(Press::Up, Some(event.button), event.position, event.modifiers, cx) {
             return;
         }
@@ -470,7 +494,14 @@ impl Terminal {
                 selection.update(cell, side);
             }
             cx.notify();
-        } else if !self.selecting {
+        } else if !self.selecting && !self.holds {
+            if event.pressed_button.is_none() {
+                let lifts = self.engine.term.selection.is_some() && self.is_selected_at(event.position);
+                if lifts != self.lifts.is_some() {
+                    self.lifts = if lifts { self.selected() } else { None };
+                    cx.notify();
+                }
+            }
             self.mouse_goes(Press::Move, event.pressed_button, event.position, event.modifiers, cx);
         }
     }
@@ -837,6 +868,10 @@ impl Render for Terminal {
             .pb(px(PADDING * zoom))
             .key_context("Terminal")
             .id("screen")
+            .when_some(self.lifts.clone(), |d, text| {
+                let text = DraggedText { text, language: Some(String::new()) };
+                d.cursor_grab().on_drag(text, |text, _, _, cx| cx.new(|_| text.clone()))
+            })
             .role(gpui::Role::Terminal)
             .aria_label("Terminal")
             .when(window.is_a11y_active(), |d| d.aria_value(self.engine.in_sight()))

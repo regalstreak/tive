@@ -1114,7 +1114,7 @@ impl Workspace {
                 this.compose(&format!("@{} ", file.path.display()), window, cx);
             }))
             .on_drop(cx.listener(|this, code: &crate::dragging::DraggedText, window, cx| {
-                this.compose(&format!("```{}\n{}\n```\n", code.language, code.text.trim_end()), window, cx);
+                this.compose(&code.quoted(), window, cx);
             }))
     }
 

@@ -9,11 +9,23 @@ use crate::glass::{Glass, Material as _};
 use crate::theme::{MONO, Theme};
 use crate::ui;
 
-/// A piece of code on its way.
+/// A piece of text on its way.
 #[derive(Clone)]
 pub struct DraggedText {
     pub text: String,
-    pub language: String,
+    /// Of code. What was said in words has none.
+    pub language: Option<String>,
+}
+
+impl DraggedText {
+    /// As it goes into a message.
+    pub fn quoted(&self) -> String {
+        let text = self.text.trim_end();
+        match &self.language {
+            Some(language) => format!("```{language}\n{text}\n```\n"),
+            None => format!("{text}\n"),
+        }
+    }
 }
 
 impl Render for DraggedText {
@@ -61,6 +73,14 @@ pub fn write(image: &RenderImage, to: &Path) -> Option<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn code_is_quoted_and_words_are_not() {
+        let said = |language: Option<&str>| {
+            DraggedText { text: "a\nb\n".into(), language: language.map(str::to_owned) }.quoted()
+        };
+        assert_eq!([said(Some("sh")), said(None)], ["```sh\na\nb\n```\n", "a\nb\n"]);
+    }
 
     #[test]
     fn a_picture_is_a_file_with_its_name_in_a_folder_of_ours() {

@@ -92,6 +92,10 @@ pub struct Transcript {
     /// Marked wherever it is said.
     pub finding: String,
     selection: Option<Selection>,
+    /// The mouse is over what is selected: this is what it would take along.
+    lifts: Option<String>,
+    /// It was pressed there, and nobody knows yet whether it is dragged.
+    holds: bool,
     selecting: bool,
     painted: Rc<RefCell<Vec<Painted>>>,
     focus: FocusHandle,
@@ -137,6 +141,8 @@ impl Transcript {
             list,
             finding: String::new(),
             selection: None,
+            lifts: None,
+            holds: false,
             selecting: false,
             painted: Rc::default(),
             focus: cx.focus_handle(),
@@ -694,7 +700,12 @@ impl Transcript {
     fn mouse_down(&mut self, event: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         crate::mac::deselect(window);
         window.focus(&self.focus, cx);
+        self.holds = event.click_count == 1 && self.lifts.is_some() && self.is_selected_at(event.position);
+        if self.holds {
+            return;
+        }
         self.selection = None;
+        self.lifts = None;
         if let Some(caret) = self.caret_at(event.position) {
             let (mut anchor, mut head) = (caret, caret);
             if event.click_count >= 2 {
@@ -710,6 +721,12 @@ impl Transcript {
 
     fn mouse_move(&mut self, event: &MouseMoveEvent, _: &mut Window, cx: &mut Context<Self>) {
         if !self.selecting {
+            let lifts =
+                event.pressed_button.is_none() && self.selection.is_some() && self.is_selected_at(event.position);
+            if event.pressed_button.is_none() && lifts != self.lifts.is_some() {
+                self.lifts = if lifts { self.selected_text() } else { None };
+                cx.notify();
+            }
             return;
         }
         if let Some((caret, selection)) = self.caret_at(event.position).zip(self.selection.as_mut()) {
@@ -718,8 +735,21 @@ impl Transcript {
         }
     }
 
-    fn mouse_up(&mut self, _: &MouseUpEvent, _: &mut Window, _: &mut Context<Self>) {
+    /// Whether there is selected text right there, and not only near.
+    fn is_selected_at(&self, position: Point<Pixels>) -> bool {
+        let painted = self.painted.borrow();
+        let Some(hit) = painted.iter().find(|p| p.layout.bounds().contains(&position)) else { return false };
+        let Ok(offset) = hit.layout.index_for_position(position) else { return false };
+        self.selected_range(hit.fragment, usize::MAX).is_some_and(|range| range.contains(&offset))
+    }
+
+    fn mouse_up(&mut self, _: &MouseUpEvent, _: &mut Window, cx: &mut Context<Self>) {
         self.selecting = false;
+        // It was only a click.
+        if std::mem::take(&mut self.holds) && !cx.has_active_drag() {
+            (self.selection, self.lifts) = (None, None);
+            cx.notify();
+        }
     }
 
     // --- rendering ---
@@ -832,7 +862,7 @@ impl Transcript {
                 });
                 let code = self.selectable(fragment, text, styles.collect(), theme);
                 let copied = text.clone();
-                let dragged = DraggedText { text: text.clone(), language: language.clone() };
+                let dragged = DraggedText { text: text.clone(), language: Some(language.clone()) };
                 let copy = div()
                     .id(("copy", fragment.0 * 4096 + fragment.1))
                     .cursor_pointer()
@@ -2040,9 +2070,16 @@ impl Render for Transcript {
         });
         div()
             .size_full()
+            .id("transcript")
             .key_context("Transcript")
             .track_focus(&self.focus)
-            .cursor_text()
+            .map(|d| match &self.lifts {
+                Some(text) => {
+                    let text = DraggedText { text: text.clone(), language: None };
+                    d.cursor_grab().on_drag(text, |text, _, _, cx| cx.new(|_| text.clone()))
+                }
+                None => d.cursor_text(),
+            })
             .on_action(cx.listener(Self::copy))
             .on_action(cx.listener(Self::select_all))
             .on_key_down(cx.listener(Self::key_down))
