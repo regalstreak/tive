@@ -43,7 +43,7 @@ pub const PARTS: &[(&str, &str)] = &[
     ("table", "columns rows count do sort chosen version empty wrap"),
     ("board", "columns do move add"),
     ("block", "block title height"),
-    ("drawing", "items height view moves grid tool made do move size chosen menu name"),
+    ("drawing", "items height view moves grid tool made do move size drop chosen menu name"),
 ];
 
 /// What can lie in a drawing. All can have `id`, `name`, `do`, `menu`, `drag` and `fade`.

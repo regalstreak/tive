@@ -39,8 +39,8 @@ pub const WIDE: f32 = 600.;
 pub enum PartsEvent {
     /// Someone used a part: what it said to do, and with what.
     Act { action: Value, value: Value },
-    /// Files were dropped on a list.
-    Dropped { action: Value, paths: Vec<PathBuf> },
+    /// Files were dropped on a list, or on a drawing, there.
+    Dropped { action: Value, paths: Vec<PathBuf>, at: Option<(f32, f32)> },
     /// Rows are wanted: the connection has something to send.
     Flush,
     /// The last thing that was shared, or what was undone again.

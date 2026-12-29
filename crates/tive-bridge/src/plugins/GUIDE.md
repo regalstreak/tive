@@ -329,7 +329,7 @@ never how to get there: with an `id`, a shape glides to its new place.
   `thick`, `fade` from 0 to 1, and for words `size`, `tone`, `strong`, `mono`. Words in a filled shape get a colour that can be read by themselves.
 - What they do: `do`, `menu`, `drag: true` with `move` of the drawing (`on` is the `id` of what it was let go on, or null),
   `resize: true` with `size` of the drawing. Give what does something a `name` or a text, for whoever cannot see it.
-- The drawing: `do({x, y, id})` for a tap elsewhere, `tool: "pen"|"line"|"rect"` with `made({tool, points | x, y, w, h})` for what is drawn
+- The drawing: `do({x, y, id})` for a tap elsewhere, `drop({paths, x, y})` for files that are let go on it, `tool: "pen"|"line"|"rect"` with `made({tool, points | x, y, w, h})` for what is drawn
   by hand, `chosen: [ids]` marks some, `grid: "dots"|"lines"`, `moves: false` keeps it still, `height` if it does not `grow`.
 
 Up to 5000 shapes stay quick. A drawing is seen on phones as well: make what is tapped 44 points large when all of it is in sight.

@@ -115,6 +115,11 @@ serve({
       grow: true, grid: "dots", name: "Canvas", id: "ground",
       move: ({ id, x, y }) => put({ block: id, x, y }, view),
       size: ({ id, w, h }) => put({ block: id, w, h }, view),
+      drop: ({ paths, x, y }) => {
+        const own = paths.filter((path) => path.startsWith(`${view.project}/`));
+        if (!own.length) throw new Error("Only files of this project can lie here");
+        own.forEach((path, ix) => put({ block: `file:${path.slice(view.project.length + 1)}`, x: x + ix * GAP, y: y + ix * GAP }, view));
+      },
       items: all.map(([block, { x, y, w, h }]) =>
         draw.block(block, {
           id: block, x, y, w, h, title: nameOf(view, block), drag: true, resize: true,

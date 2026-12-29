@@ -44,6 +44,14 @@ struct Shown {
     _events: Subscription,
 }
 
+/// What a plugin is told: the paths, and where they were let go if that matters.
+fn dropped(paths: Value, at: Option<(f32, f32)>) -> Value {
+    match at {
+        Some((x, y)) => json!({"paths": paths, "x": x, "y": y}),
+        None => paths,
+    }
+}
+
 impl Workspace {
     /// The way to the files of the computer looked at, made when it is first needed.
     pub fn gate(&mut self) -> Option<Arc<Gate>> {
@@ -208,11 +216,11 @@ impl Workspace {
             PartsEvent::Look { path, entry, is_picture } => {
                 self.look_at_file(path, entry.as_deref(), *is_picture, window, cx);
             }
-            PartsEvent::Dropped { action, paths } if self.is_here() => {
-                self.view_event(view, action, json!(paths), cx);
+            PartsEvent::Dropped { action, paths, at } if self.is_here() => {
+                self.view_event(view, action, dropped(json!(paths), *at), cx);
             }
-            PartsEvent::Dropped { action, paths } => {
-                self.send_files(view.to_owned(), action.clone(), paths.clone(), cx)
+            PartsEvent::Dropped { action, paths, at } => {
+                self.send_files(view.to_owned(), action.clone(), paths.clone(), *at, cx)
             }
         }
     }
@@ -222,7 +230,14 @@ impl Workspace {
     }
 
     /// Dropped on a view of another computer, which first has to have them.
-    fn send_files(&mut self, view: String, action: Value, paths: Vec<PathBuf>, cx: &mut Context<Self>) {
+    fn send_files(
+        &mut self,
+        view: String,
+        action: Value,
+        paths: Vec<PathBuf>,
+        at: Option<(f32, f32)>,
+        cx: &mut Context<Self>,
+    ) {
         let Some(gate) = self.gate() else { return };
         let count = if paths.len() == 1 { "1 file".to_owned() } else { format!("{} files", paths.len()) };
         self.show_toast(format!("Sending {count}…"), cx);
@@ -238,7 +253,7 @@ impl Workspace {
             this.update(cx, |this, cx| match sent {
                 Ok(there) => {
                     this.show_toast(format!("Sent {count}"), cx);
-                    this.view_event(&view, &action, json!(there), cx);
+                    this.view_event(&view, &action, dropped(json!(there), at), cx);
                 }
                 Err(why) => this.show_toast(format!("Not sent: {why}"), cx),
             })

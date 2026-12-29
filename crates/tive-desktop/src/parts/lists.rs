@@ -165,7 +165,7 @@ impl Parts {
             .drag_over::<DraggedFile>(move |s, _, _, _| s.bg(tint))
             .on_drop(cx.listener(move |_, paths: &ExternalPaths, _, cx| {
                 cx.stop_propagation();
-                cx.emit(PartsEvent::Dropped { action: action.clone(), paths: paths.paths().to_vec() });
+                cx.emit(PartsEvent::Dropped { action: action.clone(), paths: paths.paths().to_vec(), at: None });
             }))
             .on_drop(cx.listener(move |this, file: &DraggedFile, _, cx| {
                 cx.stop_propagation();

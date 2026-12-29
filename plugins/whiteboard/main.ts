@@ -1,7 +1,7 @@
 import { draw, serve, ui } from "tive";
 
 /** What lies on the board, by id. An arrow has only what it joins, so that it follows both. */
-type Thing = { kind: string; at: number; x?: number; y?: number; w?: number; h?: number; text?: string; color?: string; points?: number[]; from?: string; to?: string };
+type Thing = { kind: string; at: number; path?: string; x?: number; y?: number; w?: number; h?: number; text?: string; color?: string; points?: number[]; from?: string; to?: string };
 type Things = Record<string, Thing>;
 
 const COLORS = ["yellow", "blue", "green", "pink", "orange", "purple", "grey"];
@@ -66,7 +66,7 @@ function remove({ id }, { shared, share }) {
 
 function shape(id: string, one: Thing, things: Things, view) {
   const menu = [
-    ...(one.w && !one.points ? COLORS.map((color) => ({ title: color[0].toUpperCase() + color.slice(1), icon: color === one.color ? "check" : "circle", do: () => change({ id, color }, view) })) : []),
+    ...(one.color && !one.points ? COLORS.map((color) => ({ title: color[0].toUpperCase() + color.slice(1), icon: color === one.color ? "check" : "circle", do: () => change({ id, color }, view) })) : []),
     { title: "Remove", icon: "trash", danger: true, do: () => remove({ id }, view) },
   ];
   if (one.kind === "arrow") {
@@ -76,6 +76,7 @@ function shape(id: string, one: Thing, things: Things, view) {
   }
   if (one.points) return draw.line({ id, points: one.points, smooth: true, line: one.color ?? "text", thick: 3, menu, name: "Drawn by hand" });
   const about = { id, x: one.x, y: one.y, w: one.w, h: one.h, text: one.text, name: one.text || one.kind, fill: one.color, drag: true, resize: true, menu, do: () => choose(view, id) };
+  if (one.kind === "picture") return draw.picture(one.path, { ...about, fill: undefined, round: 6, name: one.path.split("/").at(-1) });
   if (one.kind === "circle") return draw.circle({ ...about, soft: true, line: one.color });
   return draw.rect({ ...about, soft: true, line: one.kind === "box" ? one.color : "none", round: one.kind === "box" ? 12 : 4, size: 15 });
 }
@@ -114,6 +115,9 @@ serve({
       do: ({ id }) => !id && (view.state.chosen = null),
       move: ({ id, x, y }) => change({ id, x, y }, view),
       size: ({ id, w, h }) => change({ id, w: Math.max(w, 44), h: Math.max(h, 44) }, view),
+      drop: ({ paths, x, y }) => paths.filter((path) => /\.(png|jpe?g|gif|webp|svg|heic)$/i.test(path)).forEach((path, ix) => {
+        view.share({ things: { ...thingsOf(view.shared), [made()]: { kind: "picture", at: Date.now(), path, x: x + ix * 30, y: y + ix * 30, w: 320, h: 220 } } });
+      }),
       made: ({ tool: by, points, x, y, w, h }) => {
         if (by === "rect") view.state.chosen = add({ kind: "box", x, y, w: Math.max(w, 44), h: Math.max(h, 44), color: color === "yellow" ? "blue" : color }, view).id;
         else view.share({ things: { ...thingsOf(view.shared), [made()]: { kind: "stroke", at: Date.now(), points: points.map(Math.round), color: color === "yellow" ? "text" : color } } });
@@ -128,11 +132,11 @@ serve({
         ui.button("Note", () => (view.state.chosen = add({ kind: "note", color }, view).id), { icon: "plus" }),
         ui.choice({ options: COLORS.map((id) => ({ id, title: id[0].toUpperCase() + id.slice(1) })), value: one?.color ?? color, do: (id) => {
           view.state.color = id;
-          if (one?.w) change({ id: chosen, color: id }, view);
+          if (one?.color && !one.points) change({ id: chosen, color: id }, view);
         } }),
       ),
       tool === "arrow" && ui.note(one ? "Now press where it leads" : "Press where the arrow begins"),
-      one && tool !== "arrow" && one.w && ui.input({ id: `text ${chosen}`, value: one.text ?? "", hint: "What it says", change: (text) => change({ id: chosen, text }, view, { step: `text ${chosen}` }) }),
+      one && tool !== "arrow" && one.color && ui.input({ id: `text ${chosen}`, value: one.text ?? "", hint: "What it says", change: (text) => change({ id: chosen, text }, view, { step: `text ${chosen}` }) }),
       board,
     );
   },

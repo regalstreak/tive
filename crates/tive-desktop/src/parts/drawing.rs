@@ -3,20 +3,21 @@
 
 use std::cell::Cell;
 use std::collections::HashMap;
+use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use gpui::{
-    AnyElement, App, Bounds, Context, CursorStyle, Div, FontWeight, Hsla, MouseButton, MouseDownEvent, MouseMoveEvent,
-    MouseUpEvent, PathBuilder, PinchEvent, Pixels, Point, RenderImage, ScrollEvent, SharedString, TextAlign, TextRun,
-    TransformationMatrix, Window, canvas, div, fill, font, point, prelude::*, px, size,
+    AnyElement, App, Bounds, Context, CursorStyle, Div, ExternalPaths, FontWeight, Hsla, MouseButton, MouseDownEvent,
+    MouseMoveEvent, MouseUpEvent, PathBuilder, PinchEvent, Pixels, Point, RenderImage, ScrollEvent, SharedString,
+    TextAlign, TextRun, TransformationMatrix, Window, canvas, div, fill, font, point, prelude::*, px, size,
 };
 use serde_json::{Value, json};
 use tive_core::drawing::{self, Area, Camera, Kind, Shape};
 
 use super::reading::Shot;
-use super::{Parts, element, some, text, tone};
+use super::{DraggedFile, Parts, PartsEvent, element, some, text, tone};
 use crate::glass::{Glass, Material as _};
 use crate::motion::Glide;
 use crate::theme::{MONO, SANS, Theme};
@@ -579,11 +580,50 @@ impl Parts {
             // Until it is known how large it is, nothing would be in its place.
             .when(wide > 0., |d| d.children(layers).children(marks).children(ghost))
             .children(can_move.then(|| self.lens(key, camera, theme, cx)));
+        let ground = match part["drop"].is_null() {
+            true => ground,
+            false => self.takes_files(ground, key, &part["drop"], theme, cx),
+        };
         let ground = match part["grow"] == true {
             true => ground.w_full().flex_1().min_h_0().h_full(),
             false => ground.w_full().h(px(part["height"].as_f64().unwrap_or(300.) as f32)).rounded(px(11.)),
         };
         ground.into_any_element()
+    }
+
+    /// Files that are let go on it, from Tive or elsewhere, with where on the ground that was.
+    fn takes_files(
+        &self,
+        ground: gpui::Stateful<Div>,
+        key: &str,
+        action: &Value,
+        theme: &Theme,
+        cx: &mut Context<Self>,
+    ) -> gpui::Stateful<Div> {
+        let tint = theme.accent.opacity(0.08);
+        let (outer, inner) = ((key.to_owned(), action.clone()), (key.to_owned(), action.clone()));
+        ground
+            .drag_over::<ExternalPaths>(move |s, _, _, _| s.bg(tint))
+            .drag_over::<DraggedFile>(move |s, _, _, _| s.bg(tint))
+            .on_drop(cx.listener(move |this, paths: &ExternalPaths, window, cx| {
+                this.dropped_at(&outer.0, &outer.1, paths.paths().to_vec(), window, cx);
+            }))
+            .on_drop(cx.listener(move |this, file: &DraggedFile, window, cx| {
+                cx.stop_propagation();
+                // Those are of the computer that is looked at already.
+                let Some((x, y)) = this.let_go_at(&inner.0, window) else { return };
+                this.act(&inner.1, json!({"paths": [file.path], "x": x, "y": y}), cx);
+            }))
+    }
+
+    fn let_go_at(&self, key: &str, window: &Window) -> Option<(f32, f32)> {
+        let (x, y) = self.drawings.get(key)?.ground(window.mouse_position());
+        Some((x.round(), y.round()))
+    }
+
+    fn dropped_at(&self, key: &str, action: &Value, paths: Vec<PathBuf>, window: &Window, cx: &mut Context<Self>) {
+        cx.stop_propagation();
+        cx.emit(PartsEvent::Dropped { action: action.clone(), paths, at: self.let_go_at(key, window) });
     }
 
     /// Closer, further, and all of it.

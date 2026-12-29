@@ -127,6 +127,8 @@ declare module "tive" {
       grid?: "dots" | "lines";
       /** What dragging over empty ground makes. `made` gets it once it is done. */
       tool?: "pen" | "line" | "rect" | null;
+      /** Files that are let go on it, and where. */
+      drop?: Do<{ paths: string[]; x: number; y: number }>;
       made?: Do<{ tool: string; points?: number[]; x?: number; y?: number; w?: number; h?: number }>;
       /** A tap on the ground, or on a shape with an `id` that does nothing by itself. */
       do?: Do<{ x: number; y: number; id?: any }>;
