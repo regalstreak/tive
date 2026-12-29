@@ -159,7 +159,8 @@ The user reads it before they agree, so ask for little: a plugin that wants noth
 
 It is held to that, with whatever it starts: the rest is refused, by Tive and on a Mac and most Linux computers by the system
 (`EPERM`, or a file that is not there). It always reads its own folder and the system, and has `tive.data` and `os.tmpdir()` to write to;
-its environment has no keys of the user. **Without `may` it can do all that the user can**, and that is what they are told. Some things
+its environment has no keys of the user. With `project` it starts again when it is opened in
+another project, so `keep` or `share` what must not be lost. **Without `may` it can do all that the user can**, and that is what they are told. Some things
 need that: programs with sign-ins of their own such as `gh`, Docker, the clipboard, other apps. If it wants more than before, the user is asked again.
 
 ### A program there is already
