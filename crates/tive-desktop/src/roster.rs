@@ -41,8 +41,11 @@ impl Workspace {
         let shown: Vec<_> = shown
             .map(|(at, (rows, (name, color, nothing)))| {
                 let count = rows.len();
-                let cards: Vec<_> =
-                    rows.into_iter().take(MOST).map(|(computer, row)| self.render_roster_card(row, computer, at, theme, cx)).collect();
+                let cards: Vec<_> = rows
+                    .into_iter()
+                    .take(MOST)
+                    .map(|(computer, row)| self.render_roster_card(row, computer, at, theme, cx))
+                    .collect();
                 let head = div()
                     .flex_none()
                     .h(ui::row(34.))

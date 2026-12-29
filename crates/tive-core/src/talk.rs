@@ -47,10 +47,19 @@ pub struct Seen {
 
 #[derive(Debug)]
 enum Phase {
-    Listens { since: Instant, floor: f32, loud: Duration, heard: Option<Instant> },
+    Listens {
+        since: Instant,
+        floor: f32,
+        loud: Duration,
+        heard: Option<Instant>,
+    },
     /// Until the agent is done, from when nothing was on its way any more.
-    Waits { idle: Option<Instant> },
-    Speaks { then_waits: bool },
+    Waits {
+        idle: Option<Instant>,
+    },
+    Speaks {
+        then_waits: bool,
+    },
 }
 
 #[derive(Debug)]

@@ -3,11 +3,11 @@
 //! The app calls [`App::call`] with what the user did, and is told what changed
 //! through a callback. Everything it is told is ready to draw.
 
+mod aloud;
 #[cfg(target_os = "android")]
 mod android;
 #[cfg(target_os = "ios")]
 mod apple;
-mod aloud;
 mod blocks;
 mod draw;
 mod guard;
