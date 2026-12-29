@@ -141,6 +141,8 @@ pub enum Msg {
     Disconnected {
         conn: u64,
     },
+    /// Whether a file belongs to a project, for a device that may not see all.
+    IsOfAProject(String, tokio::sync::oneshot::Sender<bool>),
     /// From the holder, or that it is gone and all in it.
     Held(Option<Value>),
     /// The way to the holder and what is in it, for a bridge that takes over.
@@ -1105,6 +1107,7 @@ impl State {
                 }
                 self.clients_changed();
             }
+            Msg::IsOfAProject(path, answer) => drop(answer.send(self.is_of_a_project(&path))),
             Msg::Command { conn, command } if self.is_refused(conn, &command) => {}
             Msg::Command { conn, command } => self.command(conn, command, false),
             Msg::Disconnected { conn } => {
@@ -4629,7 +4632,7 @@ impl State {
                 self.schedule_scan();
             }
             // Who may come in is decided on this machine, not by a phone.
-            "devices" | "pair" | "unpair" | "remove_device"
+            "devices" | "pair" | "unpair" | "remove_device" | "device_rights"
                 if !self.connections.get(&conn).is_some_and(|c| c.local) =>
             {
                 self.send(conn, &error("only on the computer itself"));
@@ -4654,6 +4657,18 @@ impl State {
                 self.remote.withdraw();
                 if !id.is_null() {
                     self.send(conn, &json!({"type": "unpaired", "id": id}));
+                }
+            }
+            "device_rights" => {
+                let rights = serde_json::from_value(command["rights"].clone());
+                match rights.map_err(|_| "say looks, chats or null for everything".to_owned()).and_then(|rights| {
+                    self.remote.set_rights(text_of(&command, "device"), rights).map_err(str::to_owned)
+                }) {
+                    Ok(()) => self.hub.send(Msg::Devices),
+                    Err(why) => return self.send(conn, &error(&why)),
+                }
+                if !id.is_null() {
+                    self.send(conn, &json!({"type": "device_changed", "id": id}));
                 }
             }
             "remove_device" => {

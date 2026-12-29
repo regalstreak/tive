@@ -10,7 +10,8 @@ Please do not try things out on computers, relays or accounts of other people.
 ## What Tive holds against, and what not
 
 - **Who can connect.** The bridge listens on `127.0.0.1` only, and asks everyone for a token. Websites are refused. Phones and other
-  computers get in by a code that works once, for five minutes, and then by a key of their own. One that is removed is cut off at once.
+  computers get in by a code that works once, for five minutes, and then by a key of their own. One that is removed is cut off at once, and one can be let in
+  only to look, or only to chat.
 - **In between.** Everything between your devices is encrypted from end to end, whichever way it takes; relays see addresses and
   amounts. The keys are agreed on in two ways at once, one of which is meant to hold against quantum computers (X25519 and
   ML-KEM-768). A device from before that was built in still connects, with the first way alone. By `ssh`, it is what your `ssh` does.

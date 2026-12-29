@@ -1233,7 +1233,9 @@ impl Plugins {
                         .filter_map(|one| one.program.as_ref())
                         .any(|one| !one.follows.is_empty());
                     let program = state.plugins.get_mut(id).and_then(|plugin| plugin.program.as_mut());
-                    program.into_iter().for_each(|program| drop(program.follows.insert(folder.clone())));
+                    program.into_iter().for_each(|program| {
+                        program.follows.insert(folder.clone());
+                    });
                     is_first
                 };
                 if is_first {

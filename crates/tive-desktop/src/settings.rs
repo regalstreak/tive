@@ -41,10 +41,23 @@ pub fn choices<T: Copy + PartialEq + 'static>(
     theme: Theme,
     choose: fn(T, &mut Prefs),
 ) -> impl IntoElement {
+    segments(id.into(), options, current, theme, move |value, cx| {
+        Prefs::change(cx, |prefs| choose(value, prefs));
+        cx.global::<Prefs>().show_appearance();
+    })
+}
+
+pub fn segments<T: Copy + PartialEq + 'static>(
+    id: gpui::SharedString,
+    options: &[(&'static str, T)],
+    current: T,
+    theme: Theme,
+    choose: impl Fn(T, &mut gpui::App) + Clone + 'static,
+) -> impl IntoElement {
     let options = options.iter().enumerate().map(|(ix, (label, value))| {
-        let value = *value;
+        let (value, choose) = (*value, choose.clone());
         div()
-            .id((id, ix))
+            .id(gpui::ElementId::NamedInteger(id.clone(), ix as u64))
             .reachable(&theme)
             .aria_label(tr(*label))
             .role(gpui::Role::RadioButton)
@@ -59,10 +72,7 @@ pub fn choices<T: Copy + PartialEq + 'static>(
             .when(value == current, |d| d.glass(Glass::Chosen, 8., &theme).font_weight(FontWeight::MEDIUM))
             .when(value != current, |d| d.text_color(theme.muted).hover(move |s| s.bg(theme.hover)))
             .active(move |s| s.bg(theme.pressed))
-            .on_click(move |_, _, cx| {
-                Prefs::change(cx, |prefs| choose(value, prefs));
-                cx.global::<Prefs>().show_appearance();
-            })
+            .on_click(move |_, _, cx| choose(value, cx))
             .child(tr(*label))
     });
     div().flex_none().p(px(2.)).flex().glass(Glass::Card, 10., &theme).children(options)
@@ -1179,7 +1189,7 @@ impl Workspace {
                     .child(
                         div()
                             .text_color(theme.muted)
-                            .child(tr("Open Tive on your phone and point it here, or copy the link for another computer. It works once, for five minutes. Whatever is connected can do everything you can do on this computer, so only connect your own.")),
+                            .child(tr("Open Tive on your phone and point it here, or copy the link for another computer. It works once, for five minutes. It can do everything you can do on this computer, unless you let it do less afterwards, so only connect your own.")),
                     )
                     .children(key_start(&link).map(|start| {
                         div()
@@ -1245,6 +1255,23 @@ impl Workspace {
                     }
                 },
             ));
+            let (this, of) = (cx.entity().downgrade(), device.id.clone());
+            let rights = segments(
+                format!("rights {}", device.id).into(),
+                &[("Everything", ""), ("Only chats", "chats"), ("Only look", "looks")],
+                match &*device.rights {
+                    "chats" => "chats",
+                    "looks" => "looks",
+                    _ => "",
+                },
+                theme,
+                move |rights, cx| {
+                    let rights = Some(rights).filter(|rights| !rights.is_empty());
+                    let command = serde_json::json!({"type": "device_rights", "device": of, "rights": rights});
+                    this.update(cx, |this, cx| this.request(command, cx)).ok();
+                },
+            );
+            let remove = div().flex().items_center().gap(px(10.)).child(rights).child(remove);
             let icon = if device.kind == "computer" { "laptop" } else { "phone" };
             row(ui::icon(icon, &theme), device.name, detail, remove.into_any_element(), device.online, theme)
         });

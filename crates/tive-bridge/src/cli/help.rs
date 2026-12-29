@@ -451,10 +451,13 @@ pub const COMMANDS: &[Command] = &[
         tool: "device",
         group: "Other computers",
         about: "The phones and computers that may connect to this one.",
-        usage: &["device list", "device remove NAME"],
+        usage: &["device list", "device let NAME look | chat | all", "device remove NAME"],
         example: "tive device list",
-        more: &["One that is removed is cut off at once."],
-        actions: &["list", "remove"],
+        more: &[
+            "One that is removed is cut off at once. One that may only look, or only chat, gets no terminals, files to change,",
+            "ports or settings, and sees files of your projects alone. But whoever chats with an agent can have it do much.",
+        ],
+        actions: &["list", "let", "remove"],
     },
     Command {
         tool: "costs",

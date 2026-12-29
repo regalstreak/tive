@@ -115,6 +115,7 @@ const REFUSED: &[&[&str]] = &[
     &["service", "stop"],
     &["update"],
     &["device", "remove", "x"],
+    &["device", "let", "x", "all"],
     &["computer", "add", "a@b"],
     &["computer", "setup", "a@b"],
     &["computer", "remove", "x"],

@@ -212,6 +212,18 @@ fn apps_of_others_come_in_with_a_key_and_do_no_more_than_they_may() {
     let refused = deck.wait(0, "a no", |f| f["id"] == "2");
     assert_eq!((text(&refused, "code"), text(&refused, "type")), ("not_allowed", "error"));
 
+    // Nor does it get at files outside of projects, of which one is the key to everything.
+    let key = bridge.dir.join("state/bridge.lock");
+    app.new_chat(&bridge.project("a"));
+    std::fs::write(bridge.project("a").join("note.txt"), "fine").unwrap();
+    let (project, whole) = (bridge.project("a"), bridge.project("a").join("note.txt"));
+    for (id, cwd, path) in [("a", &project, &key), ("b", &bridge.dir.join("state"), &"bridge.lock".into())] {
+        deck.send(json!({"type": "read_file", "id": id, "cwd": cwd, "path": path}));
+        assert_eq!(text(&deck.wait(0, "a no", |f| f["id"] == id), "code"), "not_allowed");
+    }
+    deck.send(json!({"type": "read_file", "id": "c", "cwd": project, "path": whole}));
+    assert_eq!(text(&deck.wait(0, "the note", |f| f["id"] == "c"), "text"), "fine");
+
     // One that may act does, but never decides who comes in.
     let mut board = guest(&bridge, &page, Some("https://board.example")).unwrap();
     board.send(json!({"type": "terminal_new", "id": "3", "cwd": bridge.project("a")}));

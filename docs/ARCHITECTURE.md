@@ -1046,6 +1046,10 @@ looked at. Columns under 300 points make way for a while.
 - **Phones** can do everything the user can, terminals included, and nothing takes back what
   one did before it was removed. Tunnels lead to any port but that of the bridge.
 
+- **A device may do less** (`device_rights {device, rights: "looks"|"chats"|null}`, `Rights` in `guests.rs`), chosen under Devices or with
+  `tive device let`. It is then held to a list of commands like an app of others, gets no ports, and it is cut off and comes
+  back when that changes. Whoever may only look, or only chat, sees files of projects alone (`is_of_a_project`): the bridge's own key is
+  a file as well.
 - **What an agent may do** is decided for every command: `tests/cli.rs` has the lists (looks, asks, refused), and fails for a
   command that is in none of them. `SECURITY.md` says what Tive holds against, and what not.
 - **Later computers.** iroh agrees on keys with X25519 and ML-KEM-768 at once (`tls-ring-ml-kem`), so that what someone writes down

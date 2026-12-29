@@ -27,7 +27,57 @@ pub struct Guest {
     /// It may do things, and not only look.
     pub acts: bool,
     made: i64,
+    /// One of the user's own devices that may not do everything.
+    #[serde(skip)]
+    pub device: Option<Rights>,
 }
+
+/// What a device that is let in may do, if not everything.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Rights {
+    /// See what there is.
+    Looks,
+    /// And write to agents, and answer them.
+    Chats,
+}
+
+/// What an app of ours asks for by itself, or to show more. Nothing of it changes anything.
+const DEVICE_LOOKS: &[&str] = &[
+    "used",
+    "looks",
+    "looking_at",
+    "selected",
+    "speech",
+    "saved_tabs",
+    "git_log",
+    "checks",
+    "comments",
+    "roster",
+    "terminal_picture",
+];
+
+const DEVICE_CHATS: &[&str] = &[
+    "new",
+    "warm",
+    "prompt",
+    "abort",
+    "unqueue",
+    "send_queued",
+    "ui_response",
+    "notice_answer",
+    "branch",
+    "compact",
+    "set_session_name",
+    "mark",
+    "set_model",
+    "set_thinking",
+    "transcribe",
+    "speech_warm",
+    "comment_set",
+    "comments_send",
+    "comments_drop",
+];
 
 /// What only looks. Nothing here starts, changes or answers anything.
 const LOOKS: &[&str] = &[
@@ -119,7 +169,15 @@ const ACTS: &[&str] = &[
 ];
 
 impl Guest {
+    pub fn of_device(id: &str, name: &str, rights: Rights) -> Self {
+        Self { id: id.into(), name: name.into(), device: Some(rights), ..Self::default() }
+    }
+
     pub fn may(&self, kind: &str) -> bool {
+        if let Some(rights) = self.device {
+            let chats = rights == Rights::Chats && DEVICE_CHATS.contains(&kind);
+            return chats || LOOKS.contains(&kind) || DEVICE_LOOKS.contains(&kind);
+        }
         LOOKS.contains(&kind) || (self.acts && ACTS.contains(&kind))
     }
 
@@ -186,7 +244,7 @@ pub fn add(
     let secret = [(); 2].map(|()| uuid::Uuid::new_v4().simple().to_string()).concat();
     let key = format!("{START}{secret}");
     let id = uuid::Uuid::new_v4().simple().to_string()[..8].to_owned();
-    let guest = Guest { id, name, key: hashed(&key), page, folder, acts, made: crate::now_ms() };
+    let guest = Guest { id, name, key: hashed(&key), page, folder, acts, made: crate::now_ms(), device: None };
     known.push(guest.clone());
     save(state, &known)?;
     Ok((guest, key))
@@ -252,6 +310,18 @@ mod tests {
             "browser_host",
         ] {
             assert!(!guest.may(never), "{never}");
+        }
+    }
+
+    #[test]
+    fn a_device_with_fewer_rights_gets_no_terminal_and_never_more_rights() {
+        let (looks, chats) = [Rights::Looks, Rights::Chats].map(|rights| Guest::of_device("d", "Pixel", rights)).into();
+        assert!(looks.may("open") && !looks.may("prompt") && !looks.may("ui_response"));
+        assert!(chats.may("prompt") && chats.may("ui_response"));
+        for never in
+            ["terminal_input", "terminal_new", "write_file", "set_access", "settings_set", "commit", "agent_add"]
+        {
+            assert!(!looks.may(never) && !chats.may(never), "{never}");
         }
     }
 

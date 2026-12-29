@@ -164,7 +164,7 @@ pub async fn run(mut bridge: Bridge, id: String, out: &Out) -> anyhow::Result<()
     bridge.say(ask("terminal_view", where_(last_size))).await?;
     let (mut keys, mut typed) = (tokio::io::stdin(), vec![0; 64 << 10]);
     let mut questions = Questions::default();
-    let mut write = |bytes: &[u8]| -> std::io::Result<()> {
+    let write = |bytes: &[u8]| -> std::io::Result<()> {
         let mut screen = std::io::stdout().lock();
         screen.write_all(bytes)?;
         screen.flush()

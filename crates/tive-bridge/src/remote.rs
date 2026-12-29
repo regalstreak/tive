@@ -24,6 +24,7 @@ use tokio::sync::mpsc;
 
 use crate::config::{same_token, write_private};
 use crate::connection::Frame;
+use crate::guests::{Guest, Rights};
 use crate::hub::{Hub, Msg};
 use crate::{log, now_ms, short};
 
@@ -50,6 +51,9 @@ pub struct Device {
     /// `computer`, or nothing for a phone.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub kind: Option<String>,
+    /// What it may do, if not everything.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rights: Option<Rights>,
     /// Other keys of the same computer, for its commands.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub also: Vec<String>,
@@ -171,6 +175,28 @@ impl Remote {
             connection.close(1u32.into(), b"removed");
         }
         self.save(&state.devices);
+    }
+
+    /// It holds at once: the device is cut off, and comes back with these.
+    pub fn set_rights(&self, id: &str, rights: Option<Rights>) -> Result<(), &'static str> {
+        let mut state = self.lock();
+        let device = state.devices.iter_mut().find(|device| device.id == id).ok_or("there is no such device")?;
+        if device.rights == rights {
+            return Ok(());
+        }
+        device.rights = rights;
+        for (_, connection) in state.open.iter().filter(|(device, _)| device == id) {
+            connection.close(0u32.into(), b"changed");
+        }
+        self.save(&state.devices);
+        Ok(())
+    }
+
+    /// The rights of a connected one, unless it may do everything. None if it is gone meanwhile.
+    fn limits(&self, id: &str) -> Option<Option<Guest>> {
+        let state = self.lock();
+        let device = state.devices.iter().find(|device| device.id == id)?;
+        Some(device.rights.map(|rights| Guest::of_device(&device.id, &device.name, rights)))
     }
 
     /// A phone says how to wake it, or that it no longer wants to be.
@@ -313,6 +339,7 @@ impl Remote {
             paired_at: now,
             seen_at: now,
             kind,
+            rights: None,
             also: Vec::new(),
             push: None,
         });
@@ -338,9 +365,18 @@ impl Remote {
         let (is_command, device) = who.map_or((false, device.clone()), |who| (who != device, who));
         let id = next_connection();
         self.lock().open.push((device.clone(), connection.clone()));
+        // Read only now that a change of them would close the connection.
+        let Some(limits) = self.limits(&device) else {
+            self.lock().open.retain(|(_, other)| other.stable_id() != connection.stable_id());
+            return Ok(connection.close(1u32.into(), b"removed"));
+        };
         self.hub.send(Msg::Devices);
         let (sender, frames) = mpsc::unbounded_channel::<Frame>();
         self.hub.send(Msg::Connected { id, sender, local: false });
+        if let Some(guest) = limits.clone() {
+            self.hub.send(Msg::Guest { conn: id, guest });
+        }
+        let limited = limits.map(|_| self.hub.clone());
         // Every further stream leads to a server on this machine, for the
         // browser of the phone.
         let tunnels = connection.clone();
@@ -348,7 +384,8 @@ impl Remote {
         let tunnels = tokio::spawn(async move {
             while let Ok((send, receive)) = tunnels.accept_bi().await {
                 let (streams, state) = ((Box::new(receive) as _, Box::new(send) as _), state.clone());
-                tokio::spawn(async move { tunnel(streams, own_port, state).await });
+                let limited = limited.clone();
+                tokio::spawn(async move { tunnel(streams, own_port, state, limited).await });
             }
         });
         let register = |command: &Value| match command["type"].as_str() {
@@ -418,9 +455,24 @@ fn relay_mode(ours: &str) -> RelayMode {
     RelayMode::Custom(ours.chain(public).collect())
 }
 
-/// Does what a further stream asks for with its first message.
-async fn tunnel(mut streams: Pair, own_port: u16, state: PathBuf) -> anyhow::Result<()> {
+/// Does what a further stream asks for with its first message. A device that may not do
+/// everything gets no ports, and only looks at files of projects.
+async fn tunnel(mut streams: Pair, own_port: u16, state: PathBuf, limited: Option<Hub>) -> anyhow::Result<()> {
     let wanted = first(&mut streams.0).await?;
+    if let Some(hub) = limited {
+        anyhow::ensure!(
+            wanted["http"] == true && wanted["listen"].is_null() && !wanted["take"].is_string(),
+            "not allowed"
+        );
+        let mut stream = tokio::io::join(streams.0, streams.1);
+        let request = crate::connection::read_request(&mut stream).await?;
+        let (answer, may) = tokio::sync::oneshot::channel();
+        hub.send(Msg::IsOfAProject(request.field("path").to_owned(), answer));
+        let is_file = request.path == "/file" && ["GET", "HEAD"].contains(&&*request.method);
+        anyhow::ensure!(is_file && may.await?, "not allowed");
+        crate::media::answer(&mut stream, request, state).await?;
+        return Ok(stream.shutdown().await?);
+    }
     serve_stream(&wanted, streams, own_port, state).await
 }
 

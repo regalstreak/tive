@@ -800,6 +800,8 @@ pub struct Device {
     pub online: bool,
     /// `computer`, or empty for a phone.
     pub kind: String,
+    /// `chats` or `looks` if it may do no more than that.
+    pub rights: String,
 }
 
 /// How the bridge writes down what is said.

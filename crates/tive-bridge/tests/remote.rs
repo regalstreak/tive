@@ -152,7 +152,7 @@ async fn a_phone_pairs_chats_and_is_removed() {
     drop(again);
     let mut naming = place(key, None);
     naming.also = tive_core::computers::command_ids(&key);
-    let (mut again, ..) = remote::connect(naming);
+    let (mut again, _wake, ways) = remote::connect(naming);
     next(&mut again, "to be let in", is("hello")).await;
     again.commands.send(json!({"type": "ping"})).unwrap();
     next(&mut again, "what was said before to have arrived", is("pong")).await;
@@ -160,6 +160,39 @@ async fn a_phone_pairs_chats_and_is_removed() {
     next(&mut command, "to be let in as well", is("hello")).await;
 
     let device: &Value = &paired["devices"][0]["id"];
+    // It may do less from now on, and at once.
+    drop(command);
+    app.send(json!({"type": "device_rights", "device": device, "rights": "chats"}));
+    next(&mut again, "to come back", is("hello")).await;
+    again.commands.send(json!({"type": "terminal_new", "id": "t", "cwd": "/"})).unwrap();
+    let refused =
+        |event: &Event| matches!(event, Event::Frame(frame) if frame["id"] == "t" && frame["code"] == "not_allowed");
+    next(&mut again, "no terminal", refused).await;
+    // Nor a port, nor a file outside of projects.
+    let (here, _forwarding) = ways.open(port).await.unwrap();
+    let mut stream = tokio::net::TcpStream::connect(("127.0.0.1", here)).await.unwrap();
+    stream.write_all(b"page").await.ok();
+    let mut answer = Vec::new();
+    stream.read_to_end(&mut answer).await.ok();
+    assert_eq!(answer.len(), 0);
+    std::fs::write(&film, "secret").unwrap();
+    let narrow = Gate::open(Way::There(ways.clone())).await.unwrap();
+    let mut stream =
+        tokio::net::TcpStream::connect(narrow.address(&film.to_string_lossy(), &[]).split('/').nth(2).unwrap())
+            .await
+            .unwrap();
+    let path = narrow.address(&film.to_string_lossy(), &[]);
+    let path = path.splitn(4, '/').nth(3).unwrap();
+    stream.write_all(format!("GET /{path} HTTP/1.1\r\nHost: x\r\n\r\n").as_bytes()).await.unwrap();
+    let mut answer = Vec::new();
+    stream.read_to_end(&mut answer).await.ok();
+    assert!(!String::from_utf8_lossy(&answer).contains("secret"));
+    again.commands.send(json!({"type": "prompt", "sid": created["sid"], "text": "hello", "localId": "q"})).unwrap();
+    let done =
+        |event: &Event| matches!(event, Event::Frame(frame) if frame["type"] == "status" && frame["done"] == true);
+    next(&mut again, "an answer", done).await;
+    let (mut command, ..) = remote::connect(place(tive_core::computers::command_key(&key, 3), None));
+    next(&mut command, "to be let in as well", is("hello")).await;
     app.send(json!({"type": "remove_device", "device": device}));
     next(&mut again, "to be thrown out", |event| matches!(event, Event::Refused(_))).await;
     next(&mut command, "to be thrown out with it", |event| matches!(event, Event::Refused(_))).await;

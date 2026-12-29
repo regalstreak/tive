@@ -2,10 +2,13 @@
 //! is and what it can do. One of them can be asked to show something, and those of
 //! others only come in with a key that the user made (`guests.rs`).
 
+use std::collections::BTreeSet;
+use std::path::Path;
+
 use serde_json::{Value, json};
 
 use super::{State, string, text_of};
-use crate::guests;
+use crate::guests::{self, Rights};
 
 /// What an app said of itself with `introduce`.
 #[derive(Clone, Debug, Default)]
@@ -72,6 +75,7 @@ impl State {
         connections.sort_by_key(|(id, _)| **id);
         for (id, connection) in connections {
             let guest = connection.guest.as_ref();
+            let rights = guest.and_then(|guest| guest.device);
             let Some(who) = connection.who.clone().or_else(|| {
                 // One that says nothing is still one of others, and has the name the user gave it.
                 guest.map(|guest| Who { name: guest.name.clone(), kind: "app".into(), ..Who::default() })
@@ -79,9 +83,9 @@ impl State {
                 continue;
             };
             let device = match guest {
-                Some(guest) => format!("guest-{}", guest.id),
-                None if who.device.is_empty() => format!("c{id}"),
-                None => who.device.clone(),
+                Some(guest) if guest.device.is_none() => format!("guest-{}", guest.id),
+                _ if who.device.is_empty() => format!("c{id}"),
+                _ => who.device.clone(),
             };
             if let Some(row) = rows.iter_mut().find(|row| row["device"] == *device) {
                 row["windows"] = (row["windows"].as_u64().unwrap_or(1) + 1).into();
@@ -94,10 +98,11 @@ impl State {
             } else {
                 Vec::new()
             };
-            rows.push(json!({"device": device, "name": name, "kind": if guest.is_some() { "app" } else { &*who.kind },
+            rows.push(json!({"device": device, "name": name, "kind": if guest.is_some() && rights.is_none() { "app" } else { &*who.kind },
                 "version": who.version, "here": connection.local, "since": who.since, "windows": 1,
                 "does": DOES.iter().filter(|does| who.can.iter().any(|can| can.strip_prefix("do:") == Some(**does))).collect::<Vec<_>>(),
-                "lacks": lacks, "guest": guest.map(|guest| guest.wire())}));
+                "lacks": lacks, "rights": rights,
+                "guest": guest.filter(|_| rights.is_none()).map(|guest| guest.wire())}));
         }
         json!({"type": "clients", "clients": rows})
     }
@@ -216,22 +221,62 @@ impl State {
     }
 
     /// Whether one of others asks for something it may not. It is told.
-    pub(super) fn is_refused(&self, conn: u64, command: &Value) -> bool {
-        let Some(guest) = self.connections.get(&conn).and_then(|connection| connection.guest.as_ref()) else {
+    pub(super) fn is_refused(&mut self, conn: u64, command: &Value) -> bool {
+        let Some(guest) = self.connections.get(&conn).and_then(|connection| connection.guest.clone()) else {
             return false;
         };
         let kind = text_of(command, "type");
-        if guest.may(kind) {
+        let why = match (guest.device, guest.acts) {
+            _ if guest.may(kind) => match guest.acts || self.stays_in_projects(command) {
+                true => return false,
+                false => "only files of your projects are shown here",
+            },
+            (Some(Rights::Looks), _) => "this device may only look; that is changed on the computer, under Devices",
+            (Some(Rights::Chats), _) => "this device may only chat; that is changed on the computer, under Devices",
+            (None, true) => "apps of others never get to do that",
+            (None, false) => "this app may only look; the user can let it act in the settings",
+        };
+        let frame = json!({"type": "error", "cmd": kind, "id": command["id"], "sid": command["sid"],
+            "localId": command["localId"], "code": "not_allowed", "message": why});
+        self.send(conn, &frame);
+        true
+    }
+
+    /// Whoever does not get to do everything is shown what is in projects, and nothing else of this
+    /// computer: the key of the bridge is a file as well.
+    fn stays_in_projects(&mut self, command: &Value) -> bool {
+        let named = ["cwd", "folder", "path"].iter().filter_map(|key| command[*key].as_str());
+        let whole = named.filter(|path| path.starts_with('~') || Path::new(path).is_absolute());
+        // More than the chat was given is asked for on a device that may do everything.
+        if text_of(command, "access") == "full" || !whole.into_iter().all(|path| self.is_of_a_project(path)) {
             return false;
         }
-        let why = match guest.acts {
-            true => "apps of others never get to do that",
-            false => "this app may only look; the user can let it act in the settings",
+        let of_folder = ["files", "list_files", "read_file", "find", "changes", "diff"];
+        if !of_folder.contains(&text_of(command, "type")) {
+            return true;
+        }
+        let folder = self.project_of(text_of(command, "sid"), command);
+        folder.is_none_or(|folder| self.is_of_a_project(&folder.to_string_lossy()))
+    }
+
+    pub(super) fn is_of_a_project(&self, path: &str) -> bool {
+        let Ok(path) = crate::media::place(path).and_then(|path| Ok(crate::config::real(&path)?)) else {
+            return false;
         };
-        self.send(
-            conn,
-            &json!({"type": "error", "cmd": kind, "id": command["id"], "code": "not_allowed", "message": why}),
-        );
-        true
+        let real = |folder: &Path| crate::config::real(folder).unwrap_or_else(|_| folder.to_owned());
+        let state = real(&self.config.state_dir);
+        let home = std::env::home_dir().map(|home| real(&home));
+        let open = self.sessions.values().map(|session| &*session.cwd).chain(self.shells.folders());
+        let listed = self.index.values().filter_map(|info| info.cwd.as_deref()).map(Path::new);
+        let kept = self.chats.iter().map(|(_, head)| &*head.cwd);
+        let folders: BTreeSet<_> = open.chain(self.layouts.folders()).chain(listed).chain(kept).collect();
+        folders.into_iter().any(|folder| {
+            let folder = real(folder);
+            // Someone who chats in their home folder has not made all of it a project.
+            let is_all = folder.parent().is_none() || home.as_ref().is_some_and(|home| home.starts_with(&folder));
+            // A chat without a project has a folder of its own in there.
+            let is_state = path.starts_with(&state) && (folder == state || !folder.starts_with(&state));
+            path.starts_with(&folder) && !is_all && !is_state
+        })
     }
 }

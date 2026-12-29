@@ -71,7 +71,7 @@ fn square(link: &str) -> anyhow::Result<String> {
 
 pub async fn run(mut words: Words, out: &Out) -> anyhow::Result<()> {
     let action = if words.0.is_empty() { "list".into() } else { words.0.remove(0) };
-    if !["list", "remove"].contains(&&*action) {
+    if !["list", "remove", "let"].contains(&&*action) {
         return Err(help::no_such("device", &action));
     }
     let mut bridge = Bridge::connect().await?;
@@ -82,6 +82,21 @@ pub async fn run(mut words: Words, out: &Out) -> anyhow::Result<()> {
         bridge.ask("remove_device", json!({"device": gone["id"]})).await?;
         out.value(&json!({"id": gone["id"], "removed": true}));
         out.line(format!("{} cannot connect any more", gone["name"].as_str().unwrap_or_default()));
+        return Ok(());
+    }
+    if action == "let" {
+        only_a_person()?;
+        let rights = words.0.pop().unwrap_or_default();
+        let (rights, told) = match &*rights {
+            "look" | "looks" => (json!("looks"), "may only look"),
+            "chat" | "chats" => (json!("chats"), "may see all and chat, but gets no terminals, ports or settings"),
+            "all" | "everything" => (Value::Null, "may do everything you can do here"),
+            _ => bail!(Failure::new(Code::BadRequest, "say what it may do: tive device let NAME look | chat | all")),
+        };
+        let one = pick(&all, &words.rest(), "device")?;
+        bridge.ask("device_rights", json!({"device": one["id"], "rights": rights})).await?;
+        out.value(&json!({"id": one["id"], "rights": rights}));
+        out.line(format!("{} {told}", one["name"].as_str().unwrap_or_default()));
         return Ok(());
     }
     ensure!(words.0.is_empty(), "no idea what “{}” means; see: tive help device", words.rest());
@@ -99,7 +114,13 @@ pub async fn run(mut words: Words, out: &Out) -> anyhow::Result<()> {
                 false => Cell::dim(seen.map_or_else(String::new, |at| at.format("last on %-d %b %Y").to_string())),
             };
             let kind = if text("kind").is_empty() { "phone".into() } else { text("kind") };
-            vec![Cell::dim(super::bridge::short(&text("id"))), Cell::new(text("name")), Cell::dim(kind), state]
+            let rights = match &*text("rights") {
+                "looks" => "only looks",
+                "chats" => "only chats",
+                _ => "may do everything",
+            };
+            let id = Cell::dim(super::bridge::short(&text("id")));
+            vec![id, Cell::new(text("name")), Cell::dim(kind), Cell::dim(rights), state]
         })
         .collect();
     out.table(&rows, 1);
