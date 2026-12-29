@@ -586,10 +586,12 @@ Tells agents of tive that were not started in Tive, by a skill of theirs.
 
 ```
 tive setup status
-tive setup add [AGENT...]
+tive setup add [AGENT...] [--hooks]
 tive setup remove [AGENT...]
 ```
 
+--hooks: Claude Code in a terminal of Tive also says there whether it works, waits or is done. That adds
+four hooks to its settings; what they were is kept beside them.
 Agents started in Tive know of it anyway. For the user, not for agents.
 
 As in `tive setup add claude codex`
