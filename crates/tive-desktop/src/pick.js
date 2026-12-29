@@ -63,7 +63,7 @@ function pick() {
     const said = describe(at || under(event));
     state.end();
     // The picture that is taken next must not have our frame in it.
-    requestAnimationFrame(() => setTimeout(() => { state.said = said; }, 30));
+    setTimeout(() => { state.said = said; }, 60);
   };
   const keys = (event) => {
     if (event.key === 'Escape') { stop(event); state.end(); state.said = '{}'; }

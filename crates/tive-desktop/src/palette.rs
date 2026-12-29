@@ -60,8 +60,8 @@ pub enum Choice {
     ImportLook,
     /// None is the usual one.
     Font(Option<String>),
-    /// For the page of the palette.
-    Screen(Option<crate::browser::Screen>),
+    /// For the page in this tab.
+    Screen(usize, Option<crate::browser::Screen>),
     Chat(String),
     /// One in the layout, in whichever tab.
     Block(String),
@@ -589,15 +589,22 @@ impl Workspace {
                     choice,
                 };
                 let sides = |screen: crate::browser::Screen| format!("{} × {}", screen.width, screen.height);
-                let all = item("All of its room".into(), String::new(), "laptop", used.is_none(), Choice::Screen(None));
+                let all =
+                    item("All of its room".into(), String::new(), "laptop", used.is_none(), Choice::Screen(*id, None));
                 let mut all = vec![all];
                 if let Some(used) = used {
                     let turned = used.turned();
-                    all.push(item("Turned".into(), sides(turned), "rotate", false, Choice::Screen(Some(turned))));
+                    all.push(item("Turned".into(), sides(turned), "rotate", false, Choice::Screen(*id, Some(turned))));
                 }
                 all.extend(crate::browser::SCREENS.into_iter().map(|screen| {
                     let icon = if screen.phone { "phone" } else { "laptop" };
-                    item(screen.name.into(), sides(screen), icon, used == Some(screen), Choice::Screen(Some(screen)))
+                    item(
+                        screen.name.into(),
+                        sides(screen),
+                        icon,
+                        used == Some(screen),
+                        Choice::Screen(*id, Some(screen)),
+                    )
                 }));
                 all
             }
@@ -882,11 +889,7 @@ impl Workspace {
             Choice::Tab(at) => self.show_tab(at, window, cx),
             Choice::File(path) => self.open_path(&path, window, cx),
             Choice::SavedTab(name) => self.about_saved("tab_use", &name, cx),
-            Choice::Screen(screen) => {
-                if let Some(Kind::Screens(id)) = self.palette.as_ref().map(|palette| palette.kind.clone()) {
-                    self.set_screen(id, screen, cx);
-                }
-            }
+            Choice::Screen(id, screen) => self.set_screen(id, screen, cx),
             Choice::Font(name) => Prefs::change(cx, |prefs| prefs.terminal_font = name.unwrap_or_default()),
             Choice::Computer(id) => self.look_at_computer(id, window, cx),
             Choice::AddComputer => self.add_computer(window, cx),
