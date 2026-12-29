@@ -479,6 +479,13 @@ fn ours_from_the_gallery_work() {
     });
     let kept = std::fs::read_to_string(folder.join(".tive/board.json")).unwrap();
     assert!(kept.contains("Fix the login"), "{kept}");
+    // Given to an agent, it goes on by itself: somebody has to look at it once the agent is done.
+    let given = find(&board.tree, &|one| one["id"] == card["id"]).unwrap()["menu"][0].clone();
+    assert!(text(&given, "title").contains("agent"), "{given}");
+    board.act(&mut app, &given["do"], Value::Null);
+    board.until(&mut app, "it is to be reviewed", |tree| {
+        find(tree, &|one| one["id"] == "review").is_some_and(|one| says(one, "Fix the login"))
+    });
 
     // A file of a kind that nobody here knew a moment ago.
     let opened = ask(&mut app, json!({"type": "open_file", "path": "shop.sqlite"}));

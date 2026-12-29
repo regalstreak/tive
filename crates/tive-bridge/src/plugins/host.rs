@@ -510,7 +510,10 @@ impl Plugins {
                 if frame.contains("\"plugin-")
                     && let Ok(frame) = serde_json::from_str::<Value>(&frame)
                 {
-                    let id = wanted(&frame, "id").or(wanted(&frame, "localId")).unwrap_or_default().to_owned();
+                    // By the other name, a message is confirmed as well that was only part of what was asked.
+                    let is_answer = matches!(text(&frame, "type"), "created" | "error");
+                    let local = wanted(&frame, "localId").filter(|_| is_answer);
+                    let id = wanted(&frame, "id").or(local).unwrap_or_default().to_owned();
                     if let Some(answer) = hearing.lock().asked.remove(&id) {
                         answer.send(frame).ok();
                     }

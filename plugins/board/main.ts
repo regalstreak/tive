@@ -88,7 +88,6 @@ const edit = (project: string, id: string, { title, detail }: { title?: string; 
 
 async function give(view: View, card: Card) {
   const { chat } = await view.agent(`${card.title}${card.detail ? `\n\n${card.detail}` : ""}`, { name: card.title });
-  view.state.chats[chat] = "working";
   change(view.project, (columns) => {
     const same = everyCard(columns).find((one) => one.id === card.id);
     if (!same) return;
@@ -96,6 +95,9 @@ async function give(view: View, card: Card) {
     const doing = columns.find((one) => one.id === "doing");
     if (doing && !doing.cards.includes(same)) doing.cards.push(take(columns, card.id)!);
   });
+  // A quick one may be done before we know what it is called.
+  if (view.state.done.has(chat)) finished(view.project, chat);
+  else view.state.chats[chat] ??= "working";
 }
 
 /** An agent is done with a card: somebody has to look at it now. */
@@ -145,7 +147,7 @@ function editor(view: View, columns: Column[]) {
 
 serve({
   async open(view) {
-    view.state.chats = {};
+    Object.assign(view.state, { chats: {}, done: new Set<string>() });
     // Someone else may change it: an agent, git, or an editor.
     const folder = dirname(file(view.project));
     mkdirSync(folder, { recursive: true });
@@ -154,7 +156,10 @@ serve({
       if (block.kind !== "chat") return;
       const was = view.state.chats[block.id];
       view.state.chats[block.id] = event === "closed" ? undefined : block.state;
-      if (event === "state" && was === "working" && !["working", "waiting", "failed"].includes(block.state)) finished(view.project, block.id);
+      if (event === "state" && was !== "done" && block.state === "done") {
+        view.state.done.add(block.id);
+        finished(view.project, block.id);
+      } else if (block.state === "working") view.state.done.delete(block.id);
       view.update();
     });
     for (const block of await view.blocks()) if (block.kind === "chat") view.state.chats[block.id] = block.state;
