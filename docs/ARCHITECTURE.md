@@ -632,6 +632,8 @@ Apps say `used {phone?}` every half minute while the user does something there: 
 on a Mac) or by its window, a phone by what is tapped in the app. While that is a computer, phones are woken three minutes
 later, and only if the question is still open or the chat still unread. While it is a phone, other apps get `status` with
 `elsewhere` and say nothing. `oneDevice` in the settings turns it off.
+The end of a turn that the user stopped, or of a helper that another chat waits for, is no news: `status` has `known` then,
+and there is no mark, sound or notice.
 
 ## 5t. All agents at once (`roster` in the core, `roster.rs`)
 

@@ -417,6 +417,8 @@ struct Session {
     busy: bool,
     /// The agent has said the turn started, and not yet that it settled.
     turn_active: bool,
+    /// The user ended this turn, and knows that it is over.
+    was_stopped: bool,
     turn_retried: bool,
     note: Option<String>,
     /// Why the last turn ended early, see `problems.rs`.
@@ -502,6 +504,7 @@ impl Session {
             place: String::new(),
             busy: false,
             turn_active: false,
+            was_stopped: false,
             turn_retried: false,
             note: None,
             problem: Value::Null,
@@ -1752,7 +1755,11 @@ impl State {
         let was_blocked = session.told.0;
         session.told = session.doing();
         let (blocked, activity) = session.told.clone();
-        let has_news = done || blocked && !was_blocked;
+        // What a helper came to is told by the chat that waits for it, and nobody has to hear that
+        // something ended which they ended. What several do at once has no one to tell of it.
+        let is_helper = self.marks.children.get(sid).is_some_and(|child| child.group.is_none());
+        let is_known = done && (session.was_stopped || is_helper);
+        let has_news = done && !is_known || blocked && !was_blocked;
         let mut asks = Value::Null;
         if has_news && !self.marks.muted.contains(sid) {
             let text = if blocked { activity.clone() } else { session.outcome() };
@@ -1777,10 +1784,14 @@ impl State {
             status["done"] = true.into();
             status["name"] = session.title().unwrap_or("Chat").into();
             status["snippet"] = session.outcome().into();
+            if is_known {
+                status["known"] = true.into();
+            }
         }
         self.broadcast_news(&status);
-        if has_news {
-            self.has_news(sid, done);
+        // One that was put away until it is done comes back in any case.
+        if has_news || done {
+            self.has_news(sid, done, is_known);
         }
     }
 
@@ -2930,6 +2941,7 @@ impl State {
             "agent_start" => {
                 session.turn_retried = false;
                 session.turn_active = true;
+                session.was_stopped = false;
                 session.busy = true;
                 session.note = None;
                 session.problem = Value::Null;
@@ -4002,6 +4014,7 @@ impl State {
                 if let Some(session) = self.sessions.get_mut(&sid) {
                     session.outstanding.clear();
                     session.queue_held = true;
+                    session.was_stopped = session.busy;
                     if let Some(terminal) = &session.terminal {
                         terminal.send(json!({"type": "abort", "id": id}));
                     } else {

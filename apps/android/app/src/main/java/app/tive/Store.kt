@@ -693,7 +693,7 @@ class Store(val context: Context) {
 
     /** A chat that waits for the user, told without the app on screen. */
     private fun waited(row: Session) {
-        if (visible || !prefs.stay || row.muted) return
+        if (visible || !prefs.stay || row.muted || !tells(needsOn)) return
         // The answers it offers can come a moment after it starts to wait.
         val asked = row.dialog?.id.orEmpty()
         if (told[row.sid] == asked) return
@@ -785,6 +785,13 @@ class Store(val context: Context) {
         open(sid)
     }
 
+    /** Whether phones are to say something now; pushes are held back by the computer itself. */
+    private fun tells(on: String): Boolean {
+        val now = java.time.LocalTime.now().let { it.hour * 60 + it.minute }
+        val isQuiet = quiet?.let { (from, to) -> if (from <= to) now in from until to else now >= from || now < to } ?: false
+        return on != "computers" && on != "none" && !isQuiet
+    }
+
     private fun finished(sid: String, title: String?, snippet: String?) {
         if (visible && open == sid) {
             if (SystemClock.elapsedRealtime() - stopped > 5_000) feel(Feel.Done)
@@ -792,7 +799,7 @@ class Store(val context: Context) {
         }
         unseen[sid] = true
         // A push says it as well when the app is closed; both are one notification.
-        if (!visible && prefs.stay) notices.finished(sid, tidyTitle(title.orEmpty().ifEmpty { "Chat" }), snippet.orEmpty(), prefs.lock)
+        if (!visible && prefs.stay && tells(doneOn)) notices.finished(sid, tidyTitle(title.orEmpty().ifEmpty { "Chat" }), snippet.orEmpty(), prefs.lock)
     }
 
     /** At the start, the chat of last time, or the latest one. */

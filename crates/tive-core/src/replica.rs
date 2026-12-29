@@ -2234,7 +2234,7 @@ impl Replica {
             }
             changes.push(Change::Sessions);
         }
-        if frame["done"] == true && tells {
+        if frame["done"] == true && frame["known"] != true && tells {
             changes.push(Change::Done { title: parse(&frame["name"]), snippet: parse(&frame["snippet"]), sid });
         }
         changes

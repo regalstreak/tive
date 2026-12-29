@@ -493,7 +493,7 @@ enum Mark: Int { case blocked, working, unseen }
 
     /// A chat that waits for the user, told without the app on screen.
     private func waited(_ row: Session) {
-        if visible || !prefs.stay || row.muted { return }
+        if visible || !prefs.stay || row.muted || !tells(needsOn) { return }
         // The answers it offers can come a moment after it starts to wait.
         let asked = row.dialog?.id ?? ""
         if told[row.sid] == asked { return }
@@ -523,13 +523,20 @@ enum Mark: Int { case blocked, working, unseen }
         }
     }
 
+    /// Whether phones are to say something now; pushes are held back by the computer itself.
+    private func tells(_ on: String) -> Bool {
+        let time = Calendar.current.dateComponents([.hour, .minute], from: .now), now = (time.hour ?? 0) * 60 + (time.minute ?? 0)
+        let isQuiet = quiet.map { $0.count == 2 && ($0[0] <= $0[1] ? now >= $0[0] && now < $0[1] : now >= $0[0] || now < $0[1]) } ?? false
+        return on != "computers" && on != "none" && !isQuiet
+    }
+
     private func finished(_ sid: String, _ title: String, _ snippet: String) {
         if visible && open == sid {
             if stopped.timeIntervalSinceNow < -5 { feel(.done) }
             return
         }
         unseen.insert(sid)
-        if !visible && prefs.stay {
+        if !visible && prefs.stay && tells(doneOn) {
             Notices.finished(sid, tidyTitle(title.isEmpty ? "Chat" : title), snippet, locked: prefs.lock,
                              computer: current, dialog: nil)
         }

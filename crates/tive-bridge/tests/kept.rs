@@ -35,6 +35,32 @@ fn news_is_unread_until_someone_looks_on_any_device() {
 }
 
 #[test]
+fn what_the_user_stopped_is_no_news() {
+    if !fake() {
+        return;
+    }
+    let bridge = Bridge::start();
+    let mut app = bridge.connect();
+    let (sid, _) = app.new_chat(&bridge.project("a"));
+    let (other, _) = app.new_chat(&bridge.project("a"));
+    let of = |f: &Value, what: &str| f["type"] == "status" && f["sid"] == *sid && f[what] == true;
+    app.send(json!({"type": "open", "sid": sid}));
+    let from = app.mark();
+    app.send(json!({"type": "prompt", "sid": sid, "text": "SLOW", "localId": "L1"}));
+    app.wait(from, "it to write", |f| f["type"] == "a" && f["sid"] == *sid);
+    app.send(json!({"type": "open", "sid": other}));
+    let from = app.mark();
+    app.send(json!({"type": "abort", "sid": sid}));
+    assert_eq!(app.wait(from, "its end", |f| of(f, "done"))["known"], true);
+    app.send(json!({"type": "list_sessions"}));
+    row(&mut app, from, &sid, "it to be read", |row| row["busy"] == false && row["unread"] == false);
+    // The next turn counts again.
+    let from = app.mark();
+    app.prompt(&sid, "hello", "L2");
+    row(&mut app, from, &sid, "it to be unread", |row| row["unread"] == true);
+}
+
+#[test]
 fn a_chat_put_away_until_it_is_done_comes_back_then() {
     if !fake() {
         return;

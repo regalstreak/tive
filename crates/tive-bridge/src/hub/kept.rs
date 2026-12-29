@@ -85,7 +85,7 @@ impl State {
     }
 
     /// It is done, or needs the user.
-    pub(super) fn has_news(&mut self, sid: &str, is_done: bool) {
+    pub(super) fn has_news(&mut self, sid: &str, is_done: bool, is_known: bool) {
         let is_seen = self.sessions.get(sid).is_some_and(|session| !session.viewers.is_empty());
         let waited = is_done && self.marks.later.get(sid).is_some_and(|later| later.until.is_none());
         // What a chat started shows in that one.
@@ -93,7 +93,7 @@ impl State {
         if waited {
             self.marks.back(vec![sid.to_owned()]);
         }
-        if waited || (is_own && !is_seen && self.marks.unread.insert(sid.to_owned())) {
+        if waited || (is_own && !is_seen && !is_known && self.marks.unread.insert(sid.to_owned())) {
             self.save_marks();
         }
     }
