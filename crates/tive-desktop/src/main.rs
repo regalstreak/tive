@@ -237,12 +237,29 @@ pub fn open_window_as(
     }
 }
 
+/// Nobody sees what an app says that was started from the Dock, so why it ended is written down.
+fn note_crashes() {
+    let usual = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |why| {
+        let at = chrono::Local::now().format("%F %T");
+        let folder = tive_core::service::Service::of_this_mac().state();
+        let file = std::fs::OpenOptions::new().create(true).append(true).open(folder.join("app-crashes.log"));
+        if let Ok(mut file) = file {
+            use std::io::Write as _;
+            writeln!(file, "{at} {} {why}\n{}", env!("CARGO_PKG_VERSION"), std::backtrace::Backtrace::force_capture())
+                .ok();
+        }
+        usual(why);
+    }));
+}
+
 fn main() {
     // `ssh` starts this program to ask for a passphrase, and the app that runs asks it.
     if tive_core::ssh::is_asking() {
         std::process::exit(tive_core::ssh::ask());
     }
     clock::note(|| "began".into());
+    note_crashes();
     let app = gpui_platform::application().with_assets(ui::Icons);
     let asked = outside::hear_links(&app);
     app.run(|cx: &mut App| {

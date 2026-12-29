@@ -10,10 +10,10 @@ use std::time::{Duration, Instant};
 
 use base64::Engine as _;
 use gpui::{
-    AnyElement, App, ClipboardItem, Context, Entity, FocusHandle, FollowMode, FontStyle, FontWeight, HighlightStyle,
-    InteractiveText, IntoElement, KeyDownEvent, ListAlignment, ListState, MouseButton, MouseDownEvent, MouseMoveEvent,
-    MouseUpEvent, Pixels, Point, Render, RenderImage, SharedString, StrikethroughStyle, StyledText, Subscription,
-    TextLayout, UnderlineStyle, Window, combine_highlights, div, img, list, prelude::*, px,
+    AnyElement, App, Bounds, ClipboardItem, Context, Entity, FocusHandle, FollowMode, FontStyle, FontWeight,
+    HighlightStyle, InteractiveText, IntoElement, KeyDownEvent, ListAlignment, ListState, MouseButton, MouseDownEvent,
+    MouseMoveEvent, MouseUpEvent, Pixels, Point, Render, RenderImage, SharedString, StrikethroughStyle, StyledText,
+    Subscription, TextLayout, UnderlineStyle, Window, combine_highlights, div, img, list, prelude::*, px,
 };
 use serde_json::json;
 use tive_core::markdown::{self, Block, Marker, Rich, picture_id};
@@ -786,19 +786,31 @@ impl Transcript {
             styles.push((span.range.clone(), style));
         }
         let text = self.selectable(fragment, &rich.text, styles, theme).with_font_family_overrides(mono);
+        let layout = text.layout().clone();
         if links.is_empty() {
-            return text.into_any_element();
+            return self.noted(fragment, layout, text.into_any_element());
         }
         let (ranges, urls): (Vec<_>, Vec<_>) = links.into_iter().unzip();
         let places: Vec<_> = ranges.iter().cloned().zip(urls.clone()).collect();
-        InteractiveText::new(("text", fragment.0 * 4096 + fragment.1), text)
+        let text = InteractiveText::new(("text", fragment.0 * 4096 + fragment.1), text)
             // Where it leads, as its text can say anything.
             .tooltip(move |at, window, cx| {
                 let (_, (_, url)) = places.iter().find(|(range, _)| range.contains(&at))?;
                 Some(ui::tip_of(url.clone())(window, cx))
             })
             .on_click(ranges, move |ix, window, cx| crate::follow::follow(&urls[ix].0, &urls[ix].1, window, cx))
-            .into_any_element()
+            .into_any_element();
+        self.noted(fragment, layout, text)
+    }
+
+    /// Text that the mouse can find once it has its place. A list also measures rows that it then does
+    /// not draw, and asking those where they are ends the app.
+    fn noted(&self, fragment: Fragment, layout: TextLayout, text: AnyElement) -> AnyElement {
+        let painted = self.painted.clone();
+        let note = move |_: Vec<Bounds<Pixels>>, _: &mut Window, _: &mut App| {
+            painted.borrow_mut().push(Painted { fragment, layout: layout.clone() });
+        };
+        div().on_children_prepainted(note).child(text).into_any_element()
     }
 
     fn selectable(
@@ -820,7 +832,6 @@ impl Transcript {
         let styles: Vec<_> = combine_highlights(styles, fresh).collect();
         let highlights: Vec<_> = combine_highlights(styles, selected).collect();
         let styled = StyledText::new(text.to_owned()).with_highlights(highlights);
-        self.painted.borrow_mut().push(Painted { fragment, layout: styled.layout().clone() });
         styled
     }
 
@@ -864,6 +875,8 @@ impl Transcript {
                     (range.clone(), HighlightStyle { color: Some(theme.token(*token)), ..HighlightStyle::default() })
                 });
                 let code = self.selectable(fragment, text, styles.collect(), theme);
+                let layout = code.layout().clone();
+                let code = self.noted(fragment, layout, code.into_any_element());
                 let copied = text.clone();
                 let dragged = DraggedText { text: text.clone(), language: Some(language.clone()) };
                 let copy = div()

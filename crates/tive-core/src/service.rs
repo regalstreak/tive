@@ -28,7 +28,7 @@ impl Service {
         }
     }
 
-    fn state(&self) -> PathBuf {
+    pub fn state(&self) -> PathBuf {
         self.home.join(".tivecode")
     }
 
