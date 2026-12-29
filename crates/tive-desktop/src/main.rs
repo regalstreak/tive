@@ -38,6 +38,7 @@ mod schedules;
 mod service;
 mod settings;
 mod sidebar;
+mod sound;
 mod tabs;
 mod terminal;
 mod theme;

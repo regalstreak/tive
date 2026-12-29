@@ -585,6 +585,10 @@ impl Workspace {
         if mutes || tive_core::replica::is_quiet(replica.quiet, now as u16) {
             return;
         }
+        let prefs = cx.global::<Prefs>();
+        if self.is_first && prefs.notifications {
+            crate::sound::play(if needs { &prefs.sound_needs } else { &prefs.sound_done });
+        }
         // The notification system only accepts a real app.
         let bundled = std::env::current_exe().is_ok_and(|path| path.to_string_lossy().contains(".app/Contents/"));
         if bundled && self.is_first && cx.global::<Prefs>().notifications {

@@ -532,6 +532,8 @@ impl Workspace {
                 },
             ))
         };
+        let sounds = crate::sound::ALL;
+        let chosen = |name: &str| sounds.iter().find(|(_, each)| *each == name).map_or("", |(_, each)| *each);
         let notices = [
             ui::setting(
                 "Tell me when an agent needs me",
@@ -567,6 +569,26 @@ impl Workspace {
                 None,
                 ui::toggle("notifications", prefs.notifications, &theme)
                     .on_click(|_, _, cx| Prefs::change(cx, |p| p.notifications = !p.notifications)),
+                &theme,
+            )
+            .into_any_element(),
+            ui::setting(
+                "Sound when an agent needs me",
+                None,
+                choices("sound-needs", &sounds, chosen(&prefs.sound_needs), theme, |v, p| {
+                    p.sound_needs = v.to_owned();
+                    crate::sound::play(v);
+                }),
+                &theme,
+            )
+            .into_any_element(),
+            ui::setting(
+                "Sound when an agent is done",
+                None,
+                choices("sound-done", &sounds, chosen(&prefs.sound_done), theme, |v, p| {
+                    p.sound_done = v.to_owned();
+                    crate::sound::play(v);
+                }),
                 &theme,
             )
             .into_any_element(),

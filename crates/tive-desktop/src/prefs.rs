@@ -37,6 +37,9 @@ pub struct Prefs {
     pub accent: usize,
     pub text_size: f32,
     pub notifications: bool,
+    /// What is heard when an agent needs the user, and when one is done. Of `sound::ALL`.
+    pub sound_needs: String,
+    pub sound_done: String,
     /// Brings the quick window from any app; none if empty.
     pub quick_key: String,
     /// The icon in the Dock says how many chats wait for the user.
@@ -91,6 +94,8 @@ impl Default for Prefs {
             accent: 0,
             text_size: 14.,
             notifications: true,
+            sound_needs: String::new(),
+            sound_done: String::new(),
             quick_key: String::new(),
             counts_on_icon: true,
             send_with_command: false,
