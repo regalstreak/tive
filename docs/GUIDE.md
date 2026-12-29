@@ -15,7 +15,7 @@ Three keys lead to all the rest (Ctrl instead of ⌘ on Windows and Linux):
 | Key | What for |
 |---|---|
 | ⌘N | A new chat, in the folder of the one you look at |
-| ⌘P | Go to anything: chats of all your computers, blocks, tabs, files, commands |
+| ⌘P | Go to anything: chats of all your computers, blocks, tabs, files, commands. With ⇧↩ a chat opens beside this one, also one of another computer |
 | ⇧⌘P | All commands, with their keys |
 
 ## Chats

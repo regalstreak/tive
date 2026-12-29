@@ -380,11 +380,21 @@ pub fn press_keys(workspace: Entity<Workspace>, window: &Window, cx: &mut App) {
                             keystroke.is_ok_and(|keystroke| {
                                 // Buttons are pressed by letting go.
                                 let lets_go = PlatformInput::KeyUp(gpui::KeyUpEvent { keystroke: keystroke.clone() });
+                                let mut held = |modifiers| {
+                                    let event = gpui::ModifiersChangedEvent { modifiers, capslock: Default::default() };
+                                    window.dispatch_event(PlatformInput::ModifiersChanged(event), cx);
+                                };
+                                held(keystroke.modifiers);
                                 let handled = window.dispatch_keystroke(keystroke, cx);
                                 window.dispatch_event(lets_go, cx);
                                 handled
                             })
                         });
+                        cx.update(|window, cx| {
+                            let event = gpui::ModifiersChangedEvent::default();
+                            window.dispatch_event(PlatformInput::ModifiersChanged(event), cx);
+                        })
+                        .ok();
                         if !handled.unwrap_or(false) {
                             eprintln!("nothing handled {step}");
                         }

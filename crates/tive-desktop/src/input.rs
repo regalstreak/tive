@@ -831,6 +831,9 @@ impl Render for TextInput {
             .on_action(cx.listener(|this, _: &Newline, _, cx| {
                 if this.multiline {
                     this.replace(this.selected.clone(), "\n", cx);
+                } else {
+                    // With Shift, for whoever does something else then.
+                    cx.emit(InputEvent::Submit);
                 }
             }))
             .on_action(cx.listener(|_, _: &Escape, _, cx| cx.emit(InputEvent::Cancel)))

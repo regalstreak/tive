@@ -1078,7 +1078,9 @@ impl Workspace {
                 self.request(json!({"type": "look_use", "name": name, "dark": dark}), cx);
             }
             Choice::ImportLook => self.import_look(window, cx),
+            Choice::Chat(sid) if window.modifiers().shift => self.open_beside(Some(&sid), window, cx),
             Choice::Chat(sid) => self.open(&sid, window, cx),
+            Choice::ChatThere(computer, sid) if window.modifiers().shift => self.open_there(computer, &sid, window, cx),
             Choice::ChatThere(computer, sid) => {
                 self.look_at_computer(computer, window, cx);
                 self.want(sid);

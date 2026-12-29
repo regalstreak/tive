@@ -90,6 +90,10 @@ pub struct Connected {
     pub tunnels: Option<Tunnels>,
 }
 
+pub fn name_of(computer: Option<&str>, cx: &App) -> String {
+    cx.global::<Computers>().find(computer).map_or_else(own_name, |computer| computer.name.clone())
+}
+
 pub fn connect(computer: Option<&str>, cx: &mut App) -> Connected {
     connect_as(computer, false, cx)
 }
@@ -241,7 +245,7 @@ impl Workspace {
 
     /// Of the one looked at.
     pub fn computer_name(&self, cx: &App) -> String {
-        cx.global::<Computers>().find(self.computer.as_deref()).map_or_else(own_name, |computer| computer.name.clone())
+        name_of(self.computer.as_deref(), cx)
     }
 
     pub fn look_at_computer(&mut self, id: Option<String>, window: &mut Window, cx: &mut Context<Self>) {
@@ -266,6 +270,14 @@ impl Workspace {
             cx.global_mut::<Computers>().kept.insert(computer, kept);
         }
         self.drop_attachments(cx);
+        self.forget_computer();
+        self.arranged.clear();
+        self.blocks.restore(None, self.active);
+        self.chat_changed();
+    }
+
+    /// The same, but for the chats and where they are.
+    pub fn forget_computer(&mut self) {
         self.forget_terminals();
         self.forget_views();
         self.logos = Default::default();
@@ -273,12 +285,10 @@ impl Workspace {
         (self.browser, self.changes, self.files, self.find) = (None, None, None, None);
         (self.palette, self.slash, self.row_menu, self.icon_panel, self.form) = (None, None, None, None, None);
         (self.editing, self.filter, self.refused, self.removing_phone) = (None, None, None, None);
-        self.blocks.restore(None, self.active);
         (self.bridge_stopped, self.stopping_bridge) = (false, false);
         self.heard = Default::default();
         self.unseen.clear();
         self.unfolded.clear();
-        self.chat_changed();
     }
 
     /// Makes the one connection of this window again: to another computer, or
@@ -303,7 +313,7 @@ impl Workspace {
         self.columns_made += 1;
         let id = self.columns_made;
         let connected = connect(self.computer.as_deref(), cx);
-        let column = Self::new_column(id, transcript.clone(), connected, window, cx);
+        let column = Self::new_column(id, self.computer.clone(), transcript.clone(), connected, window, cx);
         // The chat of the new connection takes the place of the old one, and the layout is
         // that of the other bridge, also for a folder of the same name.
         let layout = self.blocks.kept(self.active);

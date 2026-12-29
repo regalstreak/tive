@@ -14,6 +14,7 @@ use tokio::sync::mpsc::UnboundedSender;
 use crate::blocks::Block;
 use crate::computers::Connected;
 use crate::glass::{Glass, Material as _};
+use crate::lang::tr;
 use crate::palette::{folder_name, tidy_title};
 use crate::panel::Held;
 use crate::sidebar::drag_window;
@@ -22,7 +23,7 @@ use crate::transcript::Transcript;
 use crate::ui::{self, Hinted as _};
 use crate::waiting::Asked;
 use crate::workspace::{Attachment, MARGIN, Page, RADIUS, TITLE, Workspace};
-use tive_core::layout::{Side, Spot};
+use tive_core::layout::{Layout, Side, Spot};
 
 /// More would leave no room to read any.
 const MOST: usize = 4;
@@ -31,6 +32,8 @@ const STAND_IN: f32 = 44.;
 
 pub struct Column {
     pub id: u64,
+    /// The one its chat is on; none is this one.
+    pub computer: Option<String>,
     pub transcript: Entity<Transcript>,
     commands: UnboundedSender<Value>,
     pub wake: Option<UnboundedSender<()>>,
@@ -106,10 +109,31 @@ pub fn stand_in(typed: String, theme: &Theme) -> gpui::Div {
     )
 }
 
+/// What was arranged around chats, with those there are now: the ones that went are gone from it, and
+/// new ones stand at the right. One that `is_new` has nothing but the chats.
+fn of_chats(mut layout: Layout, chats: &[String], is_new: bool) -> Layout {
+    for id in layout.blocks() {
+        let is_chat = id.starts_with("chat:");
+        if if is_chat { !chats.contains(&id) } else { is_new } {
+            layout.remove(&id);
+        }
+    }
+    let mut last = layout.blocks().into_iter().rfind(|id| id.starts_with("chat:"));
+    for id in chats {
+        if !layout.has(id) {
+            let spot = last.map_or(Spot::Edge(Side::Left), |last| Spot::Beside(last, Side::Right));
+            layout.place(id, &spot);
+        }
+        last = Some(id.clone());
+    }
+    layout
+}
+
 impl Workspace {
     /// Starts listening to a connection, for a column that is then to be placed.
     pub fn new_column(
         id: u64,
+        computer: Option<String>,
         transcript: Entity<Transcript>,
         connected: Connected,
         window: &Window,
@@ -135,7 +159,7 @@ impl Workspace {
             true => this.bridge_event(event, window, cx),
             false => this.column_event(id, event, window, cx),
         });
-        Column { id, transcript, commands, wake, tunnels, typed: String::new(), attachments: Vec::new() }
+        Column { id, computer, transcript, commands, wake, tunnels, typed: String::new(), attachments: Vec::new() }
     }
 
     /// Something for a chat that is not the one looked at.
@@ -223,6 +247,10 @@ impl Workspace {
             (before.typed, before.attachments) = (typed, attachments);
         }
         self.active = id;
+        let there = self.columns.iter().find(|column| column.id == id).map(|column| column.computer.clone());
+        if let Some(there) = there.filter(|there| *there != self.computer) {
+            self.cross_over(there, cx);
+        }
         self.find = None;
         self.palette = None;
         self.slash = None;
@@ -235,12 +263,55 @@ impl Workspace {
                 composer.set_text(&typed);
             }
         }
+        if self.home == id && !self.terminals.listed {
+            // Its connection may be there for long, and has told already what there is.
+            self.terminals.listed = self.transcript.read(cx).replica.connected;
+            self.offer_browser(cx);
+        }
         self.chat_changed();
         self.mark_seen(cx);
         self.refresh_panel(cx);
         self.sync_layout(window, cx);
         self.focus_main(window, cx);
         cx.notify();
+    }
+
+    /// The chat looked at is on another computer now. The tools, the list and all else are those of that one, and
+    /// what was arranged around the chats before is there again when one looks back.
+    fn cross_over(&mut self, computer: Option<String>, cx: &mut Context<Self>) {
+        let before = std::mem::replace(&mut self.computer, computer);
+        self.home = self.active;
+        self.arranged.insert(before, self.blocks.layout.clone());
+        let chats: Vec<_> = self.columns.iter().map(|column| Block::Chat(column.id).id()).collect();
+        let kept = self.arranged.remove(&self.computer);
+        let is_new = kept.is_none();
+        self.blocks.layout = of_chats(kept.unwrap_or_else(|| self.blocks.layout.clone()), &chats, is_new);
+        self.forget_computer();
+        cx.notify();
+    }
+
+    /// The same, for a chat of any computer.
+    pub fn open_there(&mut self, computer: Option<String>, sid: &str, window: &mut Window, cx: &mut Context<Self>) {
+        if computer == self.computer || self.column_of(sid, cx).is_some() {
+            return self.open_beside(Some(sid), window, cx);
+        }
+        self.page = Page::Chat;
+        if !self.has_room(cx) {
+            return;
+        }
+        let transcript = cx.new(|cx| {
+            let mut transcript = Transcript::new(cx);
+            transcript.update(|replica| replica.open(sid), cx);
+            transcript
+        });
+        self.add_column(computer, transcript, None, window, cx);
+    }
+
+    /// Where a chat is, if those side by side are on several computers.
+    fn computer_of(&self, id: u64, cx: &App) -> Option<String> {
+        let column = self.columns.iter().find(|column| column.id == id)?;
+        let is_mixed = self.columns.iter().any(|other| other.computer != column.computer);
+        is_mixed.then(|| crate::computers::name_of(column.computer.as_deref(), cx))
     }
 
     /// What a chat is called, wherever that is said.
@@ -267,11 +338,8 @@ impl Workspace {
             cx.notify();
             return self.look_at(id, window, cx);
         }
-        if self.columns.len() >= MOST {
-            return self.show_toast(
-                format!("There is room for {MOST} chats. Close one with {}.", if cfg!(mac) { "⌘W" } else { "Ctrl+W" }),
-                cx,
-            );
+        if !self.has_room(cx) {
+            return;
         }
         let cwd = self.transcript.read(cx).replica.meta.cwd.clone();
         let start = self.chat_start(cwd, cx);
@@ -295,10 +363,31 @@ impl Workspace {
             );
             transcript
         });
+        self.add_column(self.computer.clone(), transcript, spot, window, cx);
+        self.reveal_open(cx);
+    }
+
+    fn has_room(&mut self, cx: &mut Context<Self>) -> bool {
+        if self.columns.len() >= MOST {
+            let key = if cfg!(mac) { "⌘W" } else { "Ctrl+W" };
+            self.show_toast(format!("There is room for {MOST} chats. Close one with {key}."), cx);
+        }
+        self.columns.len() < MOST
+    }
+
+    fn add_column(
+        &mut self,
+        computer: Option<String>,
+        transcript: Entity<Transcript>,
+        spot: Option<Spot>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         self.columns_made += 1;
         let id = self.columns_made;
-        let connected = crate::computers::connect(self.computer.as_deref(), cx);
-        let mut column = Self::new_column(id, transcript, connected, window, cx);
+        let connected = crate::computers::connect(computer.as_deref(), cx);
+        let sid = transcript.read(cx).replica.open.clone();
+        let mut column = Self::new_column(id, computer, transcript, connected, window, cx);
         column.typed = sid.as_ref().and_then(|sid| self.drafts.get(sid)).cloned().unwrap_or_default();
         let spot = spot.unwrap_or_else(|| Spot::Beside(Block::Chat(self.active).id(), Side::Right));
         self.blocks.layout.unzoom();
@@ -306,7 +395,6 @@ impl Workspace {
         let at = self.columns.iter().position(|column| column.id == self.active).map_or(0, |at| at + 1);
         self.columns.insert(at, column);
         self.look_at(id, window, cx);
-        self.reveal_open(cx);
     }
 
     /// False if it is the only one.
@@ -392,6 +480,10 @@ impl Workspace {
                     .child(div().flex_none().max_w(px(120.)).truncate().child(folder_name(&folder).to_owned()))
                     .child(
                         div().min_w_0().truncate().font_weight(FontWeight::MEDIUM).text_color(theme.muted).child(title),
+                    )
+                    .children(
+                        self.computer_of(id, cx)
+                            .map(|name| div().flex_none().max_w(px(140.)).truncate().child(tr(format!("on {name}")))),
                     ),
             )
             .child(div().flex_1())
@@ -423,5 +515,27 @@ impl Workspace {
     /// What is asked for with `tive action` comes to the window that said so last.
     pub fn offer_actions(&self) {
         self.request_home(json!({"type": "app_host"}));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn tools_stay_with_their_computer_and_chats_with_each_other() {
+        let mut here = Layout::default();
+        here.place("chat:0", &Spot::Edge(Side::Left));
+        here.place("terminal:a", &Spot::Edge(Side::Right));
+        here.place("chat:1", &Spot::Beside("chat:0".into(), Side::Right));
+        let chats = ["chat:0".to_owned(), "chat:1".to_owned()];
+        // Over there nothing is arranged yet.
+        let there = of_chats(here.clone(), &chats, true);
+        assert_eq!(there.blocks(), chats);
+        // Back here the terminal is where it was; a chat that was closed there is gone, and a new one came.
+        let back = of_chats(here, &["chat:0".to_owned(), "chat:2".to_owned()], false);
+        let mut blocks = back.blocks();
+        blocks.sort();
+        assert_eq!(blocks, ["chat:0", "chat:2", "terminal:a"]);
     }
 }

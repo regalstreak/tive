@@ -175,6 +175,8 @@ pub struct Workspace {
     pub tab_first: Option<usize>,
     /// A block that another window sent here, to be shown once the layout has it.
     pub block_wanted: Option<String>,
+    /// What was arranged around the chats of each computer that is not looked at just now.
+    pub arranged: std::collections::HashMap<Option<String>, tive_core::layout::Layout>,
     /// What was closed lately, the last one at the end.
     pub closed: Vec<crate::tabs::Closed>,
     /// The chats and tabs that were looked at, in order.
@@ -332,7 +334,7 @@ impl Workspace {
             cx.notify();
         })
         .detach();
-        let column = Self::new_column(0, transcript.clone(), connected, window, cx);
+        let column = Self::new_column(0, computer.clone(), transcript.clone(), connected, window, cx);
         let (composer_events, received) = futures::channel::mpsc::unbounded();
         Self::listen(received, window, cx, Self::composer_event);
         let (tapped, taps) = futures::channel::mpsc::unbounded();
@@ -419,6 +421,7 @@ impl Workspace {
             tabs_picked: Default::default(),
             tab_first: None,
             block_wanted: None,
+            arranged: Default::default(),
             closed: Vec::new(),
             trail: Default::default(),
             pointed: None,

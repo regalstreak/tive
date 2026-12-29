@@ -332,6 +332,9 @@ goes to everyone, and content ops go to that session's viewers.
   relay. What needs files or programs of this computer asks `Workspace::is_here` first: the
   editor, the Finder, logos, the folder dialog (`dir_listing` stands in for it), and the
   bridge's own buttons.
+- **Chats of several computers side by side** (Shift and Return in go to anything, `open_there` in `beside.rs`). Each chat has its computer
+  (`Column::computer`). The window is about the computer of the chat looked at: its list, its tools and terminals. Looking at a chat of
+  another one crosses over (`cross_over`), and what was arranged around the chats before comes back with them.
 - **By ssh** (`ssh.rs` in the core, `reach.rs` in the bridge). A computer in the list can also be `ssh://user@host`. Then the
   `ssh` of this computer runs, with the user's keys, agent and settings, and starts `tive reach` there, which joins its pipes with
   the bridge at `/reach`, and starts one that ends with nobody if none runs. No port or token of that computer leaves it. `mux.rs`
