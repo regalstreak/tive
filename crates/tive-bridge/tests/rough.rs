@@ -180,6 +180,7 @@ async fn a_bridge_killed_at_any_moment_keeps_every_chat_once() {
             () = phone.until("nothing", |_| false) => {}
         }
         bridge.kill();
+        phone.until("it to hear of that", |replica| !replica.connected).await;
         bridge.launch();
         phone.until("it to be back", |replica| replica.connected && !replica.is_loading()).await;
         phone.turn(&format!("after {number}")).await;

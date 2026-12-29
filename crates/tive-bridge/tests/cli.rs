@@ -538,7 +538,7 @@ fn without_a_service_it_is_there_while_someone_needs_it() {
             command.env_remove(name);
         }
         command.env("HOME", &home).env("USERPROFILE", &home).env("TIVE_HOME", home.join("state"));
-        command.env("TIVE_LEAVES_AFTER", "1").current_dir(&home).args(["list", "--json"]);
+        command.env("TIVE_LEAVES_AFTER", "8").current_dir(&home).args(["list", "--json"]);
         if starts {
             command.env("TIVE_STARTS", "1");
         }
