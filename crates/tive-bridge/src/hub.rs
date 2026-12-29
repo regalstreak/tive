@@ -791,6 +791,8 @@ struct State {
     /// What waits in every chat, as it is on disk.
     queues: HashMap<String, Vec<Value>>,
     unreached: unreached::Unreached,
+    /// Since when nobody needs a bridge that was only started for someone.
+    unneeded: Option<std::time::Instant>,
     runs: u64,
     /// When this bridge started, for `status`.
     started: Instant,
@@ -897,6 +899,7 @@ pub async fn run(config: Config) -> anyhow::Result<()> {
             .ok()
             .and_then(|raw| serde_json::from_slice(&raw).ok())
             .unwrap_or_default(),
+        unneeded: None,
         unreached: unreached::Unreached::load(&config.state_dir),
         queues: std::fs::read(config.state_dir.join("queues.json"))
             .ok()
@@ -1024,6 +1027,23 @@ pub async fn run(config: Config) -> anyhow::Result<()> {
         std::fs::remove_file(&config.live_socket).ok();
     }
     Ok(())
+}
+
+/// What the user said, as all apps show it.
+fn shown(id: &str, command: &Value) -> ChatMessage {
+    let mut prompt = ChatMessage::new(id, Role::User);
+    text_of(command, "text").trim().clone_into(&mut prompt.text);
+    let files = command["attachments"].as_array().into_iter().flatten().filter(|file| file["data"].is_string());
+    let files = files.filter_map(|file| {
+        let is_text = file["isText"] == true;
+        let name = string(file, "name").unwrap_or(if is_text { "file" } else { "image" });
+        inline(file, name, text_of(file, "mimeType"), is_text)
+    });
+    prompt.attachments = files.collect();
+    for (ix, attachment) in prompt.attachments.iter_mut().enumerate() {
+        attachment.blob = format!("{id}/{ix}");
+    }
+    prompt
 }
 
 /// Which folders are trusted, before there is a state that knows it.
@@ -1337,6 +1357,10 @@ impl State {
                 }
             }
             Msg::TurnOverdue { sid, run, watch, command } => self.turn_overdue(&sid, run, watch, command),
+            Msg::Heartbeat if self.is_done() => {
+                log!("nobody has needed it for a while, so it ends until somebody does");
+                return std::ops::ControlFlow::Break(());
+            }
             Msg::Heartbeat => {
                 if self.lock.beat() {
                     log!("single-instance lock acquired (promoted from standby)");
@@ -2266,6 +2290,23 @@ impl State {
             }
             Err(error) => log!("could not write down {}: {error}", short(sid)),
         }
+    }
+
+    /// Whether this one was started because someone came, and has had nothing to do for long. A service stays.
+    fn is_done(&mut self) -> bool {
+        if self.config.owner != crate::reach::OWNER {
+            return false;
+        }
+        let is_needed = self.connections.keys().any(|id| *id != crate::plugins::host::SELF)
+            || self.sessions.values().any(|session| session.busy || session.process.is_some())
+            || self.shells.any_runs()
+            || self.schedules.any_waits()
+            || !self.remote.devices().is_empty();
+        if is_needed {
+            self.unneeded = None;
+            return false;
+        }
+        self.unneeded.get_or_insert_with(std::time::Instant::now).elapsed() > self.config.leaves_after
     }
 
     /// Goes on with the chats of the bridge before this one.
@@ -4946,21 +4987,8 @@ impl State {
             }
             return self.send(conn, &ack);
         }
-        let mut prompt = ChatMessage::new(&id, Role::User);
-        prompt.text = text.trim().to_owned();
-        prompt.attachments = files
-            .iter()
-            .filter_map(|f| {
-                let is_text = f["isText"] == true;
-                let name = string(f, "name").unwrap_or(if is_text { "file" } else { "image" });
-                inline(f, name, text_of(f, "mimeType"), is_text)
-            })
-            .collect();
-        for (ix, attachment) in prompt.attachments.iter_mut().enumerate() {
-            attachment.blob = format!("{id}/{ix}");
-        }
         if !is_known {
-            self.show_prompt(sid, prompt);
+            self.show_prompt(sid, shown(&id, command));
         }
         if let Some(session) = self.sessions.get_mut(sid) {
             // What is said meanwhile does not start it anew.

@@ -525,3 +525,39 @@ fn a_folder_is_opened_in_the_app_and_says_so_if_there_is_none() {
     let told = std::fs::canonicalize(text(&asked, "folder")).unwrap();
     assert_eq!((text(&asked, "do"), told), ("open", folder));
 }
+
+#[test]
+fn without_a_service_it_is_there_while_someone_needs_it() {
+    let home = std::env::temp_dir().join(format!("tive-alone-{}", uuid::Uuid::new_v4().simple()));
+    std::fs::create_dir_all(home.join("state")).unwrap();
+    let tive = |starts: bool| {
+        let mut command = std::process::Command::new(env!("CARGO_BIN_EXE_tive-bridge"));
+        for (name, _) in
+            std::env::vars().filter(|(name, _)| name.starts_with("TIVE") || name == "PORT" || name.starts_with("PI_"))
+        {
+            command.env_remove(name);
+        }
+        command.env("HOME", &home).env("USERPROFILE", &home).env("TIVE_HOME", home.join("state"));
+        command.env("TIVE_LEAVES_AFTER", "1").current_dir(&home).args(["list", "--json"]);
+        if starts {
+            command.env("TIVE_STARTS", "1");
+        }
+        command.output().unwrap()
+    };
+    assert_eq!(tive(false).status.code(), Some(6), "tests and those with a home of their own start nothing");
+    let first = tive(true);
+    let why = String::from_utf8_lossy(&first.stderr).into_owned();
+    assert!(first.status.success() && why.contains("starts here"), "{why}");
+    let again = tive(true);
+    assert!(again.status.success() && again.stderr.is_empty(), "it was still there");
+    // The lock is let go of when it ends.
+    let log = || std::fs::read_to_string(home.join("state/bridge.log")).unwrap_or_default();
+    let until = std::time::Instant::now() + Duration::from_secs(40);
+    while !log().contains("ends until somebody does") {
+        assert!(std::time::Instant::now() < until, "it goes on: {}", log());
+        std::thread::sleep(Duration::from_millis(200));
+    }
+    std::thread::sleep(Duration::from_secs(1));
+    assert_eq!(tive(false).status.code(), Some(6), "nobody is there any more");
+    std::fs::remove_dir_all(home).ok();
+}

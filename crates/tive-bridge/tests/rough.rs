@@ -164,7 +164,9 @@ async fn a_bridge_killed_at_any_moment_keeps_every_chat_once() {
         app.turn(&sid, "first", "p");
         sid
     };
-    let dice = Dice(AtomicU64::new(11));
+    // `TIVE_DICE` tries other moments.
+    let seed = std::env::var("TIVE_DICE").ok().and_then(|seed| seed.parse().ok()).unwrap_or(11);
+    let dice = Dice(AtomicU64::new(seed));
     let mut phone = Phone::new(bridge.port());
     phone.until("a connection", |replica| replica.connected).await;
     phone.replica.open(&sid);

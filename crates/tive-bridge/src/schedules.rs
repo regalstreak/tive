@@ -241,6 +241,10 @@ impl Schedules {
         waits.filter_map(|one| Some((one.id.clone(), one.cwd.clone(), issue(one)?))).collect()
     }
 
+    pub fn any_waits(&self) -> bool {
+        self.list.iter().any(|schedule| schedule.enabled)
+    }
+
     pub fn waits_for_issues(&self) -> bool {
         !self.waiting().is_empty()
     }

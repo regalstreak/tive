@@ -30,7 +30,7 @@ use manifest::Manifest;
 /// The number under which plugins talk to the hub, as if they were an app.
 /// Who shows a file, if it is neither Tive nor a plugin: a web page, or the program of the computer.
 const ELSEWHERE: [&str; 2] = ["browser", "system"];
-const SELF: u64 = u64::MAX - 7;
+pub const SELF: u64 = u64::MAX - 7;
 /// Between two pictures of a view, as nobody sees more.
 const FRAME: Duration = Duration::from_millis(33);
 /// Of one line that a program says.

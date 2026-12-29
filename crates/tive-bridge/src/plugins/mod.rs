@@ -3,7 +3,7 @@
 
 mod gallery;
 mod health;
-mod host;
+pub mod host;
 mod kit;
 mod manifest;
 mod may;

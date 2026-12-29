@@ -18,7 +18,7 @@ pub fn run(mut words: Words, out: &Out) -> anyhow::Result<()> {
     let failed = |why: String| anyhow::Error::from(Failure::new(Code::Failed, why));
     let ours = std::env::current_exe()?;
     let ours = crate::config::real(&ours).unwrap_or(ours);
-    let on_demand = "It starts when someone connects, and goes on until this computer is switched off";
+    let on_demand = "It starts when someone connects or uses tive, and ends when nobody has needed it for half an hour";
     let said = match &*action {
         "status" => match service.is_installed() {
             true => "Tive is a service here: it runs whenever you are logged in".to_owned(),

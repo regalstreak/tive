@@ -364,6 +364,8 @@ goes to everyone, and content ops go to that session's viewers.
   winget and the AUR. Neither publishes anything.
 - **Links of another computer** open in the browser of this one (`follow_there`): its own ports are made ports here first, and so
   is the port that a sign-in is told to come back to (`links::returns_to`).
+- **Without a service** the bridge is started by whoever needs it, `tive reach` or any `tive` of a person, and ends when nobody has needed
+  it for half an hour (`State::is_done`, owner `reach`). A service that does not run was stopped by somebody and is left alone.
 - **`tive computer setup user@host`** (`cli/setup.rs`) puts the bridge there with one ssh and a small shell script, and makes it a service
   where it can (`tive service`, `service.rs` in the core). For another kind of computer it needs a bridge built for that.
 - **Pages of another computer** load through tunnels on a Mac, whose browser is the app's. Only

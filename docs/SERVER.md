@@ -25,7 +25,8 @@ tive pair                            # shows a code for a phone, and a link for 
 tive device list                     # who may connect; tive device remove NAME cuts one off
 ```
 
-Without the service it starts when someone connects by ssh, and goes on until the computer is switched off.
+Without the service it starts when someone connects by ssh or uses `tive`, and ends half an hour after nobody needs it any more:
+no app, no agent, no terminal, no schedule, and no phone that may connect.
 
 ## In a container
 

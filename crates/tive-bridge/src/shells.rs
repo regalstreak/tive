@@ -516,6 +516,11 @@ impl Shells {
         }
     }
 
+    pub fn any_runs(&self) -> bool {
+        let runs = |shell: &Shell| shell.asleep.is_none() && shell.job.as_ref().is_none_or(|job| !job.has_ended);
+        self.all.values().any(runs)
+    }
+
     /// The folders with a terminal in them.
     pub fn folders(&self) -> impl Iterator<Item = &Path> {
         self.all.values().map(|shell| &*shell.folder)

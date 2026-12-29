@@ -21,6 +21,8 @@ use crate::connection::Frame;
 use crate::hub::{Hub, Msg};
 use crate::remote::{exchange, first, next_connection, serve_stream};
 
+/// Who started a bridge that is only there while someone needs it.
+pub const OWNER: &str = "reach";
 /// How long a bridge may take to start.
 const STARTS: Duration = Duration::from_secs(20);
 
@@ -55,16 +57,8 @@ pub async fn run() -> anyhow::Result<()> {
         // It runs, but does not let us in: another one would not either.
         Err(why) if is_up(&state).await => return Err(why),
         Err(_) => {
-            start(&state)?;
-            let until = tokio::time::Instant::now() + STARTS;
-            loop {
-                tokio::time::sleep(Duration::from_millis(100)).await;
-                match connect(&state).await {
-                    Ok(stream) => break stream,
-                    Err(why) if tokio::time::Instant::now() > until => return Err(why).context("Tive does not start"),
-                    Err(_) => {}
-                }
-            }
+            ensure(&state).await?;
+            connect(&state).await?
         }
     };
     let (mut input, mut output) = (tokio::io::stdin(), tokio::io::stdout());
@@ -77,6 +71,17 @@ pub async fn run() -> anyhow::Result<()> {
     tokio::select! {
         done = tokio::io::copy(&mut input, &mut to) => drop(done?),
         done = tokio::io::copy(&mut from, &mut output) => drop(done?),
+    }
+    Ok(())
+}
+
+/// Starts the bridge for someone who needs it now. It ends by itself when nobody does any more.
+pub async fn ensure(state: &Path) -> anyhow::Result<()> {
+    start(state)?;
+    let until = tokio::time::Instant::now() + STARTS;
+    while !is_up(state).await {
+        ensure!(tokio::time::Instant::now() < until, "Tive does not start; see {}", state.join("bridge.log").display());
+        tokio::time::sleep(Duration::from_millis(100)).await;
     }
     Ok(())
 }
@@ -128,7 +133,7 @@ fn start(state: &Path) -> anyhow::Result<()> {
         .env("PORT", port.to_string())
         .env("PATH", tive_core::service::login_path())
         .env("TIVECODE_STATE_DIR", state)
-        .env("TIVECODE_OWNER", "reach")
+        .env("TIVECODE_OWNER", OWNER)
         .env("PI_CWD", std::env::home_dir().unwrap_or_default())
         .stdin(Stdio::null())
         .stdout(log.try_clone()?)

@@ -73,8 +73,16 @@ impl Unreached {
 impl State {
     /// Sends what the bridge before this one no longer could. `reached` is what agents got from it.
     pub(super) fn send_unreached(&mut self, reached: &[String]) {
-        for command in reached {
-            self.unreached.reached(command);
+        for given in self.unreached.all.clone() {
+            if !reached.iter().any(|command| command.strip_prefix("p_") == Some(&*given.id)) {
+                continue;
+            }
+            // The agent has it, but this was not written down any more. It has its place before whatever comes next.
+            let is_shown = |session: &super::Session| session.messages.get(&given.id).is_some();
+            if self.sessions.get(&given.sid).is_some_and(|session| !is_shown(session)) {
+                self.show_prompt(&given.sid, super::shown(&given.id, &given.command));
+            }
+            self.unreached.drop_if(|other| other.id == given.id);
         }
         let now = now_ms();
         self.unreached.drop_if(|given| now - given.at > TOO_OLD);

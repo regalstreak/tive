@@ -20,6 +20,8 @@ pub struct Config {
     pub live_socket: PathBuf,
     pub live_token: Option<String>,
     pub owner: String,
+    /// One that was only started for someone, once nobody needs it.
+    pub leaves_after: std::time::Duration,
     /// What wakes phones, see `tive-push`.
     pub push: String,
     /// Relays to use besides those of n0, or with `only ` before them instead.
@@ -47,6 +49,9 @@ impl Config {
             live_socket: var("TIVECODE_LIVE_SOCK").map_or_else(|| state_dir.join("live.sock"), PathBuf::from),
             live_token: var("TIVECODE_LIVE_TOKEN"),
             owner: var("TIVECODE_OWNER").unwrap_or_else(|| "manual".into()),
+            leaves_after: std::time::Duration::from_secs(
+                var("TIVE_LEAVES_AFTER").and_then(|seconds| seconds.parse().ok()).unwrap_or(30 * 60),
+            ),
             push: var("TIVE_PUSH_URL").unwrap_or_else(|| "https://tive.310898.xyz".into()),
             relays: var("TIVE_RELAYS").unwrap_or_else(|| "https://tive.310898.xyz".into()),
             state_dir,

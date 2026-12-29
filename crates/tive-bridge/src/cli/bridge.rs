@@ -16,6 +16,13 @@ use crate::failure::{Code, Failure};
 /// How long a command waits for an answer that needs no one else.
 const PATIENCE: Duration = Duration::from_secs(45);
 
+/// Without a service, and so without the app, Tive runs while it is used. One that is a service and does not
+/// run was stopped by somebody. Agents start nothing of that kind.
+fn may_start() -> bool {
+    let is_test = std::env::var_os("TIVE_HOME").is_some() && std::env::var_os("TIVE_STARTS").is_none();
+    !is_test && !super::far::is_agent() && !tive_core::service::Service::of_this_mac().is_installed()
+}
+
 /// Where the bridge of this user keeps its things.
 pub fn state() -> PathBuf {
     let home = std::env::home_dir().unwrap_or_default();
@@ -77,10 +84,25 @@ impl Bridge {
     }
 
     pub async fn here() -> anyhow::Result<Self> {
-        let (port, token) = known(&state())?;
-        let stream = TcpStream::connect(("127.0.0.1", port)).await.map_err(|_| {
-            Failure::new(Code::Away, "cannot reach Tive; is it running? (a sandbox may also forbid it)")
-        })?;
+        let there = known(&state());
+        let stream = match &there {
+            Ok((port, _)) => TcpStream::connect(("127.0.0.1", *port)).await.ok(),
+            Err(_) => None,
+        };
+        let (stream, (port, token)) = match (stream, there) {
+            (Some(stream), Ok(known)) => (stream, known),
+            (_, there) if !may_start() => {
+                there?;
+                let why = "cannot reach Tive; is it running? (a sandbox may also forbid it)";
+                bail!(Failure::new(Code::Away, why));
+            }
+            _ => {
+                eprintln!("tive: starts here, until nobody needs it any more; to have it stay: tive service install");
+                crate::reach::ensure(&state()).await?;
+                let known = known(&state())?;
+                (TcpStream::connect(("127.0.0.1", known.0)).await?, known)
+            }
+        };
         let url = format!("ws://127.0.0.1:{port}/?token={token}");
         let (socket, _) = tokio_tungstenite::client_async(url, stream)
             .await
