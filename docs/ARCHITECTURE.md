@@ -339,6 +339,9 @@ goes to everyone, and content ops go to that session's viewers.
   round (`lends.rs`), also for the ssh agent. An agent is asked about first, once for each chat and computer (`hub/far.rs`).
   Two connections with one key would push each other off a relay, so commands have keys of their own, made from the first
   one; the app names them (`also`) to the computers it is paired with, and they go when it is removed there.
+- **A chat moves** with `tive move` (`cli/moving.rs`, `hub/moving.rs`, `git/moving.rs`): `chat_give` packs what was said and the project as
+  a git bundle, with what is not committed as one commit more; `chat_take` unpacks it. A project that is there already is not
+  touched: the chat gets a copy of it. The agent begins anew and is told what was said.
 - **`tive pair`** (`cli/device.rs`) shows the code in a terminal, for a computer without a screen; `tive device` lists and removes
   who may connect. Never for an agent. `packaging/docker/Dockerfile` is such a computer.
 - **Updates** (`update.rs` in the core, `updates.rs` in the app, `tive update` for a computer without one). A build that was given an

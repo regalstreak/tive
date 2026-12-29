@@ -4,12 +4,14 @@
 //! git tree, through an index of its own, so neither the user's index nor their
 //! branch is touched. That is what "last turn" shows and what undo goes back to.
 
+mod moving;
 mod parts;
 mod past;
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
+pub use moving::About;
 use serde_json::{Value, json};
 
 /// Largest diff sent of one file.

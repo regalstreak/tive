@@ -19,6 +19,7 @@ mod device;
 mod events;
 mod far;
 pub mod help;
+mod moving;
 mod out;
 mod plugin;
 mod returns;
@@ -248,6 +249,7 @@ async fn command(mut words: Words, out: &Out) -> anyhow::Result<()> {
         "app" => app::run(Bridge::connect().await?, words, out).await,
         "guest" => app::guest(Bridge::connect().await?, words, out).await,
         "computer" => computer::run(words, out).await,
+        "move" => moving::run(words, out).await,
         "copy" => computer::copy(words, out).await,
         "forward" => computer::forward(words, out).await,
         "pair" => device::pair(words, out).await,

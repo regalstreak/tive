@@ -19,6 +19,7 @@ mod kit;
 mod layouts;
 mod left;
 mod looks;
+mod moving;
 mod notice;
 mod programs;
 mod prompts;
@@ -117,6 +118,8 @@ impl Hub {
 }
 
 pub enum Msg {
+    /// The files of a chat that came from another computer are in place, or not.
+    MovedHere(Box<moving::Taken>),
     Connected {
         id: u64,
         sender: mpsc::UnboundedSender<Frame>,
@@ -1220,6 +1223,7 @@ impl State {
             }
             Msg::Updated { agent, ended } => self.updated(agent, ended),
             Msg::Kept(kept) => self.kept(*kept),
+            Msg::MovedHere(taken) => self.moved_here(*taken),
             Msg::PullSeen { sid, pull, me } => self.pull_seen(&sid, &pull, &me),
             Msg::Loaded { sid, transcript } => self.loaded(&sid, transcript),
             Msg::FilesChanged => self.schedule_scan(),
@@ -3754,6 +3758,7 @@ impl State {
             || self.kit_command(conn, &command)
             || self.look_command(conn, &command)
             || self.scratch_command(conn, &command)
+            || self.moving_command(conn, &command)
             || self.settings_command(conn, &command)
             || self.secret_command(conn, &command)
             || self.roster_command(conn, &command)

@@ -395,6 +395,19 @@ pub const COMMANDS: &[Command] = &[
         actions: &[],
     },
     Command {
+        tool: "move",
+        group: "Other computers",
+        about: "A chat goes on on another computer, with its project, and comes back the same way.",
+        usage: &["move CHAT --to COMPUTER[:FOLDER]", "move CHAT --on COMPUTER --to here[:FOLDER]"],
+        example: "tive move \"Fix the login\" --to mini",
+        more: &[
+            "All that is committed goes along, and what is not yet, but nothing that git ignores.",
+            "If the project is there already, it goes on in a copy of it, on a branch of its own.",
+            "Its agent has to be installed there. It begins anew, and is told what was said.",
+        ],
+        actions: &[],
+    },
+    Command {
         tool: "forward",
         group: "Other computers",
         about: "Makes a port of another computer one of this, or the other way round, until Ctrl-C.",

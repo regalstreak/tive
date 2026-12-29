@@ -236,7 +236,7 @@ pub async fn copy(mut words: Words, out: &Out) -> anyhow::Result<()> {
 
 /// The computers a copy talks to, each once.
 #[derive(Default)]
-struct Ways(Vec<(String, Far)>);
+pub struct Ways(Vec<(String, Far)>);
 
 impl Ways {
     async fn to(&mut self, name: &str, what: &str) -> anyhow::Result<&mut Far> {
@@ -320,7 +320,14 @@ async fn load(path: &Path) -> anyhow::Result<Load> {
     Ok(load)
 }
 
-async fn copy_one(from: &At, to: &At, over: bool, what: &str, ways: &mut Ways, out: &Out) -> anyhow::Result<String> {
+pub async fn copy_one(
+    from: &At,
+    to: &At,
+    over: bool,
+    what: &str,
+    ways: &mut Ways,
+    out: &Out,
+) -> anyhow::Result<String> {
     match (from, to) {
         (At::Here(from), At::Here(to)) => {
             let (load, to) = (load(from).await?, std::path::absolute(to)?);

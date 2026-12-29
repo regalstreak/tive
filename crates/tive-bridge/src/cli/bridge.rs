@@ -56,6 +56,21 @@ impl Bridge {
         Ok(Self { way: Way::There(Box::new(far)), project: json!({"sid": "", "cwd": cwd}), asked: 0 })
     }
 
+    /// Another one than the command is about.
+    pub async fn to(name: &str, what: &str) -> anyhow::Result<Self> {
+        let far = super::far::Far::to(name, what).await?;
+        let cwd = far.place("~")?;
+        Ok(Self { way: Way::There(Box::new(far)), project: json!({"sid": "", "cwd": cwd}), asked: 0 })
+    }
+
+    /// Where the user has their folders.
+    pub fn home(&self) -> Option<String> {
+        match &self.way {
+            Way::Here(_) => std::env::home_dir().map(|home| home.to_string_lossy().into_owned()),
+            Way::There(far) => far.home.clone(),
+        }
+    }
+
     pub async fn here() -> anyhow::Result<Self> {
         let (port, token) = known(&state())?;
         let stream = TcpStream::connect(("127.0.0.1", port)).await.map_err(|_| {
@@ -74,7 +89,7 @@ impl Bridge {
         Ok(Self { way: Way::Here(socket), project, asked: 0 })
     }
 
-    async fn say(&mut self, command: Value) -> anyhow::Result<()> {
+    pub async fn say(&mut self, command: Value) -> anyhow::Result<()> {
         match &mut self.way {
             Way::Here(socket) => Ok(socket.send(Message::text(command.to_string())).await?),
             Way::There(far) => far.say(command),

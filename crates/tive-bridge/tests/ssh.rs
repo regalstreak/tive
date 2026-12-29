@@ -303,6 +303,59 @@ fn commands_are_about_another_computer() {
     assert!(gone, "the port is given back");
 }
 
+/// Two bridges, one of them reached by ssh, and a chat with changed files between them.
+#[test]
+fn a_chat_goes_to_another_computer_with_its_files_and_back() {
+    let (here, there) = (Bridge::start(), Bridge::start());
+    let (home, near) = (there.dir.join("home"), here.dir.join("home"));
+    let Some(sshd) = Sshd::start(&[("box", &home, "")]) else { return };
+    settle(&home, &there);
+    settle(&near, &here);
+    let laptop = Laptop::new(near.join(".tivecode"), &sshd);
+    laptop.works(&["computer", "add", "ssh://box"]);
+    let project = here.project("a");
+    let git = |folder: &Path, args: &[&str]| {
+        let identity = ["-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false"];
+        let ran = Command::new("git").arg("-C").arg(folder).args(identity).args(args).output().unwrap();
+        assert!(ran.status.success(), "{}", String::from_utf8_lossy(&ran.stderr));
+        String::from_utf8(ran.stdout).unwrap()
+    };
+    git(&project, &["init", "-q", "-b", "main"]);
+    std::fs::write(project.join("a.txt"), "one").unwrap();
+    git(&project, &["add", "-A"]);
+    git(&project, &["commit", "-qm", "first"]);
+    std::fs::write(project.join("a.txt"), "not committed").unwrap();
+    let mut app = here.connect();
+    let (sid, _) = app.new_chat(&project);
+    app.turn(&sid, "remember the number seven", "p");
+
+    let to = there.dir.join("moved").display().to_string();
+    let said = laptop.works(&["move", &sid[..8], "--to", &format!("box:{to}"), "--json"]);
+    let moved: serde_json::Value = serde_json::from_str(&said).unwrap();
+    assert_eq!(std::fs::read_to_string(Path::new(&to).join("a.txt")).unwrap(), "not committed");
+    assert!(git(Path::new(&to), &["status", "--short"]).contains("a.txt"));
+    let mut far = there.connect();
+    let opened = far.open(text(&moved, "sid"));
+    assert!(serde_json::to_string(&opened["messages"]).unwrap().contains("number seven"));
+    assert_eq!(opened["meta"]["cwd"], moved["folder"]);
+    // Its agent goes on there, and knows what was said.
+    far.turn(text(&moved, "sid"), "go on", "p2");
+    assert!(there.log().contains("spawn pi"));
+    let left = std::fs::read_dir(here.dir.join("state/moving")).unwrap().count();
+    assert_eq!((left, std::fs::read_dir(there.dir.join("state/moving")).unwrap().count()), (0, 0));
+
+    // Back, where the project still is: in a copy beside it.
+    std::fs::write(Path::new(&to).join("b.txt"), "made there").unwrap();
+    let to_here = format!("here:{}", project.display());
+    let said = laptop.works(&["move", text(&moved, "sid"), "--on", "box", "--to", &to_here, "--json"]);
+    let back: serde_json::Value = serde_json::from_str(&said).unwrap();
+    assert!(text(&back, "branch").starts_with("tive/"), "{back}");
+    assert_eq!(std::fs::read_to_string(Path::new(text(&back, "folder")).join("b.txt")).unwrap(), "made there");
+    assert!(!project.join("b.txt").exists());
+    let opened = app.open(text(&back, "sid"));
+    assert!(serde_json::to_string(&opened["messages"]).unwrap().contains("go on"));
+}
+
 #[test]
 fn an_agent_uses_another_computer_only_if_the_user_lets_it() {
     let bridge = Bridge::start();

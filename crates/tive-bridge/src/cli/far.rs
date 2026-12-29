@@ -51,7 +51,7 @@ pub fn wanted() -> Option<&'static (String, Option<String>)> {
 }
 
 /// `mini:~/dev` is a folder on a computer. Not `C:\\dev`, nor the port of `ssh://`.
-fn apart(text: &str) -> Option<(String, Option<String>)> {
+pub fn apart(text: &str) -> Option<(String, Option<String>)> {
     if text.starts_with("ssh://") {
         return Some((text.to_owned(), None));
     }
@@ -196,8 +196,15 @@ impl Far {
             return Ok(path.to_owned());
         }
         let home = self.home.as_deref().context("that computer is too old to say where its home is")?;
+        Ok(Self::whole(path, home))
+    }
+
+    pub fn whole(path: &str, home: &str) -> String {
+        if path.starts_with('/') || path.get(1..2) == Some(":") {
+            return path.to_owned();
+        }
         let rest = path.strip_prefix('~').unwrap_or(path).trim_start_matches('/');
-        Ok(if rest.is_empty() { home.to_owned() } else { format!("{}/{rest}", home.trim_end_matches('/')) })
+        if rest.is_empty() { home.to_owned() } else { format!("{}/{rest}", home.trim_end_matches('/')) }
     }
 
     /// The folder there that a command is about: the one that was named, the same as
