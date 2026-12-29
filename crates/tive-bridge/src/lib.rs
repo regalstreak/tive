@@ -35,6 +35,7 @@ mod pulls;
 mod remote;
 mod schedules;
 mod search;
+mod secrets;
 mod servers;
 pub mod shared;
 mod shells;
@@ -49,6 +50,7 @@ mod worktrees;
 pub use ears::run as hear;
 pub use held::hold;
 pub use hub::run;
+pub use secrets::close_memory;
 
 /// One timestamped line on stderr, which the service sends to `bridge.log`, and
 /// the same kept in memory for `tive logs`, as that is all a program can see.

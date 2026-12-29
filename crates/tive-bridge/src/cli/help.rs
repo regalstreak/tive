@@ -180,6 +180,24 @@ pub const COMMANDS: &[Command] = &[
         ],
     },
     Command {
+        tool: "secret",
+        group: "Keys and passwords of the user",
+        about: "Uses a key of the user for a web service, without you or any log seeing it.",
+        usage: &[
+            "secret ask NAME --host HOST [--as bearer|basic:USER|header:NAME] [--why TEXT]   the user types it on a card",
+            "secret request NAME [METHOD] URL [--header 'NAME: VALUE'] [--data TEXT|@FILE]    Tive makes the request with it",
+            "secret list                             which there are for this project",
+            "secret forget NAME",
+        ],
+        example: "tive secret ask STRIPE_KEY --host api.stripe.com --why \"to read the last payments\"",
+        more: &[
+            "It goes to that one host, by HTTPS, and nowhere else; in what comes back its name stands in place of it.",
+            "The user is asked before a chat reads with it, and before it sends or changes something.",
+            "Programs cannot have it, as they could show it. It is forgotten when the bridge stops: ask again then.",
+        ],
+        actions: &["ask", "request", "list", "forget"],
+    },
+    Command {
         tool: "block",
         group: "Tabs and blocks of the project",
         about: "Where things are on the screen of the user. It works whether or not an app is open.",

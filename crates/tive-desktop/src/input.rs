@@ -492,6 +492,10 @@ impl EntityInputHandler for TextInput {
     ) -> Option<String> {
         let range = self.from_utf16(&range);
         actual.replace(self.to_utf16(&range));
+        // The system hands this on to whoever reads the screen.
+        if self.secret {
+            return Some("•".repeat(self.text[range].encode_utf16().count()));
+        }
         Some(self.text[range].to_owned())
     }
 

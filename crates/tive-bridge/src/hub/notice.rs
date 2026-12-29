@@ -24,7 +24,8 @@ pub(super) fn waking(sid: &str, title: &str, text: &str, blocked: bool, dialog: 
     });
     json!({
         "sid": sid, "title": title, "text": text, "blocked": blocked,
-        "dialog": if dialog.is_object() && !options.is_empty() { asked } else { Value::Null },
+        // A secret is typed in the app, never on a lock screen.
+        "dialog": if dialog["method"] != "secret" && !options.is_empty() { asked } else { Value::Null },
     })
 }
 
@@ -42,6 +43,10 @@ impl State {
         let told =
             |ok: bool, why: &str| json!({"type": "answered", "id": command["id"], "sid": sid, "ok": ok, "why": why});
         let Some(session) = self.sessions.get(sid) else { return self.send(conn, &told(false, "gone")) };
+        // What is typed now may be the secret itself, which must not become a message.
+        if session.dialog["method"] == "secret" {
+            return self.send(conn, &told(false, "open the chat to answer this"));
+        }
         let text = text_of(command, "text").trim().to_owned();
         let tapping = string(command, "value").map(str::to_owned);
         let wants_words = matches!(session.dialog["method"].as_str(), Some("input" | "editor"));
@@ -66,6 +71,11 @@ impl State {
         if tapping.is_some() && !session.offered(&answer) {
             return self.send(conn, &told(false, "that is not one of the answers"));
         }
+        // One of ours is none of the agent's business.
+        if self.answered(sid, &json!({"value": answer})) {
+            return self.send(conn, &told(true, ""));
+        }
+        let Some(session) = self.sessions.get(sid) else { return };
         // What a confirm means by its first answer, as every app reads it.
         let first = session.dialog["options"][0].as_str() == Some(answer.as_str());
         let dialog = session.dialog["id"].clone();
@@ -102,6 +112,9 @@ mod tests {
         assert_eq!(said["dialog"]["id"], "d1");
         // Nothing to tap is nothing to carry.
         assert_eq!(waking("s", "Chat", "done", false, &Value::Null)["dialog"], Value::Null);
+        // Neither is a question for a secret, which an answer there would not reach.
+        let secret = json!({"id": "d", "method": "secret", "options": ["No"]});
+        assert_eq!(waking("s", "Chat", "", true, &secret)["dialog"], Value::Null);
         // As many as a phone shows.
         let many = json!({"id": "d2", "method": "select", "options": ["a", "b", "c", "d"]});
         assert_eq!(waking("s", "t", "", true, &many)["dialog"]["options"], json!(["a", "b", "c"]));

@@ -828,6 +828,13 @@ class Store(private val context: Context) {
         command("ui_response", "id" to text(dialog.id), reply, "confirmed" to confirmed)
     }
 
+    /** For the bridge alone: it is no answer that the agent gets. */
+    fun giveSecret(value: String) {
+        if (value.isBlank()) return
+        feel(Feel.Yes)
+        tell("give_secret", "value" to text(value))
+    }
+
     /** An answer to what an agent asks that this chat started. */
     fun answer(agent: Started, option: String) {
         val dialog = agent.dialog ?: return

@@ -591,6 +591,13 @@ enum Mark: Int { case blocked, working, unseen }
         request("ui_response", ["sid": agent.id, "id": dialog.id, "value": confirms ? nil : option, "confirmed": confirms ? option == "Allow" : nil])
     }
 
+    /// For the bridge alone: it is no answer that the agent gets.
+    func giveSecret(_ value: String) {
+        guard !value.trimmingCharacters(in: .whitespaces).isEmpty else { return }
+        feel(.yes)
+        Core.call("give_secret", ["value": value])
+    }
+
     func answer(_ value: String?) {
         guard let dialog = meta.dialog else { return }
         feel(value.map(refuses) ?? true ? .no : .yes)

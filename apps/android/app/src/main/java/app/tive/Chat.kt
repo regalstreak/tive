@@ -15,6 +15,7 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -30,6 +31,8 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -715,6 +718,17 @@ private fun Question(store: Store, dialog: Dialog) = Card(Modifier.fillMaxWidth(
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Pill("Send", primary = true) { store.answer(text) }
                 Pill("Cancel") { store.answer(null) }
+            }
+            return@Column
+        }
+        if (dialog.method == "secret") {
+            // Not `rememberSaveable`: that is written to the disk of the phone.
+            var secret by remember(dialog.id) { mutableStateOf("") }
+            val keys = KeyboardOptions(keyboardType = KeyboardType.Password, autoCorrectEnabled = false, imeAction = ImeAction.Done)
+            Field(secret, "Type or paste it here", keys = keys, secret = true) { secret = it }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Pill("Give", primary = true) { store.giveSecret(secret) }
+                Pill("No") { store.answer("No") }
             }
             return@Column
         }

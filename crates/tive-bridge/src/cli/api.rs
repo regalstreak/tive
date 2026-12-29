@@ -376,6 +376,50 @@ pub const METHODS: &[Method] = &[
         example: r#"{"action": "open", "address": "localhost:3000"}"#,
         asks: true,
     },
+    Method {
+        name: "secrets",
+        about: "The keys and passwords the user gave for this project: what they are called and where they go, never what they are.",
+        params: &[],
+        answer: "secrets: name, host, how, given, used, allowed",
+        example: "{}",
+        asks: false,
+    },
+    Method {
+        name: "secret_ask",
+        about: "Asks the user for a key or password, on a card that only they see.",
+        params: &[
+            ("name", "what to call it"),
+            ("host", "the one server it may go to"),
+            ("how", "bearer, basic:USER or header:NAME; bearer unless given"),
+            ("why", "for the user, in a few words"),
+            ("again", "only say how it stands, without asking them once more"),
+        ],
+        answer: "state: given, asked or refused",
+        example: r#"{"name": "STRIPE_KEY", "host": "api.stripe.com", "why": "to read the last payments"}"#,
+        asks: true,
+    },
+    Method {
+        name: "secret_request",
+        about: "Has the bridge make a request with a secret, which is not in what comes back.",
+        params: &[
+            ("name", "of the secret"),
+            ("method", "GET, HEAD, POST, PUT, PATCH or DELETE; GET unless given"),
+            ("url", "the whole address, at the host of the secret"),
+            ("headers", "more of them, by name"),
+            ("body", "text to send"),
+        ],
+        answer: "status, headers, body or base64, and whether it was cut",
+        example: r#"{"name": "STRIPE_KEY", "url": "https://api.stripe.com/v1/balance"}"#,
+        asks: true,
+    },
+    Method {
+        name: "secret_forget",
+        about: "Forgets a secret of this project.",
+        params: &[("name", "which one")],
+        answer: "secret_forgotten",
+        example: r#"{"name": "STRIPE_KEY"}"#,
+        asks: false,
+    },
 ];
 
 /// The one of that name, if it is one of ours.

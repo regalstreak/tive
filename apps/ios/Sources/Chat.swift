@@ -775,6 +775,12 @@ private struct Asked: View {
                         Pill("Send", primary: true) { store.answer(text) }
                         Pill("Cancel") { store.answer(nil) }
                     }
+                } else if dialog.method == "secret" {
+                    Field(value: $text, hint: "Type or paste it here", secret: true)
+                    HStack(spacing: 8) {
+                        Pill("Give", primary: true) { store.giveSecret(text) }
+                        Pill("No") { store.answer("No") }
+                    }
                 } else {
                     let options = dialog.method == "confirm" ? ["Allow", "Deny"] : dialog.options
                     ForEach(options.indices, id: \.self) { ix in Pill(options[ix], primary: ix == 0, wide: true) { store.answer(options[ix]) } }

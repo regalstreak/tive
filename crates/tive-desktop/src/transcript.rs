@@ -399,7 +399,7 @@ impl Transcript {
 
     /// Opens or closes the field for a question that wants text.
     fn prepare_answer(&mut self, cx: &mut Context<Self>) {
-        let asked = self.replica.meta.dialog.as_ref().filter(|d| d.method == "input");
+        let asked = self.replica.meta.dialog.as_ref().filter(|d| ["input", "secret"].contains(&&*d.method));
         let Some(dialog) = asked else {
             self.answer = None;
             return;
@@ -408,11 +408,14 @@ impl Transcript {
             return;
         }
         let (id, prefill) = (dialog.id.clone(), dialog.prefill.clone());
-        let input = cx.new(|cx| TextInput::new("Type an answer", &prefill, cx));
+        let input = match dialog.method == "secret" {
+            true => cx.new(|cx| TextInput::new("Type or paste it here", "", cx).secret()),
+            false => cx.new(|cx| TextInput::new("Type an answer", &prefill, cx)),
+        };
         let events = cx.subscribe(&input, |this, input, event, cx| match event {
             InputEvent::Submit => {
                 let value = input.read(cx).text().to_owned();
-                this.respond(json!({"value": value}), cx);
+                this.answer_with(&value, cx);
             }
             InputEvent::Cancel => this.respond(json!({"cancelled": true}), cx),
             _ => {}
@@ -423,6 +426,17 @@ impl Transcript {
     /// The field to focus if the agent is waiting for text.
     pub fn answer_field(&self) -> Option<Entity<TextInput>> {
         self.answer.as_ref().map(|(_, input, _)| input.clone())
+    }
+
+    /// What was typed: for the agent, or if it is a secret, for the bridge alone.
+    fn answer_with(&mut self, value: &str, cx: &mut Context<Self>) {
+        let is_secret = self.replica.meta.dialog.as_ref().is_some_and(|dialog| dialog.method == "secret");
+        if !is_secret {
+            return self.respond(json!({"value": value}), cx);
+        }
+        if self.replica.give_secret(value) {
+            cx.notify();
+        }
     }
 
     fn respond(&mut self, mut answer: serde_json::Value, cx: &mut Context<Self>) {
@@ -1020,6 +1034,7 @@ impl Transcript {
             let confirm = ["Allow", "Deny"].map(str::to_owned);
             let options = if dialog.method == "confirm" { &confirm[..] } else { &dialog.options[..] };
             let is_confirm = dialog.method == "confirm";
+            let is_secret = dialog.method == "secret";
             let buttons = options.iter().enumerate().map(|(ix, option)| {
                 let value = option.clone();
                 div()
@@ -1031,7 +1046,7 @@ impl Transcript {
                     .text_size(px(13.))
                     .cursor_pointer()
                     .map(|d| {
-                        if ix == 0 {
+                        if ix == 0 && !is_secret {
                             d.glass_of(theme.accent, 9.).text_color(gpui::white())
                         } else {
                             d.glass(Glass::Button, 9., theme).hover(|s| s.bg(theme.active))
@@ -1059,9 +1074,10 @@ impl Transcript {
                             .flex_wrap()
                             .gap_2()
                             .when(self.answer.is_some(), |d| {
-                                d.child(ui::primary("answer", "Send", theme).on_click(cx.listener(|this, _, _, cx| {
+                                let label = if is_secret { "Give" } else { "Send" };
+                                d.child(ui::primary("answer", label, theme).on_click(cx.listener(|this, _, _, cx| {
                                     let value = this.answer_field().map(|i| i.read(cx).text().to_owned());
-                                    this.respond(json!({"value": value.unwrap_or_default()}), cx);
+                                    this.answer_with(&value.unwrap_or_default(), cx);
                                 })))
                             })
                             .children(buttons)

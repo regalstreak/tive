@@ -15,6 +15,7 @@ mod prompts;
 mod report;
 mod saved;
 mod scratch;
+mod secrets;
 mod settings;
 mod updates;
 mod usage;
@@ -503,6 +504,10 @@ impl Session {
         session.note = text("note");
         session.problem = live["problem"].clone();
         session.dialog = live["dialog"].clone();
+        // Whoever asked for a secret has left with the bridge before this one.
+        if secrets::is_ours(&session.dialog) {
+            session.dialog = Value::Null;
+        }
         session.may_use_tools = live["mayUseTools"] == true;
         session.tasks = serde_json::from_value(live["tasks"].clone()).unwrap_or_default();
         session.began = text("began");
@@ -660,6 +665,7 @@ struct State {
     /// What agents used of their plans, and what chats cost.
     used: usage::Usage,
     settings: settings::Settings,
+    secrets: secrets::Secrets,
     /// Pages of projects, for the browser.
     sites: crate::site::Sites,
     plugins: crate::plugins::Plugins,
@@ -786,6 +792,7 @@ pub async fn run(config: Config) -> anyhow::Result<()> {
         saved_tabs: saved::SavedTabs::load(config.state_dir.join("saved-tabs.json")),
         used: usage::Usage::load(config.state_dir.join("usage.json")),
         settings: settings::Settings::load(config.state_dir.join("settings.json")),
+        secrets: secrets::Secrets::default(),
         pages: crate::pages::Pages::new(&config.state_dir, hub.clone()),
         sites: crate::site::Sites::load(&config.state_dir),
         plugins: crate::plugins::Plugins::load(&config.state_dir, hub.clone()),
@@ -954,6 +961,7 @@ impl State {
                 self.plugins.disconnected(conn);
                 self.events.forget(conn);
                 self.keys.forget(conn);
+                self.secrets_left(conn);
             }
             Msg::Held(Some(frame)) => self.held(&frame),
             Msg::Holding(link, held) => {
@@ -1167,6 +1175,7 @@ impl State {
                     });
                 }
                 self.publish_health();
+                self.show_secret_asks();
             }
             Msg::ScheduleTick => {
                 if self.lock.held {
@@ -1812,6 +1821,9 @@ impl State {
 
     /// Takes the answer to a question of ours. False if it was one of the agent.
     fn answered(&mut self, sid: &str, command: &Value) -> bool {
+        if self.secret_answered(sid, command) {
+            return true;
+        }
         let Some(session) = self.sessions.get_mut(sid) else { return false };
         let ours = [TRUST, TOOLS].into_iter().find(|what| session.asks(what));
         let Some(ours) = ours.filter(|what| command["id"].is_null() || command["id"] == **what) else { return false };
@@ -3388,6 +3400,10 @@ impl State {
 
     /// `replayed` marks a command that waited for its transcript to load.
     fn command(&mut self, conn: u64, mut command: Value, replayed: bool) {
+        // First of all, so that nothing else ever has it in hand.
+        if command["type"] == "secret_give" {
+            return self.secret_given(conn, command);
+        }
         if let Some(native) = command["native"].as_str().filter(|_| text_of(&command, "sid").is_empty()) {
             let Some(sid) = self.chat_of(native, Path::new(text_of(&command, "cwd"))) else {
                 let why = "cannot tell which chat this is; run it from the folder of the project";
@@ -3420,6 +3436,7 @@ impl State {
             || self.look_command(conn, &command)
             || self.scratch_command(conn, &command)
             || self.settings_command(conn, &command)
+            || self.secret_command(conn, &command)
         {
             return;
         }

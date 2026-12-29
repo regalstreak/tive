@@ -495,6 +495,28 @@ shell command, it falls under whatever the agent has to ask for before it runs o
 - **Pages** cannot change what an agent reads: scripts of ours run in a world of their own.
   Only `eval` runs in that of the page.
 
+## 5q. Secrets (`secrets.rs`, `hub/secrets.rs`)
+
+A key of the user that an agent may have used and never sees. The agent asks (`secret_ask {name, host,
+how, why}`), the user types it on a card (`dialog.method` is `secret`), and the app sends `secret_give`, not
+`ui_response`, which would go to the agent. From then on the agent names it, and the bridge makes the request.
+
+- **No way out.** No frame has a value in it, there is no method that gives one, and `Hidden` can neither be
+  printed nor serialized. It is taken out of the frame before anything else looks at that, is only in the
+  memory of the bridge, wiped when dropped, and gone when the bridge stops. An app does not send it later if
+  it is not connected, and a notification cannot be answered with one.
+- **One host, by HTTPS**, in one header. No redirects, no proxy, not to this computer or an address: an agent
+  could have a server there. Headers with which it would get the answer in pieces or packed are refused.
+- **What comes back** is searched for the value, also as base64, hex, in addresses and in JSON. A server that
+  makes something else of it, or gives another key in exchange, is not caught: the user decides on the host.
+- **Every chat asks**, also one with full access and one of pi: once to read, and for each change until
+  the user allows them for the chat. Secrets belong to a project.
+- **Not for programs.** What an agent starts can tell it all it was started with, so there is no way to put one
+  into the environment of a command.
+- **Limits.** Agents run as the same user. The memory of the bridge is closed to others on Linux and in release
+  builds on a Mac, but one that sets out to attack the computer (reads keys as they are typed, replaces the app)
+  is not held off by this. It could also answer the question whether to use a secret, as with any question here.
+
 ## 5p. What happens, as frames (`hub/events.rs`)
 
 `events_follow {what: {block | cwd | all}}` answers `events_started` and then one `event {event, at,

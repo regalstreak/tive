@@ -621,6 +621,10 @@ impl App {
                 replica.command(text("kind"), call["fields"].clone());
                 Vec::new()
             }
+            "give_secret" => {
+                replica.give_secret(text("value"));
+                Vec::new()
+            }
             "request" => {
                 replica.request(call["command"].clone());
                 Vec::new()

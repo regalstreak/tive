@@ -463,11 +463,18 @@ struct Field: View {
     @Binding var value: String
     let hint: String
     /// `bare`: part of a card, which is what can be seen of it.
-    var single = true, bare = false
+    var single = true, bare = false, secret = false
     @FocusState private var typing: Bool
 
+    @ViewBuilder private var field: some View {
+        let prompt = Text(hint).foregroundStyle(Color.faint)
+        if secret { SecureField("", text: $value, prompt: prompt).textContentType(.password) } else {
+            TextField("", text: $value, prompt: prompt, axis: single ? .horizontal : .vertical)
+        }
+    }
+
     var body: some View {
-        TextField("", text: $value, prompt: Text(hint).foregroundStyle(Color.faint), axis: single ? .horizontal : .vertical)
+        field
             .type(16).tint(.accent).lineLimit(single ? 1...1 : 3...12).accessibilityLabel(hint).focused($typing).padding(.horizontal, bare ? 8 : 14).padding(.vertical, bare ? 7 : 11)
             .background { if !bare { Pane(lit: typing ? .typing : .well, corner: 12) } }
     }

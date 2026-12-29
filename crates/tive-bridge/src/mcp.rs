@@ -191,6 +191,21 @@ fn tools() -> Value {
             json!({"name": text("Of the plugin")}),
             &["name"]
         ),
+        tool(
+            "secret_ask",
+            "Asks the user for a key or password for a web service. They type it on a card, and you never see it: \
+             use it with secret_request. Never have them write one in the chat or in a file.",
+            json!({"name": text("What to call it, such as STRIPE_KEY"), "host": text("The one server it may go to, such as api.stripe.com"),
+                "as": text("bearer unless given, basic:USER or header:NAME"), "why": text("For the user, in a few words")}),
+            &["name", "host"]
+        ),
+        tool(
+            "secret_request",
+            "Has Tive make a request with a secret the user gave. Returns what the server said.",
+            json!({"name": text("Of the secret"), "url": text("The whole address"),
+                "method": text("GET unless given"), "data": text("What to send")}),
+            &["name", "url"]
+        ),
         tool("browser_picture", "Saves what is in sight as PNG; returns where.", json!({}), &[]),
     ])
 }
@@ -240,6 +255,19 @@ fn command(name: &str, given: &Value) -> Option<Vec<String>> {
         }
         "block_close" => return Some(vec!["close".to_owned(), word("id")?, "--json".to_owned()]),
         "bridge_status" => return Some(vec!["status".to_owned(), "--json".to_owned()]),
+        "secret_ask" => {
+            let mut words =
+                vec!["secret".to_owned(), "ask".to_owned(), word("name")?, "--host".to_owned(), word("host")?];
+            words.extend([option("--as", "as"), option("--why", "why"), soon[1..].to_vec()].concat());
+            return Some(words);
+        }
+        "secret_request" => {
+            let mut words = vec!["secret".to_owned(), "request".to_owned(), word("name")?];
+            words.extend(word("method"));
+            words.push(word("url")?);
+            words.extend(option("--data", "data"));
+            return Some(words);
+        }
         "file_open" => return Some(vec!["open".into(), word("path")?]),
         "file_show" => return Some(vec!["show".to_owned(), word("path")?]),
         _ => {}
@@ -345,7 +373,7 @@ mod tests {
 
     #[test]
     fn every_tool_is_a_command() {
-        let given = json!({"task": "draw", "command": "make", "id": "ab", "text": "npm run dev", "key": "enter", "address": "a.b", "number": 3, "path": "a", "name": "board", "method": "add"});
+        let given = json!({"task": "draw", "command": "make", "id": "ab", "text": "npm run dev", "key": "enter", "address": "a.b", "number": 3, "path": "a", "name": "board", "method": "add", "host": "a.b", "url": "https://a.b/"});
         for tool in tools().as_array().unwrap() {
             let name = tool["name"].as_str().unwrap();
             assert!(command(name, &given).is_some(), "{name}");

@@ -21,5 +21,6 @@ async fn main() -> anyhow::Result<()> {
     if cli::is_wanted() {
         std::process::exit(cli::run().await);
     }
+    tive_bridge::close_memory();
     tive_bridge::run(Config::from_env().with_token()?).await
 }

@@ -581,3 +581,69 @@ tive api browser '{"action": "open", "address": "localhost:3000"}'
 
 May ask the user first: it acts for them.
 
+## `secrets`
+
+The keys and passwords the user gave for this project: what they are called and where they go, never what they are.
+
+Takes nothing.
+
+Answers: secrets: name, host, how, given, used, allowed.
+
+```bash
+tive api secrets '{}'
+```
+
+## `secret_ask`
+
+Asks the user for a key or password, on a card that only they see.
+
+| What | Which |
+|---|---|
+| `name` | what to call it |
+| `host` | the one server it may go to |
+| `how` | bearer, basic:USER or header:NAME; bearer unless given |
+| `why` | for the user, in a few words |
+| `again` | only say how it stands, without asking them once more |
+
+Answers: state: given, asked or refused.
+
+```bash
+tive api secret_ask '{"name": "STRIPE_KEY", "host": "api.stripe.com", "why": "to read the last payments"}'
+```
+
+May ask the user first: it acts for them.
+
+## `secret_request`
+
+Has the bridge make a request with a secret, which is not in what comes back.
+
+| What | Which |
+|---|---|
+| `name` | of the secret |
+| `method` | GET, HEAD, POST, PUT, PATCH or DELETE; GET unless given |
+| `url` | the whole address, at the host of the secret |
+| `headers` | more of them, by name |
+| `body` | text to send |
+
+Answers: status, headers, body or base64, and whether it was cut.
+
+```bash
+tive api secret_request '{"name": "STRIPE_KEY", "url": "https://api.stripe.com/v1/balance"}'
+```
+
+May ask the user first: it acts for them.
+
+## `secret_forget`
+
+Forgets a secret of this project.
+
+| What | Which |
+|---|---|
+| `name` | which one |
+
+Answers: secret_forgotten.
+
+```bash
+tive api secret_forget '{"name": "STRIPE_KEY"}'
+```
+

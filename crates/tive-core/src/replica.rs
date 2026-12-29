@@ -1499,6 +1499,15 @@ impl Replica {
         self.outbox.push(command);
     }
 
+    /// What was typed on a card that asks for a secret. It never waits for a connection,
+    /// where it would lie around: false if it was not sent, so that the field keeps it.
+    pub fn give_secret(&mut self, value: &str) -> bool {
+        let asked = self.meta.dialog.as_ref().filter(|dialog| dialog.method == "secret" && self.connected);
+        let Some(id) = asked.map(|dialog| dialog.id.clone()) else { return false };
+        self.command("secret_give", json!({"id": id, "value": value}));
+        true
+    }
+
     /// Sends a command about the open chat.
     pub fn command(&mut self, kind: &str, fields: Value) {
         let mut command = json!({"type": kind, "sid": self.open});
@@ -1941,6 +1950,19 @@ fn parse<T: for<'de> Deserialize<'de> + Default>(value: &Value) -> T {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_secret_is_sent_at_once_or_not_at_all() {
+        let mut replica = Replica::default();
+        replica.meta.dialog = Some(Dialog { id: "d".into(), method: "secret".into(), ..Dialog::default() });
+        assert!(!replica.give_secret("0123456789"));
+        replica.connected = true;
+        assert!(replica.take_outbox().is_empty() && replica.give_secret("0123456789"));
+        assert_eq!(replica.take_outbox()[0]["type"], "secret_give");
+        assert!(!replica.keep().to_string().contains("0123456789"));
+        replica.meta.dialog = Some(Dialog { method: "input".into(), ..Dialog::default() });
+        assert!(!replica.give_secret("0123456789"));
+    }
+
     #[test]
     fn the_quiet_goes_over_midnight() {
         let night = Some([22 * 60, 7 * 60]);
