@@ -148,7 +148,8 @@ fn a_terminal_goes_on_without_the_bridge_and_comes_back_after_a_restart() {
 
 #[test]
 fn a_command_gets_a_terminal_that_says_how_it_ended() {
-    let mut bridge = Bridge::start();
+    // Nobody said that they trust the folder, but they typed the command themselves.
+    let mut bridge = Bridge::start_with(vec![("TIVE_TRUSTED".into(), String::new())]);
     let project = bridge.project("shell");
     std::fs::create_dir_all(&project).unwrap();
     let config = json!({"port": bridge.port(), "token": support::TOKEN}).to_string();

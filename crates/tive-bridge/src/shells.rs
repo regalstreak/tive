@@ -251,6 +251,14 @@ struct Job {
     code: Option<i64>,
 }
 
+impl Job {
+    /// The user typed it, and that it is to start again. So nobody has to trust the folder for it,
+    /// which on a computer without a screen nobody could.
+    fn is_of_user(&self) -> bool {
+        self.again && self.by.is_none()
+    }
+}
+
 /// How new terminals start, as the user wants it.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
@@ -784,7 +792,7 @@ impl Shells {
                     follows: one["follows"] == true,
                     back: back.as_ref(),
                     runs: one["runs"].as_str(),
-                    is_trusted: is_trusted(folder),
+                    is_trusted: job.as_ref().is_some_and(Job::is_of_user) || is_trusted(folder),
                 },
                 returns,
             );
@@ -884,7 +892,7 @@ impl Shells {
                 follows: follows(id),
                 back: shell.back.as_ref(),
                 runs: shell.runs.as_deref(),
-                is_trusted: is_trusted(&shell.folder),
+                is_trusted: shell.job.as_ref().is_some_and(Job::is_of_user) || is_trusted(&shell.folder),
             };
             let name = shell.name.clone().unwrap_or_else(|| format!("Terminal {}", shell.number));
             (id.clone(), name, shell.folder.clone(), fate(&was, returns))

@@ -3,6 +3,7 @@
 # where there is rpmbuild. Run it on an old system, as that decides what it runs on.
 # With a file as its first word it packs that, instead of building one.
 set -euo pipefail
+umask 022
 cd "$(dirname "$0")/.."
 version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
 program="${1:-}"
