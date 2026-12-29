@@ -257,6 +257,7 @@ pub const GROUPS: [(&str, &[&str]); 5] = [
             "commands",
             "sidebar",
             "list-block",
+            "pull-block",
             "welcome",
             "full-screen",
             "panel",

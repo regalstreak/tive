@@ -71,6 +71,7 @@ actions!(
         InsertPath,
         QuickLook,
         OpenWith,
+        PullAsBlock,
         ReplaceInFile,
         GoAnywhere,
         SaveLayout,
@@ -201,6 +202,7 @@ shortcuts! {
     "overview", "See all tabs at once", "cmd-shift-\\", None, SeeAllTabs;
     "full-screen", "Full screen", "ctrl-cmd-f", None, FullScreen;
     "list-block", "List of chats as a block", "", None, ListAsBlock;
+    "pull-block", "Pull request as a block", "", None, PullAsBlock;
     "chat-menu", "What can be done to this chat", "shift-f10", None, ChatMenu;
     "tab-menu", "What can be done to this tab", "", None, TabMenu;
     "welcome", "Set Tive up", "", None, Welcome;

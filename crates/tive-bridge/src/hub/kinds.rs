@@ -175,6 +175,18 @@ const KINDS: &[Kind] = &[
         events: &[],
     },
     Kind {
+        name: "pull",
+        about: "the pull request of the branch, with its checks and what others say",
+        icon: "branch",
+        is_tool: true,
+        is_quiet: false,
+        methods: &[
+            method("read", "how it stands", &[("number", "another one than that of the branch")], ("pull", "")),
+            method("list", "all that are open", &[], ("pulls", "")),
+        ],
+        events: &[],
+    },
+    Kind {
         name: "browser",
         about: "web pages behind tabs",
         icon: "globe",

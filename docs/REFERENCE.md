@@ -99,6 +99,7 @@ Agents ask first, and can only do those marked so.
 | `commands` | All commands | `cmd-shift-p` | yes |
 | `sidebar` | Show or hide sidebar | `cmd-s` | yes |
 | `list-block` | List of chats as a block |  | yes |
+| `pull-block` | Pull request as a block |  | yes |
 | `welcome` | Set Tive up |  |  |
 | `full-screen` | Full screen | `ctrl-cmd-f` |  |
 | `panel` | Show or hide the side panel | `cmd-b` | yes |

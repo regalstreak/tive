@@ -20,6 +20,8 @@ pub enum Block {
     Tool(Tool),
     /// The list of chats, which is beside the page otherwise.
     List,
+    /// The pull request of the branch, also a page of the changes.
+    Pull,
     /// Of a plugin.
     View(String),
     /// A single terminal, taken out of the tool.
@@ -29,6 +31,7 @@ pub enum Block {
 }
 
 const LIST: &str = "chats";
+const PULL: &str = "pull";
 
 const TOOLS: [(Tool, &str); 5] = [
     (Tool::Changes, "changes"),
@@ -42,6 +45,9 @@ impl Block {
     pub fn parse(id: &str) -> Option<Self> {
         if id == LIST {
             return Some(Self::List);
+        }
+        if id == PULL {
+            return Some(Self::Pull);
         }
         if let Some(column) = id.strip_prefix("chat:") {
             return column.parse().ok().map(Self::Chat);
@@ -62,6 +68,7 @@ impl Block {
         match self {
             Self::Chat(column) => format!("chat:{column}"),
             Self::List => LIST.to_owned(),
+            Self::Pull => PULL.to_owned(),
             Self::View(view) => format!("view:{view}"),
             Self::Shell(shell) => format!("terminal:{shell}"),
             Self::Page(page) => format!("page:{page}"),
@@ -391,8 +398,8 @@ impl Blocks {
     pub fn restore(&mut self, kept: Option<Layout>, chat: u64) {
         // Views that are gone go once it is known which there are.
         let known = |id: &str| {
-            use Block::{Chat, List, Page, Shell, Tool, View};
-            matches!(Block::parse(id), Some(Chat(0) | List | Tool(_) | View(_) | Shell(_) | Page(_)))
+            use Block::{Chat, List, Page, Pull, Shell, Tool, View};
+            matches!(Block::parse(id), Some(Chat(0) | List | Pull | Tool(_) | View(_) | Shell(_) | Page(_)))
         };
         let mut layout = kept.unwrap_or_default().mended(known);
         let id = Block::Chat(chat).id();
@@ -420,6 +427,7 @@ mod tests {
         for block in [
             Block::Chat(7),
             Block::List,
+            Block::Pull,
             Block::Tool(Tool::Terminal),
             Block::View("v-1".into()),
             Block::Shell("t".into()),

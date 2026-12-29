@@ -173,6 +173,8 @@ pub struct Changes {
     pub pull_words: Entity<TextInput>,
     /// It was asked for, and has not been told yet.
     pub pull_loading: bool,
+    /// When it was asked for last.
+    pub pull_at: Option<std::time::Instant>,
     /// Why it cannot be told.
     pub pull_problem: Option<String>,
     _typed: Subscription,
@@ -356,6 +358,7 @@ impl Workspace {
             pull_how: String::new(),
             pull_words: cx.new(|cx| TextInput::new("What do you say to it?", "", cx)),
             pull_loading: false,
+            pull_at: None,
             pull_problem: None,
             _typed: typed,
         });
@@ -374,7 +377,7 @@ impl Workspace {
             changes.working = false;
             changes.confirming = None;
             (changes.pulls, changes.pull, changes.pull_problem) = (false, None, None);
-            changes.pull_other = None;
+            (changes.pull_other, changes.pull_at) = (None, None);
             changes.pull_rows.clear();
             changes.past = None;
             changes.standing = Standing::default();

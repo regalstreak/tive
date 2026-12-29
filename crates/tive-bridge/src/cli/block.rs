@@ -28,7 +28,7 @@ fn spot(words: &mut Words, fields: &mut Value) -> anyhow::Result<()> {
 }
 
 /// Those that are there without anyone making them.
-const BUILT_IN: [&str; 6] = ["files", "changes", "browser", "terminal", "plugins", "chats"];
+const BUILT_IN: [&str; 7] = ["files", "changes", "pull", "browser", "terminal", "plugins", "chats"];
 
 pub async fn run(mut bridge: Bridge, mut words: Words, out: &Out) -> anyhow::Result<()> {
     let action = words.next("what to do")?;

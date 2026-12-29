@@ -1,16 +1,20 @@
 //! The pull request of the branch, as one page of the Changes tool: how it
 //! stands, its checks, what was said about it, and merging it.
 
-use gpui::{AnyElement, Context, FontWeight, SharedString, div, prelude::*, px};
+use std::time::{Duration, Instant};
+
+use gpui::{AnyElement, Context, FontWeight, SharedString, Window, div, prelude::*, px};
 use serde_json::json;
+use tive_core::layout::{Side, Spot};
 use tive_core::replica::{Check, Comment, DEVICE, Pull, PullRow};
 
+use crate::blocks::Block;
 use crate::changes::{Changes, counts};
 use crate::glass::{Glass, Material as _};
 use crate::lang::tr;
 use crate::theme::{MONO, Theme};
 use crate::ui::{self, Hinted as _};
-use crate::workspace::Workspace;
+use crate::workspace::{Page, Workspace};
 
 /// While checks run, it is asked again after so long.
 const AGAIN: std::time::Duration = std::time::Duration::from_secs(20);
@@ -39,9 +43,37 @@ impl Workspace {
         cx.notify();
     }
 
+    /// In a block of its own it is there without a click, and as new as a minute.
+    pub fn refresh_pull(&mut self, cx: &mut Context<Self>) {
+        let is_old = |at: Option<Instant>| at.is_none_or(|at| at.elapsed() > Duration::from_secs(60));
+        if self.changes_here().is_some_and(|changes| changes.sid.is_some() && is_old(changes.pull_at)) {
+            self.ask_pull(cx);
+            self.command("pulls", json!({}), cx);
+        }
+    }
+
+    pub fn has_pull_block(&self) -> bool {
+        self.blocks.layout.tab().has(&Block::Pull.id())
+    }
+
+    pub fn show_pull_block(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.page = Page::Chat;
+        let id = Block::Pull.id();
+        match self.has_pull_block() {
+            true => self.close_block(&id, window, cx),
+            false => {
+                let chat = Block::Chat(self.active).id();
+                self.blocks.layout.place(&id, &Spot::Beside(chat, Side::Right));
+                self.keep_layout(cx);
+                self.tools_shown(window, cx);
+                cx.notify();
+            }
+        }
+    }
+
     fn ask_pull(&mut self, cx: &mut Context<Self>) {
         let Some(changes) = self.changes_here() else { return };
-        changes.pull_loading = true;
+        (changes.pull_loading, changes.pull_at) = (true, Some(Instant::now()));
         let number = changes.pull_other;
         self.command("pull", json!({"number": number}), cx);
     }
@@ -118,8 +150,9 @@ impl Workspace {
         cx.spawn(async move |this, cx| {
             cx.background_executor().timer(AGAIN).await;
             this.update(cx, |this, cx| {
-                let shown = this.shows_tool(crate::panel::Tool::Changes);
-                let is_same = this.changes_here().is_some_and(|c| c.pulls && c.sid == sid && !c.pull_loading);
+                let own = this.has_pull_block();
+                let shown = own || this.shows_tool(crate::panel::Tool::Changes);
+                let is_same = this.changes_here().is_some_and(|c| (own || c.pulls) && c.sid == sid && !c.pull_loading);
                 if shown && is_same {
                     this.ask_pull(cx);
                 }

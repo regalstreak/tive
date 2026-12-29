@@ -896,6 +896,9 @@ esac
     let about = asked.iter().filter(|text| text.starts_with("These checks of pull request #7 fail")).count();
     assert_eq!(about, 1, "{asked:?}");
 
+    // The same as a block, in the words that every kind has.
+    let read = json!({"type": "block_call", "sid": sid, "block": "pull", "method": "read", "params": {"number": 9}});
+    assert_eq!(back(&mut app, read, "pull")["number"], 9);
     let pulls = back(&mut app, json!({"type": "pulls", "sid": sid}), "pulls");
     let row = |at: usize, key: &str| pulls["pulls"][at][key].clone();
     assert_eq!((row(0, "number"), row(0, "review"), row(1, "checks")), (json!(9), json!("approved"), json!("failed")));

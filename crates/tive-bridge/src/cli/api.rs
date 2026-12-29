@@ -100,7 +100,7 @@ pub const METHODS: &[Method] = &[
         name: "block_open",
         about: "Opens a block of any kind, and answers its id.",
         params: &[
-            ("kind", "terminal, page, chat, view, files, changes, browser or plugins"),
+            ("kind", "terminal, page, chat, view, files, changes, pull, chats, browser or plugins"),
             ("name", "what the user sees"),
             ("run", "for a terminal: a command, instead of a shell"),
             ("address", "for a page"),

@@ -25,6 +25,7 @@ pub enum Offer {
     Chat,
     /// All chats, as a block.
     List,
+    Pull,
     /// One view of a kind of the user's own.
     View(String, String),
     /// It is there and goes on, but nowhere in sight.
@@ -80,6 +81,9 @@ impl Workspace {
         ];
         if !layout.tab().has(&Block::Chat(self.active).id()) {
             all.push(own("The chat", "", "chat", Offer::Chat));
+        }
+        if !self.has_pull_block() {
+            all.push(own("Pull request", "Of this branch, with its checks and what others say", "branch", Offer::Pull));
         }
         if !self.has_list_block() {
             all.push(own("List of chats", "", "sidebar", Offer::List));
@@ -162,6 +166,7 @@ impl Workspace {
                 self.keep_layout(cx);
             }
             Offer::List => self.toggle_list_block(window, cx),
+            Offer::Pull => self.show_pull_block(window, cx),
             Offer::View(kind, name) => self.open_view_of(&kind, &name, cx),
             Offer::Again(id) => match Block::parse(&id) {
                 Some(Block::View(view)) => self.show_view(&view, window, cx),

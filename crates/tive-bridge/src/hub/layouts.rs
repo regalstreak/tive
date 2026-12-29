@@ -114,7 +114,7 @@ pub fn is_to_be_seen(op: &str) -> bool {
 }
 
 /// Those that every project has.
-const TOOLS: [&str; 6] = ["changes", "files", "browser", "terminal", "plugins", "chats"];
+const TOOLS: [&str; 7] = ["changes", "pull", "files", "browser", "terminal", "plugins", "chats"];
 
 impl super::State {
     /// What a layout calls the terminals and views of a project, and their names.

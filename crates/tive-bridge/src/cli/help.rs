@@ -135,7 +135,7 @@ pub const COMMANDS: &[Command] = &[
         example: "tive call 1a2b read '{\"lines\": 20}'",
         more: &[
             "Without a method it lists what the block can do and what each takes.",
-            "ID is a block, or files, changes, browser or plugins.",
+            "ID is a block, or files, changes, pull, chats, browser or plugins.",
         ],
         actions: &[],
     },
@@ -288,7 +288,7 @@ pub const COMMANDS: &[Command] = &[
         ],
         example: "tive block open terminal --beside files --side bottom",
         more: &[
-            "SIDE is left, right, top or bottom. BLOCK is files, terminal, browser, changes, plugins,",
+            "SIDE is left, right, top or bottom. BLOCK is files, terminal, browser, changes, pull, chats, plugins,",
             "the id of a view, a terminal or a page, or the name of a kind of one's own.",
             "For kinds of one's own, such as `tive block kinds`, see: tive help plugin",
         ],

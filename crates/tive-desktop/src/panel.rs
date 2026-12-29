@@ -191,6 +191,9 @@ impl Workspace {
                 self.last_tool = last;
             }
         }
+        if self.changes.is_none() && self.has_pull_block() {
+            self.show_changes(window, cx);
+        }
         // It only came into sight. Nobody meant to type there.
         self.terminals.wants_keyboard = has_keyboard;
         self.refresh_panel(cx);
@@ -255,6 +258,7 @@ impl Workspace {
             }
             Some(Block::Chat(column)) => (self.title_of(column, cx), "chat"),
             Some(Block::List) => (tr("Chats").to_string(), "sidebar"),
+            Some(Block::Pull) => (tr("Pull request").to_string(), "branch"),
             Some(Block::View(id)) => {
                 let Some(view) = self.view(&id, cx) else { return ("Closed".into(), "puzzle") };
                 (view.title, ui::known_icon(&view.icon))

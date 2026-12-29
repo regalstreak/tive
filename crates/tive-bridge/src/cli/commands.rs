@@ -349,7 +349,13 @@ pub async fn call(mut bridge: Bridge, mut words: Words, out: &Out) -> anyhow::Re
     match answer["text"].as_str() {
         Some(text) => out.line(text),
         None if !answer["result"].is_null() => out.line(serde_json::to_string_pretty(&answer["result"])?),
-        None => out.line("done"),
+        None => {
+            // What it is about is known to who asked. All else is the answer.
+            const ABOUT: [&str; 8] = ["type", "id", "sid", "block", "terminal", "view", "page", "folder"];
+            let said = answer.as_object().into_iter().flatten().filter(|(key, _)| !ABOUT.contains(&&***key));
+            let said: serde_json::Map<_, _> = said.map(|(key, value)| (key.clone(), value.clone())).collect();
+            out.line(if said.is_empty() { "done".into() } else { serde_json::to_string_pretty(&said)? });
+        }
     }
     Ok(())
 }

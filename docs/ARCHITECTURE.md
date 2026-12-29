@@ -892,7 +892,7 @@ are gathered; web pages that apps show are kept here, in `blocks.json`, with the
 
 - `board {folder?}` lists them. `board_follow` does as well, and then tells `board_changed {blocks,
   gone}`, of a moment together. `place` is what a layout calls a block (`terminal:ID`); commands take
-  either. The tools of a project (`files`, `changes`, `browser`, `plugins`) have their kind as id.
+  either. The tools of a project (`files`, `changes`, `pull`, `chats`, `browser`, `plugins`) have their kind as id.
 - `page_keep {page, address, title}` is how an app says where a page of the layout is. `led` goes up
   when someone else sends it elsewhere (method `go`), and only then do the apps that show it follow.
   A page taken out of the layout is off the board, but is kept for a day so that undo finds it.

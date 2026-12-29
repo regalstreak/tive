@@ -643,8 +643,11 @@ impl Workspace {
     }
 
     pub fn refresh_panel(&mut self, cx: &mut Context<Self>) {
-        if self.shows_tool(Tool::Changes) {
+        if self.shows_tool(Tool::Changes) || self.has_pull_block() {
             self.refresh_changes(cx);
+        }
+        if self.has_pull_block() {
+            self.refresh_pull(cx);
         }
         if self.shows_tool(Tool::Files) {
             self.refresh_files(cx);
@@ -1802,6 +1805,7 @@ impl Workspace {
             }))
             .on_action(cx.listener(|this, _: &SplitRight, window, cx| this.split_terminal(false, window, cx)))
             .on_action(cx.listener(|this, _: &keys::InsertPath, window, cx| this.insert_path(window, cx)))
+            .on_action(cx.listener(|this, _: &keys::PullAsBlock, window, cx| this.show_pull_block(window, cx)))
             .on_action(cx.listener(|this, _: &keys::OpenWith, window, cx| this.open_with(window, cx)))
             .on_action(cx.listener(|this, _: &keys::QuickLook, window, cx| this.quick_look(window, cx)))
             .on_action(cx.listener(|this, _: &keys::ReplaceInFile, _, cx| {
@@ -2307,6 +2311,10 @@ impl Render for Workspace {
                         false => body.child(self.sidebar.clone().cached(room)),
                     };
                     Some(body.into_any_element())
+                }
+                Some(Block::Pull) => {
+                    let body = div().flex_1().min_h_0().flex().flex_col().bg(theme.code);
+                    Some(body.child(self.render_pull(theme, cx)).into_any_element())
                 }
                 Some(Block::Tool(tool)) => {
                     let body = self.render_tool(tool, one.stack.bounds.w, theme, window, cx);
