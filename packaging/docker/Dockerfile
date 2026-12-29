@@ -12,7 +12,7 @@ WORKDIR /tive
 COPY . .
 # `dev` builds in a third of the time, to try something.
 ARG PROFILE=release
-RUN cargo build --profile $PROFILE --locked -p tive-bridge --bin tive-bridge \
+RUN --mount=type=cache,target=/usr/local/cargo/registry cargo build --profile $PROFILE --locked -p tive-bridge --bin tive-bridge \
  && install -s target/$([ $PROFILE = dev ] && echo debug || echo $PROFILE)/tive-bridge /tive-bridge
 
 FROM debian:bookworm-slim

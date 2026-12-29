@@ -18,6 +18,7 @@ pub mod look;
 pub mod markdown;
 pub mod mux;
 pub mod parts;
+mod predict;
 #[cfg(feature = "remote")]
 pub mod remote;
 pub mod replica;

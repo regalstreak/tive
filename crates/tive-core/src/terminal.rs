@@ -125,6 +125,7 @@ pub struct Terminal {
     /// The start of a mark that has not all come yet.
     held: Vec<u8>,
     has_pictures: bool,
+    pub(crate) predicting: crate::predict::Predicting,
 }
 
 impl Terminal {
@@ -140,6 +141,7 @@ impl Terminal {
             finding: Finding::default(),
             held: Vec::new(),
             has_pictures: false,
+            predicting: Default::default(),
         }
     }
 
@@ -151,6 +153,7 @@ impl Terminal {
         }
         let bytes = BASE64_STANDARD.decode(frame["data"].as_str()?).ok()?;
         self.advance(&bytes);
+        self.check_guesses(std::time::Instant::now());
         let copied = self.copied.0.lock().ok()?.take();
         // From before this app looked, and so done with.
         copied.filter(|_| frame["old"] != true)
@@ -163,7 +166,7 @@ impl Terminal {
     /// Shells say where the output of a command begins (`OSC 133;C`). The line above is
     /// the command, and is marked in the grid itself, so that it is found however the
     /// lines move or fold later.
-    fn advance(&mut self, bytes: &[u8]) {
+    pub(crate) fn advance(&mut self, bytes: &[u8]) {
         self.finding.is_stale = true;
         let mut all = std::mem::take(&mut self.held);
         all.extend_from_slice(bytes);
@@ -468,6 +471,10 @@ impl Terminal {
             if content.selection.is_some_and(|selection| selection.contains(cell.point)) {
                 back = Some(Ink::Selection);
             }
+            let guess = self.predicting.letter(cell.point);
+            if guess.is_some() {
+                color = None;
+            }
             let wide = usize::from(has(Flags::WIDE_CHAR)) + 1;
             if let Some(back) = back {
                 match screen.fills.last_mut() {
@@ -477,18 +484,19 @@ impl Terminal {
                     _ => screen.fills.push((line, column..column + wide, back)),
                 }
             }
-            if has(Flags::HIDDEN) || (cell.c == ' ' && !has(Flags::ALL_UNDERLINES | Flags::STRIKEOUT)) {
+            let letter = guess.unwrap_or(cell.c);
+            if has(Flags::HIDDEN) || (letter == ' ' && !has(Flags::ALL_UNDERLINES | Flags::STRIKEOUT)) {
                 continue;
             }
             let next = Run {
                 line,
                 column,
-                text: std::iter::once(cell.c).chain(cell.zerowidth().into_iter().flatten().copied()).collect(),
+                text: std::iter::once(letter).chain(cell.zerowidth().into_iter().flatten().copied()).collect(),
                 ink: color.unwrap_or(Ink::Text),
                 bold: has(Flags::BOLD),
                 italic: has(Flags::ITALIC),
                 underlined: has(Flags::ALL_UNDERLINES),
-                dim: has(Flags::DIM),
+                dim: has(Flags::DIM) && guess.is_none(),
             };
             match screen.runs.last_mut() {
                 Some(run) if wide == 1 && run.goes_on_with(&next) => run.text.push_str(&next.text),
@@ -505,7 +513,8 @@ impl Terminal {
             }
         }
         let cursor = content.cursor;
-        let line = cursor.point.line.0 + offset;
+        let at = self.predicting.cursor().unwrap_or(cursor.point);
+        let line = at.line.0 + offset;
         let shape = match cursor.shape {
             CursorShape::Hidden => None,
             CursorShape::Beam => Some(Cursor::Beam),
@@ -513,7 +522,7 @@ impl Terminal {
             _ => Some(Cursor::Block),
         };
         if (0..self.size.lines as i32).contains(&line) {
-            screen.cursor = shape.map(|shape| (line as usize, cursor.point.column.0, shape));
+            screen.cursor = shape.map(|shape| (line as usize, at.column.0, shape));
         }
         screen
     }
@@ -550,6 +559,10 @@ fn ink(color: Color, bold: bool) -> Option<Ink> {
         Color::Spec(color) => Ink::Rgb(u32::from(color.r) << 16 | u32::from(color.g) << 8 | u32::from(color.b)),
         Color::Indexed(index) => indexed(index),
     })
+}
+
+pub(crate) fn color_of(cell: &alacritty_terminal::term::cell::Cell) -> Option<Ink> {
+    ink(cell.fg, false)
 }
 
 /// The command that types these bytes.

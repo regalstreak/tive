@@ -186,6 +186,7 @@ impl State {
             }
         };
         if let Some(bytes) = bytes {
+            engine.typed(&bytes);
             self.replica.request(input(id, &bytes));
         }
     }

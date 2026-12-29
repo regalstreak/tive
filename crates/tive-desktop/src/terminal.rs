@@ -256,7 +256,10 @@ impl Terminal {
     }
 
     /// What is typed, which others may get as well.
-    fn type_in(&self, bytes: &[u8], cx: &mut Context<Self>) {
+    fn type_in(&mut self, bytes: &[u8], cx: &mut Context<Self>) {
+        if self.engine.typed(bytes) {
+            cx.notify();
+        }
         let mut say = terminal::input(&self.id, bytes);
         say["typed"] = true.into();
         cx.emit(Say(say));

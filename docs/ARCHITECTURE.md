@@ -434,6 +434,9 @@ with the bridge, and are the same on every device. The bridge keeps the last
   the room of another one, `terminal_split {split, ratio}` moves what is between them.
   Phones show them one by one. Opening and closing them moves as in Rex, measured from a
   recording at 120 Hz (`motion.rs`, and the constants in `terminal.rs`). `terminal_rename {terminal, name}` names the tab it is in.
+- **Typing shows at once** (`predict.rs` in the core). On a way that takes longer than 30 ms, a letter is drawn before the program says
+  it, but only once one was confirmed since the last return, so that a password never shows. A guess that does not come true
+  goes away. Not in programs that take the whole screen.
 - **Titles and the bell.** What a program calls itself (`title`) and that it rang (`rang`, until someone types there) are in
   `terminals`, told at most every 400 ms. Titles of a prompt that only say where it is are left out (`shells::worth`).
 - **Colors** (`look.rs` in the core, `hub/looks.rs`). `looks` lists the well-known ones, those Ghostty has here and those brought with
