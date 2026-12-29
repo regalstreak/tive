@@ -393,12 +393,45 @@ pub fn set_up(home: &Path, state: &Path, text: &str, agents: &[String], on: bool
     Ok(())
 }
 
-/// When Claude Code runs a command by itself, and how it stands then.
-const HOOKS: [(&str, &str); 4] =
-    [("UserPromptSubmit", "working"), ("Notification", "waiting"), ("Stop", "done"), ("SessionEnd", "none")];
+/// When an agent runs a command by itself, for which of those, and how it stands then.
+type Hooks = [(&'static str, Option<&'static str>, &'static str)];
 
-fn hook_file(home: &Path) -> PathBuf {
-    home.join(".claude/settings.json")
+/// Its settings, in which `hooks` are, and those we add. Codex and Claude Code write them alike.
+const HOOKED: [(&str, &str, &Hooks); 2] = [
+    (
+        "claude",
+        ".claude/settings.json",
+        &[
+            ("UserPromptSubmit", None, "working"),
+            // Not that it has been idle for a while, as that is no more than being done.
+            ("Notification", Some("permission_prompt|elicitation_dialog"), "waiting"),
+            // It was allowed, and goes on.
+            ("PostToolUse", None, "working"),
+            ("Stop", None, "done"),
+            ("SessionEnd", None, "none"),
+        ],
+    ),
+    (
+        "codex",
+        ".codex/hooks.json",
+        &[
+            ("UserPromptSubmit", None, "working"),
+            ("PermissionRequest", None, "waiting"),
+            ("PostToolUse", None, "working"),
+            ("Stop", None, "done"),
+            ("Interrupt", None, "done"),
+            ("SessionEnd", None, "none"),
+        ],
+    ),
+];
+
+pub fn can_have_hooks(agent: &str) -> bool {
+    HOOKED.iter().any(|(one, ..)| *one == agent)
+}
+
+fn hooked(home: &Path, agent: &str) -> Outcome<(PathBuf, &'static Hooks)> {
+    let (_, file, hooks) = HOOKED.iter().find(|(one, ..)| *one == agent).ok_or("it has no hooks from us")?;
+    Ok((home.join(file), hooks))
 }
 
 /// It says nothing, never fails, and does nothing outside a terminal of Tive: what a hook prints
@@ -413,33 +446,40 @@ fn is_our_hook(one: &Value) -> bool {
     commands.into_iter().any(|line| line.starts_with("[ -z \"$TIVE_TERMINAL\" ]"))
 }
 
-/// Whether Claude Code says in terminals how it stands.
-pub fn has_hooks(home: &Path) -> bool {
-    let held = read(&hook_file(home)).ok().flatten().unwrap_or_default();
-    HOOKS.iter().all(|(event, _)| held["hooks"][*event].as_array().is_some_and(|all| all.iter().any(is_our_hook)))
+/// Whether an agent says in terminals how it stands.
+pub fn has_hooks(home: &Path, agent: &str) -> bool {
+    let Ok((file, hooks)) = hooked(home, agent) else { return false };
+    let held = read(&file).ok().flatten().unwrap_or_default();
+    hooks.iter().all(|(event, ..)| held["hooks"][*event].as_array().is_some_and(|all| all.iter().any(is_our_hook)))
 }
 
 /// Has it do so, or no longer. Other hooks stay as they are.
-pub fn set_hooks(home: &Path, program: &Path, on: bool) -> Outcome<()> {
-    let ours: Vec<_> =
-        HOOKS.iter().map(|(event, stand)| Ok((*event, hook(program, stand)?))).collect::<Outcome<_>>()?;
-    let file = hook_file(home);
+pub fn set_hooks(home: &Path, agent: &str, program: &Path, on: bool) -> Outcome<()> {
+    let (file, hooks) = hooked(home, agent)?;
+    let mut ours = Vec::new();
+    for (event, only, stand) in hooks {
+        let mut one = json!({"hooks": [{"type": "command", "command": hook(program, stand)?, "timeout": 5}]});
+        if let Some(only) = only {
+            one["matcher"] = (*only).into();
+        }
+        ours.push((*event, one));
+    }
     if !on && !file.exists() {
         return Ok(());
     }
     let held = read(&file)?.unwrap_or_default();
     // Something else than we know: better none than half of it.
     let is_known = |value: &Value| value.is_null() || value.is_array();
-    if HOOKS.iter().any(|(event, _)| !is_known(&held["hooks"][*event])) {
+    if hooks.iter().any(|(event, ..)| !is_known(&held["hooks"][*event])) {
         return Err("the hooks in its settings are not what they should be".into());
     }
     edit(&file, "hooks", |all| {
-        for (event, command) in ours {
+        for (event, one) in ours {
             let list = all.entry(event).or_insert_with(|| json!([]));
             let Some(list) = list.as_array_mut() else { continue };
             list.retain(|one| !is_our_hook(one));
             if on {
-                list.push(json!({"hooks": [{"type": "command", "command": command, "timeout": 5}]}));
+                list.push(one);
             }
             if list.is_empty() {
                 all.remove(event);
@@ -577,7 +617,8 @@ mod tests {
         let home = home();
         std::fs::create_dir_all(home.join(".claude")).unwrap();
         let before = json!({"model": "opus", "hooks": {"Stop": [{"hooks": [{"type": "command", "command": "beep"}]}]}});
-        std::fs::write(hook_file(&home), before.to_string()).unwrap();
+        let file = home.join(".claude/settings.json");
+        std::fs::write(&file, before.to_string()).unwrap();
         // Says what it was called with, instead of `tive`.
         let program = home.join("a tive");
         std::fs::write(
@@ -587,10 +628,11 @@ mod tests {
         .unwrap();
         std::fs::set_permissions(&program, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
         for _ in 0..2 {
-            set_hooks(&home, &program, true).unwrap();
+            set_hooks(&home, "claude", &program, true).unwrap();
+            set_hooks(&home, "codex", &program, true).unwrap();
         }
-        let held = read(&hook_file(&home)).unwrap().unwrap();
-        assert!(has_hooks(&home) && held["model"] == "opus");
+        let held = read(&file).unwrap().unwrap();
+        assert!(has_hooks(&home, "claude") && has_hooks(&home, "codex") && held["model"] == "opus");
         assert_eq!(held["hooks"]["Stop"].as_array().unwrap().len(), 2, "twice is once, and beside the other");
         let line = held["hooks"]["Notification"][0]["hooks"][0]["command"].as_str().unwrap();
         for terminal in ["", "t1"] {
@@ -598,8 +640,8 @@ mod tests {
             assert!(ran.status.success() && ran.stdout.is_empty(), "it is silent and never fails");
         }
         assert_eq!(std::fs::read_to_string(home.join("said")).unwrap(), "say waiting\n", "only in a terminal of Tive");
-        set_hooks(&home, &program, false).unwrap();
-        assert_eq!(read(&hook_file(&home)).unwrap().unwrap(), before);
+        set_hooks(&home, "claude", &program, false).unwrap();
+        assert_eq!(read(&file).unwrap().unwrap(), before);
         std::fs::remove_dir_all(home).unwrap();
     }
 

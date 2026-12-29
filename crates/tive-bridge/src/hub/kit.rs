@@ -54,16 +54,18 @@ impl State {
                     return refuse(why);
                 }
                 let program = crate::cli::folder(&state).join("tive");
-                if let Some(on) = command["on"].as_bool().filter(|on| !on || command["hooks"] == true)
-                    && agents.iter().any(|agent| agent == "claude")
-                    && !cfg!(windows)
-                    && let Err(why) = crate::kit::set_hooks(&home, &program, on)
-                {
-                    return refuse(why);
+                // Those are for shells as on a Mac and on Linux.
+                let hooks = command["on"].as_bool().filter(|on| (!on || command["hooks"] == true) && !cfg!(windows));
+                for agent in agents.iter().filter(|agent| crate::kit::can_have_hooks(agent)) {
+                    if let Some(on) = hooks
+                        && let Err(why) = crate::kit::set_hooks(&home, agent, &program, on)
+                    {
+                        return refuse(format!("{agent}: {why}"));
+                    }
                 }
                 let mut agents = crate::kit::setup(&home, &installed, &state, &text);
-                for one in agents.iter_mut().filter(|one| one["agent"] == "claude") {
-                    one["hooks"] = crate::kit::has_hooks(&home).into();
+                for one in &mut agents {
+                    one["hooks"] = one["agent"].as_str().is_some_and(|agent| crate::kit::has_hooks(&home, agent)).into();
                 }
                 let frame = json!({"type": "setup", "id": command["id"], "agents": agents});
                 return hub.send(Msg::Reply { conn, frame });
