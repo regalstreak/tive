@@ -5,7 +5,7 @@
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
@@ -21,6 +21,7 @@ use serde_json::{Value, json};
 
 use crate::held::Link;
 use crate::pictures::{Pictures, Piece};
+use crate::resting::Resting;
 use crate::returns::{Back, Fate, Returns, Was, fate};
 use crate::says::{Heard, Listener, Says, Stand};
 
@@ -51,6 +52,7 @@ const LONG: Duration = Duration::from_secs(10);
 const QUIET: Duration = Duration::from_secs(2);
 
 /// Passes on what the terminal has to say to the program in it.
+#[derive(Clone)]
 struct Answers {
     id: String,
     link: Link,
@@ -60,6 +62,8 @@ struct Answers {
     answered: u64,
     told: Arc<Mutex<Told>>,
     window: Arc<Mutex<Size>>,
+    /// It only reads again what was said before.
+    quiet: Arc<AtomicBool>,
 }
 
 /// The same folder, whatever links lead there.
@@ -122,6 +126,7 @@ impl EventListener for Answers {
             Event::Title(title) => told().title = worth(title),
             Event::ResetTitle => told().title = None,
             // What rang before a restart of the bridge is an old story.
+            Event::Bell if self.quiet.load(Ordering::Relaxed) => {}
             Event::Bell => told().rang = self.at.load(Ordering::Relaxed) > self.answered,
             _ => {}
         }
@@ -141,7 +146,7 @@ impl EventListener for Answers {
         };
         if let Event::PtyWrite(text) = event {
             let at = self.at.load(Ordering::Relaxed);
-            if at > self.answered {
+            if at > self.answered && !self.quiet.load(Ordering::Relaxed) {
                 self.link.input(&self.id, at, Value::Null, text.as_bytes());
             }
         }
@@ -192,6 +197,11 @@ struct Shell {
     at: Arc<AtomicU64>,
     /// An earlier bridge answered what was asked before this.
     answered: u64,
+    answers: Answers,
+    /// When it last said something, or someone looked.
+    used: Instant,
+    /// What it said is only on disk, so `kept` and `term` have nothing.
+    rests: bool,
     /// Follows along, to know the answers.
     term: Term<Answers>,
     parser: Processor,
@@ -291,6 +301,11 @@ impl Usual {
 
 fn name_of_program(path: &str) -> String {
     Path::new(path).file_stem().map(|name| name.to_string_lossy().to_lowercase()).unwrap_or_default()
+}
+
+fn new_term(size: Size, history: usize, answers: Answers) -> Term<Answers> {
+    let config = Config { scrolling_history: history, kitty_keyboard: true, ..Config::default() };
+    Term::new(config, &Cells(size), answers)
 }
 
 /// Frames, and the connections they are for.
@@ -408,6 +423,7 @@ pub struct Shells {
     usual: Usual,
     /// Where someone typed last.
     used: Option<String>,
+    resting: Resting,
     /// Not told yet.
     notices: Vec<Notice>,
     /// As it was last written down.
@@ -485,7 +501,8 @@ impl Shells {
     }
 
     /// The last lines of what it shows and showed, without colors.
-    pub fn text(&self, id: &str, lines: usize) -> Option<String> {
+    pub fn text(&mut self, id: &str, lines: usize) -> Option<String> {
+        self.rouse(id);
         let term = &self.all.get(id)?.term;
         let (last, first) = (term.bottommost_line(), term.topmost_line());
         let text = term.bounds_to_string(Point::new(first, Column(0)), Point::new(last, term.last_column()));
@@ -494,7 +511,8 @@ impl Shells {
     }
 
     /// What it shows, as asked for: as text, with colours, or as a page.
-    pub fn render(&self, id: &str, command: &Value) -> Option<String> {
+    pub fn render(&mut self, id: &str, command: &Value) -> Option<String> {
+        self.rouse(id);
         let showing = crate::term_text::Showing::of(command);
         Some(crate::term_text::render(&self.all.get(id)?.term, &showing))
     }
@@ -669,6 +687,7 @@ impl Shells {
             answered,
             told: told.clone(),
             window: window.clone(),
+            quiet: Arc::default(),
         };
         let shell = Shell {
             folder: folder.to_owned(),
@@ -678,11 +697,10 @@ impl Shells {
             size,
             at,
             answered,
-            term: Term::new(
-                Config { scrolling_history: HISTORY, kitty_keyboard: true, ..Config::default() },
-                &Cells(size),
-                answers,
-            ),
+            term: new_term(size, HISTORY, answers.clone()),
+            answers,
+            used: Instant::now(),
+            rests: false,
             parser: Processor::new(),
             kept: Vec::new(),
             start: 0,
@@ -717,10 +735,6 @@ impl Shells {
         self.state.join("terminals.json")
     }
 
-    fn folder(&self) -> PathBuf {
-        self.state.join("terminals")
-    }
-
     /// What there was before this bridge: still running in the holder, or ended
     /// with the computer. Those start again where they were, below what they said.
     ///
@@ -742,6 +756,7 @@ impl Shells {
             closed: HashMap::new(),
             usual,
             used: None,
+            resting: Resting::new(state.join("terminals")),
             notices: Vec::new(),
             saved: Default::default(),
         };
@@ -767,7 +782,7 @@ impl Shells {
             );
             // What only followed something ended with it.
             if running.is_none() && (matches!(fate, Fate::Gone(_)) || !folder.is_dir()) {
-                std::fs::remove_file(shells.folder().join(id)).ok();
+                shells.resting.forget(id);
                 continue;
             }
             let (number, name) = (one["number"].as_u64().unwrap_or(1) as usize, one["name"].as_str());
@@ -783,7 +798,7 @@ impl Shells {
                 shells.link.say(json!({"type": "attach", "id": id}));
                 continue;
             }
-            if let Ok(before) = std::fs::read(shells.folder().join(id)) {
+            if let Some(before) = shells.resting.read(id) {
                 // Leaves whatever mode a program had put it in.
                 shells.show(id, &[&before, &b"\x1b[?1049l\x1b[!p\x1b[0m\r\n"[..]].concat());
             }
@@ -896,21 +911,58 @@ impl Shells {
     /// Writes down what they said, for after a restart of the computer. Those that
     /// say much are not written each time.
     pub fn save_output(&mut self, all: bool) {
-        let folder = self.folder();
         let closed = &self.closed;
         for (id, shell) in self.all.iter_mut().filter(|(id, shell)| shell.is_new && !closed.contains_key(*id)) {
             if !all && shell.kept.len() > KEPT / 8 {
                 continue;
             }
             shell.is_new = false;
-            crate::config::private_folder(&folder).ok();
             let from = shell.kept.len().saturating_sub(KEPT);
-            crate::config::write_private(&folder.join(id), &shell.kept[from..]).ok();
+            self.resting.write(id, &shell.kept[from..]);
         }
+    }
+
+    pub fn has(&self, id: &str) -> bool {
+        self.all.contains_key(id)
+    }
+
+    /// Those that nobody looked at and that said nothing for so long go to disk. Their programs go on.
+    pub fn rest(&mut self, after: Duration) {
+        for (id, shell) in &mut self.all {
+            let is_idle = shell.viewers.is_empty() && shell.used.elapsed() >= after;
+            if !is_idle || shell.rests || self.closed.contains_key(id) {
+                continue;
+            }
+            let extra = shell.kept.len().saturating_sub(KEPT);
+            if !self.resting.write(id, &shell.kept[extra..]) {
+                continue;
+            }
+            shell.start += extra as u64;
+            (shell.kept, shell.is_new, shell.rests) = (Vec::new(), false, true);
+            let small = Size { columns: 2, lines: 2, ..shell.size };
+            shell.term = new_term(small, 0, shell.answers.clone());
+            shell.parser = Processor::new();
+        }
+    }
+
+    /// Has all of what one said again, before anything else is done with it.
+    fn rouse(&mut self, id: &str) {
+        let Some(shell) = self.all.get_mut(id) else { return };
+        shell.used = Instant::now();
+        if !std::mem::take(&mut shell.rests) {
+            return;
+        }
+        shell.kept = self.resting.read(id).unwrap_or_default();
+        shell.term = new_term(shell.size, HISTORY, shell.answers.clone());
+        // What was asked then was answered then.
+        shell.answers.quiet.store(true, Ordering::Relaxed);
+        shell.parser.advance(&mut shell.term, &shell.kept);
+        shell.answers.quiet.store(false, Ordering::Relaxed);
     }
 
     /// Starts the shell of one that was only there to be read since the computer started.
     fn wake(&mut self, id: &str) {
+        self.rouse(id);
         let Some(shell) = self.all.get_mut(id) else { return };
         if let Some((words, folder)) = shell.asleep.take() {
             let size = shell.size;
@@ -933,6 +985,7 @@ impl Shells {
 
     pub fn leave(&mut self, id: &str, conn: u64) {
         if let Some(shell) = self.all.get_mut(id) {
+            shell.used = Instant::now();
             shell.viewers.remove(&conn);
         }
     }
@@ -1040,6 +1093,7 @@ impl Shells {
     }
 
     fn show(&mut self, id: &str, bytes: &[u8]) -> Outgoing {
+        self.rouse(id);
         let mut out = Vec::new();
         let Some(shell) = self.all.get_mut(id) else { return out };
         shell.is_new = true;
@@ -1066,6 +1120,7 @@ impl Shells {
     /// whatever mode a program left it in. A program that has all of the window draws it itself,
     /// so that is only taken from it by a reset.
     pub fn clear(&mut self, id: &str, reset: bool) -> Option<Outgoing> {
+        self.rouse(id);
         let shell = self.all.get_mut(id)?;
         let is_full = shell.term.mode().contains(TermMode::ALT_SCREEN);
         if is_full && !reset {
@@ -1186,12 +1241,13 @@ impl Shells {
 
     /// Out of sight, but it goes on until `end_closed`. Returns what it is called.
     pub fn put_away(&mut self, id: &str) -> Option<String> {
+        self.rouse(id);
         let at = self.tabs.iter().position(|tab| tab.has(id))?;
         let shell = self.all.get_mut(id)?;
         shell.viewers.clear();
         // What it said is not to be found by a bridge that no longer knows of it.
         shell.is_new = true;
-        std::fs::remove_file(self.state.join("terminals").join(id)).ok();
+        self.resting.forget(id);
         let name = shell.name.clone().unwrap_or_else(|| match shell.number {
             1 => "Terminal".into(),
             number => format!("Terminal {number}"),
@@ -1244,7 +1300,7 @@ impl Shells {
 
     pub fn ended(&mut self, id: &str) {
         self.link.say(json!({"type": "kill", "id": id}));
-        std::fs::remove_file(self.folder().join(id)).ok();
+        self.resting.forget(id);
         std::fs::remove_dir_all(self.pictures_of(id)).ok();
         self.all.remove(id);
         self.closed.remove(id);
@@ -1381,5 +1437,36 @@ mod tests {
         shells.closed.get_mut(&a).unwrap().until = Instant::now();
         shells.end_closed();
         assert!(!shells.all.contains_key(&a) && !shells.reopen(&a));
+    }
+
+    #[test]
+    fn one_that_nobody_needs_rests_on_disk_and_is_back_as_it_was() {
+        let state = std::env::temp_dir().join(format!("tive-rests-{}", uuid::Uuid::new_v4()));
+        let mut shells = Shells::restore(Link::none(), &state, &[], Usual::default(), &Returns::default(), |_| true);
+        let id = shells.run("a1", &["sh".to_owned()], &state, &json!({})).unwrap();
+        let line = "all of what it said, \u{1b}[31min red\u{1b}[0m\r\n".repeat(20_000);
+        shells.output(&id, line.len() as u64, line.as_bytes());
+        // It rang and asked for something, which is over and done with.
+        let asks = b"\x07\x1b[6n last";
+        shells.output(&id, (line.len() + asks.len()) as u64, asks);
+        shells.take_titles();
+        let (text, wire) = (shells.text(&id, 50).unwrap(), shells.wire());
+        let end = shells.all[&id].start + shells.all[&id].kept.len() as u64;
+        shells.rest(std::time::Duration::ZERO);
+        let shell = &shells.all[&id];
+        assert!(shell.rests && shell.kept.capacity() == 0);
+        assert_eq!(shells.wire(), wire, "nobody sees it");
+        shells.all.get_mut(&id).unwrap().told.lock().unwrap().rang = false;
+        let begun = Instant::now();
+        assert_eq!(shells.text(&id, 50).unwrap(), text);
+        assert!(begun.elapsed().as_millis() < 1500, "{:?}", begun.elapsed());
+        let shell = &shells.all[&id];
+        assert_eq!(shell.start + shell.kept.len() as u64, end, "apps go on where they were");
+        assert!(!shell.told.lock().unwrap().rang);
+        // One that someone looks at stays.
+        shells.view(&id, 1);
+        shells.rest(std::time::Duration::ZERO);
+        assert!(!shells.all[&id].rests);
+        std::fs::remove_dir_all(state).ok();
     }
 }

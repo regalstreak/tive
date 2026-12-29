@@ -267,6 +267,14 @@ pub const METHODS: &[Method] = &[
         asks: false,
     },
     Method {
+        name: "costs",
+        about: "How much memory each chat and terminal of this project takes, with all that it started.",
+        params: &[],
+        answer: "blocks: block, kind, title, folder, memory in bytes, programs; most: the limit in gigabytes",
+        example: "{}",
+        asks: false,
+    },
+    Method {
         name: "returns",
         about: "What would come back after a restart of the computer now, and why the rest would not.",
         params: &[],

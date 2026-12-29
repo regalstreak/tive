@@ -388,6 +388,18 @@ Answers: at: the message numbers.
 tive api find '{"query": "login"}'
 ```
 
+## `costs`
+
+How much memory each chat and terminal of this project takes, with all that it started.
+
+Takes nothing.
+
+Answers: blocks: block, kind, title, folder, memory in bytes, programs; most: the limit in gigabytes.
+
+```bash
+tive api costs '{}'
+```
+
 ## `returns`
 
 What would come back after a restart of the computer now, and why the rest would not.

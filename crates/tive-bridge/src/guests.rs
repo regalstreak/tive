@@ -33,6 +33,7 @@ pub struct Guest {
 const LOOKS: &[&str] = &[
     "ping",
     "status",
+    "costs",
     "usage",
     "project",
     "blocks",

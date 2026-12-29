@@ -456,6 +456,42 @@ pub async fn until_done(bridge: &mut Bridge, id: &str, patience: Option<u64>, ou
     }
 }
 
+/// `tive costs`: the memory of each block, the largest first.
+pub async fn costs(mut bridge: Bridge, mut words: Words, out: &Out) -> anyhow::Result<()> {
+    let all = words.flag("--all");
+    if words.first() == Some("limit") {
+        words.0.remove(0);
+        let most = match &*words.next("how many gigabytes, or off")? {
+            "off" => 0.,
+            number => number.trim_end_matches("GB").trim().parse::<f64>().context("a number of gigabytes, or off")?,
+        };
+        words.nothing_left("costs")?;
+        bridge.ask("costs_set", json!({"most": most})).await?;
+        out.value(&json!({"most": most}));
+        return Ok(());
+    }
+    words.nothing_left("costs")?;
+    let said = bridge.ask("costs", json!({"all": all})).await?;
+    out.value(&json!({"blocks": said["blocks"], "most": said["most"]}));
+    let empty = Vec::new();
+    let blocks = said["blocks"].as_array().unwrap_or(&empty);
+    let rows = blocks.iter().map(|one| {
+        let of = |key: &str| one[key].as_str().unwrap_or_default();
+        vec![
+            Cell::dim(super::out::short(of("block"))),
+            Cell::new(crate::costs::said(one["memory"].as_u64().unwrap_or(0))),
+            Cell::dim(of("kind")),
+            Cell::new(of("title")),
+            Cell::dim(format!("{} programs", one["programs"])),
+        ]
+    });
+    out.table(&rows.collect::<Vec<_>>(), 3);
+    if blocks.is_empty() {
+        out.line("nothing runs here, or it is not known on this system");
+    }
+    Ok(())
+}
+
 /// `tive undo`: what was closed last here, back in its place.
 pub async fn undo(mut bridge: Bridge, words: Words, out: &Out) -> anyhow::Result<()> {
     words.nothing_left("undo")?;

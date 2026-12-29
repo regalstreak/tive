@@ -166,7 +166,7 @@ impl State {
             self.name_chat(&block, name.clone());
             return json!({"type": "renamed", "id": id, "block": block, "name": name});
         }
-        if self.shells.text(&block, 0).is_some() {
+        if self.shells.has(&block) {
             self.shells.rename(&block, &name);
             self.terminals_changed();
             return json!({"type": "renamed", "id": id, "block": block, "name": name});

@@ -10,6 +10,7 @@ mod board;
 mod clients;
 mod comments;
 mod compare;
+mod costs;
 mod events;
 mod far;
 mod kept;
@@ -76,6 +77,8 @@ const DRAFT_TTL: Duration = Duration::from_secs(15 * 60);
 const TRANSCRIPT_TTL: Duration = Duration::from_secs(30 * 60);
 /// Chats nobody has open that stay in memory, so switching back is instant.
 const MAX_RESTING: usize = 4;
+/// A terminal that nobody looks at and that says nothing is only on disk after so long.
+const REST: Duration = Duration::from_secs(10 * 60);
 const MAX_LISTED: usize = 300;
 /// How long what an agent said about its plan is good for.
 const PLAN_AGE: Duration = Duration::from_secs(60);
@@ -172,6 +175,8 @@ pub enum Msg {
         answer: tokio::sync::oneshot::Sender<(&'static str, Value)>,
     },
     LookAtPorts,
+    /// How much memory blocks take.
+    Costs(BTreeMap<String, crate::costs::Cost>),
     /// The agents that run in terminals, by terminal.
     AgentsIn(HashMap<String, crate::returns::Back>),
     /// By terminal.
@@ -725,6 +730,7 @@ struct State {
     board: board::Board,
     /// What was closed in each project, latest last.
     undo: undo::Undo,
+    costs: costs::Costs,
     /// Heartbeats so far.
     beats: u64,
     prompts: prompts::Prompts,
@@ -865,6 +871,7 @@ pub async fn run(config: Config) -> anyhow::Result<()> {
         },
         layouts: layouts::Layouts::load(&config.state_dir),
         undo: undo::Undo::default(),
+        costs: costs::Costs::default(),
         beats: 0,
         board: board::Board::load(config.state_dir.join("blocks.json")),
         prompts: prompts::Prompts::load(config.state_dir.join("prompts.json")),
@@ -1304,6 +1311,7 @@ impl State {
                     self.keep_for_return();
                 }
             }
+            Msg::Costs(all) => self.costs_known(all),
             Msg::AgentsIn(found) => {
                 if self.shells.set_agents(found) {
                     self.terminals_changed();
@@ -1325,6 +1333,10 @@ impl State {
                 self.sweep();
                 self.board_sweep();
                 self.shells.save_output(true);
+                self.shells.rest(REST);
+                if self.settings.most_memory() > 0. {
+                    self.look_at_costs();
+                }
             }
             Msg::LookAtIssues => self.look_at_issues(),
             Msg::IssuesSeen { schedules, issues } => self.issues_seen(schedules, &issues),
@@ -3637,7 +3649,7 @@ impl State {
         }
         // What is about a chat that another asks for needs that one.
         let about = text_of(&command, "block").to_owned();
-        let is_other = self.shells.text(&about, 0).is_some()
+        let is_other = self.shells.has(&about)
             || self.board.has(&about)
             || self.pages.has(&about)
             || self.plugins.has(&about)
@@ -3650,6 +3662,7 @@ impl State {
         if self.api_command(conn, &command)
             || self.client_command(conn, &command)
             || self.returns_command(conn, &command)
+            || self.costs_command(conn, &command)
             || self.prompt_command(conn, &command)
             || self.comment_command(conn, &command)
             || self.watch_command(conn, &command)

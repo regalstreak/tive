@@ -138,3 +138,33 @@ fn files_and_changes_need_no_chat() {
     let nowhere = answer(&mut app, json!({"type": "block_call", "block": "files", "method": "list"}));
     assert_eq!(nowhere["type"], "error");
 }
+
+#[test]
+#[cfg(unix)]
+fn the_memory_of_a_block_is_known_and_too_much_is_told() {
+    let bridge = Bridge::start();
+    let folder = bridge.project("a");
+    std::fs::create_dir_all(&folder).unwrap();
+    let mut app = bridge.connect();
+    let run = json!({"type": "terminal_new", "cwd": folder, "name": "big", "run": "perl -e '$x = q(x) x 60_000_000; print qq(up\\n); sleep 60'"});
+    let id = text(&answer(&mut app, run), "terminal").to_owned();
+    let end = std::time::Instant::now() + std::time::Duration::from_secs(20);
+    loop {
+        let costs = answer(&mut app, json!({"type": "costs", "cwd": folder}));
+        let memory = costs["blocks"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|one| one["block"] == *id)
+            .map(|one| one["memory"].as_u64().unwrap());
+        if memory.is_some_and(|memory| memory > 50_000_000) {
+            break;
+        }
+        assert!(std::time::Instant::now() < end, "{costs}");
+        std::thread::sleep(std::time::Duration::from_millis(300));
+    }
+    let from = app.mark();
+    answer(&mut app, json!({"type": "costs_set", "most": 0.03}));
+    answer(&mut app, json!({"type": "costs", "cwd": folder}));
+    assert!(text(&app.wait_type(from, "block_heavy"), "text").contains("“big” uses"));
+}

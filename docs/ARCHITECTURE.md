@@ -675,6 +675,11 @@ leaves when it has nothing to hold and no bridge.
   a command the user listed, which has to be the same word for word as output can claim anything, or an agent that
   was seen in a terminal (`by_terminal`, every 30 s) and has a way to go on with its conversation. That line is typed into
   the new shell, for all to see, and only in a trusted folder.
+- **Idle ones sleep.** A terminal that nobody looked at and that said nothing for ten minutes is only on disk (`rest`
+  in `shells.rs`): what it said and its screen are read again within milliseconds, by whoever wants anything of it. Its
+  program goes on. What is on disk is encrypted (`resting.rs`), against backups and not against programs of the user.
+- **What each block takes** (`costs.rs`): the memory of all programs that have its id in their environment. The user is
+  told of one over the limit (`tive costs`), and nothing is ended.
 - If the holder crashes, terminals come back the same way at once, also for whoever looks at them (`holder_lost`).
 - **Agents** are in it as well (`Agent::hold`). What a chat looks like follows from what
   the agent said and was told, in that order. So the bridge writes down a *mark* after each

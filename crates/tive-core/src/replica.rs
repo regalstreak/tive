@@ -1965,6 +1965,7 @@ impl Replica {
                     .map(|key| (parse(&frame["added"]), key.to_owned(), frame["port"].as_u64().unwrap_or_default()));
                 vec![Change::Clients]
             }
+            "block_heavy" => vec![Change::Toast(parse(&frame["text"]))],
             "device_asked" => vec![Change::Asked(frame)],
             "project_closed" => vec![Change::ProjectClosed(parse(&frame["folder"]), parse(&frame["name"]))],
             "board" | "board_changed" => {

@@ -420,6 +420,18 @@ pub const COMMANDS: &[Command] = &[
         actions: &["list", "remove"],
     },
     Command {
+        tool: "costs",
+        group: "What was started here",
+        about: "How much memory each chat and terminal takes, with all that it started.",
+        usage: &["costs [--all]", "costs limit GB | off"],
+        example: "tive costs",
+        more: &[
+            "--all is about every project. You are told of one that takes more than the limit, 8 GB unless you say so;",
+            "nothing is ended for it.",
+        ],
+        actions: &["limit"],
+    },
+    Command {
         tool: "returns",
         group: "This computer",
         about: "What comes back after a restart of the computer, and why the rest does not.",

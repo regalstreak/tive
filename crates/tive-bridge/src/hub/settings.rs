@@ -27,6 +27,8 @@ struct Chosen {
     terminals: crate::shells::Usual,
     /// How long what was closed can be brought back, in seconds.
     undo_for: u64,
+    /// The user is told of a block that uses more memory, in gigabytes. 0 for never.
+    most_memory: f64,
     /// What comes back after a restart of the computer.
     returns: crate::returns::Returns,
     /// Only the device that the user is at makes a noise, and the phones later if that did not help.
@@ -45,6 +47,7 @@ impl Default for Chosen {
             programs_tell: None,
             terminals: Default::default(),
             undo_for: 60,
+            most_memory: 8.,
             returns: Default::default(),
             one_device: true,
         }
@@ -74,6 +77,14 @@ impl Settings {
             "tellsNeeds": self.chosen.tells_needs, "quiet": self.chosen.quiet,
             "programsTell": self.chosen.programs_tell, "terminals": self.chosen.terminals,
             "undoFor": self.chosen.undo_for, "oneDevice": self.chosen.one_device})
+    }
+
+    pub(super) fn most_memory(&self) -> f64 {
+        self.chosen.most_memory
+    }
+
+    pub(super) fn set_most_memory(&mut self, most: f64) {
+        self.chosen.most_memory = most;
     }
 
     pub(super) fn returns(&self) -> &crate::returns::Returns {
