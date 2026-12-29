@@ -109,6 +109,8 @@ pub struct Prefs {
     pub blocks: Option<tive_core::layout::Layout>,
     /// The addresses of pages that are blocks of their own.
     pub pages: BTreeMap<String, String>,
+    /// Folders whose pages have cookies and sign-ins of their own.
+    pub own_logins: std::collections::BTreeSet<String>,
     /// The app that opens files; the first installed one if empty.
     pub editor: String,
     /// Shortcut id to keystroke, only where it differs from the default. An
@@ -172,6 +174,7 @@ impl Default for Prefs {
             terminal_height: 260.,
             blocks: None,
             pages: BTreeMap::new(),
+            own_logins: Default::default(),
             editor: String::new(),
             keys: BTreeMap::new(),
             agent: "pi".into(),

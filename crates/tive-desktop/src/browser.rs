@@ -548,11 +548,14 @@ impl Workspace {
     fn visit_in(&mut self, id: usize, address: &str, window: &mut Window, cx: &mut Context<Self>) {
         let Some(browser) = &mut self.browser else { return };
         let wishes = browser.wishes.clone();
+        let is_in = |tabs: &Tabs| tabs.all.iter().any(|tab| tab.id == id);
+        let folder = browser.tabs.iter().find(|(_, tabs)| is_in(tabs)).map(|(folder, _)| folder.clone());
+        let own = folder.filter(|folder| cx.global::<Prefs>().own_logins.contains(folder));
         let Some(tab) = browser.tabs.values_mut().flat_map(|tabs| &mut tabs.all).find(|tab| tab.id == id) else {
             return;
         };
         if tab.web.is_none() {
-            tab.web = Web::new(wishes, window).map(Rc::new);
+            tab.web = Web::new(wishes, own.as_deref(), window).map(Rc::new);
         }
         (tab.problem, tab.visit.loading) = (None, tab.web.is_some());
         browser.field(id).clone().update(cx, |input, cx| input.set_text(address, cx));
@@ -573,7 +576,9 @@ impl Workspace {
             Wish::Visit(address) => {
                 // Behind the one that is read, as in other browsers.
                 let Some(before) = browser.tabs.get(&browser.folder).map(|tabs| tabs.chosen) else { return };
-                let web = Web::new(browser.wishes.clone(), window);
+                let own =
+                    Some(browser.folder.as_str()).filter(|folder| cx.global::<Prefs>().own_logins.contains(*folder));
+                let web = Web::new(browser.wishes.clone(), own, window);
                 let id = browser.next_id;
                 browser.add(web);
                 if let Some(tabs) = browser.tabs.get_mut(&browser.folder) {
@@ -999,7 +1004,8 @@ impl Workspace {
         tabs.chosen = at;
         let tab = tabs.all.get_mut(at)?;
         if tab.web.is_none() {
-            tab.web = Web::new(wishes, window).map(Rc::new);
+            let own = Some(folder).filter(|folder| cx.global::<Prefs>().own_logins.contains(*folder));
+            tab.web = Web::new(wishes, own, window).map(Rc::new);
         }
         tab.problem = None;
         tab.visit.loading = true;
@@ -1098,6 +1104,45 @@ impl Workspace {
             .ok();
         })
         .detach();
+    }
+
+    /// Cookies and sign-ins of its own for the pages of this project, as for a second account, or
+    /// those that all others share. What is open loads anew.
+    pub fn toggle_own_logins(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !crate::panes::HAS_PROFILES {
+            return self.show_toast("Pages share their sign-ins on this system".into(), cx);
+        }
+        let Some(folder) = self.transcript.read(cx).replica.meta.cwd.clone() else { return };
+        let was = cx.global::<Prefs>().own_logins.contains(&folder);
+        let name = folder.trim_end_matches('/').rsplit('/').next().unwrap_or_default().to_owned();
+        let changed = folder.clone();
+        Prefs::change(cx, |prefs| {
+            if was {
+                prefs.own_logins.remove(&changed)
+            } else {
+                prefs.own_logins.insert(changed)
+            };
+        });
+        self.start_browser(window, cx);
+        let tabs = self.browser.as_mut().and_then(|browser| browser.tabs.get_mut(&folder));
+        let again: Vec<_> = tabs
+            .into_iter()
+            .flat_map(|tabs| &mut tabs.all)
+            .filter_map(|tab| {
+                tab.web.take()?;
+                Some((tab.id, tab.visit.address.clone())).filter(|(_, address)| !address.is_empty())
+            })
+            .collect();
+        for (id, address) in again {
+            self.visit_in(id, &address, window, cx);
+        }
+        self.show_toast(
+            match was {
+                true => format!("Pages of {name} share the sign-ins of the others again"),
+                false => format!("Pages of {name} have sign-ins of their own now"),
+            },
+            cx,
+        );
     }
 
     /// The user points at a thing on the page. What it is and what it looks like go into the message.

@@ -242,6 +242,7 @@ const GROUPS: [(&str, &[&str]); 5] = [
             "changes",
             "files",
             "browser",
+            "own-logins",
             "plugins",
             "new-tab",
             "terminal",

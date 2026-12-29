@@ -44,6 +44,7 @@ cat > "$app/Contents/Info.plist" <<PLIST
   <key>NSSupportsAutomaticGraphicsSwitching</key><true/>
   <!-- The browser shows pages being made, which rarely have a certificate. -->
   <key>NSCameraUsageDescription</key><string>A page in the browser asks for the camera.</string>
+  <key>NSCameraUsageDescription</key><string>A page in the browser asks for the camera.</string>
   <key>NSMicrophoneUsageDescription</key><string>A page in the browser, or dictation, asks for the microphone.</string>
   <key>NSAppTransportSecurity</key><dict>
     <key>NSAllowsLocalNetworking</key><true/>

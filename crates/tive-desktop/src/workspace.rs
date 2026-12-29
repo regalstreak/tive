@@ -1584,6 +1584,7 @@ impl Workspace {
                 }
             }))
             .on_action(cx.listener(|this, _: &SplitRight, window, cx| this.split_terminal(false, window, cx)))
+            .on_action(cx.listener(|this, _: &keys::OwnLogins, window, cx| this.toggle_own_logins(window, cx)))
             .on_action(cx.listener(|this, _: &keys::TypeInAll, window, cx| this.type_in_all(window, cx)))
             .on_action(cx.listener(|this, _: &SplitDown, window, cx| this.split_terminal(true, window, cx)))
             .on_action(cx.listener(|this, _: &NewTab, window, cx| this.new_tab(window, cx)))

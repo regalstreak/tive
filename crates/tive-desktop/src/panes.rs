@@ -14,21 +14,23 @@ use objc2::runtime::{AnyObject, Bool, NSObject, NSObjectProtocol, ProtocolObject
 use objc2::{AnyThread as _, DefinedClass as _, MainThreadOnly, Message as _, define_class, msg_send};
 use objc2_app_kit::{
     NSAlert, NSAlertFirstButtonReturn, NSBitmapImageFileType, NSBitmapImageRep, NSColor, NSEventModifierFlags, NSFont,
-    NSImage, NSModalResponse, NSModalResponseOK, NSOpenPanel, NSScrollView, NSTextField, NSTextView, NSView,
-    NSWindowOrderingMode, NSWorkspace,
+    NSImage, NSModalResponse, NSModalResponseOK, NSOpenPanel, NSScrollView, NSSecureTextField, NSTextField, NSTextView,
+    NSView, NSWindowOrderingMode, NSWorkspace,
 };
 use objc2_av_foundation::AVPlayer;
 use objc2_av_kit::{AVPlayerView, AVPlayerViewControlsStyle};
 use objc2_foundation::{
     NSArray, NSBundle, NSData, NSDictionary, NSError, NSHTTPURLResponse, NSPoint, NSRect, NSSize, NSString, NSURL,
-    NSURLRequest, NSURLResponse,
+    NSURLAuthenticationChallenge, NSURLAuthenticationMethodHTTPBasic, NSURLAuthenticationMethodHTTPDigest,
+    NSURLCredential, NSURLCredentialPersistence, NSURLRequest, NSURLResponse, NSURLSessionAuthChallengeDisposition,
+    NSUUID,
 };
 use objc2_pdf_kit::{PDFDocument, PDFView};
 use objc2_web_kit::{
     WKContentWorld, WKDownload, WKDownloadDelegate, WKFrameInfo, WKNavigation, WKNavigationAction,
     WKNavigationActionPolicy, WKNavigationDelegate, WKNavigationResponse, WKNavigationResponsePolicy, WKNavigationType,
     WKOpenPanelParameters, WKUIDelegate, WKUserScript, WKUserScriptInjectionTime, WKWebView, WKWebViewConfiguration,
-    WKWindowFeatures,
+    WKWebsiteDataStore, WKWindowFeatures,
 };
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 
@@ -273,6 +275,15 @@ pub struct Visit {
 /// Pages here are views of the system, not pictures from the bridge.
 pub const ARE_OURS: bool = true;
 
+/// A project can have cookies and sign-ins of its own.
+pub const HAS_PROFILES: bool = true;
+
+/// The same for the same folder, always.
+fn profile_of(folder: &str) -> Option<Retained<NSUUID>> {
+    let id = uuid::Uuid::new_v5(&uuid::Uuid::NAMESPACE_URL, format!("tive:{folder}").as_bytes());
+    NSUUID::initWithUUIDString(NSUUID::alloc(), &NSString::from_str(&id.to_string()))
+}
+
 /// The picture that stands in for a page while something floats over it. The view of the
 /// system would lie above that.
 pub fn page_field(web: &Rc<Web>) -> Option<gpui::AnyElement> {
@@ -352,6 +363,31 @@ fn ask(
     let ended = RcBlock::new(move |response: NSModalResponse| {
         let text = field.as_ref().map(|field| field.stringValue().to_string()).unwrap_or_default();
         done((response == NSAlertFirstButtonReturn).then_some(text));
+    });
+    alert.beginSheetModalForWindow_completionHandler(&window, Some(&ended));
+}
+
+/// A name and a password for a server. What is typed goes there and nowhere else.
+fn ask_who(page: &WKWebView, host: &str, wrong: bool, done: impl Fn(Option<(String, String)>) + 'static) {
+    let Some(window) = page.window() else { return done(None) };
+    let mtm = main_thread();
+    let alert = NSAlert::new(mtm);
+    alert.setMessageText(&NSString::from_str(&format!("{host} wants to know who you are")));
+    alert.setInformativeText(&NSString::from_str(if wrong { "That was not right. Try again." } else { "" }));
+    alert.addButtonWithTitle(&NSString::from_str("Sign in"));
+    alert.addButtonWithTitle(&NSString::from_str("Cancel"));
+    let name = NSTextField::textFieldWithString(&NSString::new(), mtm);
+    name.setPlaceholderString(Some(&NSString::from_str("Name")));
+    name.setFrame(rect(0., 32., 260., 24.));
+    let password = NSSecureTextField::initWithFrame(NSSecureTextField::alloc(mtm), rect(0., 0., 260., 24.));
+    password.setPlaceholderString(Some(&NSString::from_str("Password")));
+    let both = NSView::initWithFrame(NSView::alloc(mtm), rect(0., 0., 260., 56.));
+    both.addSubview(&name);
+    both.addSubview(&password);
+    alert.setAccessoryView(Some(&both));
+    let ended = RcBlock::new(move |response: NSModalResponse| {
+        let who = (name.stringValue().to_string(), password.stringValue().to_string());
+        done((response == NSAlertFirstButtonReturn).then_some(who));
     });
     alert.beginSheetModalForWindow_completionHandler(&window, Some(&ended));
 }
@@ -458,6 +494,38 @@ define_class!(
                 let why = error.localizedDescription().to_string();
                 self.ivars().wishes.unbounded_send(Wish::Failed(page.retain(), why)).ok();
             }
+        }
+
+        /// A name and a password that the server itself asks for, before there is a page.
+        #[unsafe(method(webView:didReceiveAuthenticationChallenge:completionHandler:))]
+        fn sign_in(
+            &self,
+            page: &WKWebView,
+            challenge: &NSURLAuthenticationChallenge,
+            decide: &DynBlock<dyn Fn(NSURLSessionAuthChallengeDisposition, *mut NSURLCredential)>,
+        ) {
+            use NSURLSessionAuthChallengeDisposition as How;
+            let space = challenge.protectionSpace();
+            // SAFETY: Names that the system has, on the main thread.
+            let known = unsafe { [NSURLAuthenticationMethodHTTPBasic, NSURLAuthenticationMethodHTTPDigest] };
+            let is_ours = known.iter().any(|kind| space.authenticationMethod().isEqualToString(kind));
+            if !is_ours {
+                // Such as whether its certificate holds: as the system does it.
+                return decide.call((How::PerformDefaultHandling, std::ptr::null_mut()));
+            }
+            let decide = decide.copy();
+            let wrong = challenge.previousFailureCount() > 0;
+            let host = format!("{}:{}", space.host(), space.port());
+            ask_who(page, &host, wrong, move |who| match who {
+                Some((name, password)) => {
+                    let (name, password) = (NSString::from_str(&name), NSString::from_str(&password));
+                    let persistence = NSURLCredentialPersistence::ForSession;
+                    let who = NSURLCredential::credentialWithUser_password_persistence(&name, &password, persistence);
+                    decide.call((How::UseCredential, Retained::as_ptr(&who).cast_mut()));
+                }
+                // The page says itself that one is not let in.
+                None => decide.call((How::PerformDefaultHandling, std::ptr::null_mut())),
+            });
         }
 
         #[unsafe(method(webViewWebContentProcessDidTerminate:))]
@@ -644,10 +712,16 @@ impl Web {
     /// It ends when it is dropped.
     pub fn close(&self) {}
 
-    pub fn new(wishes: UnboundedSender<Wish>, window: &Window) -> Option<Self> {
+    /// With `own`, the cookies and sign-ins of that folder alone.
+    pub fn new(wishes: UnboundedSender<Wish>, own: Option<&str>, window: &Window) -> Option<Self> {
         // SAFETY: On the main thread, with a configuration of its own.
         let configuration = unsafe {
             let configuration = WKWebViewConfiguration::new(main_thread());
+            let profile = own.filter(|_| objc2::available!(macos = 14.0)).and_then(profile_of);
+            if let Some(profile) = profile {
+                let store = WKWebsiteDataStore::dataStoreForIdentifier(&profile, main_thread());
+                configuration.setWebsiteDataStore(&store);
+            }
             // Only a click opens another tab.
             configuration.preferences().setJavaScriptCanOpenWindowsAutomatically(false);
             configuration.preferences().setElementFullscreenEnabled(true);

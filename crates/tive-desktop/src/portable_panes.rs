@@ -115,6 +115,9 @@ pub struct Visit {
 /// Pages here are pictures from the bridge, whose own browser has them.
 pub const ARE_OURS: bool = false;
 
+/// The bridge has one profile for all.
+pub const HAS_PROFILES: bool = false;
+
 /// A page that another one opened: the bridge lists it by itself.
 pub struct Page;
 
@@ -204,7 +207,7 @@ impl Viewer {
 }
 
 impl Web {
-    pub fn new(wishes: UnboundedSender<Wish>, _: &Window) -> Option<Self> {
+    pub fn new(wishes: UnboundedSender<Wish>, _: Option<&str>, _: &Window) -> Option<Self> {
         let web = Self::empty(wishes);
         web.wishes.unbounded_send(Wish::Tell(json!({"type": "page_open", "id": web.asked}))).ok();
         Some(web)
