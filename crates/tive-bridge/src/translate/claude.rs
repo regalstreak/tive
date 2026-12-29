@@ -47,6 +47,12 @@ pub struct Claude {
     /// It took on the memory of the chat that this one goes on from.
     #[serde(default)]
     knows: bool,
+    /// It writes or thinks, and no tool is part of that yet.
+    #[serde(default)]
+    writes: bool,
+    /// It was told something that has it break off what it writes, and goes on with that.
+    #[serde(default)]
+    breaks_off: bool,
 }
 
 impl Claude {
@@ -65,6 +71,8 @@ impl Claude {
             waiting: HashMap::new(),
             background: HashMap::new(),
             streamed: false,
+            writes: false,
+            breaks_off: false,
         }
     }
 
@@ -308,7 +316,12 @@ impl Claude {
         let usage = line["modelUsage"].as_object().into_iter().flat_map(|models| models.values());
         let size = usage.filter_map(|model| model["contextWindow"].as_u64()).max();
         out.usage(None, size, line["total_cost_usd"].as_f64());
+        self.writes = false;
         let interrupted = string(line, "terminal_reason").is_some_and(|why| why.starts_with("aborted"));
+        // It is not done, but on its way to what it was told meanwhile.
+        if std::mem::take(&mut self.breaks_off) && interrupted {
+            return out.end_message();
+        }
         if line["is_error"] == true && !interrupted {
             let errors = line["errors"].as_array().into_iter().flatten().filter_map(Value::as_str);
             let error = string(line, "result").map(str::to_owned).filter(|text| !text.is_empty());
@@ -438,10 +451,18 @@ impl Translate for Claude {
                     })
                     .collect();
                 content.push(json!({"type": "text", "text": told(command, self.knows)}));
-                out.write.push(json!({"type": "user", "message": {"role": "user", "content": content},
-                    "parent_tool_use_id": null, "session_id": self.native()}));
+                let mut line = json!({"type": "user", "message": {"role": "user", "content": content},
+                    "parent_tool_use_id": null, "session_id": self.native()});
+                // Otherwise it hears of it once it has written all it wanted to. A tool at
+                // work would be ended by this, and it hears of it after that anyway.
+                if self.writes && self.tools.is_empty() {
+                    line["priority"] = "now".into();
+                    self.breaks_off = true;
+                }
+                out.write.push(line);
             }
             "abort" => {
+                self.breaks_off = false;
                 self.asks.clear();
                 self.control(json!({"subtype": "interrupt"}), command.clone(), out);
             }
@@ -534,6 +555,7 @@ impl Translate for Claude {
                 match string(event, "type") {
                     Some("message_start") => {
                         self.streamed = false;
+                        self.writes = true;
                         // It went on by itself with a message that was waiting.
                         if !std::mem::replace(&mut self.active, true) {
                             out.start_turn();
@@ -552,7 +574,11 @@ impl Translate for Claude {
                             out.think(text);
                         }
                     }
-                    Some("message_stop") => out.end_message(),
+                    Some("content_block_start") if event["content_block"]["type"] == "tool_use" => self.writes = false,
+                    Some("message_stop") => {
+                        self.writes = false;
+                        out.end_message();
+                    }
                     _ => {}
                 }
             }

@@ -526,6 +526,12 @@ shell command, it falls under whatever the agent has to ask for before it runs o
 - **Pages** cannot change what an agent reads: scripts of ours run in a world of their own.
   Only `eval` runs in that of the page.
 
+## 5s. Being heard while an agent writes
+
+Claude Code hears a message only once it has written all it wanted to, unless that has `priority: "now"`. It gets
+that while it writes or thinks, but not while a tool runs or is asked for, as it would end the tool. It then ends the
+turn as aborted and begins another by itself; `breaks_off` keeps the first from looking like the end.
+
 ## 5r. Git beyond a commit (`git/parts.rs`, `git/past.rs`)
 
 Commands: `stage {path?, lines?, on}`, `git_log {skip}`, `commit_files {commit}`, `uncommit`, `put_aside {title?}`,

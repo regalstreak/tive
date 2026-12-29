@@ -298,6 +298,58 @@ fn a_chat_in_which_nothing_was_said_is_started_again() {
 }
 
 #[test]
+fn claude_breaks_off_what_it_writes_to_hear_the_user_but_never_a_tool() {
+    let event = |event: Value| json!({"type": "stream_event", "event": event});
+    let says = |text: &str| event(json!({"type": "content_block_delta", "delta": {"text": text}}));
+    let start = || event(json!({"type": "message_start", "message": {}}));
+    let ends = |why: &str| json!({"type": "result", "subtype": "success", "terminal_reason": why, "result": ""});
+    let settled = |out: &Out| out.events.iter().filter(|event| event["type"] == "agent_settled").count();
+    let begin = || {
+        let (mut claude, mut out) = (launch("claude", Access::Full).translator().unwrap(), Out::default());
+        claude.start(&mut out);
+        let ready = json!({"subtype": "success", "request_id": "tive_1", "response": {}});
+        claude.output(&json!({"type": "control_response", "response": ready}), &mut out);
+        claude.command(&json!({"type": "prompt", "message": "a story"}), &mut out);
+        assert!(out.write.last().unwrap()["priority"].is_null());
+        (claude, out)
+    };
+    let more = json!({"type": "prompt", "message": "stop"});
+
+    let (mut claude, mut out) = begin();
+    [start(), says("Once upon")].iter().for_each(|line| claude.output(line, &mut out));
+    claude.command(&more, &mut out);
+    assert_eq!(out.write.last().unwrap()["priority"], "now");
+    claude.output(&ends("aborted_streaming"), &mut out);
+    assert_eq!(settled(&out), 0, "it goes on with what it was told");
+    [start(), says("ok"), ends("completed")].iter().for_each(|line| claude.output(line, &mut out));
+    assert_eq!(settled(&out), 1);
+
+    // The user stops it instead, or it was done just before it heard.
+    for (stops, why) in [(true, "aborted_streaming"), (false, "completed")] {
+        let (mut claude, mut out) = begin();
+        claude.output(&start(), &mut out);
+        claude.command(&more, &mut out);
+        if stops {
+            claude.command(&json!({"type": "abort"}), &mut out);
+        }
+        claude.output(&ends(why), &mut out);
+        assert_eq!(settled(&out), 1, "{why}");
+    }
+
+    // What runs is not ended for it.
+    let (mut claude, mut out) = begin();
+    let tool = json!({"type": "tool_use", "id": "t", "name": "Bash", "input": {"command": "make"}});
+    claude.output(&start(), &mut out);
+    claude.output(&event(json!({"type": "content_block_start", "content_block": tool})), &mut out);
+    claude.command(&more, &mut out);
+    assert!(out.write.last().unwrap()["priority"].is_null());
+    claude.output(&json!({"type": "assistant", "message": {"content": [tool]}}), &mut out);
+    claude.output(&event(json!({"type": "message_stop"})), &mut out);
+    claude.command(&more, &mut out);
+    assert!(out.write.last().unwrap()["priority"].is_null());
+}
+
+#[test]
 fn claude_tells_of_commands_in_the_background() {
     let mut claude = launch("claude", Access::Full).translator().unwrap();
     let mut out = Out::default();
