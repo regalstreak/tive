@@ -76,6 +76,8 @@ pub enum Choice {
     Tab(usize),
     /// A block that runs and is nowhere yet, by what a layout calls it.
     Unseen(String),
+    /// One with nothing to see: its id and title.
+    Quiet(String, String),
     File(String),
     SavedTab(String),
     /// A view of a plugin.
@@ -389,9 +391,14 @@ impl Workspace {
                 all.extend(self.unseen(cx).into_iter().map(|card| {
                     let icon = match &*card.kind {
                         "terminal" => "terminal",
-                        "page" => "globe",
+                        "page" | "forward" => "globe",
+                        "copy" => "copy",
                         _ => "puzzle",
                     };
+                    if matches!(&*card.kind, "forward" | "copy") {
+                        let how = card.progress.map_or_else(|| "goes on".into(), |part| format!("{part}%"));
+                        return item(card.title.clone(), how, icon, Choice::Quiet(card.id, card.title));
+                    }
                     let detail =
                         if card.state == "open" { "not shown".into() } else { format!("not shown · {}", card.state) };
                     item(card.title, detail, icon, Choice::Unseen(card.place))
@@ -1044,6 +1051,7 @@ impl Workspace {
                 self.go_to_block(&id, window, cx);
                 self.tools_shown(window, cx);
             }
+            Choice::Quiet(id, title) => self.show_toast_end(title, id, cx),
             Choice::Unseen(id) => {
                 let from = self.blocks.layout.tab().blocks().first().cloned();
                 let spot = from.map_or(Spot::Edge(Side::Left), |from| Spot::Beside(from, Side::Right));

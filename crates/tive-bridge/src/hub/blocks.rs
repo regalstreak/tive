@@ -111,6 +111,7 @@ impl State {
             page["activity"] = page["address"].take();
             page
         }));
+        all.extend(self.quiets.cards().filter(|one| Some(text_of(one, "folder")) == here));
         let views = self.plugins.views()["views"].take();
         let views = views.as_array().into_iter().flatten().filter(|view| Some(text_of(view, "folder")) == here);
         all.extend(views.map(|view| {
@@ -431,6 +432,9 @@ impl State {
     fn close_block(&mut self, conn: u64, block: &str) {
         if self.pages.has(block) {
             return self.command(conn, json!({"type": "page_close", "page": block}), false);
+        }
+        if self.end_quiet(block) {
+            return;
         }
         if self.board.has(block) {
             // It goes from wherever it is, which every device hears.

@@ -95,6 +95,8 @@ enum ToastAct {
     UndoClose,
     /// Programs in terminals may always tell what they have to say.
     AllowNotices,
+    /// Ends something that goes on unseen, by its id.
+    End(String),
     /// All of a project, by its folder.
     UndoProject(String),
 }
@@ -787,6 +789,11 @@ impl Workspace {
     /// A terminal was closed, and can come back.
     pub fn show_closed(&mut self, id: String, name: &str, cx: &mut Context<Self>) {
         self.show_toast_with(format!("Closed {name}"), Some(ToastAct::Reopen(id)), cx);
+    }
+
+    /// Something that goes on with nothing to see, which can be ended.
+    pub fn show_toast_end(&mut self, title: String, id: String, cx: &mut Context<Self>) {
+        self.show_toast_with(title, Some(ToastAct::End(id)), cx);
     }
 
     pub fn show_toast_undo(&mut self, text: String, cx: &mut Context<Self>) {
@@ -2093,6 +2100,7 @@ impl Render for Workspace {
                 .children(act.map(|act| {
                     let label = match act {
                         ToastAct::Copy(_) => "Copy",
+                        ToastAct::End(_) => "End it",
                         ToastAct::AllowNotices => "Allow notices of programs",
                         _ => "Undo",
                     };
@@ -2111,6 +2119,9 @@ impl Render for Workspace {
                                     this.request(json!({"type": "settings_set", "programsTell": true}), cx);
                                 }
                                 ToastAct::UndoClose => this.undo_close(None, window, cx),
+                                ToastAct::End(id) => {
+                                    this.request(json!({"type": "block_close", "block": id}), cx);
+                                }
                                 ToastAct::UndoProject(folder) => {
                                     this.request(json!({"type": "undo", "folder": folder}), cx);
                                 }

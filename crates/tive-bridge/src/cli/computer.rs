@@ -254,6 +254,12 @@ pub async fn copy(mut words: Words, out: &Out) -> anyhow::Result<()> {
     let to = At::parse(&to);
     let from: Vec<_> = words.0.iter().map(|word| At::parse(word)).collect();
     let mut ways = Ways::default();
+    let first = from.first().map(|from| match from {
+        At::Here(path) => path.display().to_string(),
+        At::There(name, path) => format!("{name}:{path}"),
+    });
+    let more = if from.len() > 1 { format!(" and {} more", from.len() - 1) } else { String::new() };
+    super::quiet::start("copy", format!("Copy {}{more}", first.unwrap_or_default()));
     let mut made = Vec::new();
     for from in from {
         let what = match (&from, &to) {
@@ -332,12 +338,16 @@ async fn answered<R: AsyncRead + Unpin>(stream: &mut R) -> anyhow::Result<impl F
 
 /// Shows how far it is, to a person who waits.
 fn progress(size: u64, out: &Out) -> impl FnMut(u64) + use<> {
+    let mut last = 0;
     let shows = !out.json && std::io::IsTerminal::is_terminal(&std::io::stderr()) && size > 4 << 20;
     let mut told = std::time::Instant::now();
     move |done| {
+        let part = (done.min(size) * 100).checked_div(size).unwrap_or(100);
+        if std::mem::replace(&mut last, part) != part {
+            super::quiet::says(None, Some(part));
+        }
         if shows && (told.elapsed() > Duration::from_millis(200) || done >= size) {
             told = std::time::Instant::now();
-            let part = (done.min(size) * 100).checked_div(size).unwrap_or(100);
             eprint!("\r{part:>3}% of {} MB{}", size >> 20, if done >= size { "\r\x1b[K" } else { " " });
         }
     }
@@ -478,6 +488,7 @@ pub async fn forward(mut words: Words, out: &Out) -> anyhow::Result<()> {
         out.line(format!("port {first} is in use here, so another one stands in for it"));
     }
     out.line(format!("http://localhost:{here} leads to port {there} of {}, until Ctrl-C", far.computer.name));
+    super::quiet::start("forward", format!("localhost:{here} to {}:{there}", far.computer.name));
     watch(far, out).await
 }
 

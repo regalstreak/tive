@@ -168,3 +168,36 @@ fn the_memory_of_a_block_is_known_and_too_much_is_told() {
     answer(&mut app, json!({"type": "costs", "cwd": folder}));
     assert!(text(&app.wait_type(from, "block_heavy"), "text").contains("“big” uses"));
 }
+
+#[test]
+fn what_has_nothing_to_see_is_a_block_as_long_as_its_program() {
+    let bridge = Bridge::start();
+    let folder = bridge.project("a");
+    let mut app = bridge.connect();
+    let mut program = bridge.connect();
+    let opened = answer(
+        &mut program,
+        json!({"type": "quiet_open", "cwd": folder, "kind": "forward", "title": "localhost:3000 to mini:3000"}),
+    );
+    let id = text(&opened, "block").to_owned();
+    program.send(json!({"type": "quiet_says", "block": id, "detail": "used by one", "progress": 40}));
+    // Nobody else says how it goes.
+    app.send(json!({"type": "quiet_says", "block": id, "progress": 99}));
+    let listed = |app: &mut Client| card(&answer(app, json!({"type": "blocks", "cwd": folder})), &id).cloned();
+    assert_eq!(listed(&mut program).unwrap()["progress"], 40);
+    let one = listed(&mut app).unwrap();
+    assert_eq!((text(&one, "kind"), text(&one, "state"), &one["progress"]), ("forward", "working", &json!(40)));
+    let from = program.mark();
+    answer(&mut app, json!({"type": "block_call", "cwd": folder, "block": id, "method": "close"}));
+    assert_eq!(program.wait_type(from, "quiet_end")["block"], id);
+    assert!(listed(&mut app).is_none());
+    // One whose program is gone is gone.
+    answer(&mut program, json!({"type": "quiet_open", "cwd": folder, "kind": "copy", "title": "Copy dist"}));
+    drop(program);
+    let end = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    while !answer(&mut app, json!({"type": "blocks", "cwd": folder}))["blocks"].as_array().unwrap().is_empty() {
+        assert!(std::time::Instant::now() < end);
+    }
+    let odd = answer(&mut app, json!({"type": "quiet_open", "cwd": folder, "kind": "terminal", "title": "x"}));
+    assert_eq!(odd["type"], "error");
+}

@@ -24,6 +24,8 @@ pub(super) struct Kind {
     pub icon: &'static str,
     /// There is one in every project, which is called like its kind.
     pub is_tool: bool,
+    /// There is nothing of it to see. It goes on, and can be ended.
+    pub is_quiet: bool,
     pub methods: &'static [Method],
     /// What `events_follow` tells of it.
     pub events: &'static [&'static str],
@@ -48,6 +50,7 @@ const KINDS: &[Kind] = &[
         about: "a chat with an agent",
         icon: "chat",
         is_tool: false,
+        is_quiet: false,
         methods: &[
             method("read", "what it said last", &[], ("block_text", "block")),
             method("tell", "says something to it", &[("text", "what to say")], ("block_tell", "block")),
@@ -61,6 +64,7 @@ const KINDS: &[Kind] = &[
         about: "a terminal, or a command that runs in one",
         icon: "terminal",
         is_tool: false,
+        is_quiet: false,
         methods: &[
             method(
                 "read",
@@ -90,6 +94,7 @@ const KINDS: &[Kind] = &[
         about: "a web page",
         icon: "globe",
         is_tool: false,
+        is_quiet: false,
         methods: &[
             Method {
                 fixed: &[("lead", "true")],
@@ -105,6 +110,7 @@ const KINDS: &[Kind] = &[
         about: "what a plugin shows; it has the methods of its plugin as well",
         icon: "puzzle",
         is_tool: false,
+        is_quiet: false,
         methods: &[
             method("read", "what it shows, in words", &[], ("view_text", "view")),
             method("close", "closes it", &[], ("view_close", "view")),
@@ -113,10 +119,29 @@ const KINDS: &[Kind] = &[
         events: ALWAYS,
     },
     Kind {
+        name: "forward",
+        about: "a port that leads to another computer",
+        icon: "globe",
+        is_tool: false,
+        is_quiet: true,
+        methods: &[CLOSE],
+        events: ALWAYS,
+    },
+    Kind {
+        name: "copy",
+        about: "files on their way",
+        icon: "files",
+        is_tool: false,
+        is_quiet: true,
+        methods: &[CLOSE],
+        events: ALWAYS,
+    },
+    Kind {
         name: "files",
         about: "the files of the project",
         icon: "folder",
         is_tool: true,
+        is_quiet: false,
         methods: &[
             method("list", "what is in a folder", &[("path", "from the project")], ("list_files", "")),
             method("read", "a file as text", &[("path", "from the project")], ("read_file", "")),
@@ -125,10 +150,23 @@ const KINDS: &[Kind] = &[
         events: &[],
     },
     Kind {
+        name: "chats",
+        about: "the list of all chats",
+        icon: "chat",
+        is_tool: true,
+        is_quiet: false,
+        methods: &[
+            method("list", "all of them, the latest first", &[], ("list_sessions", "")),
+            method("find", "where something was said", &[("query", "what")], ("search", "")),
+        ],
+        events: &[],
+    },
+    Kind {
         name: "changes",
         about: "what is not committed, the pull request and its checks",
         icon: "changes",
         is_tool: true,
+        is_quiet: false,
         methods: &[
             method("read", "which files changed", &[("scope", "turn for the last turn only")], ("changes", "")),
             method("diff", "what changed in a file", &[("path", "the file")], ("diff", "")),
@@ -136,12 +174,21 @@ const KINDS: &[Kind] = &[
         ],
         events: &[],
     },
-    Kind { name: "browser", about: "web pages behind tabs", icon: "globe", is_tool: true, methods: &[], events: &[] },
+    Kind {
+        name: "browser",
+        about: "web pages behind tabs",
+        icon: "globe",
+        is_tool: true,
+        is_quiet: false,
+        methods: &[],
+        events: &[],
+    },
     Kind {
         name: "plugins",
         about: "the plugins there are",
         icon: "puzzle",
         is_tool: true,
+        is_quiet: false,
         methods: &[method("list", "which there are, and what each can do", &[], ("plugins", ""))],
         events: &[],
     },
@@ -181,7 +228,7 @@ fn say(method: &Method) -> Value {
 /// All kinds, for whoever wants to offer or describe them.
 pub(super) fn wire() -> Value {
     let all = KINDS.iter().map(|kind| {
-        json!({"kind": kind.name, "about": kind.about, "icon": kind.icon, "tool": kind.is_tool,
+        json!({"kind": kind.name, "about": kind.about, "icon": kind.icon, "tool": kind.is_tool, "quiet": kind.is_quiet,
             "methods": methods(kind), "events": kind.events})
     });
     all.collect()

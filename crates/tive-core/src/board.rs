@@ -24,6 +24,9 @@ pub struct Card {
     pub by: Option<String>,
     /// Of a chat its agent, of a view its plugin.
     pub agent: Option<String>,
+    /// What it does now, and how far it is, of a hundred.
+    pub activity: Option<String>,
+    pub progress: Option<u64>,
     /// Of a web page.
     pub address: Option<String>,
     /// It is somewhere in the layout of its project. It runs either way.

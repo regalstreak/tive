@@ -198,7 +198,8 @@ impl Workspace {
         let board = home.map(|home| &home.transcript.read(cx).replica.board);
         let cards = board.into_iter().flat_map(|board| board.of(&folder));
         let is_unseen = |card: &&tive_core::board::Card| {
-            matches!(&*card.kind, "terminal" | "view" | "page") && !self.blocks.layout.has(&card.place)
+            matches!(&*card.kind, "terminal" | "view" | "page" | "forward" | "copy")
+                && !self.blocks.layout.has(&card.place)
         };
         cards.filter(is_unseen).cloned().collect()
     }

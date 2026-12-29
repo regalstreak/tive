@@ -23,6 +23,7 @@ pub mod help;
 mod moving;
 mod out;
 mod plugin;
+mod quiet;
 mod returns;
 mod say;
 mod secret;

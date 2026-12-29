@@ -176,7 +176,7 @@ impl State {
         for folder in folders.iter().filter(|folder| is_wanted(folder)) {
             let here = placed.get(folder).unwrap_or(&nothing);
             for tool in kinds::tools() {
-                all.push(json!({"id": tool.name, "place": tool.name, "kind": tool.name, "title": capital(tool.name),
+                all.push(json!({"id": tool.name, "place": tool.name, "kind": tool.name, "title": if tool.name == "chats" { "List of chats".into() } else { capital(tool.name) },
                     "state": "open", "project": folder, "shown": here.contains(tool.name)}));
             }
         }

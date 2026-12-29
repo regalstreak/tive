@@ -197,6 +197,7 @@ impl State {
                 "folder": page["folder"], "address": page["address"]}));
         }
         all.extend(self.board.cards());
+        all.extend(self.quiets.cards());
         let views = self.plugins.views()["views"].take();
         for view in views.as_array().into_iter().flatten() {
             all.push(json!({"id": view["id"], "kind": "view", "title": view["title"], "state": view["state"],
@@ -238,6 +239,10 @@ impl State {
             .or_else(|| in_folder(self.pages.wire(), "pages"))
             .or_else(|| in_folder(self.plugins.views(), "views"))
             .or_else(|| self.board.project_of(id))
+            .or_else(|| {
+                let card = self.quiets.cards().find(|card| text_of(card, "id") == id)?;
+                Some(PathBuf::from(text_of(&card, "folder")))
+            })
             // Closed a moment ago, and still running.
             .or_else(|| self.shells.project_of(id))
     }

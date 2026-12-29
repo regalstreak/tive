@@ -23,6 +23,7 @@ mod moving;
 mod notice;
 mod programs;
 mod prompts;
+mod quiet;
 mod report;
 mod returns;
 mod roster;
@@ -755,6 +756,8 @@ struct State {
     /// What was closed in each project, latest last.
     undo: undo::Undo,
     costs: costs::Costs,
+    /// Blocks with nothing to see.
+    quiets: quiet::Quiets,
     /// Heartbeats so far.
     beats: u64,
     prompts: prompts::Prompts,
@@ -898,6 +901,7 @@ pub async fn run(config: Config) -> anyhow::Result<()> {
         layouts: layouts::Layouts::load(&config.state_dir),
         undo: undo::Undo::default(),
         costs: costs::Costs::default(),
+        quiets: quiet::Quiets::default(),
         beats: 0,
         board: board::Board::load(config.state_dir.join("blocks.json")),
         prompts: prompts::Prompts::load(config.state_dir.join("prompts.json")),
@@ -1116,6 +1120,7 @@ impl State {
                 self.plugins.disconnected(conn);
                 self.events.forget(conn);
                 self.board.forget(conn);
+                self.quiets.disconnected(conn);
                 self.keys.forget(conn);
                 self.secrets_left(conn);
                 self.attention_left(conn);
@@ -3738,6 +3743,7 @@ impl State {
         let about = text_of(&command, "block").to_owned();
         let is_other = self.shells.has(&about)
             || self.board.has(&about)
+            || self.quiets.has(&about)
             || self.pages.has(&about)
             || self.plugins.has(&about)
             || kind == "block_call";
@@ -3750,6 +3756,7 @@ impl State {
             || self.client_command(conn, &command)
             || self.returns_command(conn, &command)
             || self.costs_command(conn, &command)
+            || self.quiet_command(conn, &command)
             || self.prompt_command(conn, &command)
             || self.comment_command(conn, &command)
             || self.watch_command(conn, &command)

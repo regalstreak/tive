@@ -873,6 +873,8 @@ are gathered; web pages that apps show are kept here, in `blocks.json`, with the
   into the frame that does it anyway, and goes through the same questions to the user; what a view
   does not know goes to its plugin. `block_open {kind, ..}` opens any kind, `hidden` without showing it.
   An agent reaches what is in its project or what it started. `tive call ID` says what one can do.
+- **With nothing to see** (`hub/quiet.rs`): `tive forward` and `tive copy` are blocks as well (`quiet_open`, `quiet_says`), for as
+  long as the connection of their program, and closing them asks it to end.
 - `hello` has `can`, a list of what this bridge knows and older ones do not. An app asks
   `Replica::can` before it uses such a thing, and does as before without it.
 
