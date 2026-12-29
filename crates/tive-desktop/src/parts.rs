@@ -600,7 +600,7 @@ impl Parts {
     ) -> AnyElement {
         let id = text(part, "block").to_owned();
         let size = gpui::size(px(self.width), px(part["height"].as_f64().unwrap_or(260.) as f32));
-        let inner = self.held(&id, size, theme, window, cx);
+        let inner = self.held(&id, size, true, theme, window, cx);
         let title = some(part, "title").map(|title| {
             let title = div().truncate().text_size(ui::words(12.)).text_color(theme.muted).child(title.to_owned());
             title.flex_none().px(px(11.)).pt(px(8.)).pb(px(2.))
@@ -616,12 +616,13 @@ impl Parts {
         &mut self,
         id: &str,
         size: gpui::Size<Pixels>,
+        is_free: bool,
         theme: &Theme,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let by = self.view.clone();
-        let drawn = self.page.update(cx, |page, cx| page.render_held(&by, id, size, theme, window, cx));
+        let drawn = self.page.update(cx, |page, cx| page.render_held(&by, id, size, is_free, theme, window, cx));
         drawn.unwrap_or_else(|_| div().into_any_element())
     }
 

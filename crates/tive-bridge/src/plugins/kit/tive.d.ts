@@ -185,8 +185,10 @@ declare module "tive" {
     openLink(url: string): Promise<unknown>;
     copy(text: string): Promise<unknown>;
     openFile(path: string, options?: { with?: string }): Promise<{ with: string }>;
-    /** With `show: false` it is only made, to lie in this view as `ui.block("view:" + id)`. */
-    openView(name?: string, params?: object, plugin?: string, options?: { show?: boolean }): Promise<{ view: string }>;
+    /** Where it shows; a phone makes a page of all of them. With `show: false` it is only made, to lie in this view as `ui.block("view:" + id)`. */
+    openView(name?: string, params?: object, plugin?: string, options?: { show?: false | "beside" | "float" | "tab" | "window" }): Promise<{ view: string }>;
+    /** Closes this view, as a window does once it has done its work. */
+    close(): Promise<unknown>;
     /** Whatever `tive api` lists, about this project: `view.tive("terminal_text", { terminal: id })`. */
     tive(method: string, params?: object): Promise<any>;
     /** What there is in this project. `block` is what `ui.block` and `draw.block` take. */

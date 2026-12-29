@@ -904,6 +904,7 @@ impl Workspace {
                 Some(Block::Page(key)) => Some(key),
                 _ => None,
             })
+            .chain(self.held.pages(None))
             .collect();
         if out.is_empty() && self.browser.as_ref().is_none_or(|browser| browser.out.is_empty()) {
             return;
@@ -1489,6 +1490,44 @@ impl Workspace {
         let Some(tab) = browser.by_key(key) else { return div().into_any_element() };
         let (bar, body) = self.page_parts(browser, tab, None, theme, cx);
         div().size_full().flex().flex_col().child(bar).child(body).into_any_element()
+    }
+
+    /// A page that lies in a view: itself where nothing is above it and all of it is in sight, and
+    /// else its picture, as those of the system lie above all that we draw.
+    pub fn render_held_page(&self, key: &str, is_free: bool, theme: &Theme, cx: &Context<Self>) -> Option<AnyElement> {
+        let tab = self.browser.as_ref()?.by_key(key)?;
+        let web = tab.web.clone().filter(|_| tab.has_page())?;
+        let whole = self.held.page(key)?;
+        #[cfg(mac)]
+        let picture = {
+            if whole.get() {
+                web.stop_glancing();
+            }
+            web.glance().filter(|_| !whole.get())
+        };
+        #[cfg(not(mac))]
+        let picture = None::<std::sync::Arc<gpui::RenderImage>>;
+        let (drawn, page) = (web.clone(), cx.entity().downgrade());
+        let place = canvas(
+            move |bounds, window, _| {
+                let sight = window.content_mask().bounds.dilate(px(1.));
+                let is_whole = is_free && sight.intersect(&bounds) == bounds;
+                if cfg!(mac) {
+                    let zoom = window.zoomed_by();
+                    let real = Bounds::new(bounds.origin.map(|at| at * zoom), bounds.size.map(|side| side * zoom));
+                    web.place_zoomed(real, zoom, window);
+                } else {
+                    web.place(bounds, window);
+                }
+                if whole.replace(is_whole) != is_whole {
+                    window.on_next_frame(move |_, cx| drop(page.update(cx, |_, cx| cx.notify())));
+                }
+            },
+            |_, (), _, _| {},
+        );
+        let picture = picture.map(|picture| gpui::img(picture).absolute().inset_0().size_full());
+        let body = div().size_full().relative().bg(theme.canvas).child(place.size_full()).children(picture);
+        Some(body.children(crate::panes::page_field(&drawn)).into_any_element())
     }
 
     /// Instead of an empty page: what runs here.

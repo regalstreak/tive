@@ -10,6 +10,7 @@ use gpui::{
 };
 use serde_json::{Value, json};
 use tive_core::gate::{self, Gate, Way};
+use tive_core::layout::{Rect, Side, Spot};
 use tive_core::parts::{OpenView, Plugin};
 
 use crate::blocks::Block;
@@ -101,6 +102,31 @@ impl Workspace {
         self.keep_layout(cx);
         self.tools_shown(window, cx);
         cx.notify();
+    }
+
+    /// Where a plugin wants it: above the others, in a tab, or in a window of its own.
+    fn show_view_at(&mut self, id: &str, at: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let block = Block::View(id.to_owned()).id();
+        if !["float", "tab", "window"].contains(&at) || self.blocks.layout.has(&block) {
+            return self.show_view(id, window, cx);
+        }
+        if at == "float" {
+            let middle = Rect { x: 0.3, y: 0.18, w: 0.4, h: 0.56 };
+            self.blocks.layout.place(&block, &Spot::Float(middle));
+            self.choose_block(&block, window, cx);
+            return self.tools_shown(window, cx);
+        }
+        let before = self.blocks.layout.active();
+        let tab = self.blocks.layout.add_tab("");
+        self.blocks.layout.place(&block, &Spot::Edge(Side::Right));
+        self.keep_layout(cx);
+        if at == "window" {
+            let sid = self.transcript.read(cx).replica.open.clone();
+            crate::open_window_at(sid, self.computer.clone(), tab, cx);
+            // Here one goes on where one was. The new tab came behind it.
+            return self.show_tab(before, window, cx);
+        }
+        self.show_tab(tab, window, cx);
     }
 
     /// The tool as one left it, or what there is to open.
@@ -243,7 +269,7 @@ impl Workspace {
             return;
         }
         match frame["type"].as_str().unwrap_or_default() {
-            "view_opened" => self.show_view(&text("view"), window, cx),
+            "view_opened" => self.show_view_at(&text("view"), &text("at"), window, cx),
             "file_opened" => match frame["view"].as_str() {
                 Some(view) => self.show_view(view, window, cx),
                 None => self.show_file_elsewhere(frame, window, cx),

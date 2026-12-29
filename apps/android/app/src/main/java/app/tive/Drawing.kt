@@ -555,12 +555,13 @@ fun HeldInside(of: Part, modifier: Modifier) {
         "terminal" -> (shell?.label ?: "Terminal") to "terminal"
         "page" -> "Page" to "globe"
         "chat" -> (store.sessions.firstOrNull { it.sid == id }?.title ?: "Chat") to "chat"
+        "file" -> id.substringAfterLast('/') to "file"
         else -> of.text("title") to "puzzle"
     }
-    val there = shell != null || kind == "chat"
+    val there = shell != null || kind == "chat" || kind == "file"
     Column(
         modifier.tap(enabled = there, shrink = 0.985f) {
-            if (shell != null) { store.chosenShell[store.meta.cwd.orEmpty()] = shell.id; own.nav.show(Tool.Terminal) } else store.open(id)
+            if (shell != null) { store.chosenShell[store.meta.cwd.orEmpty()] = shell.id; own.nav.show(Tool.Terminal) } else if (kind == "file") store.showFile(id) else store.open(id)
         }.padding(12.dp),
         Arrangement.spacedBy(5.dp, Alignment.CenterVertically), Alignment.CenterHorizontally,
     ) {

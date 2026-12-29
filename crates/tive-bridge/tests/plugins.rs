@@ -588,3 +588,87 @@ fn a_plugin_can_do_what_was_agreed_to_and_no_more() {
         "on"
     );
 }
+
+#[test]
+fn a_whiteboard_a_canvas_and_chess_are_for_devices_and_agents_alike() {
+    if !has("node") {
+        return eprintln!("no Node here");
+    }
+    let bridge = Bridge::start();
+    let folder = bridge.project("a");
+    // One stands for the Mac, the other for a phone. What an agent does comes by the methods.
+    let (mut mac, mut phone) = (bridge.connect(), bridge.connect());
+    let sid = mac.new_chat(&folder).0;
+    let mut number = 100;
+    let mut ask = |app: &mut Client, mut command: Value| {
+        number += 1;
+        (command["id"], command["sid"]) = (number.into(), sid.clone().into());
+        app.send(command);
+        app.wait(0, "an answer", |frame| frame["id"] == number)
+    };
+    for plugin in ["chess", "whiteboard", "canvas"] {
+        ask(&mut mac, json!({"type": "plugin_get", "plugin": plugin}));
+    }
+    let call = |plugin: &str, method: &str, params: Value| json!({"type": "plugin_call", "plugin": plugin, "method": method, "params": params});
+    let named =
+        |seen: &Seen, name: &str| find(&seen.tree, &|part| part["name"] == name).unwrap_or(&Value::Null).clone();
+
+    // Fool's mate: white by taps on the Mac and the phone, black by an agent.
+    let view = ask(&mut mac, json!({"type": "view_open", "plugin": "chess"}));
+    let mut here = Seen::look(&mut mac, text(&view, "view"));
+    let mut there = Seen::look(&mut phone, text(&view, "view"));
+    here.until(&mut mac, "the board", |tree| says(tree, "White to move"));
+    here.act(&mut mac, &named(&here, "white pawn on f2")["do"], Value::Null);
+    here.until(&mut mac, "where it can go", |tree| find(tree, &|part| part["name"] == "to f3").is_some());
+    here.act(&mut mac, &named(&here, "to f3")["do"], Value::Null);
+    there.until(&mut phone, "the move on the phone", |tree| says(tree, "Black to move"));
+    let refused = ask(&mut mac, call("chess", "move", json!({"move": "e2e4", "as": "white"})));
+    assert!(text(&refused, "message").contains("not the turn"), "{refused}");
+    let played = ask(&mut mac, call("chess", "move", json!({"move": "e5", "as": "black"})));
+    assert_eq!(played["result"]["stands"], "White to move", "{played}");
+    there.until(&mut phone, "what the agent did", |tree| {
+        find(tree, &|part| part["name"] == "black pawn on e5").is_some()
+    });
+    let drawing = there.part("drawing").clone();
+    let pawn = named(&there, "white pawn on g2");
+    there.act(&mut phone, &drawing["move"], json!({"id": pawn["id"], "x": 6 * 48 + 5, "y": 4 * 48 - 9}));
+    there.until(&mut phone, "it dropped", |tree| says(tree, "Black to move"));
+    let played = ask(&mut mac, call("chess", "move", json!({"move": "Qh4", "as": "black"})));
+    assert_eq!(played["result"], json!({"played": "Qh4#", "stands": "Black wins by checkmate"}));
+    here.until(&mut mac, "the end", |tree| says(tree, "Black wins by checkmate"));
+
+    // An agent puts two things on the whiteboard and joins them; one is dragged, and taken back.
+    let view = ask(&mut mac, json!({"type": "view_open", "plugin": "whiteboard"}));
+    let mut board = Seen::look(&mut mac, text(&view, "view"));
+    let mut put = |params: Value| ask(&mut mac, call("whiteboard", "add", params))["result"]["id"].clone();
+    let (one, two) = (put(json!({"text": "Phone"})), put(json!({"kind": "box", "text": "Bridge", "color": "green"})));
+    put(json!({"kind": "arrow", "from": one, "to": two}));
+    board.until(&mut mac, "the arrow", |tree| find(tree, &|part| part["name"] == "Arrow").is_some());
+    let drawing = board.part("drawing").clone();
+    board.act(&mut mac, &drawing["move"], json!({"id": two, "x": 400, "y": 300}));
+    board.until(&mut mac, "it moved", |tree| find(tree, &|part| part["id"] == two && part["x"] == 400).is_some());
+    let all = ask(&mut mac, call("whiteboard", "read", json!({})));
+    assert_eq!(
+        (&all["result"][two.as_str().unwrap()]["y"], all["result"].as_object().unwrap().len()),
+        (&json!(300), 3)
+    );
+    mac.send(json!({"type": "view_undo", "view": view["view"], "sid": sid}));
+    board.until(&mut mac, "it is back", |tree| find(tree, &|part| part["id"] == two && part["x"] != 400).is_some());
+
+    // A canvas has the chat, a file, and refuses what is no block.
+    let view = ask(&mut mac, json!({"type": "view_open", "plugin": "canvas"}));
+    let mut canvas = Seen::look(&mut mac, text(&view, "view"));
+    canvas.until(&mut mac, "what could lie there", |tree| find(tree, &|part| part["detail"] == "chat").is_some());
+    for block in [format!("chat:{sid}"), "file:a.txt".into()] {
+        ask(&mut mac, call("canvas", "put", json!({"block": block})));
+        canvas.until(&mut mac, "it lies there", |tree| {
+            find(tree, &|part| part["shape"] == "block" && part["block"] == *block).is_some()
+        });
+    }
+    let refused = ask(&mut mac, call("canvas", "put", json!({"block": "nothing"})));
+    assert!(text(&refused, "message").contains("terminal:ID"), "{refused}");
+    for plugin in ["chess", "whiteboard", "canvas"] {
+        let log = ask(&mut mac, json!({"type": "plugin_log", "plugin": plugin}));
+        assert!(!text(&log, "text").contains("tive:"), "{plugin}: {log}");
+    }
+}

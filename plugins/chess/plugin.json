@@ -1,0 +1,15 @@
+{
+  "name": "Chess",
+  "description": "A game for two: on this computer, on a phone, or against an agent",
+  "icon": "puzzle",
+  "by": "Tive",
+  "version": "1.0",
+  "run": "main.ts",
+  "may": ["agents"],
+  "views": [{ "name": "main", "title": "Chess", "icon": "puzzle", "single": true }],
+  "methods": [
+    { "name": "board", "description": "How the game stands: the board, whose turn it is and every move there is", "reads": true },
+    { "name": "move", "description": "Makes a move for whoever's turn it is", "params": { "move": "such as e2e4, Nf3 or O-O; a pawn that arrives becomes a queen, or e7e8n for another", "as": "white or black: refused if it is the other's turn" } },
+    { "name": "start", "description": "Begins a new game" }
+  ]
+}

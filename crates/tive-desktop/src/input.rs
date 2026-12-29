@@ -171,6 +171,8 @@ pub struct TextInput {
     text: String,
     placeholder: SharedString,
     multiline: bool,
+    /// Return is for whoever has the field, and only with shift a new line.
+    sends: bool,
     /// Shown as stars, and never copied.
     secret: bool,
     /// `end` is where the cursor is, unless `reversed`.
@@ -207,6 +209,7 @@ impl TextInput {
             text: text.to_owned(),
             placeholder: crate::lang::tr(placeholder.to_owned()),
             multiline: false,
+            sends: false,
             secret: false,
             selected: text.len()..text.len(),
             reversed: false,
@@ -224,6 +227,12 @@ impl TextInput {
 
     pub fn multiline(mut self) -> Self {
         self.multiline = true;
+        self
+    }
+
+    /// Several lines that return sends away.
+    pub fn sending(mut self) -> Self {
+        (self.multiline, self.sends) = (true, true);
         self
     }
 
@@ -308,7 +317,6 @@ impl TextInput {
     }
 
     /// Other text, with the cursor somewhere in it.
-    #[cfg(not(mac))]
     pub fn put(&mut self, text: &str, caret: usize, cx: &mut Context<Self>) {
         self.set_text(text, cx);
         self.move_to(within(text, caret), cx);
@@ -412,6 +420,11 @@ impl TextInput {
 
     fn line_end(&self) -> usize {
         self.text[self.cursor()..].find('\n').map_or(self.text.len(), |ix| self.cursor() + ix)
+    }
+
+    /// As if it was typed.
+    pub fn put_in(&mut self, text: &str, cx: &mut Context<Self>) {
+        self.replace(self.selected.clone(), text, cx);
     }
 
     fn replace(&mut self, range: Range<usize>, with: &str, cx: &mut Context<Self>) {
@@ -809,7 +822,7 @@ impl Render for TextInput {
             .on_action(cx.listener(|this, _: &Up, _, cx| this.vertical(-1., InputEvent::Up, cx)))
             .on_action(cx.listener(|this, _: &Down, _, cx| this.vertical(1., InputEvent::Down, cx)))
             .on_action(cx.listener(|this, _: &Enter, _, cx| {
-                if this.multiline {
+                if this.multiline && !this.sends {
                     this.replace(this.selected.clone(), "\n", cx);
                 } else {
                     cx.emit(InputEvent::Submit);

@@ -3844,6 +3844,11 @@ impl Window {
         self.scale_factor * self.zoom
     }
 
+    /// TIVE: How much larger than usual what is being drawn is, for what is not drawn by us.
+    pub fn zoomed_by(&self) -> f32 {
+        self.zoom
+    }
+
     /// TIVE: Draws something larger or smaller, sharp, and so that it can be used: in `f`, one point
     /// is `zoom` points of what is around it, both measured from the corner of the window.
     /// Only during prepaint and paint, and the same in both.

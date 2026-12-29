@@ -324,6 +324,9 @@ impl Workspace {
     }
 
     pub fn file_answered(&mut self, frame: &Value, window: &mut Window, cx: &mut Context<Self>) {
+        if self.held_file_answered(frame, cx) {
+            return;
+        }
         let Some(files) = &mut self.files else { return };
         let path = frame["path"].as_str().unwrap_or_default();
         let problem = frame["problem"].as_str();

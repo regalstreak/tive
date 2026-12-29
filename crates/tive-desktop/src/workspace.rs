@@ -1234,6 +1234,7 @@ impl Workspace {
             || self.page_in_use(window, cx).is_some()
             || self.is_finding_in_terminal(window, cx)
             || self.is_typing_in_view(window, cx)
+            || self.is_typing_in_held(window, cx)
             || self.transcript.read(cx).answer_field().is_some()
     }
 
@@ -1837,7 +1838,11 @@ impl Workspace {
             .on_action(cx.listener(|this, _: &ChatMenu, window, cx| this.show_chat_menu(window, cx)))
             .on_action(cx.listener(|this, _: &TabMenu, window, cx| this.show_tab_menu(window, cx)))
             .on_action(cx.listener(|this, _: &ListAsBlock, window, cx| this.toggle_list_block(window, cx)))
-            .on_action(cx.listener(|this, _: &SaveFile, _, cx| this.save_file(cx)))
+            .on_action(cx.listener(|this, _: &SaveFile, window, cx| {
+                if !this.save_held(window, cx) {
+                    this.save_file(cx);
+                }
+            }))
             .on_action(cx.listener(|this, _: &ChooseModel, window, cx| this.show_palette(Kind::Models, window, cx)))
             .on_action(cx.listener(|this, _: &ChooseThinking, window, cx| {
                 this.show_palette(Kind::Thinking, window, cx);
@@ -1913,6 +1918,9 @@ impl Workspace {
                     return this.show_page(Page::Settings, window, cx);
                 }
                 // In a file, the same keys save it, as everywhere else.
+                if this.save_held(window, cx) {
+                    return;
+                }
                 if this.files.as_ref().and_then(|files| files.editor()).is_some_and(|editor| editor.has_keyboard()) {
                     return this.save_file(cx);
                 }
@@ -2026,6 +2034,9 @@ impl Render for Workspace {
                 _ => None,
             });
             let tool = is_chat && sight(Tool::Browser).is_some_and(|one| one.rests && !one.covered);
+            let views = drawn.iter().filter(|one| is_chat && one.rests && !one.covered);
+            let views = views.filter_map(|one| one.stack.shown().strip_prefix("view:")).map(str::to_owned);
+            let own = own.chain(self.held.whole_pages(views.collect()));
             browser.show(tool, &own.collect::<Vec<_>>(), under);
         }
         if let Some(files) = &self.files {

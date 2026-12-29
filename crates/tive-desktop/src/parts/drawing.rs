@@ -443,13 +443,17 @@ impl Parts {
             };
             canvas(|_, _, _| (), paint).absolute().size_full().into_any_element()
         };
-        for ix in seen {
+        // The corner with the buttons for how close one is, and shapes, can lie above a block.
+        let buttons = Area::new(wide - 110., high - 50., 110., 50.);
+        for (at, ix) in seen.iter().copied().enumerate() {
             if shapes[ix].kind != Kind::Block {
                 run.push(ix);
                 continue;
             }
+            let mut above = seen[at + 1..].iter().map(|ix| places[*ix]).chain([buttons]);
+            let is_free = !above.any(|one| one.meets(&places[ix]));
             layers.push(sheet(std::mem::take(&mut run)));
-            layers.push(self.held_block(&shapes[ix], places[ix], camera.zoom, theme, window, cx));
+            layers.push(self.held_block(&shapes[ix], places[ix], camera.zoom, is_free, theme, window, cx));
         }
         layers.push(sheet(run));
         let marks = shapes.iter().zip(&places).filter_map(|(shape, at)| {
@@ -780,6 +784,7 @@ impl Parts {
         shape: &Shape,
         at: Area,
         zoom: f32,
+        is_free: bool,
         theme: &Theme,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -793,7 +798,7 @@ impl Parts {
         let (wide, high) = ((at.w - 2.) / zoom, (at.h - 2.) / zoom);
         let title = some(&shape.of, "title").map(str::to_owned);
         let head = if title.is_some() || shape.moves() { TITLE } else { 0. };
-        let inner = self.held(text(&shape.of, "block"), size(px(wide), px(high - head)), theme, window, cx);
+        let inner = self.held(text(&shape.of, "block"), size(px(wide), px(high - head)), is_free, theme, window, cx);
         let content = div()
             .size_full()
             .flex()

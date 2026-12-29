@@ -6,7 +6,6 @@ use std::time::{Duration, Instant};
 use gpui::{Context, Div, Stateful, Window, prelude::*};
 use serde_json::json;
 use tive_core::layout::{Side, Spot};
-use tive_core::parts::Plugin;
 
 use crate::blocks::Block;
 use crate::palette::{Choice, Item, Kind};
@@ -174,12 +173,7 @@ impl Workspace {
                 }
                 _ => {}
             },
-            Offer::Allow(kind) => {
-                self.offered.awaited = Some((kind.clone(), Instant::now()));
-                let replica = &self.transcript.read(cx).replica;
-                let yes = replica.plugins.iter().find(|one| one.id == kind).map(Plugin::allowed);
-                yes.into_iter().for_each(|yes| self.request(yes, cx));
-            }
+            Offer::Allow(kind) => self.ask_to_allow(&kind, window, cx),
             Offer::Get(kind) => {
                 self.offered.awaited = Some((kind.clone(), Instant::now()));
                 self.request(json!({"type": "plugin_get", "plugin": kind}), cx);
@@ -188,6 +182,27 @@ impl Workspace {
             Offer::Make => self.compose("Make a Tive block (see `tive block guide`) that shows ", window, cx),
         }
         cx.notify();
+    }
+
+    /// All of what it may do, which a line in a list may cut off.
+    fn ask_to_allow(&mut self, kind: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let plugins = &self.transcript.read(cx).replica.plugins;
+        let Some(plugin) = plugins.iter().find(|one| one.id == kind) else { return };
+        let (yes, question) = (plugin.allowed(), format!("Let “{}” run?", plugin.name));
+        let place = plugin.folder.as_deref().map(crate::palette::short_path).unwrap_or_default();
+        let detail = format!("{}\n\nIt is in {place}", plugin.asks());
+        let answer = window.prompt(gpui::PromptLevel::Info, &question, Some(&detail), &["Allow", "Cancel"], cx);
+        let kind = kind.to_owned();
+        cx.spawn(async move |this, cx| {
+            if answer.await == Ok(0) {
+                this.update(cx, |this, cx| {
+                    this.offered.awaited = Some((kind, Instant::now()));
+                    this.request(yes, cx);
+                })
+                .ok();
+            }
+        })
+        .detach();
     }
 
     /// Those that were just got or allowed are there now, and are shown.

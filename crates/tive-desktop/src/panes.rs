@@ -955,7 +955,7 @@ impl Web {
             let host = self.page.URL().and_then(|url| url.host()).map(|host| host.to_string()).unwrap_or_default();
             let ours = host == "localhost" || host.ends_with(".local") || host.parse::<std::net::IpAddr>().is_ok();
             let phone = self.screen.get().is_some();
-            let width = self.page.frame().size.width;
+            let width = self.page.frame().size.width / self.scale.get();
             let usual = if ours || phone || width < 1. { 1. } else { (width / WHOLE).clamp(SMALLEST, 1.) };
             let zoom = usual * self.zoom.get() * self.scale.get();
             if (self.page.pageZoom() - zoom).abs() > 0.005 {
@@ -984,6 +984,13 @@ impl Web {
         let (bounds, scale) = crate::browser::within(bounds, self.screen.get());
         self.scale.set(scale.into());
         self.pane.place(bounds, window);
+    }
+
+    /// On ground that is looked at closer or from further away: it is laid out as if it were not.
+    pub fn place_zoomed(&self, bounds: Bounds<Pixels>, zoom: f32, window: &Window) {
+        self.scale.set(zoom.into());
+        self.pane.place(bounds, window);
+        self.fit();
     }
 
     pub fn set_opacity(&self, opacity: f32) {

@@ -504,6 +504,8 @@ impl Web {
 
     pub fn stop_glancing(&self) {}
 
+    pub fn place_zoomed(&self, _: Bounds<Pixels>, _: f32, _: &Window) {}
+
     pub fn set_covered(&self, _: bool) {}
 
     pub fn has_keyboard(&self) -> bool {

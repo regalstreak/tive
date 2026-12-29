@@ -438,11 +438,16 @@ struct HeldInside: View {
             .onChange(of: store.current, initial: true) { store.watchInside(id, true) }.onDisappear { store.watchInside(id, false) }
         } else {
             let shell = store.shells.first { kind == "terminal" && $0.id == id }
+            let opens: (() -> Void)? = if let shell { { store.chosenShell[store.meta.cwd ?? ""] = shell.id; held.nav.show(.terminal) } }
+                else if kind == "chat" { { store.open(id) } }
+                else if kind == "file" { { store.showFile(id) } } else { nil }
             VStack(spacing: 5) {
-                Icon(kind == "terminal" ? "terminal" : kind == "chat" ? "chat" : kind == "page" ? "globe" : "puzzle", 22, .soft)
+                Icon(kind == "terminal" ? "terminal" : kind == "chat" ? "chat" : kind == "page" ? "globe" : kind == "file" ? "file" : "puzzle", 22, .soft)
                 Text(shell?.title ?? of.some("title") ?? kind.capitalized).type(14).lineLimit(1)
-                Text(shell == nil ? "Is not here" : "Runs on your computer").type(12.5, .faint).lineLimit(1)
-            }.padding(12).frame(maxWidth: .infinity, maxHeight: .infinity)
+                Text(opens == nil ? "Is not here" : "Tap to open it").type(12.5, .faint).lineLimit(1)
+            }
+            .padding(12).frame(maxWidth: .infinity, maxHeight: .infinity).contentShape(Rectangle())
+            .press { opens?() }
         }
     }
 }

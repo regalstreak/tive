@@ -1257,7 +1257,11 @@ impl Plugins {
                     self.open(plugin, wanted(&params, "name"), params["params"].clone(), &folder, by.as_deref())?;
                 // One that is to lie in another is not shown by itself.
                 if params["show"] != false {
-                    to_lookers(json!({"type": "view_opened", "view": made, "from": view}))?;
+                    let at = wanted(&params, "show").unwrap_or("beside");
+                    if !["beside", "float", "tab", "window"].contains(&at) {
+                        return Err(format!("a view cannot be shown at “{at}”: beside, float, tab or window"));
+                    }
+                    to_lookers(json!({"type": "view_opened", "view": made, "from": view, "at": at}))?;
                 }
                 Ok(json!({"view": made}))
             }

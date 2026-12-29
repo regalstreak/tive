@@ -18,7 +18,7 @@ const KIT: [(&str, &str); 6] = [
 ];
 
 /// Written with the kits, as anyone could: by id, the files of each.
-const OURS: [(&str, &[(&str, &str)]); 4] = [
+const OURS: [(&str, &[(&str, &str)]); 7] = [
     (
         "board",
         &[
@@ -45,6 +45,28 @@ const OURS: [(&str, &[(&str, &str)]); 4] = [
         &[
             ("plugin.json", include_str!("../../../../plugins/space/plugin.json")),
             ("main.py", include_str!("../../../../plugins/space/main.py")),
+        ],
+    ),
+    (
+        "canvas",
+        &[
+            ("plugin.json", include_str!("../../../../plugins/canvas/plugin.json")),
+            ("main.ts", include_str!("../../../../plugins/canvas/main.ts")),
+        ],
+    ),
+    (
+        "whiteboard",
+        &[
+            ("plugin.json", include_str!("../../../../plugins/whiteboard/plugin.json")),
+            ("main.ts", include_str!("../../../../plugins/whiteboard/main.ts")),
+        ],
+    ),
+    (
+        "chess",
+        &[
+            ("plugin.json", include_str!("../../../../plugins/chess/plugin.json")),
+            ("rules.ts", include_str!("../../../../plugins/chess/rules.ts")),
+            ("main.ts", include_str!("../../../../plugins/chess/main.ts")),
         ],
     ),
 ];

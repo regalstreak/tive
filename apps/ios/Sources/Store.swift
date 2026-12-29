@@ -742,6 +742,12 @@ enum Mark: Int { case blocked, working, unseen }
     /// On all of the screen, over everything.
     var viewing: Viewing?
 
+    func showFile(_ path: String) {
+        if look(path) { return }
+        readFile(path)
+        filesCalled += 1
+    }
+
     /// Shows it on all of the screen, if it is of that kind. `among` are those one can swipe to from there.
     func look(_ path: String, among: [String] = []) -> Bool {
         if sortOf(path) == nil { return false }
@@ -822,10 +828,7 @@ enum Mark: Int { case blocked, working, unseen }
         switch frame["type"].str {
         case "view_opened": showView(frame["view"].str)
         case "file_opened":
-            if let view = frame["view"].text { showView(view) } else if !look(frame["path"].str) {
-                readFile(frame["path"].str)
-                filesCalled += 1
-            }
+            if let view = frame["view"].text { showView(view) } else { showFile(frame["path"].str) }
         case "view_says":
             switch frame["do"].str {
             case "toast": toast = frame["text"].text

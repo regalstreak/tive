@@ -1,0 +1,17 @@
+{
+  "name": "Canvas",
+  "description": "Chats, terminals, pages and files of this project, laid out on one large ground",
+  "icon": "map",
+  "by": "Tive",
+  "version": "1.0",
+  "run": "main.ts",
+  "may": ["blocks", "terminals", "agents", "network"],
+  "views": [{ "name": "main", "title": "Canvas", "icon": "map", "single": true }],
+  "methods": [
+    { "name": "list", "description": "What lies on the canvas and where, by block", "reads": true },
+    { "name": "put", "description": "Lays a block on the canvas, or moves it", "params": { "block": "chat:ID, terminal:ID, page:ID, view:ID or file:PATH, as tive block list has them", "x": "left; a free place unless given", "y": "top", "w": "width, 520 unless given", "h": "height, 380 unless given" } },
+    { "name": "take", "description": "Takes a block off the canvas. It goes on running", "params": { "block": "which" } },
+    { "name": "tidy", "description": "Lays all of them in even rows" }
+  ],
+  "commands": [{ "method": "tidy", "title": "Tidy the canvas", "icon": "grid" }]
+}

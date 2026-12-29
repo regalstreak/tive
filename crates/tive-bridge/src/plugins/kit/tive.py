@@ -180,8 +180,12 @@ class Tive:
         return _ask("open_file", view=self.id, path=str(path), **options)
 
     def open_view(self, name=None, params=None, plugin=None, show=True):
-        """With `show=False` it is only made, to lie in this view as `ui.block("view:" + id)`."""
+        """`show` is "beside", "float", "tab" or "window". With `show=False` it is only made, to lie in this view as `ui.block("view:" + id)`."""
         return _ask("open_view", view=self.id, name=name, params=params or {}, plugin=plugin, show=show)
+
+    def close(self):
+        """Closes this view, as a window does once it has done its work."""
+        return _ask("close_view", view=self.id)
 
     def tive(self, method, **params):
         """Whatever `tive api` lists, about this project: `view.tive("terminal_text", terminal=id)`."""

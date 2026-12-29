@@ -98,8 +98,10 @@ const wishes = (view) => ({
   copy: (text) => ask("copy", { view, text }),
   /** Shows a file, with whatever shows such files. */
   openFile: (path, options = {}) => ask("open_file", { view, path, ...options }),
-  /** With `show: false` it is only made, to lie in this view as `ui.block("view:" + id)`. */
+  /** `show` is "beside", "float", "tab" or "window", which a phone shows as a page. With `show: false` it is only made, to lie in this view as `ui.block("view:" + id)`. */
   openView: (name, params = {}, plugin, options = {}) => ask("open_view", { view, name, params, plugin, ...options }),
+  /** Closes this view, as a window does once it has done its work. */
+  close: () => ask("close_view", { view }),
   /** Whatever `tive api` lists, about this project: `view.tive("terminal_text", { terminal: id })`. */
   tive: (method, params = {}) => ask("tive", { view, method, params }),
   /** What there is in this project. `block` is what `ui.block` and `draw.block` take. */
@@ -194,6 +196,8 @@ class View {
     /** Whatever the plugin wants to remember while it runs. */
     this.state = {};
     Object.assign(this, wishes(about.view));
+    // `({ shared, share }) => ..` takes a view as well as what a method is given.
+    for (const name of ["share", "undo", "redo", "keep", "update"]) this[name] = this[name].bind(this);
   }
 
   /** What all views of this plugin share in the project, by name. Changed with `share`. */

@@ -1,0 +1,16 @@
+{
+  "name": "Whiteboard",
+  "description": "Draw, write and arrange together, on every device and with agents",
+  "icon": "edit",
+  "by": "Tive",
+  "version": "1.0",
+  "run": "main.ts",
+  "may": [],
+  "views": [{ "name": "main", "title": "Whiteboard", "icon": "edit", "single": true }],
+  "methods": [
+    { "name": "read", "description": "All that is on the whiteboard, by id: notes, boxes, lines and strokes, with where they are", "reads": true },
+    { "name": "add", "description": "Puts a note, a box, a circle or an arrow on it. Answers with its id", "params": { "kind": "note, box, circle or arrow", "text": "what is in it", "x": "left; a free place unless given", "y": "top", "w": "width", "h": "height", "color": "yellow, blue, green, pink, orange, purple or grey", "from": "of an arrow: the id where it begins", "to": "of an arrow: the id where it ends" } },
+    { "name": "change", "description": "Changes a thing: any of what add takes", "params": { "id": "which" } },
+    { "name": "remove", "description": "Takes a thing off, with the arrows at it", "params": { "id": "which, or all" } }
+  ]
+}

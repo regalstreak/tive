@@ -17,6 +17,8 @@ use crate::translate::{self, Access};
 
 /// Agents may start agents, but one that does nothing else must end somewhere.
 const DEEPEST: usize = 3;
+/// Of one project, to someone who is in none.
+const MOST_CHATS: usize = 60;
 
 /// A chat that another one started.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -124,6 +126,21 @@ impl State {
             json!({"id": id, "kind": "chat", "title": session.title().unwrap_or("New chat"), "agent": session.kind.id,
                     "state": session.state(), "by": child.by, "folder": session.cwd, "activity": session.doing().1})
         }));
+        // Asked from no chat, as by a plugin or the user: those of the project, the newest first.
+        if let Some(here) = here.filter(|_| sid.is_empty()) {
+            let rows = self.session_list()["sessions"].take();
+            let rows = rows.as_array().into_iter().flatten().filter(|row| {
+                row["archived"] != true && [text_of(row, "cwd"), text_of(row, "project")].contains(&here)
+            });
+            all.extend(rows.take(MOST_CHATS).map(|row| {
+                let id = text_of(row, "sid");
+                let title = [text_of(row, "name"), text_of(row, "preview")].into_iter().find(|name| !name.is_empty());
+                let session = self.sessions.get(id);
+                json!({"id": id, "kind": "chat", "title": title.unwrap_or("New chat"), "agent": row["agent"],
+                    "state": session.map_or("open", |session| session.state()), "by": row["by"], "folder": here,
+                    "activity": row["activity"]})
+            }));
+        }
         all
     }
 

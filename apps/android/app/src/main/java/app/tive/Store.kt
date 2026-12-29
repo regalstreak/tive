@@ -1062,6 +1062,12 @@ class Store(val context: Context) {
         return isShown
     }
 
+    fun showFile(path: String) {
+        if (look(path)) return
+        readFile(path)
+        filesCalled++
+    }
+
     private fun pluginSaid(frame: JsonObject) {
         // What an agent shows goes to its own chat, and not over another one.
         if (frame.flag("show") && frame.text("sid") != open) return
@@ -1070,10 +1076,7 @@ class Store(val context: Context) {
             "file_opened" -> {
                 val path = frame.text("path").orEmpty()
                 val shown = frame.text("view")
-                if (shown != null) showView(shown) else if (!look(path)) {
-                    readFile(path)
-                    filesCalled++
-                }
+                if (shown != null) showView(shown) else showFile(path)
             }
             "view_says" -> when (frame.text("do")) {
                 "toast" -> toast = frame.text("text")

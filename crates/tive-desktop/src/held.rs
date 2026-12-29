@@ -2,7 +2,9 @@
 //! They are the same as anywhere, alive and to be used, at whatever size the ground they lie on
 //! is looked at. What is in sight on the page already is not there twice.
 
+use std::cell::Cell;
 use std::collections::{HashMap, HashSet};
+use std::rc::Rc;
 
 use gpui::{
     AnyElement, App, AvailableSpace, Bounds, Context, Element, ElementId, GlobalElementId, InspectorElementId,
@@ -12,6 +14,7 @@ use tive_core::layout::{Side, Spot};
 use tive_core::replica::POSES;
 
 use crate::blocks::Block;
+use crate::held_live::{HeldChat, HeldFile};
 use crate::theme::Theme;
 use crate::ui;
 use crate::workspace::{Page, Workspace};
@@ -22,6 +25,10 @@ pub struct HeldBlocks {
     by_view: HashMap<String, HashSet<String>>,
     /// Something is held that was not a frame ago, so whoever fetches things has to look again.
     is_new: bool,
+    /// Pages of the browser, and whether all of each is in sight with nothing above it.
+    pages: HashMap<String, Rc<Cell<bool>>>,
+    pub chats: HashMap<String, HeldChat>,
+    pub files: HashMap<String, HeldFile>,
 }
 
 impl HeldBlocks {
@@ -32,6 +39,33 @@ impl HeldBlocks {
 
     pub fn forget(&mut self, is_shown: impl Fn(&str) -> bool) {
         self.by_view.retain(|view, _| is_shown(view));
+        // What is there is known when the views were drawn, so it is as of the frame before.
+        let ids: HashSet<&String> = self.by_view.values().flatten().collect();
+        let is_held = |kind: &str, id: &String| ids.contains(&format!("{kind}:{id}"));
+        self.pages.retain(|key, _| is_held("page", key));
+        self.chats.retain(|sid, _| is_held("chat", sid));
+        // What was written and not saved is not lost because one looked elsewhere.
+        self.files.retain(|path, file| is_held("file", path) || file.is_unsaved());
+    }
+
+    /// The pages that lie in these views, however deep, or in any.
+    pub fn pages(&self, of: Option<Vec<String>>) -> Vec<String> {
+        let views: Vec<String> = match of {
+            Some(views) => self.views(views.iter()).into_iter().chain(views).collect(),
+            None => self.by_view.keys().cloned().collect(),
+        };
+        let held = views.iter().filter_map(|view| self.by_view.get(view)).flatten();
+        held.filter_map(|id| id.strip_prefix("page:")).map(str::to_owned).collect()
+    }
+
+    /// Those of them that can be themselves; of the others one sees a picture.
+    pub fn whole_pages(&self, of: Vec<String>) -> Vec<String> {
+        let is_whole = |key: &String| self.pages.get(key).is_some_and(|whole| whole.get());
+        self.pages(Some(of)).into_iter().filter(is_whole).collect()
+    }
+
+    pub fn page(&self, key: &str) -> Option<Rc<Cell<bool>>> {
+        self.pages.get(key).cloned()
     }
 
     /// Whether `view` lies in `block`, however deep.
@@ -136,11 +170,13 @@ impl Workspace {
         by: &str,
         id: &str,
         size: Size<Pixels>,
+        is_free: bool,
         theme: &Theme,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let block = Block::parse(id);
+        // The apps count the chats on their page; a plugin knows them by what they are.
+        let block = if id.starts_with("chat:") { None } else { Block::parse(id) };
         let is_in_sight = block.as_ref().is_some_and(|block| self.page == Page::Chat && self.blocks.shows(block));
         if is_in_sight {
             return self.stand_in(id, "Is open beside this", theme, cx);
@@ -177,12 +213,24 @@ impl Workspace {
                 let body = self.render_view(&view, f32::from(size.width), *theme, cx);
                 div().size_full().bg(theme.canvas).pt(px(8.)).child(body).into_any_element()
             }
+            // One's own chats and files are not for pictures that agents look at.
+            _ if by.starts_with(POSES) => self.stand_in(id, "Alive in the app, not in pictures", theme, cx),
+            Some(Block::Page(page)) => {
+                if self.transcript.read(cx).replica.board.by_id(&page).is_none() {
+                    return self.stand_in(id, "Was closed", theme, cx);
+                }
+                self.held.pages.entry(page.clone()).or_default();
+                let page = self.render_held_page(&page, is_free, theme, cx);
+                page.unwrap_or_else(|| self.stand_in(id, "Loads", theme, cx))
+            }
+            _ if id.starts_with("chat:") => self.render_held_chat(id, theme, window, cx),
+            _ if id.starts_with("file:") => self.render_held_file(id, theme, window, cx),
             _ => self.stand_in(id, "Press to open it", theme, cx),
         }
     }
 
     /// Where a block cannot be itself: what it is called, and a way to it.
-    fn stand_in(&mut self, id: &str, why: &'static str, theme: &Theme, cx: &mut Context<Self>) -> AnyElement {
+    pub fn stand_in(&mut self, id: &str, why: &'static str, theme: &Theme, cx: &mut Context<Self>) -> AnyElement {
         let (hover, opened) = (theme.hover, id.to_owned());
         let (name, icon) = self.name_of_any(id, cx);
         div()
@@ -210,6 +258,9 @@ impl Workspace {
             let row = self.transcript.read(cx).replica.sessions.iter().find(|row| row.sid == sid);
             return (row.map_or_else(|| "Chat".into(), |row| row.title().to_owned()), "chat");
         }
+        if let Some(path) = id.strip_prefix("file:") {
+            return (path.rsplit('/').next().unwrap_or(path).to_owned(), "file");
+        }
         let (name, icon) = self.name_of(id, cx);
         (if name.is_empty() { id.to_owned() } else { name }, icon)
     }
@@ -217,6 +268,9 @@ impl Workspace {
     fn open_any_block(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(sid) = id.strip_prefix("chat:") {
             return self.open_at(Some(sid), None, window, cx);
+        }
+        if let Some(path) = id.strip_prefix("file:") {
+            return self.open_path(path, window, cx);
         }
         let Some(block) = Block::parse(id) else { return };
         if !self.blocks.layout.has(id) {
@@ -244,5 +298,19 @@ mod tests {
         assert_eq!(held.views(["a".to_owned()].iter()), ["b".to_owned(), "c".to_owned()].into());
         held.forget(|view| view == "a");
         assert_eq!(held.views(["a".to_owned()].iter()).len(), 1);
+    }
+
+    #[test]
+    fn a_page_is_itself_only_where_nothing_hides_it() {
+        let mut held = HeldBlocks::default();
+        held.by_view.insert("a".into(), ["view:b".to_owned()].into());
+        held.by_view.insert("b".into(), ["page:1".to_owned(), "page:2".to_owned(), "terminal:3".to_owned()].into());
+        for (page, whole) in [("1", true), ("2", false)] {
+            held.pages.insert(page.into(), Rc::new(Cell::new(whole)));
+        }
+        assert_eq!(held.whole_pages(vec!["a".into()]), ["1"]);
+        assert!(held.whole_pages(vec!["c".into()]).is_empty() && held.pages(None).len() == 2);
+        held.forget(|view| view == "a");
+        assert!(held.pages(None).is_empty() && held.page("1").is_none());
     }
 }
