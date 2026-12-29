@@ -191,6 +191,24 @@ pub fn latest_issues(root: &Path) -> Outcome<Vec<Value>> {
         .collect())
 }
 
+/// The labels that a person of the project put on an issue of someone else. A template or a program
+/// of the project can put some on whatever a stranger writes, and then nobody has looked at it.
+pub fn labels_by_people(root: &Path, number: u64, author: &str) -> Outcome<Vec<String>> {
+    let path = format!("repos/{{owner}}/{{repo}}/issues/{number}/events?per_page=100");
+    let seen: Vec<Value> = serde_json::from_str(&gh(root, &["api", &path])?).map_err(|error| error.to_string())?;
+    let mut labels = Vec::new();
+    for event in &seen {
+        let (label, by) = (text_of(&event["label"], "name"), &event["actor"]);
+        let is_person = by["type"] == "User" && !text_of(by, "login").eq_ignore_ascii_case(author);
+        match text_of(event, "event") {
+            "labeled" if is_person => labels.push(label.to_owned()),
+            "unlabeled" => labels.retain(|one| one != label),
+            _ => {}
+        }
+    }
+    Ok(labels)
+}
+
 /// How the repository usually merges: `squash`, `rebase` or `merge`.
 pub fn usual_way(root: &Path) -> &'static str {
     let usual = gh(root, &["repo", "view", "--json", "viewerDefaultMergeMethod", "-q", ".viewerDefaultMergeMethod"]);

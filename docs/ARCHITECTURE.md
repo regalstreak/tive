@@ -1139,7 +1139,8 @@ the object it was given.
 
 - **Waiting for something** instead of a time (`hub/triggers.rs`): `on issue`, `on issue LABEL` and `on webhook` stand
   where the cron does. Issues are looked for every two minutes, by `gh`. Strangers can open them, so one only counts if
-  someone of the project wrote it, or if it has the label asked for, which strangers cannot give. A webhook is a `POST` to
+  someone of the project wrote it, or if a person of the project put the
+  label on it that is asked for: one that a template or a program gave does not count, as GitHub's events tell (`labels_by_people`). A webhook is a `POST` to
   `/hook/<secret>` at the port of the bridge, so only from this computer unless the user leads a tunnel there; the
   secret starts that one schedule and nothing else. What came along is given as what others wrote.
 

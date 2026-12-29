@@ -2,8 +2,8 @@
 //! `on webhook`. What came along is given to the agent as what others wrote.
 //!
 //! Strangers can open issues, and agents do what they read. So an issue only starts one
-//! if someone of the project wrote it, or put the label on it that the schedule asks for,
-//! which nobody else can.
+//! if someone of the project wrote it, or put the label on it that the schedule asks for.
+//! One that came with the issue by itself, from a template or a program, does not count.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::PathBuf;
@@ -11,11 +11,13 @@ use std::time::Duration;
 
 use serde_json::{Value, json};
 
-use super::{Msg, State};
+use super::{Msg, State, text_of};
 use crate::schedules::{Event, Reason};
 
 /// More at once is a flood, or a repository that was just moved.
 const MOST: usize = 3;
+/// GitHub is asked for so many issues at a time who put their label on.
+const MOST_ASKED: usize = 10;
 /// Of what a webhook sends.
 const LONGEST: usize = 16 * 1024;
 
@@ -56,6 +58,11 @@ pub fn sent(body: &str) -> String {
     )
 }
 
+fn has(issue: &Value, label: &str) -> bool {
+    let labels = issue["labels"].as_array().into_iter().flatten().filter_map(Value::as_str);
+    labels.into_iter().any(|one| one.eq_ignore_ascii_case(label))
+}
+
 impl State {
     /// Looks for new issues as long as a schedule waits for one.
     pub(super) fn watch_triggers(&mut self) {
@@ -80,9 +87,28 @@ impl State {
         }
         for (folder, schedules) in folders {
             let hub = self.hub.clone();
+            // Those that wait for a label, with the issues that are known to them.
+            let labelled = schedules.iter().filter(|(_, label)| !label.is_empty());
+            let labelled: Vec<_> = labelled
+                .filter_map(|(id, label)| {
+                    Some((label.clone(), self.triggers.seen.get(&format!("{id} {label}"))?.clone()))
+                })
+                .collect();
             tokio::task::spawn_blocking(move || {
                 // Without a network there is nothing new; the next look is soon.
-                if let Ok(issues) = crate::pulls::latest_issues(&folder) {
+                if let Ok(mut issues) = crate::pulls::latest_issues(&folder) {
+                    let is_asked = |one: &&mut Value| {
+                        let number = one["number"].as_u64().unwrap_or(0);
+                        let is_new =
+                            |(label, seen): &(String, BTreeSet<u64>)| has(one, label) && !seen.contains(&number);
+                        one["trusted"] != true && labelled.iter().any(is_new)
+                    };
+                    for (at, one) in issues.iter_mut().filter(is_asked).enumerate() {
+                        let (number, by) = (one["number"].as_u64().unwrap_or(0), text_of(one, "by").to_owned());
+                        let labels = (at < MOST_ASKED).then(|| crate::pulls::labels_by_people(&folder, number, &by));
+                        // Not known is not enough.
+                        one["labels"] = json!(labels.and_then(Result::ok).unwrap_or_default());
+                    }
                     hub.send(Msg::IssuesSeen { schedules, issues });
                 }
             });
@@ -94,12 +120,7 @@ impl State {
         for (id, label) in schedules {
             let is_meant = |one: &&Value| match &*label {
                 "" => one["trusted"] == true,
-                label => one["labels"]
-                    .as_array()
-                    .into_iter()
-                    .flatten()
-                    .filter_map(Value::as_str)
-                    .any(|l| l.eq_ignore_ascii_case(label)),
+                label => has(one, label),
             };
             let key = format!("{id} {label}");
             let numbers = || issues.iter().filter(is_meant).filter_map(|one| one["number"].as_u64());

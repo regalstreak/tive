@@ -209,7 +209,17 @@ fn a_new_issue_starts_one_if_the_project_stands_behind_it() {
     let folder = std::env::temp_dir().join(format!("tive-gh-{}", uuid::Uuid::new_v4()));
     std::fs::create_dir_all(&folder).unwrap();
     let (gh, all) = (folder.join("gh"), folder.join("issues.json"));
-    std::fs::write(&gh, format!("#!/bin/sh\ncat '{}'\n", all.display())).unwrap();
+    std::fs::write(&gh, {
+        // Ann put the label on 3; on 6 it came with the template, and on 7 a program did it.
+        let label = |login: &str, kind: &str| {
+            json!([{"event": "labeled", "label": {"name": "bug"}, "actor": {"login": login, "type": kind}}])
+        };
+        let (ann, eve, bot) = (label("ann", "User"), label("eve", "User"), label("triage[bot]", "Bot"));
+        format!(
+            "#!/bin/sh\ncase \"$2\" in\n*/3/events*) echo '{ann}' ;;\n*/6/events*) echo '{eve}' ;;\n*/events*) echo '{bot}' ;;\n*) cat '{}' ;;\nesac\n",
+            all.display()
+        )
+    }).unwrap();
     std::fs::set_permissions(&gh, std::fs::Permissions::from_mode(0o755)).unwrap();
     let issue = |number: u64, by: &str, role: &str, labels: &[&str]| {
         let labels: Vec<_> = labels.iter().map(|name| json!({"name": name})).collect();
@@ -233,6 +243,8 @@ fn a_new_issue_starts_one_if_the_project_stands_behind_it() {
     app.listen(std::time::Duration::from_secs(2));
     let from = app.mark();
     there.push(issue(2, "eve", "NONE", &[]));
+    there.push(issue(6, "eve", "NONE", &["bug"]));
+    there.push(issue(7, "eve", "NONE", &["bug"]));
     there.push(issue(3, "eve", "NONE", &["bug"]));
     there.push(json!({"number": 4, "title": "A pull request", "pull_request": {}, "author_association": "OWNER"}));
     write(&there);
