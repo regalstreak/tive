@@ -92,6 +92,14 @@ class Notices(private val context: Context) {
 
     fun clear(sid: String) = manager.cancel(sid.hashCode())
 
+    /** What a program in a terminal has to say. */
+    fun program(terminal: String, name: String, text: String, locked: Boolean) = manager.notify(
+        terminal.hashCode(),
+        Notification.Builder(context, DONE).setSmallIcon(R.drawable.ic_notification)
+            .setContentTitle(if (locked) "Tive" else name).setContentText(if (locked) "A program in a terminal has news" else text)
+            .setContentIntent(opening(null)).setAutoCancel(true).build(),
+    )
+
     /** What works right now, since when, and a way to stop it. Null when nothing does. */
     fun working(all: List<Session>, since: (Session) -> Long, locked: Boolean): Notification? {
         val first = all.minByOrNull(since) ?: return null

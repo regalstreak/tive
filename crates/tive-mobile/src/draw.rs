@@ -86,8 +86,12 @@ pub fn changes(replica: &Replica, live: Option<&Live>, changes: Vec<Change>, out
             Change::Pages => pages(replica),
             Change::Page(frame) => json!({"t": "page", "page": frame["page"], "data": frame["data"],
                 "width": frame["width"], "height": frame["height"]}),
-            // Phones do not show it yet.
-            Change::TerminalNotice(_) => continue,
+            Change::TerminalNotice(frame) => {
+                let part = |key: &str| frame[key].as_str().filter(|part| !part.is_empty());
+                let said = [part("title"), part("text")].into_iter().flatten().collect::<Vec<_>>().join(": ");
+                json!({"t": "program_says", "terminal": frame["terminal"], "name": frame["name"], "text": said,
+                    "allowed": frame["allowed"] == true})
+            }
             // Handled before, as it has more to it than the replica knows.
             Change::Terminal(_)
             | Change::BrowserAsk(_)

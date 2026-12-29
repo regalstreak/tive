@@ -23,6 +23,7 @@ final class Drive: XCTestCase {
             case "tap": if let found = find(rest) { found.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap() } else { said += "not there: \(rest)\n" }
             case "hold": find(rest)?.press(forDuration: 0.8)
             case "at": spot(n[0], n[1]).tap()
+            case "press": spot(n[0], n[1]).press(forDuration: n.count > 2 ? n[2] : 1)
             case "type": app.typeText(rest.replacingOccurrences(of: "\\n", with: "\n"))
             case "swipe": spot(n[0], n[1]).press(forDuration: 0.02, thenDragTo: spot(n[2], n[3]), withVelocity: XCUIGestureVelocity(n.count > 4 ? n[4] : 800), thenHoldForDuration: n.count > 5 ? n[5] : 0)
             case "wait": Thread.sleep(forTimeInterval: n.first ?? 1)
@@ -31,6 +32,13 @@ final class Drive: XCTestCase {
             case "shot": try app.screenshot().pngRepresentation.write(to: URL(filePath: rest))
             case "copy": UIPasteboard.general.image = UIImage(contentsOfFile: rest)
             case "springboard": XCUIApplication(bundleIdentifier: "com.apple.springboard").buttons[rest].tap()
+            // Scrolls until it can be seen.
+            case "reach":
+                for _ in 0..<14 {
+                    if let there = find(rest), there.frame.minY > 130, there.frame.maxY < app.frame.height - 60 { break }
+                    let up = (find(rest)?.frame.minY ?? 900) < 130
+                    spot(200, up ? 350 : 600).press(forDuration: 0.05, thenDragTo: spot(200, up ? 600 : 350), withVelocity: 600, thenHoldForDuration: 0.2)
+                }
             // Goes on in another app, such as com.apple.mobilesafari.
             case "in": app = XCUIApplication(bundleIdentifier: rest); app.activate()
             case "home": XCUIDevice.shared.press(.home)

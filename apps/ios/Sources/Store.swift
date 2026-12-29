@@ -328,6 +328,12 @@ enum Mark: Int { case blocked, working, unseen }
                 toast = text
                 undo = (text, { [weak self] in self?.request("terminal_reopen", ["terminal": id]) })
             }
+        // A program in a terminal has something to tell. It reaches the lock screen only if the user allowed that on a computer.
+        case "program_says":
+            let id = u["terminal"].str, name = plain(u["name"].str, 40), said = plain(u["text"].str, 300), allowed = u["allowed"].flag
+            return { [self] in
+                if visible { if screen?.terminal != id { toast = "\(name) says: \(said)" } } else if prefs.stay && allowed { Notices.program(id, name, said, locked: prefs.lock) }
+            }
         case "terminal_started": return { [self] in if let cwd = meta.cwd { chosenShell[cwd] = u["terminal"].str } }
         case "pages":
             let started = u["blocks"].list.map(Started.init), list = u["pages"].list.map(LivePage.init)

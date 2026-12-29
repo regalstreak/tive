@@ -443,6 +443,14 @@ class Store(val context: Context) {
                 undo = Undo(toast.orEmpty()) { request("terminal_reopen", "terminal" to JsonPrimitive(id)) }
             }
         }
+        // A program in a terminal has something to tell. It reaches the lock screen only if the user allowed that on a computer.
+        "program_says" -> {
+            val (id, name, said) = Triple(update.text("terminal").orEmpty(), update.text("name").orEmpty(), update.text("text").orEmpty());
+            {
+                if (visible) { if (screen?.terminal != id) toast = "${plain(name, 40)} says: ${plain(said, 200)}" }
+                else if (prefs.stay && update.flag("allowed")) notices.program(id, plain(name, 60), plain(said, 300), prefs.lock)
+            }
+        }
         "terminal_started" -> ({ meta.cwd?.let { chosenShell[it] = update.text("terminal").orEmpty() } })
         "pages" -> {
             val started = update.read<List<Started>>("blocks").orEmpty()

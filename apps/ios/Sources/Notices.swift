@@ -92,6 +92,13 @@ enum Notices {
         return name
     }
 
+    /// What a program in a terminal has to say.
+    static func program(_ terminal: String, _ name: String, _ text: String, locked: Bool) {
+        let content = UNMutableNotificationContent()
+        (content.title, content.body) = locked ? ("Tive", "A program in a terminal has news") : (name, text)
+        UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: "terminal " + terminal, content: content, trigger: nil))
+    }
+
     /// What came of an answer: `why` when it did not get through.
     static func told(_ said: Said, _ why: String?) {
         let content = UNMutableNotificationContent()
