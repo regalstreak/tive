@@ -100,6 +100,7 @@ const ACTS: &[&str] = &[
     "terminal_type",
     "terminal_input",
     "terminal_resize",
+    "terminal_take",
     "terminal_close",
     "terminal_reopen",
     "terminal_rename",

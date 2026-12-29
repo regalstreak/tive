@@ -180,6 +180,8 @@ pub struct Terminal {
     /// The field for what is looked for.
     finding: Option<Entity<TextInput>>,
     slides: Rc<RefCell<Slides>>,
+    /// It has the size of another device that works in it, of this name.
+    sized_for: Option<String>,
     /// It is only looked at, among others and small, and keeps its size.
     glanced_at: bool,
     /// The bridge sends what is in it.
@@ -216,6 +218,7 @@ impl Terminal {
             pixels: (0, 0),
             pieces: 0,
             finding: None,
+            sized_for: None,
             glanced_at: false,
             is_known: false,
             slides: Rc::new(RefCell::new([Glide::calm(0.), Glide::calm(0.)])),
@@ -226,6 +229,7 @@ impl Terminal {
     fn take(&mut self, frame: &Value, cx: &mut Context<Self>) {
         if frame["type"] == "terminal_size" {
             let read = |key: &str| frame[key].as_u64().map(|n| n as usize);
+            self.sized_for = frame["by"].as_str().map(str::to_owned);
             if let Some((columns, lines)) = read("columns").zip(read("lines")) {
                 self.engine.resize(Size { columns, lines });
             }
@@ -844,6 +848,25 @@ impl Render for Terminal {
                 .text_color(theme.accent)
                 .child(format!("Typing in {} terminals", self.together))
         });
+        let is_other = !self.glanced_at && self.room.is_some_and(|room| room != self.engine.size());
+        let sized = self.sized_for.clone().filter(|_| is_other && self.zoom == 1.).map(|name| {
+            div()
+                .id("take-size")
+                .absolute()
+                .top(px(8.))
+                .right(px(10.))
+                .px(px(9.))
+                .py(px(3.))
+                .occlude()
+                .cursor_pointer()
+                .glass(Glass::Menu, 9., &theme)
+                .text_size(px(12.))
+                .text_color(theme.text)
+                .child(format!("As large as on {name}. Use it here"))
+                .on_click(cx.listener(|this, _, _, cx| {
+                    cx.emit(Say(json!({"type": "terminal_take", "terminal": this.id})));
+                }))
+        });
         let screen_of = div()
             .size_full()
             .overflow_hidden()
@@ -929,6 +952,7 @@ impl Render for Terminal {
             .on_action(cx.listener(|this, _: &ResetTerminal, _, cx| this.clear(true, cx)))
             .child(screen_of)
             .children(together)
+            .children(sized)
             .children(find)
     }
 }

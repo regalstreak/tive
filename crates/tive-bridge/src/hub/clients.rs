@@ -102,6 +102,10 @@ impl State {
         json!({"type": "clients", "clients": rows})
     }
 
+    pub(super) fn name_of_client(&self, conn: u64) -> Option<String> {
+        self.connections.get(&conn)?.who.as_ref().map(|who| who.name.clone())
+    }
+
     /// Those who show the list hear of every change.
     pub(super) fn clients_changed(&self) {
         let wire = self.clients_wire();

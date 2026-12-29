@@ -630,3 +630,41 @@ fn terminals_come_back_by_themselves_when_what_holds_them_crashes() {
     run(&mut app, &id, "echo after$((40+2))");
     read_until(&mut app, &id, from, "after42");
 }
+
+#[test]
+fn whoever_works_in_a_terminal_keeps_its_size_until_someone_else_does() {
+    let bridge = Bridge::start();
+    let project = bridge.project("size");
+    let mut mac = bridge.connect();
+    let mut phone = bridge.connect();
+    for (app, name) in [(&mut mac, "Mac"), (&mut phone, "Phone")] {
+        app.send(json!({"type": "introduce", "device": name, "name": name, "kind": "computer", "can": []}));
+    }
+    let (sid, _) = mac.new_chat(&project);
+    let from = mac.mark();
+    mac.send(json!({"type": "terminal_new", "sid": sid}));
+    let id = text(&mac.wait_type(from, "terminal_started"), "terminal").to_owned();
+    let look = |columns: u16| json!({"type": "terminal_view", "terminal": id, "columns": columns, "lines": 30});
+    let size = |columns: u16| move |f: &Value| f["type"] == "terminal_size" && f["columns"] == columns;
+    mac.send(look(120));
+    mac.wait(from, "its size", size(120));
+    run(&mut mac, &id, "true");
+    // It only looks, and is told whose size it is.
+    let from = phone.mark();
+    phone.send(look(40));
+    assert_eq!(phone.wait(from, "the size it has", size(120))["by"], "Mac");
+    // It types, so it is its own now.
+    let (on_mac, from) = (mac.mark(), phone.mark());
+    run(&mut phone, &id, "true");
+    phone.wait(from, "its own size", size(40));
+    assert_eq!(mac.wait(on_mac, "the size of the phone", size(40))["by"], "Phone");
+    // By hand, and by itself once the phone is gone.
+    let from = mac.mark();
+    mac.send(json!({"type": "terminal_take", "terminal": id}));
+    mac.wait(from, "its size again", size(120));
+    run(&mut phone, &id, "true");
+    mac.wait(from, "that of the phone", size(40));
+    let from = mac.mark();
+    phone.send(json!({"type": "terminal_leave", "terminal": id}));
+    assert!(mac.wait(from, "its own", size(120))["by"].is_null());
+}

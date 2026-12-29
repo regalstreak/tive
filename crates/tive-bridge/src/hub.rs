@@ -1104,7 +1104,8 @@ impl State {
                 if was_known {
                     self.clients_changed();
                 }
-                self.shells.disconnected(conn);
+                let frames = self.shells.disconnected(conn);
+                self.send_sizes(frames);
                 self.pages.disconnected(conn);
                 self.plugins.disconnected(conn);
                 self.events.forget(conn);
@@ -1386,6 +1387,17 @@ impl State {
         let coded = api::with_code(value);
         if let Some(connection) = self.connections.get(&conn) {
             connection.sender.send(frame(&coded)).ok();
+        }
+    }
+
+    /// The same, and those about sizes say whose it is.
+    fn send_sizes(&self, frames: crate::shells::Outgoing) {
+        for (conn, mut frame) in frames {
+            if frame["type"] == "terminal_size" {
+                let holder = self.shells.holder_of(text_of(&frame, "terminal")).filter(|holder| *holder != conn);
+                frame["by"] = json!(holder.and_then(|holder| self.name_of_client(holder)));
+            }
+            self.send(conn, &frame);
         }
     }
 
@@ -4293,29 +4305,32 @@ impl State {
                     });
                 });
             }
-            "terminal_view" | "terminal_leave" | "terminal_got" | "terminal_input" | "terminal_resize"
-            | "terminal_close" | "terminal_reopen" | "terminal_split" | "terminal_rename" | "terminal_text"
-            | "terminal_type" | "terminal_clear" => {
+            "terminal_view" | "terminal_take" | "terminal_leave" | "terminal_got" | "terminal_input"
+            | "terminal_resize" | "terminal_close" | "terminal_reopen" | "terminal_split" | "terminal_rename"
+            | "terminal_text" | "terminal_type" | "terminal_clear" => {
                 let terminal = text_of(&command, "terminal");
                 let mut frames = Vec::new();
                 match kind {
                     "terminal_view" => {
+                        let shown = self.shells.view(terminal, conn);
                         // One that only glances at it leaves it as large as it is.
                         frames = match command["columns"].is_u64() {
-                            true => self.shells.resize(terminal, &command),
+                            true => self.shells.resize(terminal, conn, &command),
                             false => self.shells.size_for(terminal, conn),
                         };
-                        frames.extend(self.shells.view(terminal, conn));
+                        frames.extend(shown);
                     }
-                    "terminal_leave" => self.shells.leave(terminal, conn),
+                    "terminal_leave" => frames = self.shells.leave(terminal, conn),
                     "terminal_got" => frames = self.shells.got(terminal, conn),
+                    "terminal_take" => frames = self.shells.take_over(terminal, conn),
                     "terminal_input" => {
+                        frames = self.shells.take_over(terminal, conn);
                         self.shells.input(terminal, text_of(&command, "data"));
                         if self.shells.heard(terminal) {
                             self.broadcast(&self.shells.wire());
                         }
                     }
-                    "terminal_resize" => frames = self.shells.resize(terminal, &command),
+                    "terminal_resize" => frames = self.shells.resize(terminal, conn, &command),
                     "terminal_split" => {
                         let split = command["split"].as_u64().unwrap_or_default() as usize;
                         self.shells.resize_split(split, command["ratio"].as_f64().unwrap_or(0.5));
@@ -4390,7 +4405,7 @@ impl State {
                         self.send(conn, &json!({"type": "terminal_closed", "id": id, "terminal": terminal}));
                     }
                 }
-                self.send_all(frames);
+                self.send_sizes(frames);
             }
             _ if GIT_PARTS.contains(&kind) => self.git_command(conn, &sid, command),
             "changes" | "diff" | "discard" | "undo_turn" | "commit" | "push" | "pull_request" | "pull"

@@ -434,7 +434,9 @@ with the bridge, and are the same on every device. The bridge keeps the last
   the way. One too slow for the output starts over with what is kept (`reset`).
 - **Answers.** Programs ask the terminal things (fish waits ten seconds for it). The
   bridge follows along with an emulator of its own and answers, once. Apps never do.
-- **Size.** There is one, set by who last viewed, resized or typed.
+- **Size.** There is one, that of who works in it: whoever typed or resized there within two minutes keeps it while
+  others only look, and `terminal_size` tells those whose it is (`by`). Typing takes it over, as does `terminal_take`;
+  when that device leaves, it goes to another one that looks.
 - **Tabs and splits** belong to the bridge as well: `terminals` carries `tabs`, trees of
   `{terminal}` and `{split, column, ratio, parts}`. `terminal_new` with `beside` splits
   the room of another one, `terminal_split {split, ratio}` moves what is between them.

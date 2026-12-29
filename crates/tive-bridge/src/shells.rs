@@ -36,6 +36,9 @@ const MOST: usize = 120;
 /// How long one that was closed goes on, for who did not mean to.
 static UNDO: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(60);
 
+/// So long a terminal keeps the size of whoever did something there last, while others look too.
+const HOLDS: Duration = Duration::from_secs(2 * 60);
+
 /// The user chooses it, for all that can be closed.
 pub fn undo_time() -> Duration {
     Duration::from_secs(UNDO.load(Ordering::Relaxed))
@@ -183,6 +186,8 @@ struct Viewer {
     ahead: u32,
     /// Where it started to look; what is before that happened earlier.
     since: u64,
+    /// As large as it has room for.
+    wants: Option<Size>,
 }
 
 struct Shell {
@@ -198,6 +203,8 @@ struct Shell {
     /// An earlier bridge answered what was asked before this.
     answered: u64,
     answers: Answers,
+    /// Whose size it has, and when that one last did something with it.
+    holder: Option<(u64, Instant)>,
     /// When it last said something, or someone looked.
     used: Instant,
     /// What it said is only on disk, so `kept` and `term` have nothing.
@@ -699,6 +706,7 @@ impl Shells {
             answered,
             term: new_term(size, HISTORY, answers.clone()),
             answers,
+            holder: None,
             used: Instant::now(),
             rests: false,
             parser: Processor::new(),
@@ -972,28 +980,31 @@ impl Shells {
 
     /// Shows a terminal to an app, from as far back as there is.
     pub fn view(&mut self, id: &str, conn: u64) -> Outgoing {
+        let wants = self.all.get(id).and_then(|shell| shell.viewers.get(&conn)?.wants);
         self.wake(id);
         let mut out = Vec::new();
         if let Some(shell) = self.all.get_mut(id) {
-            shell
-                .viewers
-                .insert(conn, Viewer { sent: shell.start, ahead: 0, since: shell.start + shell.kept.len() as u64 });
+            shell.viewers.insert(
+                conn,
+                Viewer { sent: shell.start, ahead: 0, since: shell.start + shell.kept.len() as u64, wants },
+            );
             shell.next(id, conn, &mut out);
         }
         out
     }
 
-    pub fn leave(&mut self, id: &str, conn: u64) {
+    pub fn leave(&mut self, id: &str, conn: u64) -> Outgoing {
         if let Some(shell) = self.all.get_mut(id) {
             shell.used = Instant::now();
             shell.viewers.remove(&conn);
         }
+        self.hand_over(id, conn)
     }
 
-    pub fn disconnected(&mut self, conn: u64) {
-        self.all.values_mut().for_each(|shell| {
-            shell.viewers.remove(&conn);
-        });
+    pub fn disconnected(&mut self, conn: u64) -> Outgoing {
+        let left: Vec<_> = self.all.iter().filter(|(_, shell)| shell.viewers.contains_key(&conn)).collect();
+        let left: Vec<_> = left.into_iter().map(|(id, _)| id.clone()).collect();
+        left.iter().flat_map(|id| self.leave(id, conn)).collect()
     }
 
     /// An app got a piece and can have another.
@@ -1197,7 +1208,6 @@ impl Shells {
         }
     }
 
-    /// The last app to say so decides; there is only one size.
     /// How large one is, for someone who does not change that.
     pub fn size_for(&self, id: &str, conn: u64) -> Outgoing {
         let size = self.all.get(id).map(|shell| shell.size);
@@ -1206,8 +1216,46 @@ impl Shells {
         frame.map(|frame| (conn, frame)).into_iter().collect()
     }
 
-    pub fn resize(&mut self, id: &str, command: &Value) -> Outgoing {
-        let mut size = size(command);
+    pub fn resize(&mut self, id: &str, conn: u64, command: &Value) -> Outgoing {
+        let size = size(command);
+        let Some(shell) = self.all.get_mut(id) else { return Vec::new() };
+        shell.viewers.entry(conn).and_modify(|viewer| viewer.wants = Some(size));
+        // Whoever works in it keeps it as it is, also if someone else has a look.
+        let is_held = shell
+            .holder
+            .is_some_and(|(holder, at)| holder != conn && shell.viewers.contains_key(&holder) && at.elapsed() < HOLDS);
+        if is_held {
+            return self.size_for(id, conn);
+        }
+        shell.holder = Some((conn, Instant::now()));
+        self.set_size(id, size)
+    }
+
+    /// Someone types there, or says that they want it in their size: it is theirs from now on.
+    pub fn take_over(&mut self, id: &str, conn: u64) -> Outgoing {
+        let Some(shell) = self.all.get_mut(id) else { return Vec::new() };
+        let Some(viewer) = shell.viewers.get(&conn) else { return Vec::new() };
+        shell.holder = Some((conn, Instant::now()));
+        viewer.wants.map(|size| self.set_size(id, size)).unwrap_or_default()
+    }
+
+    /// Whose size it has.
+    pub fn holder_of(&self, id: &str) -> Option<u64> {
+        self.all.get(id)?.holder.map(|(conn, _)| conn)
+    }
+
+    /// Whoever it was sized for is gone, and those who still look have room for something else.
+    fn hand_over(&mut self, id: &str, gone: u64) -> Outgoing {
+        let Some(shell) = self.all.get_mut(id).filter(|shell| shell.holder.is_some_and(|(conn, _)| conn == gone))
+        else {
+            return Vec::new();
+        };
+        shell.holder = None;
+        let next = shell.viewers.iter().filter(|(_, viewer)| viewer.wants.is_some()).map(|(conn, _)| *conn).max();
+        next.map(|next| self.take_over(id, next)).unwrap_or_default()
+    }
+
+    fn set_size(&mut self, id: &str, mut size: Size) -> Outgoing {
         let Some(shell) = self.all.get_mut(id) else { return Vec::new() };
         if size.cell.0 == 0 || size.cell.1 == 0 {
             size.cell = shell.size.cell;
