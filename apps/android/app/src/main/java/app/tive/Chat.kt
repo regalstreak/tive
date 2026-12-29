@@ -425,7 +425,7 @@ private fun Said(store: Store, nav: Navigator, message: Message) {
                 message.blocks.forEachIndexed { ix, block ->
                     val together = block.kind == "item" && message.blocks.getOrNull(ix - 1)?.kind == "item"
                     val gap = if (ix == 0) 0.dp else if (together) 5.dp else 13.dp
-                    Box(Modifier.padding(top = gap)) { BlockView(block) }
+                    Box(Modifier.padding(top = gap)) { BlockView(block, message.id) }
                 }
             }
         }

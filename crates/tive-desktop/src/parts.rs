@@ -6,7 +6,7 @@ mod charts;
 mod controls;
 mod drawing;
 mod lists;
-mod player;
+pub mod player;
 mod reading;
 
 use std::cell::Cell;

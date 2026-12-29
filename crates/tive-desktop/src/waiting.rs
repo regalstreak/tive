@@ -13,6 +13,7 @@ use crate::lang::tr;
 use crate::motion;
 use crate::palette::tidy_title;
 use crate::theme::Theme;
+use crate::transcript::Transcript;
 use crate::ui::{self, Hinted as _, Reachable as _};
 use crate::workspace::Workspace;
 
@@ -46,6 +47,8 @@ pub enum Asked {
     Menu(String, gpui::Point<gpui::Pixels>),
     /// Show a file of the project.
     File(String),
+    /// Play a sound of the computer in the message that names it.
+    Play { key: String, path: String },
     /// Put a copy of a file of the computer into Downloads.
     Save(String),
     /// Show the chat of an agent that this one started.
@@ -75,6 +78,22 @@ fn list_height(blocks: &[Block]) -> f32 {
 }
 
 impl Workspace {
+    /// Where that cannot be done, the program of the system for it opens.
+    pub fn play_song(
+        &mut self,
+        transcript: &gpui::Entity<Transcript>,
+        key: &str,
+        path: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(gate) = self.gate() else { return self.show_toast("Your computer cannot be reached".into(), cx) };
+        let address = gate.address(path, &[]);
+        if !transcript.update(cx, |transcript, cx| transcript.play_song(key.to_owned(), &address, cx)) {
+            self.look_at_file(path, None, false, window, cx);
+        }
+    }
+
     pub fn transcript_asked(&mut self, asked: &Asked, window: &mut Window, cx: &mut Context<Self>) {
         match asked {
             // Copying keeps the keyboard where it is, so that it can be done again.
@@ -103,6 +122,10 @@ impl Workspace {
             }
             Asked::File(path) => self.open_path(path, window, cx),
             Asked::Save(path) => return self.save_copy(path, cx),
+            Asked::Play { key, path } => {
+                let transcript = self.transcript.clone();
+                return self.play_song(&transcript, key, path, window, cx);
+            }
             Asked::Agent(sid) => return self.open_beside(Some(sid), window, cx),
             Asked::Edit(message) => {
                 let messages = &self.transcript.read(cx).replica.messages;

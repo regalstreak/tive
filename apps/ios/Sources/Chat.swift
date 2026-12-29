@@ -446,7 +446,7 @@ private struct Said: View, Equatable {
             VStack(alignment: .leading, spacing: 0) {
                 ForEach(message.blocks.indices, id: \.self) { ix in
                     let together = ix > 0 && message.blocks[ix].kind == "item" && message.blocks[ix - 1].kind == "item"
-                    BlockView(block: message.blocks[ix]).padding(.top, ix == 0 ? 0 : together ? 5 : 13)
+                    BlockView(block: message.blocks[ix], of: message.id).padding(.top, ix == 0 ? 0 : together ? 5 : 13)
                 }
                 if !message.streaming {
                     HStack(spacing: 0) {

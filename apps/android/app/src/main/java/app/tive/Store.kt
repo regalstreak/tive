@@ -209,6 +209,7 @@ class Store(val context: Context) {
     val prefs = Prefs(context)
     val notices = Notices(context)
     val saves = Saves(context, this)
+    val songs = Songs(context, this)
     val feeling = Feeling()
 
     /** When the agent was told to stop, which is no news then. */
@@ -400,6 +401,7 @@ class Store(val context: Context) {
                     standing = null
                     diffs.clear()
                     pictures.clear()
+                    songs.stop()
                     asked.clear()
                     folders.clear()
                     openFolders.clear()

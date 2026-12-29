@@ -91,6 +91,7 @@ enum Mark: Int { case blocked, working, unseen }
     private(set) var speech: Speech?
     @ObservationIgnored private(set) lazy var voice = Voice(self)
     let aloud = Aloud()
+    let songs = Songs()
     /// What the message box does with what is in it.
     @ObservationIgnored var sendDraft: () -> Void = {}
     /// The same, but when the agent is done, or at once.
@@ -310,7 +311,7 @@ enum Mark: Int { case blocked, working, unseen }
             let list = u["messages"].list.map(Message.init), sid = u["open"].text
             return { [self] in
                 if open != sid {
-                    standing = nil; diffs = [:]; pictures = [:]; asked = []; folders = [:]; openFolders = []; file = nil; servers = nil; matches = ("", [])
+                    standing = nil; diffs = [:]; pictures = [:]; songs.stop(); asked = []; folders = [:]; openFolders = []; file = nil; servers = nil; matches = ("", [])
                 }
                 (open, loading, earlier, messages) = (sid, u["loading"].flag, u["earlier"].int, list)
             }
@@ -754,7 +755,7 @@ enum Mark: Int { case blocked, working, unseen }
     }
 
     /// On all of the screen, over everything.
-    var viewing: Viewing?
+    var viewing: Viewing? { didSet { if viewing != nil { songs.hold() } } }
 
     func showFile(_ path: String) {
         if look(path) { return }
@@ -839,7 +840,7 @@ enum Mark: Int { case blocked, working, unseen }
     /// Reads an answer out, or stops doing so.
     func readAloud(_ message: String) {
         if aloud.reads == message { return aloud.stop() }
-        if let said = Core.call("spoken", ["message": message]).text { aloud.say(said, of: message) }
+        if let said = Core.call("spoken", ["message": message]).text { songs.hold(); aloud.say(said, of: message) }
     }
 
     /// Something was opened on the computer, or by its command, for whoever is at this phone.

@@ -5,8 +5,8 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use gpui::{
-    AnyElement, Bounds, Context, Div, MouseButton, MouseDownEvent, MouseMoveEvent, ObjectFit, Pixels, Task, Window,
-    canvas, div, img, prelude::*, px,
+    AnyElement, App, Bounds, Context, Div, MouseButton, MouseDownEvent, MouseMoveEvent, ObjectFit, Pixels, Task,
+    Window, canvas, div, img, prelude::*, px,
 };
 use serde_json::Value;
 
@@ -19,14 +19,84 @@ use crate::ui;
 
 const HIGH: f32 = 320.;
 /// How often one looks how far it is.
-const TICK: Duration = Duration::from_millis(200);
+pub const TICK: Duration = Duration::from_millis(200);
 
-pub struct Player {
+/// Something that is played, held and moved about in.
+pub struct Reel {
     film: Film,
-    path: String,
-    plays: bool,
+    pub plays: bool,
     /// The slider is held here, from 0 to 1.
     held: Option<f64>,
+}
+
+impl Reel {
+    /// Plays what is at that address. Nothing if this computer cannot play here.
+    pub fn new(address: &str) -> Option<Self> {
+        let film = Film::new(address)?;
+        film.play();
+        Some(Self { film, plays: true, held: None })
+    }
+
+    pub fn pause(&mut self) {
+        self.plays = false;
+        self.film.pause();
+    }
+
+    /// Goes on, from the start if it was over.
+    pub fn play(&mut self) {
+        let (now, long) = self.film.times();
+        if long.is_some_and(|long| now >= long - 0.05) {
+            self.film.go(0.);
+        }
+        self.plays = true;
+        self.film.play();
+    }
+
+    /// It never came to anything, and has to be asked for again.
+    pub fn is_broken(&self) -> bool {
+        self.film.times() == (0., None) && self.film.problem().is_some()
+    }
+
+    pub fn is_held(&self) -> bool {
+        self.held.is_some()
+    }
+
+    pub fn problem(&self) -> Option<String> {
+        self.film.problem()
+    }
+
+    /// Where it is, or is held, and how long it is.
+    pub fn times(&self) -> (f64, Option<f64>) {
+        let (now, long) = self.film.times();
+        (self.held.map_or(now, |held| held * long.unwrap_or(0.)), long)
+    }
+
+    /// Looks how far it is, and says whether it just came to its end.
+    pub fn step(&mut self) -> bool {
+        let (now, long) = self.film.times();
+        let is_over = self.held.is_none() && long.is_some_and(|long| now >= long - 0.02);
+        if is_over || self.film.problem().is_some() {
+            self.plays = false;
+        }
+        is_over
+    }
+
+    /// Goes to where the slider is held; with nothing, it was let go. False if it was not held.
+    pub fn hold(&mut self, at: Option<f64>) -> bool {
+        if at.is_none() && self.held.is_none() {
+            return false;
+        }
+        if let (Some(at), Some(long)) = (at.or(self.held), self.film.times().1) {
+            self.film.go(at * long);
+        }
+        self.held = at;
+        true
+    }
+}
+
+pub struct Player {
+    reel: Reel,
+    path: String,
     loops: bool,
     ended: Value,
     /// It was drawn since one last looked.
@@ -46,6 +116,53 @@ fn is_sound(path: &str) -> bool {
     ["mp3", "m4a", "wav", "aac", "flac", "ogg", "opus", "aif", "aiff", "caf"].contains(&&*end)
 }
 
+pub fn times(now: f64, long: Option<f64>, theme: &Theme) -> Div {
+    let times = long.map_or_else(|| clock(now), |long| format!("{} / {}", clock(now), clock(long)));
+    div().flex_none().text_size(ui::words(11.)).text_color(theme.faint).child(times)
+}
+
+/// A sound: the button to play it, what it is called, and `line` below that.
+pub fn sound_card(toggle: impl IntoElement, title: String, line: impl IntoElement, theme: &Theme) -> Div {
+    let words = div().truncate().text_size(ui::words(12.5)).child(title);
+    let middle = div().flex_1().min_w_0().flex().flex_col().gap(px(2.)).child(words).child(line);
+    let bar = div().w_full().flex().items_center().gap(px(8.)).child(toggle).child(middle);
+    div().w_full().px(px(10.)).py(px(8.)).glass(Glass::Card, 12., theme).child(bar)
+}
+
+/// How far it is, from 0 to 1, if that is known. `hold` hears where it is held, and nothing once it is let go.
+pub fn slider(share: Option<f64>, is_held: bool, theme: &Theme, hold: impl Fn(Option<f64>, &mut App) + 'static) -> Div {
+    let bounds: Rc<Cell<Bounds<Pixels>>> = Rc::default();
+    let measured = bounds.clone();
+    let measure = canvas(move |bounds, _, _| measured.set(bounds), |_, (), _, _| {}).absolute().size_full();
+    let at = gpui::relative(share.unwrap_or(0.).clamp(0., 1.) as f32);
+    let done = div().h_full().w(at).rounded_full().bg(theme.accent);
+    let track = div().w_full().h(px(4.)).rounded_full().bg(theme.active).child(done);
+    let knob = div().absolute().left(at).ml(px(-5.)).size(px(10.)).rounded_full().bg(gpui::white()).shadow_sm();
+    let room = div().relative().flex_1().min_w(px(40.)).h(px(18.)).flex().items_center().child(measure).child(track);
+    if share.is_none() {
+        return room;
+    }
+    let at = move |x: Pixels| {
+        let room = bounds.get();
+        f64::from(f32::from(x - room.origin.x) / f32::from(room.size.width).max(1.)).clamp(0., 1.)
+    };
+    let (down, hold) = (at.clone(), Rc::new(hold));
+    let (first, second, third, fourth) = (hold.clone(), hold.clone(), hold.clone(), hold);
+    room.child(knob)
+        .cursor_pointer()
+        .on_mouse_down(MouseButton::Left, move |event: &MouseDownEvent, _, cx| {
+            cx.stop_propagation();
+            first(Some(down(event.position.x)), cx);
+        })
+        .on_mouse_move(move |event: &MouseMoveEvent, _, cx| {
+            if is_held && event.pressed_button == Some(MouseButton::Left) {
+                second(Some(at(event.position.x)), cx);
+            }
+        })
+        .on_mouse_up(MouseButton::Left, move |_, _, cx| third(None, cx))
+        .on_mouse_up_out(MouseButton::Left, move |_, _, cx| fourth(None, cx))
+}
+
 impl Parts {
     pub(super) fn media(
         &mut self,
@@ -63,7 +180,7 @@ impl Parts {
                 (player.loops, player.ended) = (part["loop"] == true, part["ended"].clone());
                 false
             }
-            Some(_) => self.players.remove(key).is_some_and(|player| player.plays),
+            Some(_) => self.players.remove(key).is_some_and(|player| player.reel.plays),
             None => false,
         };
         if went_on {
@@ -73,11 +190,13 @@ impl Parts {
         let title = some(part, "title").map_or(name, str::to_owned);
         let high = part["height"].as_f64().map_or(HIGH, |high| high as f32);
         let player = self.players.get(key);
-        let (plays, shape) = (player.is_some_and(|player| player.plays), player.and_then(|one| one.film.shape()));
-        let picture = player.and_then(|player| player.film.picture());
+        let (plays, shape) =
+            (player.is_some_and(|player| player.reel.plays), player.and_then(|one| one.reel.film.shape()));
+        let picture = player.and_then(|player| player.reel.film.picture());
+        let is_held = player.is_some_and(|player| player.reel.is_held());
         let controls = player.map(|player| {
-            let (now, long) = player.film.times();
-            (player.held.map_or(now, |held| held * long.unwrap_or(0.)), long, player.film.problem())
+            let (now, long) = player.reel.times();
+            (now, long, player.reel.problem())
         });
         if plays && picture.is_some() {
             window.request_animation_frame();
@@ -100,27 +219,27 @@ impl Parts {
             ui::icon_button(element("larger", &key), "open", theme).aria_label("Larger").on_click(cx.listener(
                 move |this, _, _, cx| {
                     if let Some(player) = this.players.get_mut(&key) {
-                        player.plays = false;
-                        player.film.pause();
+                        player.reel.pause();
                     }
                     cx.emit(PartsEvent::Look { path: path.clone(), entry: entry.clone(), is_picture: false });
                 },
             ))
         });
         let (now, long, problem) = controls.unwrap_or((0., None, None));
-        let times = long.map_or_else(|| clock(now), |long| format!("{} / {}", clock(now), clock(long)));
-        let times = div().flex_none().text_size(ui::words(11.)).text_color(theme.faint).child(times);
-        let slider = self.slider(key, long.map_or(0., |long| now / long), long.is_some(), theme, cx);
+        let times = times(now, long, theme);
+        let slider = {
+            let (page, key) = (cx.weak_entity(), key.to_owned());
+            slider(long.map(|long| now / long), is_held, theme, move |at, cx| {
+                page.update(cx, |this, cx| this.hold(&key, at, cx)).ok();
+            })
+        };
         let problem = problem.map(|problem| {
             div().text_size(ui::words(11.5)).text_color(theme.removed).child(format!("It cannot be played: {problem}"))
         });
         let bar = div().w_full().flex().items_center().gap(px(8.));
         if is_sound {
-            let words = div().truncate().text_size(ui::words(12.5)).child(title);
             let line = div().flex().items_center().gap(px(10.)).child(slider).child(times);
-            let middle = div().flex_1().min_w_0().flex().flex_col().gap(px(2.)).child(words).child(line);
-            let card = div().w_full().px(px(10.)).py(px(8.)).glass(Glass::Card, 12., theme);
-            return card.child(bar.child(toggle).child(middle)).children(problem).into_any_element();
+            return sound_card(toggle, title, line, theme).children(problem).into_any_element();
         }
 
         let shot = match self.shot(&path, entry.as_deref(), 900, cx) {
@@ -168,21 +287,13 @@ impl Parts {
     /// Starts it, or holds it. What this computer cannot play here is opened elsewhere.
     fn play_or_hold(&mut self, part: &Value, key: &str, cx: &mut Context<Self>) {
         match self.players.get_mut(key) {
-            Some(player) if player.plays => {
-                player.plays = false;
-                player.film.pause();
-            }
+            Some(player) if player.reel.plays => player.reel.pause(),
             Some(player) => {
-                if player.film.times() == (0., None) && player.film.problem().is_some() {
+                if player.reel.is_broken() {
                     self.players.remove(key);
                     return self.start(part, key, cx);
                 }
-                let (now, long) = player.film.times();
-                if long.is_some_and(|long| now >= long - 0.05) {
-                    player.film.go(0.);
-                }
-                player.plays = true;
-                player.film.play();
+                player.reel.play();
                 self.only(key);
             }
             None => self.start(part, key, cx),
@@ -194,10 +305,9 @@ impl Parts {
         let (path, entry) = (text(part, "path").to_owned(), some(part, "entry").map(str::to_owned));
         let more: Vec<_> = entry.iter().map(|entry| ("entry", &**entry)).collect();
         let address = self.gate.as_ref().map(|gate| gate.address(&path, &more));
-        let Some(film) = address.and_then(|address| Film::new(&address)) else {
+        let Some(reel) = address.and_then(|address| Reel::new(&address)) else {
             return cx.emit(PartsEvent::Look { path, entry, is_picture: false });
         };
-        film.play();
         let name = key.to_owned();
         let ticks = cx.spawn(async move |this, cx| {
             loop {
@@ -208,7 +318,7 @@ impl Parts {
             }
         });
         let (loops, ended) = (part["loop"] == true, part["ended"].clone());
-        let player = Player { film, path, plays: true, held: None, loops, ended, is_drawn: true, _ticks: ticks };
+        let player = Player { reel, path, loops, ended, is_drawn: true, _ticks: ticks };
         self.players.insert(key.to_owned(), player);
         self.only(key);
         cx.notify();
@@ -217,22 +327,17 @@ impl Parts {
     /// Two at once are heard by nobody.
     fn only(&mut self, key: &str) {
         for player in self.players.iter_mut().filter(|(other, _)| *other != key).map(|(_, player)| player) {
-            player.plays = false;
-            player.film.pause();
+            player.reel.pause();
         }
     }
 
     fn tick(&mut self, key: &str, cx: &mut Context<Self>) {
-        let Some(player) = self.players.get_mut(key).filter(|player| player.plays) else { return };
-        let (now, long) = player.film.times();
-        let is_over = player.held.is_none() && long.is_some_and(|long| now >= long - 0.02);
-        if is_over && player.loops {
-            player.film.go(0.);
-            player.film.play();
-        } else if is_over || player.film.problem().is_some() {
-            player.plays = false;
-            let ended = player.ended.clone();
-            if is_over && !ended.is_null() {
+        let Some(player) = self.players.get_mut(key).filter(|player| player.reel.plays) else { return };
+        if player.reel.step() {
+            if player.loops {
+                player.reel.play();
+            } else if !player.ended.is_null() {
+                let ended = player.ended.clone();
                 self.act(&ended, Value::Null, cx);
             }
         }
@@ -244,56 +349,11 @@ impl Parts {
         self.players.retain(|_, player| std::mem::take(&mut player.is_drawn));
     }
 
-    fn slider(&self, key: &str, share: f64, works: bool, theme: &Theme, cx: &mut Context<Self>) -> Div {
-        let bounds: Rc<Cell<Bounds<Pixels>>> = Rc::default();
-        let measured = bounds.clone();
-        let measure = canvas(move |bounds, _, _| measured.set(bounds), |_, (), _, _| {}).absolute().size_full();
-        let share = gpui::relative(share.clamp(0., 1.) as f32);
-        let done = div().h_full().w(share).rounded_full().bg(theme.accent);
-        let track = div().w_full().h(px(4.)).rounded_full().bg(theme.active).child(done);
-        let knob = div().absolute().left(share).ml(px(-5.)).size(px(10.)).rounded_full().bg(gpui::white()).shadow_sm();
-        let room =
-            div().relative().flex_1().min_w(px(40.)).h(px(18.)).flex().items_center().child(measure).child(track);
-        if !works {
-            return room;
-        }
-        let at = move |x: Pixels| {
-            let room = bounds.get();
-            f64::from(f32::from(x - room.origin.x) / f32::from(room.size.width).max(1.)).clamp(0., 1.)
-        };
-        let (down, moved) = (at.clone(), at);
-        let (first, second, third, fourth) = (key.to_owned(), key.to_owned(), key.to_owned(), key.to_owned());
-        room.child(knob)
-            .cursor_pointer()
-            .on_mouse_down(
-                MouseButton::Left,
-                cx.listener(move |this, event: &MouseDownEvent, _, cx| {
-                    cx.stop_propagation();
-                    this.hold(&first, Some(down(event.position.x)), cx);
-                }),
-            )
-            .on_mouse_move(cx.listener(move |this, event: &MouseMoveEvent, _, cx| {
-                if event.pressed_button == Some(MouseButton::Left)
-                    && this.players.get(&second).is_some_and(|player| player.held.is_some())
-                {
-                    this.hold(&second, Some(moved(event.position.x)), cx);
-                }
-            }))
-            .on_mouse_up(MouseButton::Left, cx.listener(move |this, _, _, cx| this.hold(&third, None, cx)))
-            .on_mouse_up_out(MouseButton::Left, cx.listener(move |this, _, _, cx| this.hold(&fourth, None, cx)))
-    }
-
     /// Goes to where the slider is held; with nothing, it was let go.
     fn hold(&mut self, key: &str, at: Option<f64>, cx: &mut Context<Self>) {
-        let Some(player) = self.players.get_mut(key) else { return };
-        if at.is_none() && player.held.is_none() {
-            return;
+        if self.players.get_mut(key).is_some_and(|player| player.reel.hold(at)) {
+            cx.notify();
         }
-        if let (Some(at), Some(long)) = (at.or(player.held), player.film.times().1) {
-            player.film.go(at * long);
-        }
-        player.held = at;
-        cx.notify();
     }
 }
 

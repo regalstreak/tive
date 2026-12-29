@@ -66,6 +66,7 @@ use tive_core::service;
 mod settings;
 mod setup;
 mod sidebar;
+mod songs;
 mod sound;
 mod ssh_asks;
 mod tabs;

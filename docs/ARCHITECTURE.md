@@ -182,6 +182,9 @@ Env: `PORT`, `PI_TOKEN` (comma-separated allowlist), `PI_CWD`, `PI_BIN`,
   the web stay links, since asking for one tells its server what the address says. The
   bridge holds the newest 6 of a pi chat and finds others in its file; other agents'
   chats keep their newest 40.
+- **Sounds** of this computer that a reply names (`Block::Sound`: as a picture, or a line that is only a link to one) are played where
+  they stand, from the same address as other files (`Gate`). One at a time; it goes on while the message scrolls away and ends with
+  the chat. On Windows and Linux the program of the system opens.
 - **One bridge per state directory**, not per port: `bridge.lock` holds a
   heartbeat. A second bridge stands by, answers `/health` with 409, and takes
   over when the owner dies.

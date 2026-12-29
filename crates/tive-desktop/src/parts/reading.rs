@@ -265,7 +265,7 @@ pub fn markdown(part: &Value, key: &str, theme: &Theme) -> AnyElement {
                 });
                 div().glass(Glass::Card, 11., theme).children(rows.collect::<Vec<_>>()).into_any_element()
             }
-            markdown::Block::Picture { about, .. } => {
+            markdown::Block::Picture { about, .. } | markdown::Block::Sound { about, .. } => {
                 div().text_color(theme.faint).child(about.clone()).into_any_element()
             }
             markdown::Block::Rule => div().my(px(4.)).h(px(1.)).bg(theme.hairline).into_any_element(),

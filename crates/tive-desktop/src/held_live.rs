@@ -104,6 +104,12 @@ impl Workspace {
             Asked::Continue => this.say_in_held(&of, "Continue", cx),
             Asked::File(path) => this.open_path(path, window, cx),
             Asked::Save(path) => this.save_copy(path, cx),
+            Asked::Play { key, path } => {
+                if let Some(chat) = this.held.chats.get(&of) {
+                    let transcript = chat.transcript.clone();
+                    this.play_song(&transcript, key, path, window, cx);
+                }
+            }
             Asked::Agent(sid) => this.open_beside(Some(sid), window, cx),
             // To go back, to branch and to write again there is the message box of the page.
             _ => this.open_at(Some(&of), None, window, cx),

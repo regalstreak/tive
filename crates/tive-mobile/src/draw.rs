@@ -318,6 +318,7 @@ fn block(block: &Block, message: &str) -> Value {
             let file = json!({"name": name, "mime": "image/*", "blob": picture_id(message, path)});
             json!({"k": "picture", "text": about, "file": file})
         }
+        Block::Sound { path, about } => json!({"k": "sound", "text": about, "path": path}),
         Block::Rule => json!({"k": "rule"}),
     }
 }
@@ -382,6 +383,7 @@ pub fn code(text: &str, path: &str) -> Value {
 pub fn page(text: &str) -> Value {
     let blocks = markdown::parse_page(text).into_iter().map(|part| match part {
         Block::Picture { path, about } => json!({"k": "p", "text": if about.is_empty() { path } else { about }}),
+        Block::Sound { about, .. } => json!({"k": "p", "text": about}),
         part => block(&part, ""),
     });
     blocks.collect()

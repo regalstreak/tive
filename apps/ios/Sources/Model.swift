@@ -234,9 +234,11 @@ struct Block: Equatable {
     let file: Attached
     let kind: String, text: String, spans: [Span], level: Int, depth: Int, marker: String, language: String
     let tokens: [Span], rows: [[Block]]
+    /// Of a sound there.
+    let path: String
 
     init(_ j: J) {
-        file = Attached(j["file"]); kind = j["k"].str; text = j["text"].str; spans = Tive.spans(j["spans"]); level = j["level"].int; depth = j["depth"].int
+        path = j["path"].str; file = Attached(j["file"]); kind = j["k"].str; text = j["text"].str; spans = Tive.spans(j["spans"]); level = j["level"].int; depth = j["depth"].int
         marker = j["marker"].str; language = j["language"].str; tokens = Tive.spans(j["tokens"])
         rows = j["rows"].list.map { $0.list.map(Block.init) }
     }

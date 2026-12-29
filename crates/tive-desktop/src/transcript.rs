@@ -102,6 +102,7 @@ pub struct Transcript {
     pub bottom_inset: Pixels,
     /// Pictures in the open chat by attachment id.
     images: HashMap<String, Picture>,
+    pub songs: crate::songs::Songs,
     /// One that is looked at over all else, see `large.rs`.
     pub large: Option<crate::large::Large>,
     /// Where to type when the agent asks for text, with the question's id.
@@ -148,6 +149,7 @@ impl Transcript {
             focus: cx.focus_handle(),
             bottom_inset: px(0.),
             images: HashMap::new(),
+            songs: Default::default(),
             large: None,
             answer: None,
             run: RefCell::default(),
@@ -217,6 +219,7 @@ impl Transcript {
                             cx.drop_image(image, None);
                         }
                     }
+                    self.songs = Default::default();
                     self.working_since = None;
                     self.selection = None;
                     self.list.reset(self.tail() + 1);
@@ -933,7 +936,7 @@ impl Transcript {
                 }))
                 .into_any_element(),
             // Drawn by `render_picture`, which may have to ask for it.
-            Block::Picture { .. } => div().into_any_element(),
+            Block::Picture { .. } | Block::Sound { .. } => div().into_any_element(),
             Block::Rule => div().my_2().h(px(1.)).bg(theme.hairline).into_any_element(),
         }
     }
@@ -1410,6 +1413,7 @@ impl Transcript {
                             let name = path.rsplit('/').next().unwrap_or(path).to_owned();
                             self.render_picture(picture_id(&id, path), name, PICTURE, theme, cx)
                         }
+                        Block::Sound { path, about } => self.render_song(&id, path, about, theme, cx),
                         _ => self.render_block((ix, part), block, theme, cx),
                     };
                     rows.push(div().pt(px(gap)).child(content));

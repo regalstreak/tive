@@ -342,7 +342,7 @@ private fun Failed(why: String, onAgain: () -> Unit) = Column(Modifier.padding(3
     Pill("Try again", height = 40.dp, onTap = onAgain)
 }
 
-private fun clock(ms: Long): String {
+fun clock(ms: Long): String {
     val seconds = (ms / 1000).coerceAtLeast(0)
     val (h, m, s) = Triple(seconds / 3600, seconds / 60 % 60, seconds % 60)
     return if (h > 0) "%d:%02d:%02d".format(h, m, s) else "%d:%02d".format(m, s)

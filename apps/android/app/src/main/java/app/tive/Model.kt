@@ -287,6 +287,8 @@ data class Block(
     val rows: List<List<Block>> = emptyList(),
     /** A picture on the Mac that the reply shows. */
     val file: Attached? = null,
+    /** Of a sound there. */
+    val path: String = "",
 )
 
 @Immutable

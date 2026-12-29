@@ -33,6 +33,11 @@ pub enum Block {
         path: String,
         about: String,
     },
+    /// A sound on the bridge's computer, to be played where it is named. Those of the web stay links as well.
+    Sound {
+        path: String,
+        about: String,
+    },
     Rule,
 }
 
@@ -43,9 +48,17 @@ pub fn picture_id(message: &str, path: &str) -> String {
 
 /// The path of a picture we can show, if the address is one.
 fn local_picture(address: &str) -> Option<String> {
+    local(address, &["png", "jpg", "jpeg", "gif", "webp"])
+}
+
+fn local_sound(address: &str) -> Option<String> {
+    local(address, &["mp3", "m4a", "aac", "wav", "flac", "ogg", "oga", "opus", "aiff", "aif"])
+}
+
+fn local(address: &str, endings: &[&str]) -> Option<String> {
     let path = address.strip_prefix("file://").unwrap_or(address);
     let extension = path.rsplit_once('.')?.1.to_lowercase();
-    let shown = ["png", "jpg", "jpeg", "gif", "webp"].contains(&&*extension);
+    let shown = endings.contains(&&*extension);
     let is_local = !path.contains("://") && !path.starts_with("//") && !path.starts_with("data:");
     (shown && is_local).then(|| percent_encoding::percent_decode_str(path).decode_utf8_lossy().into_owned())
 }
@@ -89,7 +102,7 @@ impl Block {
                 t.text.len()
             }
             Block::Code { text, .. } => text.len(),
-            Block::Table { .. } | Block::Picture { .. } | Block::Rule => 0,
+            Block::Table { .. } | Block::Picture { .. } | Block::Sound { .. } | Block::Rule => 0,
         }
     }
 
@@ -104,10 +117,16 @@ impl Block {
                 let row = |r: &Vec<Rich>| r.iter().map(|c| c.text.as_str()).collect::<Vec<_>>().join("\t");
                 rows.iter().map(row).collect::<Vec<_>>().join("\n")
             }
-            Block::Picture { about, .. } => about.clone(),
+            Block::Picture { about, .. } | Block::Sound { about, .. } => about.clone(),
             Block::Rule => String::new(),
         }
     }
+}
+
+fn sound(path: String, about: String) -> Block {
+    let name = || path.rsplit(['/', '\\']).next().unwrap_or(&path).to_owned();
+    let about = if about.trim().is_empty() { name() } else { about };
+    Block::Sound { path, about }
 }
 
 struct List {
@@ -129,7 +148,7 @@ struct Builder {
     heading: Option<u8>,
     code: Option<(String, String)>,
     table: Option<Vec<Vec<Rich>>>,
-    /// Path and description of the picture we are in.
+    /// Path and description of the picture or sound we are in.
     picture: Option<(String, String)>,
 }
 
@@ -154,6 +173,7 @@ pub fn spoken(source: &str) -> String {
             Block::Table { rows } => format!("A table with {} rows.", rows.len().saturating_sub(1)),
             Block::Picture { about, .. } if !about.is_empty() => format!("A picture: {about}."),
             Block::Picture { .. } => "A picture.".into(),
+            Block::Sound { about, .. } => format!("A sound: {about}."),
             Block::Rule => continue,
         };
         let line = line.trim();
@@ -253,9 +273,11 @@ impl Builder {
             Tag::Strong => self.bold += 1,
             Tag::Emphasis => self.italic += 1,
             Tag::Strikethrough => self.strike += 1,
-            Tag::Image { dest_url, .. } if self.table.is_none() && local_picture(&dest_url).is_some() => {
+            Tag::Image { dest_url, .. }
+                if self.table.is_none() && local_picture(&dest_url).or(local_sound(&dest_url)).is_some() =>
+            {
                 self.flush();
-                self.picture = local_picture(&dest_url).map(|path| (path, String::new()));
+                self.picture = local_picture(&dest_url).or(local_sound(&dest_url)).map(|path| (path, String::new()));
             }
             Tag::Link { dest_url, .. } | Tag::Image { dest_url, .. } => self.link = Some(dest_url.into_string()),
             _ => {}
@@ -295,7 +317,10 @@ impl Builder {
             TagEnd::Strikethrough => self.strike -= 1,
             TagEnd::Image if self.picture.is_some() => {
                 let picture = self.picture.take();
-                self.blocks.extend(picture.map(|(path, about)| Block::Picture { path, about }));
+                self.blocks.extend(picture.map(|(path, about)| match local_sound(&path) {
+                    Some(_) => sound(path, about),
+                    None => Block::Picture { path, about },
+                }));
             }
             TagEnd::Link | TagEnd::Image => self.link = None,
             _ => {}
@@ -312,6 +337,15 @@ impl Builder {
         if style != Style::default() || self.link.is_some() {
             self.rich.spans.push(Span { range: start..self.rich.text.len(), style, link: self.link.clone() });
         }
+    }
+
+    /// The sound that a line is about, if it is a link to one and nothing else: most agents write it so.
+    fn only_sound(&self, text: &Rich) -> Option<String> {
+        let first = text.spans.first()?;
+        let is_all = first.range.start == 0 && text.spans.last()?.range.end == text.text.len();
+        let is_one = text.spans.windows(2).all(|two| two[0].range.end == two[1].range.start);
+        let is_link = text.spans.iter().all(|span| span.link == first.link);
+        first.link.as_deref().filter(|_| is_all && is_one && is_link && !self.is_page).and_then(local_sound)
     }
 
     fn flush(&mut self) {
@@ -338,6 +372,8 @@ impl Builder {
             Block::Item { depth, marker: self.marker.replace(Marker::None).unwrap_or(Marker::None), text }
         } else if self.quote > 0 {
             Block::Quote(text)
+        } else if let Some(path) = self.only_sound(&text) {
+            sound(path, text.text)
         } else {
             Block::Paragraph(text)
         });
@@ -423,6 +459,24 @@ mod tests {
             assert!(matches!(&parse(source)[..], [Block::Paragraph(_)]), "{source}");
         }
         assert!(matches!(&parse("|a|\n|-|\n|![a](b.png)|")[..], [Block::Table { .. }]));
+    }
+
+    #[test]
+    fn sounds_of_this_computer_are_played_where_they_are_named() {
+        let of = |source: &str| match &parse(source)[..] {
+            [Block::Sound { path, about }] => Some((path.clone(), about.clone())),
+            _ => None,
+        };
+        let is = |path: &str, about: &str| Some((path.to_owned(), about.to_owned()));
+        assert_eq!(of("![](out/my%20song.MP3)"), is("out/my song.MP3", "my song.MP3"));
+        assert_eq!(of("[A *calm* song](/tmp/a.wav)"), is("/tmp/a.wav", "A calm song"));
+        // In the middle of a sentence, in a list, or in the web it is a link like any other.
+        for source in
+            ["Hear [it](/tmp/a.wav)", "- [it](/tmp/a.wav)", "[it](https://x.com/a.wav)", "[a](a.wav) [b](b.wav)"]
+        {
+            assert_eq!(of(source), None, "{source}");
+        }
+        assert_eq!(spoken("[A song](a.mp3)"), "A sound: A song.");
     }
 
     #[test]

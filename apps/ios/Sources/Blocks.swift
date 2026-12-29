@@ -91,6 +91,8 @@ struct BlockView: View {
     @Environment(Store.self) private var store
     @ScaledMetric(relativeTo: .body) private var scale = 1.0
     let block: Block
+    /// The message it is in.
+    var of = ""
 
     private func text(_ block: Block, _ size: CGFloat, _ color: Color = .ink, _ weight: Font.Weight = .regular) -> some View {
         Text(rich(block, size * scale, project: store.meta.cwd ?? "")).type(size, color, weight).tint(.accent).lineSpacing(size * 0.3)
@@ -122,6 +124,7 @@ struct BlockView: View {
             }
         case "table": Card { ScrollView(.horizontal, showsIndicators: false) { table } }
         case "picture": Picture(file: block.file, about: block.text)
+        case "sound": Song(of: of, path: block.path, about: block.text)
         case "rule": Rule().padding(.vertical, 6)
         default: EmptyView()
         }

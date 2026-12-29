@@ -100,7 +100,7 @@ private fun Told(
 }
 
 @Composable
-fun BlockView(block: Block) {
+fun BlockView(block: Block, of: String = "") {
     when (block.kind) {
         "p" -> Told(block)
         "h" -> {
@@ -120,6 +120,7 @@ fun BlockView(block: Block) {
         "code" -> Code(block)
         "table" -> Table(block)
         "picture" -> block.file?.let { Picture((LocalContext.current.applicationContext as TiveApp).store, it, block.text) }
+        "sound" -> Song((LocalContext.current.applicationContext as TiveApp).store, of, block.path, block.text)
         "rule" -> Box(Modifier.padding(vertical = 6.dp)) { Rule() }
     }
 }
