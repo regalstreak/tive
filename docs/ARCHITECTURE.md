@@ -935,6 +935,9 @@ bridge writes it down, so there is one choice of model for all devices, and one 
   (transcribe.cpp): it takes up to a gigabyte, and must not take the bridge along if it fails. It
   is loaded when someone starts to speak and leaves after four quiet minutes. The first load after
   an update takes ten seconds, so the bridge does that by itself.
+- **Words of the user** (`speech_set {words}`) go before the names of files, in every project, as the models take them.
+- **Reading aloud** (`aloud.rs` in the desktop app, `markdown::spoken`) uses the voice of the system. The text is its
+  input and never part of a command.
 - **Silence is not sent anywhere**, as models make up words for it.
 - **What was said is not lost**: a recording stays until it is text, also when the connection goes.
 - Phones record M4A at 16 kHz. Computers send WAV (`mic.rs`), and the bridge brings both to the

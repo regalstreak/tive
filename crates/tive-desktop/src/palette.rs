@@ -132,6 +132,8 @@ pub enum Kind {
     /// The program of new terminals, and what is set for what runs in them.
     TerminalShell,
     TerminalEnv,
+    /// Words of the user that dictation has to spell right.
+    SpokenWords,
     /// A command that may start again after a restart of the computer.
     ReturnsAdd,
     /// The size of a page, by its tab.
@@ -254,6 +256,10 @@ impl Workspace {
                 ("A program, such as /bin/zsh. Empty for the usual one", usual.program.clone())
             }
             Kind::ReturnsAdd => ("A command, such as npm run dev", String::new()),
+            Kind::SpokenWords => {
+                let words = self.transcript.read(cx).replica.speech.as_ref().map(|speech| speech.words.join(", "));
+                ("Names and terms, with commas between them", words.unwrap_or_default())
+            }
             Kind::TerminalEnv => {
                 let usual = &self.transcript.read(cx).replica.usual_terminal;
                 ("NAME=value, with spaces between several", usual.env_line())
@@ -716,7 +722,9 @@ impl Workspace {
                 }));
                 all
             }
-            Kind::SaveTab | Kind::TerminalShell | Kind::TerminalEnv | Kind::ReturnsAdd => Vec::new(),
+            Kind::SaveTab | Kind::TerminalShell | Kind::TerminalEnv | Kind::SpokenWords | Kind::ReturnsAdd => {
+                Vec::new()
+            }
             Kind::Fonts => {
                 let system = cx.text_system();
                 // All letters are as wide as each other, or it is none for a terminal.
@@ -884,6 +892,10 @@ impl Workspace {
                 self.show_tool(crate::panel::Tool::Terminal, window, cx);
                 self.show_toast(format!("Sign in as {typed} in the terminal"), cx);
             }
+            return self.close_palette(window, cx);
+        }
+        if palette.kind == Kind::SpokenWords {
+            self.request(json!({"type": "speech_set", "words": typed}), cx);
             return self.close_palette(window, cx);
         }
         if palette.kind == Kind::SaveTab {
@@ -1397,6 +1409,7 @@ impl Workspace {
                 | Kind::SaveTab
                 | Kind::TerminalShell
                 | Kind::TerminalEnv
+                | Kind::SpokenWords
                 | Kind::ReturnsAdd
         );
         let searches = !matches!(kind, Kind::Thinking | Kind::Access);

@@ -135,10 +135,12 @@ fn what_is_said_becomes_text() {
     assert_eq!(asked.lock().unwrap().len(), before);
 
     let from = app.mark();
-    app.send(json!({"type": "speech_set", "model": "openrouter", "tidy": true}));
+    app.send(json!({"type": "speech_set", "model": "openrouter", "tidy": true, "words": "Zoë, Kubernetes"}));
     app.wait(from, "the choice", |frame| frame["type"] == "speech" && frame["model"] == "openrouter");
     assert_eq!(text(&say(&mut app, 0.5), "text"), "by another way");
     assert_eq!(asked.lock().unwrap().last().unwrap().1["model"], "google/gemini-3.5-transcribe");
+    let terms = asked.lock().unwrap().last().unwrap().1["keyterms"].clone();
+    assert_eq!((&terms[0], &terms[1]), (&json!("Zoë"), &json!("Kubernetes")), "those of the user first: {terms}");
 
     // No file but those that were offered.
     let from = app.mark();

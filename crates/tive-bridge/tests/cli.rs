@@ -249,6 +249,9 @@ fn every_command_has_help_and_is_in_the_completion() {
             assert!(scripts[at].contains(tool), "{shell} does not complete {tool}");
         }
     }
+    // Also where agents look for it.
+    let (code, said, _) = tive(&bridge, &project, &["secret", "ask", "--help"]);
+    assert!(code == 0 && said.contains("tive secret ask NAME --host HOST"), "{said}");
     // Each command says an example of its own.
     for tool in tive_bridge::cli::help::tools() {
         let (_, help, _) = tive(&bridge, &project, &["help", tool]);

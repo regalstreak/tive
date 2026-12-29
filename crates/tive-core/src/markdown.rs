@@ -139,6 +139,34 @@ pub fn parse(source: &str) -> Vec<Block> {
 
 /// A file rather than a message: its lines only end where the page is full, and
 /// its tags are markup.
+/// As one would read it to somebody: without signs, and code only mentioned.
+pub fn spoken(source: &str) -> String {
+    let mut said: Vec<String> = Vec::new();
+    for block in parse(source) {
+        let line = match block {
+            Block::Paragraph(text) | Block::Quote(text) | Block::Heading { text, .. } => text.text,
+            Block::Item { marker: Marker::Number(number), text, .. } => format!("{number}. {}", text.text),
+            Block::Item { text, .. } => text.text,
+            Block::Code { text, .. } => match text.lines().count() {
+                0 | 1 => text,
+                lines => format!("Code, {lines} lines."),
+            },
+            Block::Table { rows } => format!("A table with {} rows.", rows.len().saturating_sub(1)),
+            Block::Picture { about, .. } if !about.is_empty() => format!("A picture: {about}."),
+            Block::Picture { .. } => "A picture.".into(),
+            Block::Rule => continue,
+        };
+        let line = line.trim();
+        if line.is_empty() {
+            continue;
+        }
+        // A pause after each, also where nobody wrote a full stop.
+        let ends = line.ends_with(['.', '!', '?', ':', ';', '…', '。', '！', '？']);
+        said.push(if ends { line.to_owned() } else { format!("{line}.") });
+    }
+    said.join("\n")
+}
+
 pub fn parse_page(source: &str) -> Vec<Block> {
     build(source, Builder { is_page: true, ..Builder::default() })
 }
@@ -319,6 +347,14 @@ impl Builder {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn what_is_read_aloud_has_no_signs_and_no_code() {
+        let text = "## It **works**\n\nSee `main.rs` in [the docs](https://a.dev/x):\n\n1. One\n2. Two!\n\n```rs\nlet a = 1;\nlet b = 2;\n```\n\n| a | b |\n|---|---|\n| 1 | 2 |\n\n---\n";
+        let said = "It works.\nSee main.rs in the docs:\n1. One.\n2. Two!\nCode, 2 lines.\nA table with 1 rows.";
+        assert_eq!(spoken(text), said);
+        assert_eq!(spoken("  \n"), "");
+    }
 
     #[test]
     fn a_page_joins_its_lines_and_hides_its_tags() {

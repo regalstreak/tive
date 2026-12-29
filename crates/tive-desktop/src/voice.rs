@@ -417,7 +417,21 @@ impl Workspace {
             let row = ui::setting("Tidy up what I say", Some(detail.into()), toggle, &theme);
             div().mt(px(14.)).child(ui::card([row.into_any_element()], &theme))
         });
+        let words = match &speech.words[..] {
+            [] => "Add some".to_owned(),
+            [one] => one.clone(),
+            [first, more @ ..] => format!("{first} and {} more", more.len()),
+        };
+        let words =
+            ui::button("speech-words", words, &theme).max_w(px(240.)).on_click(cx.listener(|this, _, window, cx| {
+                this.show_palette(crate::palette::Kind::SpokenWords, window, cx);
+            }));
+        let detail =
+            "Names and terms that are to be spelled right, on all your devices. They go along with what you say";
+        let words = ui::setting("Your own words", Some(detail.into()), words, &theme).into_any_element();
+        let words = (!of_system).then(|| div().mt(px(14.)).child(ui::card([words], &theme)));
         page.child(ui::card(rows, &theme))
+            .children(words)
             .children(tidies)
             .child(div().mt(px(12.)).px(px(4.)).text_size(px(12.)).text_color(theme.faint).child(where_it_goes))
     }

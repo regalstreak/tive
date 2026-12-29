@@ -3,9 +3,9 @@ import SwiftUI
 
 /// How the computer writes down what is said.
 struct Speech: Equatable {
-    var model: String?, news: String?, tidy = false, models: [SpeechModel] = []
+    var model: String?, news: String?, tidy = false, words: [String] = [], models: [SpeechModel] = []
 
-    init(_ json: J) { (model, news, tidy, models) = (json["model"].text, json["news"].text, json["tidy"].flag, json["models"].list.map(SpeechModel.init)) }
+    init(_ json: J) { (model, news, tidy, words, models) = (json["model"].text, json["news"].text, json["tidy"].flag, json["words"].list.map(\.str), json["models"].list.map(SpeechModel.init)) }
 }
 
 struct SpeechModel: Identifiable, Equatable {
@@ -248,6 +248,7 @@ struct DictationSheet: View {
     @Environment(Store.self) private var store
     @Environment(\.openURL) private var openURL
     @State private var key: String?
+    @State private var words = ""
 
     var body: some View {
         let speech = store.speech
@@ -268,6 +269,12 @@ struct DictationSheet: View {
                         }
                     }.tint(.accent).padding(.horizontal, 14).padding(.vertical, 10)
                 }
+                VStack(alignment: .leading, spacing: 8) {
+                    Text("Your own words").type(16)
+                    Text("Names and terms that are to be spelled right, with commas between them. They go along with what you say").type(13.5, .muted)
+                    Field(value: $words, hint: "Kubernetes, Zoë")
+                    if words != speech.words.joined(separator: ", ") { Pill("Save", primary: true, height: 36) { store.request("speech_set", ["words": words]) } }
+                }.padding(.horizontal, 14).padding(.vertical, 10).onChange(of: speech.words, initial: true) { words = speech.words.joined(separator: ", ") }
                 if let goes = goes(speech.model) { Text(goes).type(13, .faint).padding(.horizontal, 14).padding(.vertical, 10) }
             } else if store.connected { Working().padding(14) } else { Text("Your computer cannot be reached").type(15, .muted).padding(14) }
         }

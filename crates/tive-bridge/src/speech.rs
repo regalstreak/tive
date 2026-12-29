@@ -84,6 +84,9 @@ struct Settings {
     model: Option<String>,
     /// Leaves out what was not meant to be written. Only Google's can.
     tidy: bool,
+    /// Names and the like that the user wants spelled this way, in every project.
+    #[serde(default)]
+    words: Vec<String>,
     /// For Google.
     key: Option<String>,
     /// The one that was not chosen by the user, and that they know of.
@@ -289,7 +292,7 @@ impl Speech {
                 (id.clone(), best.filter(|_| id != settings.told).map(introduction))
             }
         };
-        json!({"type": "speech", "model": chosen, "news": news, "tidy": settings.tidy, "models": models})
+        json!({"type": "speech", "model": chosen, "news": news, "words": settings.words, "tidy": settings.tidy, "models": models})
     }
 
     /// The model in use, chosen or not.
@@ -350,6 +353,10 @@ impl Speech {
         }
         if let Some(tidy) = command["tidy"].as_bool() {
             self.change(|settings| settings.tidy = tidy);
+        }
+        if let Some(words) = command["words"].as_str() {
+            let words = own_words(words);
+            self.change(|settings| settings.words = words);
         }
         if let Some(model) = command["model"].as_str() {
             self.change(|settings| settings.model = Some(model.to_owned()).filter(|model| !model.is_empty()));
@@ -467,7 +474,12 @@ impl Speech {
         let model = self.in_use().await;
         ensure!(!model.is_empty(), "Choose in the settings how Tive should listen");
         let words = tokio::task::spawn_blocking(move || project.map(|(folder, trusted)| words_of(&folder, trusted)));
-        let words = words.await?.unwrap_or_default();
+        let mut own = self.lock().settings.words.clone();
+        own.extend(words.await?.unwrap_or_default());
+        own.dedup();
+        // Those of the user come first, so they are never the ones left out.
+        own.truncate(MOST_WORDS);
+        let words = own;
         let (audio, samples) = tokio::task::spawn_blocking(move || {
             let samples = crate::ears::samples(&audio, &kind);
             (audio, samples)
@@ -596,6 +608,19 @@ fn introduction(model: &Value) -> String {
     format!("Dictating with {name}, {how}. You can change this in Settings")
 }
 
+/// What the user typed, with commas or lines between them.
+fn own_words(typed: &str) -> Vec<String> {
+    let words = typed.split([',', '\n', ';']).map(|word| word.split_whitespace().collect::<Vec<_>>().join(" "));
+    let mut all: Vec<String> = Vec::new();
+    for word in words.filter(|word| !word.is_empty() && word.chars().count() <= 60) {
+        if !all.contains(&word) {
+            all.push(word);
+        }
+    }
+    all.truncate(MOST_WORDS / 2);
+    all
+}
+
 /// Names in a project that are spelled in a way of their own.
 fn words_of(folder: &Path, trusted: bool) -> Vec<String> {
     let mut files = crate::files::all(folder, trusted);
@@ -653,6 +678,12 @@ mod tests {
         }
         models[1]["state"] = "ready".into();
         assert_eq!(chosen(&models).as_deref(), Some("qwen3-asr"));
+    }
+
+    #[test]
+    fn words_of_the_user_are_kept_as_they_typed_them() {
+        assert_eq!(own_words(" Kubernetes,Jürgen  Groß,, Kubernetes\nTive "), ["Kubernetes", "Jürgen Groß", "Tive"]);
+        assert!(own_words(&"a, ".repeat(3)).len() == 1 && own_words(&"x".repeat(61)).is_empty());
     }
 
     #[test]

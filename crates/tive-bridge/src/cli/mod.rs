@@ -229,6 +229,12 @@ async fn command(mut words: Words, out: &Out) -> anyhow::Result<()> {
         out.line(help::on(&tool));
         return Ok(());
     }
+    // `tive secret ask --help`, but not where that is what is said, typed or run.
+    let about_action = help::actions(&tool).iter().any(|action| words.0.get(1).is_some_and(|word| word == action));
+    if about_action && words.0.get(2).is_some_and(|word| matches!(&**word, "--help" | "-h")) {
+        out.line(help::on(&tool));
+        return Ok(());
+    }
     words.0.remove(0);
     // Two of them need no bridge: the guide is text, and `own` is one of our
     // plugins at work, started by the bridge as a program of its own.

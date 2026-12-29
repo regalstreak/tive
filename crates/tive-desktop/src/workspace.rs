@@ -256,6 +256,8 @@ pub struct Workspace {
     /// The microphone was pressed before it was known what listens.
     pub wants_voice: bool,
     pub speech_key: Option<crate::voice::KeyField>,
+    /// Reads an answer, until it is done or this is gone.
+    pub voice_aloud: Option<crate::aloud::Voice>,
     /// The folder of another computer being looked into.
     pub browsing: Option<Value>,
     /// The chat to start with.
@@ -443,6 +445,7 @@ impl Workspace {
             voice: None,
             wants_voice: false,
             speech_key: None,
+            voice_aloud: None,
             browsing: None,
             wanted,
             is_first: cx.windows().len() <= 1,
@@ -1800,6 +1803,7 @@ impl Workspace {
                     this.show_palette(Kind::Rename(sid), window, cx);
                 }
             }))
+            .on_action(cx.listener(|this, _: &crate::keys::ReadAloud, _, cx| this.read_aloud(cx)))
             .on_action(cx.listener(|this, _: &CompactChat, _, cx| this.command("compact", Value::Null, cx)))
             .on_action(cx.listener(|this, _: &AttachFiles, window, cx| this.choose_files(window, cx)))
             .on_action(cx.listener(|this, _: &keys::Stop, _, cx| this.command("abort", Value::Null, cx)))

@@ -5,6 +5,7 @@
 
 mod actions;
 mod agents;
+mod aloud;
 mod bead;
 mod beside;
 mod block_menu;

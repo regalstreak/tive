@@ -811,6 +811,8 @@ pub struct Speech {
     /// To be said once: which one it is, as the user did not choose it.
     pub news: Option<String>,
     pub tidy: bool,
+    /// Of the user, to be spelled this way.
+    pub words: Vec<String>,
     pub models: Vec<SpeechModel>,
 }
 

@@ -189,6 +189,7 @@ const GROUPS: [(&str, &[&str]); 5] = [
             "previous",
             "rename",
             "compact",
+            "aloud",
         ],
     ),
     ("Message", &["composer", "add", "attach", "voice", "stop"]),

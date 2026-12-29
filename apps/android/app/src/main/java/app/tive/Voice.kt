@@ -79,7 +79,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 
 /** How the computer writes down what is said. */
 @Serializable
-data class Speech(val model: String? = null, val news: String? = null, val tidy: Boolean = false, val models: List<SpeechModel> = emptyList())
+data class Speech(val model: String? = null, val news: String? = null, val tidy: Boolean = false, val words: List<String> = emptyList(), val models: List<SpeechModel> = emptyList())
 
 @Serializable
 data class SpeechModel(
@@ -458,6 +458,16 @@ fun DictationSheet(store: Store) {
                 Txt("Leaves out “um” and what you take back. But it also follows what sounds like an order to it, such as “make that shorter”", size = 13.5.sp, color = colors.muted)
             }
             Toggle(speech.tidy, "Tidy up what I say") { store.request("speech_set", "tidy" to JsonPrimitive(it)) }
+        }
+        if (!ofPhone && speech != null) {
+            var words by remember(speech.words) { mutableStateOf(speech.words.joinToString(", ")) }
+            val typed = words != speech.words.joinToString(", ")
+            Column(Modifier.padding(horizontal = 14.dp, vertical = 8.dp), Arrangement.spacedBy(8.dp)) {
+                Txt("Your own words", size = 16.sp)
+                Txt("Names and terms that are to be spelled right, with commas between them. They go along with what you say", size = 13.5.sp, color = colors.muted)
+                Field(words, "Kubernetes, Zoë") { words = it }
+                if (typed) Pill("Save", primary = true, height = 36.dp) { store.request("speech_set", "words" to JsonPrimitive(words)) }
+            }
         }
         val goes = when {
             ofPhone -> "Your phone decides where this is turned into text."
