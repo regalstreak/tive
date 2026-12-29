@@ -79,8 +79,13 @@ impl Workspace {
     }
 
     pub fn keep_in_sight(&mut self, id: &str, cx: &mut Context<Self>) {
-        let Some(Block::Tool(tool)) = Block::parse(id).filter(|block| matches!(block, Block::Tool(t) if can_stay(*t)))
-        else {
+        // By its key or from the list of commands the keyboard is in the chat, and the one in sight is meant.
+        let of = |id: &str| match Block::parse(id) {
+            Some(Block::Tool(tool)) if can_stay(tool) => Some(tool),
+            _ => None,
+        };
+        let in_sight = || [Tool::Files, Tool::Changes].into_iter().find(|tool| self.shows_tool(*tool));
+        let Some(tool) = of(id).or_else(in_sight) else {
             return self.show_toast("Files and Changes can be kept in sight".into(), cx);
         };
         if !self.is_of_several() {

@@ -196,11 +196,13 @@ impl Blocks {
 
     /// Of these, the one whose stack tools belong to.
     fn with_tools(&self, blocks: &[String]) -> Option<String> {
-        let find = |is_one: fn(&Block) -> bool| {
+        let find = |is_one: &dyn Fn(&Block) -> bool| {
             blocks.iter().find(|id| Block::parse(id).is_some_and(|block| is_one(&block))).cloned()
         };
-        find(|block| !matches!(block, Block::Chat(_) | Block::List | Block::Shell(_) | Block::Tool(Tool::Terminal)))
-            .or_else(|| find(|block| !matches!(block, Block::Chat(_) | Block::List)))
+        // Tools of here do not belong with those of another computer.
+        let is_other = |block: &Block| matches!(block, Block::Chat(_) | Block::List | Block::There(..));
+        find(&|block| !is_other(block) && !matches!(block, Block::Shell(_) | Block::Tool(Tool::Terminal)))
+            .or_else(|| find(&|block| !is_other(block)))
     }
 
     /// The same one for all blocks of a stack, so that it glides between them.
@@ -581,5 +583,15 @@ mod tests {
         assert_eq!(entrance(right, room, false), Rect::new(1000., 0., 0., 800.));
         let bottom = Rect::new(0., 500., 1000., 300.);
         assert_eq!(entrance(bottom, room, false), Rect::new(0., 800., 1000., 0.));
+    }
+
+    #[test]
+    fn tools_of_here_do_not_join_those_of_another_computer() {
+        let mut blocks = blocks();
+        let there = Block::There(2, Tool::Files).id();
+        blocks.layout.place(&there, &Spot::Edge(Side::Right));
+        assert!(!blocks.offers(&there));
+        blocks.layout.place(&Block::Tool(Tool::Changes).id(), &Spot::Edge(Side::Bottom));
+        assert!(!blocks.offers(&there) && blocks.offers(&Block::Tool(Tool::Changes).id()));
     }
 }

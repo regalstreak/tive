@@ -380,8 +380,10 @@ impl Workspace {
     /// Whether a stack is the panel: it always has the tabs of all tools, and one row more for the
     /// terminals or the pages. Others only have what was put there.
     pub fn is_panel(&self, stack: &tive_core::layout::Placed) -> bool {
-        let holds =
-            stack.blocks.iter().any(|id| !matches!(Block::parse(id), Some(Block::Chat(_) | Block::List) | None));
+        let holds = stack
+            .blocks
+            .iter()
+            .any(|id| !matches!(Block::parse(id), Some(Block::Chat(_) | Block::List | Block::There(..)) | None));
         holds && stack.layer.is_none() && (self.blocks.offers(stack.shown()) || self.blocks.leaves(stack.shown()))
     }
 
