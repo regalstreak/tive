@@ -63,6 +63,73 @@ fn memory(pid: u64) -> f64 {
     String::from_utf8_lossy(&said.stdout).trim().parse::<f64>().unwrap_or(0.) / 1024.
 }
 
+/// What `TIVE_CLOCK` has the app say: when it looked different, and how.
+fn looks_of(said: &str) -> Vec<(f64, &str)> {
+    said.lines()
+        .filter_map(|line| line.strip_prefix("clock ")?.split_once(' '))
+        .filter_map(|(at, looks)| Some((at.parse().ok()?, looks)))
+        .filter(|(_, looks)| looks.contains("blocks="))
+        .collect()
+}
+
+fn is_full(looks: &str) -> bool {
+    !looks.contains("chats=0") && !looks.contains("messages=0")
+}
+
+/// What the Mac app needs, with the same chats and terminals: how long until all is in its place, how
+/// long a chat takes and a letter. It has to be built with the feature `pictures`, as it draws in the background.
+fn app_numbers(bridge: &Bridge, numbers: &mut Numbers) {
+    let Some(program) = std::env::var_os("TIVE_APP") else {
+        return println!("the app is not measured, as TIVE_APP does not say where it is");
+    };
+    let run = |steps: &str| {
+        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap();
+        let mut app = std::process::Command::new(&program);
+        app.env("TIVE_HOME", bridge.dir.join("app"))
+            .env("TIVE_URL", format!("ws://127.0.0.1:{}", bridge.port()))
+            .env("TIVE_TOKEN", support::TOKEN)
+            .env("TIVE_PREFS", bridge.dir.join("app/desktop.json"))
+            .env("TIVE_BACKGROUND", "1")
+            .env("TIVE_CLOCK", (now.as_secs_f64() * 1000.).to_string())
+            .env("TIVE_KEYS", steps)
+            .env_remove("TIVE_CHAT")
+            .stdin(std::process::Stdio::null());
+        let said = app.output().unwrap();
+        String::from_utf8_lossy(&said.stderr).into_owned()
+    };
+    std::fs::create_dir_all(bridge.dir.join("app")).unwrap();
+    run("wait cmd-q wait wait wait");
+    // From the second start on, what was there is there at once.
+    let said = run("wait chats@20 wait ctrl-` wait wait echo@40 wait draw@60 cmd-q wait wait wait");
+    let looks = looks_of(&said);
+    let (_, place) = *looks.iter().find(|(_, looks)| is_full(looks)).unwrap_or_else(|| panic!("no chat: {said}"));
+    // The quickest of a few, as whatever else runs on this computer gets in the way of one start.
+    let starts: Vec<_> = (0..5).map(|_| run("cmd-q wait")).collect();
+    let quickest = |is_it: fn(&str) -> bool| {
+        let at = |said: &String| looks_of(said).iter().find(|(_, looks)| is_it(looks)).map_or(f64::MAX, |(at, _)| *at);
+        starts.iter().map(at).fold(f64::MAX, f64::min)
+    };
+    numbers.is("the app is started, until its first picture", quickest(|_| true), 500., "ms");
+    let there = quickest(is_full);
+    numbers.is("and until all is in its place", there, 500., "ms");
+    // Until somebody does something, which is after three seconds.
+    let blocks = |looks: &str| looks.split_once("list=").unwrap().1.to_owned();
+    let moved = looks.iter().filter(|(at, looks)| *at > there && *at < 3000. && blocks(looks) != blocks(place)).count();
+    numbers.is("what moves after that", moved as f64, 0., "");
+    let of = |what: &str| -> Option<f64> {
+        let line = said.lines().find_map(|line| line.strip_prefix(what)?.strip_prefix(": median "))?;
+        line.split_whitespace().next()?.parse().ok()
+    };
+    for (what, name, most) in [
+        ("chats", "another chat is chosen in the app, until it is drawn", 80.),
+        ("back", "a letter typed into a terminal is back in the app", 12.),
+        ("drawn", "and drawn", 12.),
+        ("drawing", "the whole window is drawn", 12.),
+    ] {
+        numbers.is(name, of(what).unwrap_or_else(|| panic!("no {what}: {said}")), most, "ms");
+    }
+}
+
 fn ping(app: &mut Client) -> Duration {
     let (from, asked) = (app.mark(), Instant::now());
     app.send(json!({"type": "ping"}));
@@ -152,6 +219,8 @@ fn numbers_hold_with_a_hundred_chats_and_fifty_terminals() {
     }
     numbers.time("and a letter typed in another one", median(echoes), 100.);
     app.listen(Duration::from_secs(8));
+
+    app_numbers(&bridge, &mut numbers);
 
     let lock = std::fs::read(bridge.dir.join("state/bridge.lock")).unwrap();
     let pid = serde_json::from_slice::<Value>(&lock).unwrap()["pid"].as_u64().unwrap();

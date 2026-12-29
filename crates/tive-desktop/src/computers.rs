@@ -426,6 +426,7 @@ impl Workspace {
         cx.update_global(|computers: &mut Computers, _| {
             computers.change(|book| book.computers.retain(|computer| computer.id != id));
             computers.kept.remove(&Some(id.to_owned()));
+            crate::kept::forget(id);
             computers.by_ssh.remove(id);
         });
         cx.notify();

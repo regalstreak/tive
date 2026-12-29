@@ -297,7 +297,19 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let transcript = cx.new(Transcript::new);
+        let is_first = cx.windows().len() <= 1;
+        let transcript = match is_first {
+            true => {
+                let wanted = wanted.clone().or_else(|| std::env::var("TIVE_OPEN").ok()).filter(|sid| !sid.is_empty());
+                crate::kept::transcript(computer.as_deref(), wanted.as_deref(), cx)
+            }
+            false => cx.new(Transcript::new),
+        };
+        cx.on_app_quit(|this, cx| {
+            this.keep_screen(true, cx);
+            async {}
+        })
+        .detach();
         let this_view = cx.entity();
         cx.observe_window_appearance(window, |_, _, cx| cx.notify()).detach();
         // What can follow the first of several keys.
@@ -312,6 +324,8 @@ impl Workspace {
                 prefs.take_effect();
                 crate::looks::follow(&prefs, cx);
                 this.mark_seen(cx);
+            } else {
+                this.keep_screen(false, cx);
             }
             cx.notify();
         })
@@ -467,7 +481,7 @@ impl Workspace {
             talking: None,
             browsing: None,
             wanted,
-            is_first: cx.windows().len() <= 1,
+            is_first,
             _recorder: recorder,
             _search: searches,
         };
@@ -666,6 +680,15 @@ impl Workspace {
 
     /// At launch, the latest chat, or the one this window was opened for.
     fn open_first(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        // The one that was open the last time may have been deleted meanwhile.
+        self.replica(cx, |replica| match &replica.open {
+            Some(sid) if replica.connected && !replica.is_creating() && !replica.sessions.is_empty() => {
+                let is_gone =
+                    std::mem::take(&mut replica.was_kept) && !replica.sessions.iter().any(|row| row.sid == *sid);
+                if is_gone { replica.close() } else { Vec::new() }
+            }
+            _ => Vec::new(),
+        });
         let replica = &self.transcript.read(cx).replica;
         // One that was chosen on another computer goes before what was open there.
         let is_wanted = |sid: &String| replica.sessions.iter().any(|row| row.sid == *sid);
@@ -1992,6 +2015,20 @@ impl Render for Workspace {
         let (bar, whole) = self.bar(page_room, &prefs);
         self.page_at = (page_left, card_top + 1.);
         let drawn = self.blocks.arrange(whole, gap, window, cx);
+        crate::clock::note(|| {
+            let replica = &self.transcript.read(cx).replica;
+            let places: Vec<_> = drawn
+                .iter()
+                .map(|one| one.stack.bounds)
+                .map(|at| (at.x as i32, at.y as i32, at.w as i32, at.h as i32))
+                .collect();
+            format!(
+                "connected={} chats={} messages={} list={sidebar_width:.0} blocks={places:?}",
+                replica.connected,
+                replica.sessions.len(),
+                replica.messages.len()
+            )
+        });
         let has_cards = is_chat && gap > 0. && drawn.iter().filter(|one| one.stack.layer.is_none()).count() > 1;
         let used = (is_chat && (has_cards || dims > 0. || cx.global::<Prefs>().shows_keys))
             .then(|| self.block_in_use(window, cx));

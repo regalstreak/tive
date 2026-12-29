@@ -3,7 +3,7 @@
 //!
 //! `TIVE_KEYS` is a list of steps: a keystroke for GPUI (`cmd-k`), a keystroke
 //! through AppKit (`!cmd-k`), `=text_to_put` in the composer, `+/file/to/attach`,
-//! `scroll@x,y,by`, `rest@x,y`, `pinch@x,y,by`, `swipe@x,y,by`, `wheel@x,y,steps`, `click@x,y` (or `,twice` or `,right`), `drag@x,y,to_x`, `visit@address`, `link@of_another_computer`, `echo@40` and `draw@40` to measure the terminal and the window, `js@script_for_the_page()`, `tap@x,y` and `type@some_text` by way of the system, `edit@text_of_the_open_file`, `page@/file.png` for a picture of the web page, `wait`, or with the `pictures` feature `shot@/file.png`.
+//! `scroll@x,y,by`, `rest@x,y`, `pinch@x,y,by`, `swipe@x,y,by`, `wheel@x,y,steps`, `click@x,y` (or `,twice` or `,right`), `drag@x,y,to_x`, `visit@address`, `link@of_another_computer`, `echo@40` and `draw@40` to measure the terminal and the window, `chats@20` to measure opening them, `js@script_for_the_page()`, `tap@x,y` and `type@some_text` by way of the system, `edit@text_of_the_open_file`, `page@/file.png` for a picture of the web page, `wait`, or with the `pictures` feature `shot@/file.png`.
 
 use std::path::PathBuf;
 use std::time::Duration;
@@ -19,6 +19,12 @@ pub fn press_keys(workspace: Entity<Workspace>, window: &Window, cx: &mut App) {
     let Ok(script) = std::env::var("TIVE_KEYS") else { return };
     window
         .spawn(cx, async move |cx| {
+            // A window in the background draws nothing by itself.
+            #[cfg(feature = "pictures")]
+            for _ in 0..if std::env::var_os("TIVE_CLOCK").is_some() { 400 } else { 0 } {
+                cx.update(|window, cx| window.draw(cx).clear(cx)).ok();
+                cx.background_executor().timer(Duration::from_millis(5)).await;
+            }
             cx.background_executor().timer(Duration::from_secs(2)).await;
             for step in script.split_whitespace() {
                 cx.background_executor().timer(Duration::from_millis(if step == "wait" { 1500 } else { 60 })).await;
@@ -181,6 +187,35 @@ pub fn press_keys(workspace: Entity<Workspace>, window: &Window, cx: &mut App) {
                                 times[times.len() / 2],
                                 times[times.len() - 1]
                             );
+                        }
+                    }
+                    // Opens that many chats, one after the other, until each is drawn.
+                    _ if step.starts_with("chats@") => {
+                        let count = step["chats@".len()..].parse().unwrap_or(20);
+                        let all: Vec<_> = workspace.update(cx, |w, cx| {
+                            let sessions = &w.transcript.read(cx).replica.sessions;
+                            sessions.iter().skip(1).take(count).map(|row| row.sid.clone()).collect()
+                        });
+                        let mut times: Vec<f32> = Vec::new();
+                        for sid in all {
+                            let start = std::time::Instant::now();
+                            cx.update(|window, cx| workspace.update(cx, |w, cx| w.open(&sid, window, cx))).ok();
+                            let is_there = |cx: &mut gpui::AsyncWindowContext| {
+                                workspace.update(cx, |w, cx| {
+                                    let replica = &w.transcript.read(cx).replica;
+                                    !replica.is_loading() && !replica.messages.is_empty()
+                                })
+                            };
+                            while !is_there(cx) && start.elapsed().as_secs() < 5 {
+                                cx.background_executor().timer(Duration::from_micros(300)).await;
+                            }
+                            cx.update(|window, cx| window.draw(cx).clear(cx)).ok();
+                            times.push(start.elapsed().as_micros() as f32 / 1000.);
+                            cx.background_executor().timer(Duration::from_millis(60)).await;
+                        }
+                        times.sort_by(f32::total_cmp);
+                        if let Some(slowest) = times.last() {
+                            eprintln!("chats: median {} ms, slowest {slowest} ms", times[times.len() / 2]);
                         }
                     }
                     // How the pages stand that are blocks of their own.

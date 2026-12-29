@@ -15,6 +15,7 @@ mod blocks;
 mod bringing;
 mod browser;
 mod changes;
+mod clock;
 mod computers;
 mod drive;
 mod everywhere;
@@ -30,6 +31,7 @@ mod held;
 mod held_live;
 mod history;
 mod input;
+mod kept;
 mod key_file;
 mod keys;
 mod kit;
@@ -238,6 +240,7 @@ fn main() {
     if tive_core::ssh::is_asking() {
         std::process::exit(tive_core::ssh::ask());
     }
+    clock::note(|| "began".into());
     let app = gpui_platform::application().with_assets(ui::Icons);
     let asked = outside::hear_links(&app);
     app.run(|cx: &mut App| {

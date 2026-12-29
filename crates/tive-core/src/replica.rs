@@ -1338,6 +1338,8 @@ pub struct Replica {
     pub speech: Option<Speech>,
     pub devices: Vec<Device>,
     pub permits: Vec<Permit>,
+    /// What is shown is from before, and may be gone.
+    pub was_kept: bool,
     /// What a phone has to scan, while one is being paired.
     pub pairing: Option<String>,
     pub schedules: Vec<Schedule>,
@@ -1514,6 +1516,7 @@ impl Replica {
 
     /// Takes back what was kept. Nothing in it is happening any more.
     pub fn restore(&mut self, kept: Value) {
+        self.was_kept = true;
         self.agents = parse(&kept["agents"]);
         self.missing = parse(&kept["missing"]);
         self.default_cwd = parse(&kept["defaultCwd"]);
@@ -2321,6 +2324,14 @@ impl Replica {
         // Everything we hold, so a reconnect doesn't shorten the chat on screen.
         let limit = PAGE.max(self.messages.len());
         self.outbox.push(json!({"type": "open", "sid": self.open, "limit": limit}));
+    }
+
+    /// No chat is open any more, as it is not there.
+    pub fn close(&mut self) -> Vec<Change> {
+        self.open = None;
+        self.clear();
+        self.meta = Meta::default();
+        vec![Change::Reset, Change::Meta]
     }
 
     fn clear(&mut self) {

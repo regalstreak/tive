@@ -1143,7 +1143,9 @@ A failing bridge test prints that bridge's log.
 
 `tests/broken.rs` breaks things on purpose: a disk without room (on a Mac, one of its own), and files cut in half. A full disk is
 told to all apps once in ten minutes (`tell_if_full`). `scripts/numbers.sh` measures what must stay fast, with 100 chats and 50
-terminals, and fails if it is not. What terminals print has a queue of its own in the hub, behind everything else, so that
+terminals, and fails if it is not. On a Mac it also starts the app (`TIVE_CLOCK`, `clock.rs`), which has to have everything in its place
+within half a second and nothing move after that. `kept.rs` sees to it: the lists and the open chat as they were are in the first
+picture, from `kept/` beside `desktop.json`, written when the user turns to another app and at the end. What terminals print has a queue of its own in the hub, behind everything else, so that
 twenty that never stop do not hold up a prompt.
 
 ## 9. Removed on 2026-12-23
