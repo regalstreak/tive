@@ -44,7 +44,7 @@ private fun shortPath(path: String) = path.replace(Regex("^/(Users|home)/[^/]+")
 fun Sheets(store: Store, nav: Navigator, pickers: Pickers, sheet: Sheet) {
     val close = { nav.sheet = null }
     when (sheet) {
-        Sheet.Models -> Models(store, close)
+        Sheet.Models -> Models(store, nav, close)
         is Sheet.Sending -> Column(Modifier.padding(8.dp)) {
             SheetTitle(if (store.meta.busy) "While it works" else "Send it")
             if (store.meta.busy) {
@@ -66,6 +66,7 @@ fun Sheets(store: Store, nav: Navigator, pickers: Pickers, sheet: Sheet) {
         Sheet.Compare -> CompareSheet(store, close)
         is Sheet.Server -> ServerSheet(store, sheet.name, close)
         Sheet.Skills -> SkillsSheet(store)
+        Sheet.Accounts -> AccountsSheet(store, nav, close)
         is Sheet.Looks -> LooksSheet(store, sheet.dark, close)
         is Sheet.Prompts -> PromptsSheet(store, sheet.fresh, close)
         Sheet.Add -> Add(store, nav, pickers, close)
@@ -156,7 +157,7 @@ private fun Way(title: String, names: List<String>, chosen: Int, detail: String 
 
 /** Agents along the top, the models of the one chosen below, and at the foot how it works. */
 @Composable
-private fun Models(store: Store, close: () -> Unit) {
+private fun Models(store: Store, nav: Navigator, close: () -> Unit) {
     var agent by remember { mutableStateOf(store.meta.agent) }
     var query by remember { mutableStateOf("") }
     Column(Modifier.fillMaxHeight(0.86f).padding(horizontal = 8.dp)) {
@@ -170,6 +171,7 @@ private fun Models(store: Store, close: () -> Unit) {
         if (agent == store.meta.agent) {
             Rule()
             Ways(store)
+            AccountLine(store, nav)
         }
     }
 }

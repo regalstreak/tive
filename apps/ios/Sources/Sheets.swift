@@ -18,6 +18,7 @@ struct Sheets: ViewModifier {
                 case .server(let name): ServerSheet(known: name).presentationDetents([.medium, .large])
                 case .looks(let dark): LooksSheet(dark: dark).presentationDetents([.large])
                 case .skills: SkillsSheet().presentationDetents([.medium, .large])
+                case .accounts: AccountsSheet().modifier(Fitted())
                 case .compare: Compare().modifier(Fitted())
                 case .share(let shared): ShareSheet(shared: shared).presentationDetents([.fraction(0.8), .large])
                 case .computers: ComputersSheet().modifier(Fitted())
@@ -235,6 +236,7 @@ private struct Models: View {
             if agent == store.meta.agent {
                 Divider()
                 Ways()
+                AccountLine()
             }
         }.padding(.horizontal, 8).padding(.top, 24).presentationDragIndicator(.visible).modifier(SheetBack())
     }

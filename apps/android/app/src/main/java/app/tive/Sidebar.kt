@@ -203,6 +203,7 @@ fun Sidebar(store: Store, nav: Navigator, onOpened: () -> Unit) {
         Row(Modifier.padding(horizontal = 10.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
             RoundButton("settings", "Settings", size = 44.dp) { nav.place = Place.Settings }
             RoundButton("clock", "Schedules", size = 44.dp) { nav.place = Place.Schedules }
+            RoundButton("board", "All agents", size = 44.dp) { nav.place = Place.Agents }
             Gap()
             val computer = store.computers.firstOrNull { it.id == store.current }?.name
             if (computer != null) {
@@ -323,6 +324,8 @@ private fun goes(store: Store, nav: Navigator, query: String, onOpened: () -> Un
         Row.Go("prompts", "Saved prompts", "", "star", here { nav.sheet = Sheet.Prompts() }),
         Row.Go("issues", "Issues from GitHub", "", "target", here { nav.sheet = Sheet.Issues }),
         Row.Go("folder", "Work in another folder", "", "folder", here { nav.sheet = Sheet.Folders }),
+        Row.Go("agents", "All agents", "Who needs you, works or is done", "board") { nav.place = Place.Agents },
+        Row.Go("account", "Account of the agent", "Another sign-in, such as one for work", "user", here { nav.sheet = Sheet.Accounts }).takeIf { store.meta.agent in ACCOUNTED },
         Row.Go("schedules", "Schedules", "", "clock") { nav.place = Place.Schedules },
         Row.Go("settings", "Settings", "", "settings") { nav.place = Place.Settings },
         Row.Go("computers", "Computers", "Go to another one, or connect one", "laptop") { nav.sheet = Sheet.Computers },
@@ -473,7 +476,7 @@ fun ComputersSheet(store: Store, nav: Navigator, close: () -> Unit) = Column(Mod
 }
 
 /** Commands tend to start by going somewhere, which says nothing about what they do. */
-private fun doing(session: Session): String {
+fun doing(session: Session): String {
     var rest = session.activity.trim()
     while (rest.startsWith("cd ") || rest.startsWith("export ")) {
         val cut = Regex("&&|;|\n").find(rest) ?: return "Running a command"

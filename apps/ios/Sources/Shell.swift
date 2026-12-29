@@ -9,7 +9,7 @@ enum Tool: Int, CaseIterable, Identifiable {
 }
 
 /// Full pages that slide over the chat.
-enum Place: Equatable { case tools, settings, schedules, pair }
+enum Place: Equatable { case tools, settings, schedules, agents, pair }
 
 /// What rises from the bottom.
 enum Sheet: Identifiable {
@@ -19,7 +19,7 @@ enum Sheet: Identifiable {
     /// The keys above the keyboard, and what text in a terminal looks like.
     case keys, terminalText, newAgent
     /// Those one can go to.
-    case computers
+    case computers, accounts
     /// Something of another app, for a chat to be chosen.
     case share(Shared)
 
@@ -182,6 +182,7 @@ struct Main: View {
         case .tools: EmptyView()
         case .settings: SettingsPage()
         case .schedules: SchedulesPage()
+        case .agents: RosterPage()
         // Another computer is connected from the settings.
         case .pair: PairPage(isFirst: false) { nav.leave() }
         }

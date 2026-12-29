@@ -621,7 +621,8 @@ Claude Code and Codex keep all of theirs in one folder, which a variable names (
 further account is a folder in `accounts/` with a sign-in of its own; settings, skills and the chats in it are links to
 the usual one, so a chat goes on under another account. The user signs in in a terminal by the agent's own command, and
 the bridge never reads what that writes. `account_use {sid, account}` is for the chat and the new ones of its project;
-`meta.account` says which it has, and plans are told apart as `agent@account`.
+`meta.account` says which it has, and plans are told apart as `agent@account`. The app that asks for a sign-in is told the
+terminal it runs in (`terminal_started`), so that it can show it.
 
 ## 5u. Only the device in use makes a noise (`hub/attention.rs`)
 
@@ -634,7 +635,9 @@ later, and only if the question is still open or the chat still unread. While it
 
 `roster` sorts the chats of every project into who needs the user, works, is done and unread, or was put away. The
 desktop shows it as a page (⌘⇧I) on which questions are answered in place; `tive agents` prints it, where an agent sees
-its own project only. Rows and `status` carry `since`, `dialog`, `changes` and `outcome` for every chat for this.
+its own project only. Phones have it too (`Roster.kt`, `Roster.swift`), with the other computers of the phone in the same
+lists: the core tells `roster`, the ids of each list, so that all apps sort alike, and an answer there goes the way of one
+in a notification, which only counts for the question it was meant for. Rows and `status` carry `since`, `dialog`, `changes` and `outcome` for every chat for this.
 
 ## 5s. Being heard while an agent writes
 

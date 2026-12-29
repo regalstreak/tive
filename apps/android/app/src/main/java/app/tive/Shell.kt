@@ -65,6 +65,7 @@ sealed interface Place {
     data class Tools(val tool: Tool) : Place
     data object Settings : Place
     data object Schedules : Place
+    data object Agents : Place
     data object Pair : Place
 }
 
@@ -82,6 +83,8 @@ sealed interface Sheet {
     data class Share(val intent: Intent) : Sheet
     /** Those one can go to. */
     data object Computers : Sheet
+    /** Of the agent of this chat. */
+    data object Accounts : Sheet
     data object TerminalText : Sheet
     /** Everything that is open in the project. */
     data object Open : Sheet
@@ -248,6 +251,7 @@ fun Shell(store: Store, shared: Intent?, onShared: () -> Unit, askToNotify: () -
                 is Place.Tools -> ToolsPage(store, nav, place.tool) { nav.place = null }
                 Place.Settings -> SettingsPage(store, nav, askToNotify) { nav.place = null }
                 Place.Schedules -> SchedulesPage(store, { nav.place = null }) { nav.place = null; show(false) }
+                Place.Agents -> RosterPage(store, nav, back) { nav.place = null; show(false) }
                 Place.Pair -> PairPage(store, back) { nav.place = null }
             }
         }

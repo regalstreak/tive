@@ -8,9 +8,12 @@ struct Computer: Identifiable, Equatable {
 
 /// One that is not looked at, with the chats there that need the user, work, or have news.
 struct OtherComputer: Identifiable, Equatable {
-    let id: String, name: String, connected: Bool, sessions: [Session]
+    let id: String, name: String, connected: Bool, sessions: [Session], roster: [[String]]
 
-    init(_ j: J) { id = j["id"].str; name = j["name"].str; connected = j["connected"].flag; sessions = j["sessions"].list.map(Session.init) }
+    init(_ j: J) {
+        id = j["id"].str; name = j["name"].str; connected = j["connected"].flag; sessions = j["sessions"].list.map(Session.init)
+        roster = j["roster"].list.map { $0.list.map(\.str) }
+    }
 }
 
 struct Session: Identifiable, Equatable {
@@ -24,6 +27,8 @@ struct Session: Identifiable, Equatable {
     var helpers: Int
     /// What it asks, when it waits for the user.
     var dialog: Dialog?
+    /// Since when it works, in milliseconds, how it ended in a few words, and what it changed.
+    var since: Double, outcome: String, changes: Totals?
 
     /// Worked out once, as lists ask for it again and again.
     let title: String
@@ -37,11 +42,16 @@ struct Session: Identifiable, Equatable {
         agent = j["agent"].text ?? "pi"; pinned = j["pinned"].flag; archived = j["archived"].flag
         project = j["project"].text; worktree = j["worktree"].text; by = j["by"].text; helpers = j["helpers"].int
         unread = j["unread"].flag; muted = j["muted"].flag; later = Later(j["later"])
-        dialog = Dialog(j["dialog"])
+        dialog = Dialog(j["dialog"]); since = j["since"].number ?? 0; outcome = j["outcome"].str
+        let c = j["changes"]
+        if c.isThere { changes = Totals(files: c["files"].int, additions: c["additions"].int, deletions: c["deletions"].int) }
         let said = (name ?? preview ?? "").split(whereSeparator: \.isNewline).first { !$0.allSatisfy(\.isWhitespace) }
         title = tidyTitle(said.map(String.init) ?? "New chat")
     }
 }
+
+/// One of several accounts of an agent.
+struct Account: Identifiable, Equatable { let id: String, agent: String, name: String }
 
 /// One to be used again. What is `{{like this}}` in it is asked for.
 struct SavedPrompt: Identifiable, Equatable, Hashable {
@@ -178,7 +188,7 @@ struct Queued: Equatable, Identifiable { let id: String, text: String }
 
 struct Meta: Equatable {
     var cwd: String?, name: String?, preview: String?, model: Model?, thinkingLevel: String?, busy = false, note: String?
-    var dialog: Dialog?, agent = "pi", access: String?, usage: Usage?, carriedFrom: String?, changes: Totals?
+    var dialog: Dialog?, agent = "pi", access: String?, account: String?, usage: Usage?, carriedFrom: String?, changes: Totals?
     var queue: [Queued] = [], branch: String?, isCopy = false, watchesPull = false, project = ""
     /// Those its model has, once the agent has said so.
     var thinkingLevels: [String]?
@@ -198,7 +208,7 @@ struct Meta: Equatable {
         cwd = j["cwd"].text; name = j["name"].text; preview = j["preview"].text; model = Model(j["model"])
         if j["thinkingLevels"].isThere { thinkingLevels = j["thinkingLevels"].list.map(\.str) }
         thinkingLevel = j["thinkingLevel"].text; busy = j["busy"].flag; note = j["note"].text; dialog = Dialog(j["dialog"])
-        agent = j["agent"].text ?? "pi"; access = j["access"].text; carriedFrom = j["carriedFrom"].text
+        agent = j["agent"].text ?? "pi"; access = j["access"].text; account = j["account"].text; carriedFrom = j["carriedFrom"].text
         let u = j["usage"], c = j["changes"], w = j["worktree"]
         versions = (j["versions"].any as? [String: [Int]]) ?? [:]
         limits = j["limits"].list.map { Limit(name: $0["name"].str, used: $0["used"].number ?? 0, resetsAt: $0["resetsAt"].number) }

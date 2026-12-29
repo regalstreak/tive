@@ -4,13 +4,13 @@ import SwiftUI
 struct Kit {
     struct Server: Identifiable { let name: String, says: String, agents: [String]; var id: String { name } }
     struct Skill: Identifiable { let name: String, about: String, agents: [String], shared: Bool; var id: String { name } }
-    let servers: [Server], skills: [Skill], can: [String], problems: [(agent: String, why: String)], failed: [(agent: String, why: String)]
+    let servers: [Server], skills: [Skill], can: [String], canSkills: [String], problems: [(agent: String, why: String)], failed: [(agent: String, why: String)]
 
     init(_ j: J) {
         func whys(_ j: J) -> [(agent: String, why: String)] { (j.any as? [String: Any] ?? [:]).compactMap { id, why in (why as? String).map { (id, $0) } }.sorted { $0.agent < $1.agent } }
         servers = j["servers"].list.map { Server(name: $0["name"].str, says: $0["says"].str, agents: $0["agents"].list.map(\.str)) }
         skills = j["skills"].list.map { Skill(name: $0["name"].str, about: $0["about"].str, agents: $0["agents"].list.map(\.str), shared: $0["shared"].flag) }
-        can = j["can"].list.map(\.str); problems = whys(j["problems"]); failed = whys(j["failed"])
+        can = j["can"].list.map(\.str); canSkills = j["canSkills"].list.map(\.str); problems = whys(j["problems"]); failed = whys(j["failed"])
     }
 }
 
@@ -24,6 +24,8 @@ struct KitSettings: View {
 
     var body: some View {
         Group {
+            // On something that is there before the answer is, or it would never be asked.
+            Color.clear.frame(height: 0).onChange(of: store.connected, initial: true) { if store.connected { store.request("kit") } }
             if let kit = store.kit {
                 Heading(text: "MCP servers and skills")
                 Card {
@@ -39,7 +41,7 @@ struct KitSettings: View {
                 }
                 ForEach(kit.problems, id: \.agent) { Text("\(store.names([$0.agent])): \($0.why)").type(13, .faint).padding(.horizontal, 6).padding(.top, 6) }
             }
-        }.onChange(of: store.connected, initial: true) { if store.connected { store.request("kit") } }
+        }
     }
 }
 
@@ -84,6 +86,8 @@ struct ServerSheet: View {
 
 struct SkillsSheet: View {
     @Environment(Store.self) private var store
+    /// The one whose agents are chosen.
+    @State private var open: String?
 
     var body: some View {
         ScrollView {
@@ -96,10 +100,24 @@ struct SkillsSheet: View {
                             Spacer(minLength: 0)
                             Text(skill.shared ? "Shared" : store.names(skill.agents)).type(13, .faint).lineLimit(1)
                         }
-                        Text(skill.about).type(13.5, .muted).lineLimit(2)
-                    }
+                        Text(skill.about).type(13.5, .muted).lineLimit(open == skill.name ? 8 : 2)
+                        if open == skill.name { agents(of: skill) }
+                    }.contentShape(Rectangle()).tap { withAnimation(.glide) { open = open == skill.name ? nil : skill.name } }
                 }
             }.padding(.horizontal, 14).padding(.top, 24)
         }.presentationDragIndicator(.visible).modifier(SheetBack())
+    }
+
+    private func agents(of skill: Kit.Skill) -> some View {
+        VStack(spacing: 0) {
+            ForEach(store.agents.filter { store.kit?.canSkills.contains($0.id) ?? false }) { agent in
+                let has = skill.agents.contains(agent.id)
+                Option(agent.name, icon: "agent-\(agent.id)", chosen: has) {
+                    // It has to lie with one of them. A toast would be under this sheet.
+                    if has && skill.agents.count == 1 { return store.feel(.no) }
+                    store.request("skill_set", ["name": skill.name, "agents": has ? skill.agents.filter { $0 != agent.id } : skill.agents + [agent.id]])
+                }.opacity(has && skill.agents.count == 1 ? 0.6 : 1)
+            }
+        }.padding(.horizontal, -14)
     }
 }

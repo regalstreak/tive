@@ -185,6 +185,11 @@ class Store(val context: Context) {
     var issuesProblem by mutableStateOf<String?>(null)
     /** Null until it was asked for. */
     var kit by mutableStateOf<Kit?>(null)
+    var accounts by mutableStateOf(emptyList<Account>())
+    /** The agents that can have more than one. */
+    var withAccounts by mutableStateOf(emptyList<String>())
+    /** Who needs the user, works, is done or was put away, by id. */
+    var roster by mutableStateOf(emptyList<List<String>>())
     var updates by mutableStateOf<List<Update>>(emptyList())
     var plans by mutableStateOf<List<Plan>>(emptyList())
     /** What all chats cost in the last 30 days, in dollars. */
@@ -284,8 +289,10 @@ class Store(val context: Context) {
         "sessions" -> {
             val running = update.read<List<Started>>("blocks").orEmpty()
             val agents = update.read<Map<String, List<Started>>>("started").orEmpty()
-            val list = update.read<List<Session>>("sessions").orEmpty();
+            val list = update.read<List<Session>>("sessions").orEmpty()
+            val order = update.read<List<List<String>>>("roster").orEmpty();
             {
+                roster = order
                 blocks = running
                 started = agents
                 // Read on another device.
@@ -326,6 +333,11 @@ class Store(val context: Context) {
         "updates" -> {
             val list = update.read<List<Update>>("updates").orEmpty();
             { updates = list }
+        }
+        "accounts" -> {
+            val list = update.read<List<Account>>("accounts").orEmpty()
+            val can = update.read<List<String>>("agents").orEmpty();
+            { accounts = list; withAccounts = can }
         }
         "kit" -> {
             val next = update.read<Kit>("kit");
@@ -951,6 +963,16 @@ class Store(val context: Context) {
         feel(if (refuses(option)) Feel.No else Feel.Yes)
         val said = if (dialog.method == "confirm") "confirmed" to JsonPrimitive(option == "Allow") else "value" to JsonPrimitive(option)
         request("ui_response", "sid" to text(agent.id), "id" to text(dialog.id), said)
+    }
+
+    /** An answer to what is asked in a chat that is not open, also on another computer. It only counts for that question. */
+    fun answer(session: Session, computer: String?, option: String) {
+        val dialog = session.dialog ?: return
+        feel(if (refuses(option)) Feel.No else Feel.Yes)
+        kotlin.concurrent.thread {
+            val why = answerOnNotice(Said(session.sid, dialog.id, option, computer = computer ?: current))
+            if (why != null) onMain { toast = if (why == "unreachable") "That computer cannot be reached" else why.replaceFirstChar { it.uppercase() } }
+        }
     }
 
     fun picture(blob: String) {

@@ -25,6 +25,11 @@ enum Mark: Int { case blocked, working, unseen }
     private(set) var refused: String?
     /// The computers that are not looked at, and what needs the user there.
     private(set) var others: [OtherComputer] = []
+    /// Who needs the user, works, is done or was put away, by id.
+    private(set) var roster: [[String]] = []
+    private(set) var accounts: [Account] = []
+    /// The agents that can have more than one.
+    private(set) var withAccounts = ["claude", "codex"]
     private(set) var agents: [Agent] = []
     private(set) var defaultCwd = ""
     private(set) var sessions: [Session] = []
@@ -216,7 +221,9 @@ enum Mark: Int { case blocked, working, unseen }
             return { [self] in voice.written(id, text, why) }
         case "sessions":
             let list = u["sessions"].list.map(Session.init), running = u["blocks"].list.map(Started.init), agents = Self.agents(u)
+            let order = u["roster"].list.map { $0.list.map(\.str) }
             return { [self] in
+                if order != roster { roster = order }
                 if running != blocks { blocks = running }
                 if agents != started { started = agents }
                 // Read on another device.
@@ -250,6 +257,9 @@ enum Mark: Int { case blocked, working, unseen }
         case "updates":
             let list = u["updates"].list.map { Update(agent: $0["agent"].str, state: $0["state"].str, says: $0["says"].str) }
             return { [self] in updates = list }
+        case "accounts":
+            let list = u["accounts"].list.map { Account(id: $0["id"].str, agent: $0["agent"].str, name: $0["name"].str) }, can = u["agents"].list.map(\.str)
+            return { [self] in (accounts, withAccounts) = (list, can) }
         case "kit":
             let next = Kit(u["kit"])
             return { [self] in
@@ -650,6 +660,19 @@ enum Mark: Int { case blocked, working, unseen }
         feel(refuses(option) ? .no : .yes)
         let confirms = dialog.method == "confirm"
         request("ui_response", ["sid": agent.id, "id": dialog.id, "value": confirms ? nil : option, "confirmed": confirms ? option == "Allow" : nil])
+    }
+
+    /// An answer to what is asked in a chat that is not open, also on another computer. It only counts for that question.
+    func answer(_ session: Session, of computer: String?, _ option: String) {
+        guard let dialog = session.dialog else { return }
+        feel(refuses(option) ? .no : .yes)
+        let computer = computer ?? current
+        DispatchQueue.global(qos: .userInitiated).async {
+            let answer = Core.call("answer", ["sid": session.sid, "dialog": dialog.id, "value": option, "computer": computer])
+            if answer["ok"].flag { return }
+            let why = answer["why"].str
+            DispatchQueue.main.async { [self] in toast = why == "unreachable" ? "That computer cannot be reached" : why.prefix(1).uppercased() + why.dropFirst() }
+        }
     }
 
     /// For the bridge alone: it is no answer that the agent gets.

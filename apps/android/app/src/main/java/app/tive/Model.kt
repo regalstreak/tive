@@ -18,7 +18,10 @@ data class Computer(val id: String, val name: String)
 /** One that is not looked at, with the chats there that need the user, work, or have news. */
 @Immutable
 @Serializable
-data class OtherComputer(val id: String = "", val name: String = "", val connected: Boolean = false, val sessions: List<Session> = emptyList())
+data class OtherComputer(
+    val id: String = "", val name: String = "", val connected: Boolean = false, val sessions: List<Session> = emptyList(),
+    val roster: List<List<String>>? = null,
+)
 
 @Immutable
 @Serializable
@@ -47,6 +50,10 @@ data class Session(
     val helpers: Int = 0,
     /** What it asks, when it waits for the user. */
     val dialog: Dialog? = null,
+    /** Since when it works, in milliseconds, how it ended in a few words, and what it changed. */
+    val since: Long = 0,
+    val outcome: String = "",
+    val changes: Totals? = null,
 ) {
     val folder get() = project ?: cwd ?: ""
     val title get() = tidyTitle((name ?: preview ?: "").lineSequence().firstOrNull { it.isNotBlank() } ?: "New chat")
@@ -159,8 +166,14 @@ data class ShownFile(val path: String = "", val size: Long = 0)
 @Serializable
 data class Kit(
     val servers: List<ToolServer> = emptyList(), val skills: List<Skill> = emptyList(), val can: List<String> = emptyList(),
+    /** Those a skill can be given to. */
+    val canSkills: List<String> = emptyList(),
     val problems: Map<String, String> = emptyMap(), val failed: Map<String, String>? = null,
 )
+
+/** One of several accounts of an agent. */
+@Serializable
+data class Account(val id: String = "", val agent: String = "", val name: String = "")
 
 @Serializable
 data class ToolServer(val name: String = "", val says: String = "", val agents: List<String> = emptyList())
@@ -240,6 +253,8 @@ data class Meta(
     val attached: Boolean = false,
     val agent: String = "pi",
     val access: String? = null,
+    /** Of its agent, if not the usual one. */
+    val account: String? = null,
     val usage: Usage? = null,
     /** Of the plan of its agent; empty if that does not say. */
     val limits: List<Limit> = emptyList(),

@@ -179,8 +179,8 @@ impl State {
         let kind = text_of(command, "type");
         let done = match kind {
             "accounts" => Ok(()),
-            "account_add" => self.account_add(command),
-            "account_login" => self.account_login(command),
+            "account_add" => self.account_add(conn, command),
+            "account_login" => self.account_login(conn, command),
             "account_remove" => self.account_remove(text_of(command, "account")),
             "account_use" => self.account_use(command),
             _ => return false,
@@ -204,7 +204,7 @@ impl State {
     }
 
     /// Makes one, has the chat and its project use it, and lets the user sign in.
-    fn account_add(&mut self, command: &Value) -> Result<(), String> {
+    fn account_add(&mut self, conn: u64, command: &Value) -> Result<(), String> {
         let (agent, name) = (text_of(command, "agent"), text_of(command, "name").trim());
         let way = way(agent).ok_or("this agent has one account alone")?;
         let is_taken = |one: &Account| one.agent == agent && one.name.eq_ignore_ascii_case(name);
@@ -223,11 +223,11 @@ impl State {
         if !text_of(command, "sid").is_empty() {
             self.account_use(&next)?;
         }
-        self.account_login(&next)
+        self.account_login(conn, &next)
     }
 
     /// Opens a terminal in which the user signs in.
-    fn account_login(&mut self, command: &Value) -> Result<(), String> {
+    fn account_login(&mut self, conn: u64, command: &Value) -> Result<(), String> {
         let sid = text_of(command, "sid").to_owned();
         let account = self.accounts.get(text_of(command, "account")).cloned().ok_or("there is no such account")?;
         let folder = self.project_of(&sid, command).unwrap_or_else(|| self.config.cwd.clone());
@@ -244,8 +244,10 @@ impl State {
             false => format!("{variable}={} {} {more}", quoted(&value)?, quoted(&program)?),
         };
         let asked = json!({"run": line, "name": format!("Sign in: {}", account.name)});
-        self.shells.start(&folder, &asked, "").map_err(|error| error.to_string())?;
+        let terminal = self.shells.start(&folder, &asked, "").map_err(|error| error.to_string())?;
         self.terminals_changed();
+        // Whoever asked for it is to see it.
+        self.send(conn, &json!({"type": "terminal_started", "id": command["id"], "sid": sid, "terminal": terminal}));
         Ok(())
     }
 

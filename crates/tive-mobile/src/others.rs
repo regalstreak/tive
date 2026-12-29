@@ -42,7 +42,8 @@ impl State {
             let known = self.others.iter().find(|other| other.id == computer.id);
             json!({"id": computer.id, "name": computer.name,
                 "connected": known.is_some_and(|known| known.replica.connected),
-                "sessions": known.map(|known| chats(&known.replica)).unwrap_or_default()})
+                "sessions": known.map(|known| chats(&known.replica)).unwrap_or_default(),
+                "roster": known.map(|known| crate::draw::roster(&known.replica.sessions))})
         });
         json!({"t": "others", "computers": all.collect::<Vec<_>>()})
     }
@@ -53,7 +54,9 @@ impl State {
     }
 
     pub fn wake_others(&self) {
-        self.others.iter().for_each(|other| drop(other.wake.send(())));
+        self.others.iter().for_each(|other| {
+            other.wake.send(()).ok();
+        });
     }
 }
 

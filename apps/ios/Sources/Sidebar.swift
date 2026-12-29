@@ -78,6 +78,7 @@ struct Sidebar: View {
             HStack(spacing: 0) {
                 RoundButton("settings", "Settings", size: 44) { show(.settings) }
                 RoundButton("clock", "Schedules", size: 44) { show(.schedules) }
+                RoundButton("board", "All agents", size: 44) { show(.agents) }
                 Spacer()
                 if let computer = store.computer {
                     HStack(spacing: 7) {
@@ -112,15 +113,18 @@ struct Sidebar: View {
             .tap { filter = filter == mark ? nil : mark }
     }
 
+    /// The keyboard would stay over what was found.
+    private func leaveSearch() { query = ""; putKeyboardAway() }
+
     @ViewBuilder private func view(_ row: Row, isFirst: Bool) -> some View {
         switch row {
         case .label(let text): Text(text).type(13, .muted, .medium).padding(EdgeInsets(top: isFirst ? 8 : 16, leading: 12, bottom: 6, trailing: 0))
         case .project(let folder, let folded, let more, let mark): project(folder, folded, more, mark).padding(.top, isFirst ? 0 : 10)
         case .chat(let session, let away, let snippet):
-            ChatRow(session: session, away: away, snippet: snippet) { store.open(session.sid); query = ""; nav.showSidebar(false) }
+            ChatRow(session: session, away: away, snippet: snippet) { store.open(session.sid); leaveSearch(); nav.showSidebar(false) }
         case .there(let computer, let session):
-            ChatRow(session: session, away: true, snippet: nil, holds: false) { store.show(session.sid, of: computer.id); query = "" }
-        case .go(let to): Option(to.name, to.detail, icon: to.icon) { query = ""; to.act() }
+            ChatRow(session: session, away: true, snippet: nil, holds: false) { store.show(session.sid, of: computer.id); leaveSearch() }
+        case .go(let to): Option(to.name, to.detail, icon: to.icon) { leaveSearch(); to.act() }
         case .rest(let name, let count):
             Text(name == "later" ? later ? "Hide those for later" : "\(count) for later" : name == "older" ? older ? "Hide older projects" : "\(count) older projects" : archived ? "Hide archived" : "\(count) archived")
                 .type(13, .muted, .medium).padding(12).frame(maxWidth: .infinity, alignment: .leading)
@@ -231,6 +235,8 @@ struct Sidebar: View {
         add("Saved prompts", "", "star", here { nav.sheet = .prompts(nil) })
         add("Issues from GitHub", "", "target", here { nav.sheet = .issues })
         add("Work in another folder", "", "folder", here { nav.sheet = .folders })
+        add("All agents", "Who needs you, works or is done", "board") { show(.agents) }
+        if store.withAccounts.contains(store.meta.agent) { add("Account of the agent", "Another sign-in, such as one for work", "user", here { nav.sheet = .accounts }) }
         add("Schedules", "", "clock") { show(.schedules) }
         add("Settings", "", "settings") { show(.settings) }
         add("Computers", "Go to another one, or connect one", "laptop") { nav.sheet = .computers }
@@ -300,9 +306,13 @@ private struct ChatRow: View {
         .accessibilityHint("Hold for pin, rename, archive or remove")
     }
 
+    private var doing: String { session.doing }
+}
+
+extension Session {
     /// Commands tend to start by going somewhere, which says nothing about what they do.
-    private var doing: String {
-        var rest = session.activity.trimmingCharacters(in: .whitespacesAndNewlines)
+    var doing: String {
+        var rest = activity.trimmingCharacters(in: .whitespacesAndNewlines)
         while rest.hasPrefix("cd ") || rest.hasPrefix("export ") {
             guard let cut = rest.firstRange(of: /&&|;|\n/) else { return "Running a command" }
             rest = rest[cut.upperBound...].trimmingCharacters(in: .whitespacesAndNewlines)

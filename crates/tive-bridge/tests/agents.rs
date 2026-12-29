@@ -1043,6 +1043,7 @@ done
     let is_open =
         |f: &Value| f["terminals"].as_array().is_some_and(|all| all.iter().any(|one| one["name"] == "Sign in: Work"));
     app.wait(from, "a terminal to sign in", is_open);
+    assert!(app.wait_type(from, "terminal_started")["terminal"].is_string(), "and it is shown");
     let at = format!("at {}", own.display());
     assert_eq!(ask(&mut app, &sid, "go on"), at, "the same chat");
     let next = new_chat(&mut app, json!({"agent": "claude", "cwd": project}));

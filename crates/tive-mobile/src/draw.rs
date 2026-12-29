@@ -6,7 +6,7 @@ use tive_core::diff::{self, Kind};
 use tive_core::highlight::{self, Token, highlight};
 use tive_core::kind;
 use tive_core::markdown::{self, Block, Marker, Rich, parse, picture_id};
-use tive_core::replica::{Change, Replica};
+use tive_core::replica::{Change, Replica, SessionRow};
 use tive_core::stream::Live;
 use tive_proto::{ChatMessage, Role};
 
@@ -41,7 +41,7 @@ pub fn changes(replica: &Replica, live: Option<&Live>, changes: Vec<Change>, out
             Change::SavedTabs => json!({"t": "saved_tabs", "tabs": replica.saved_tabs}),
             Change::Looks => json!({"t": "looks", "looks": replica.looks}),
             Change::ProjectClosed(folder, name) => json!({"t": "project_closed", "folder": folder, "name": name}),
-            Change::Accounts => json!({"t": "accounts", "accounts": replica.accounts}),
+            Change::Accounts => json!({"t": "accounts", "accounts": replica.accounts, "agents": replica.with_accounts}),
             Change::Kit => json!({"t": "kit", "kit": replica.kit}),
             Change::Comments => json!({"t": "comments", "comments": replica.comments}),
             Change::Settings => settings(replica),
@@ -138,9 +138,15 @@ fn status(replica: &Replica) -> Value {
         "defaultCwd": replica.default_cwd})
 }
 
+/// Who needs the user, works, is done or was put away, by id. The same on all devices.
+pub fn roster(rows: &[SessionRow]) -> Value {
+    json!(tive_core::replica::roster(rows).map(|rows| rows.into_iter().map(|row| &row.sid).collect::<Vec<_>>()))
+}
+
 fn sessions(replica: &Replica) -> Value {
     let sessions = tive_core::replica::nested(replica.sessions.clone());
-    json!({"t": "sessions", "sessions": sessions, "blocks": replica.blocks(), "started": replica.started()})
+    json!({"t": "sessions", "sessions": sessions, "blocks": replica.blocks(), "started": replica.started(),
+        "roster": roster(&replica.sessions)})
 }
 
 /// Pages of the computer's own browser.

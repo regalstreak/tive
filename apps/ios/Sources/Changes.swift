@@ -33,12 +33,13 @@ struct ChangesPage: View {
             TabStrip(all: scopes, chosen: pulls ? .pull : past ? .past : store.turnOnly ? .turn : .all, name: \.rawValue, onChoose: { pulls = $0 == .pull; past = $0 == .past; store.past = nil; if !pulls && !past { store.showScope($0 == .turn) }; opened = []; moving = nil; wanted = nil; sure = nil })
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .overlay(alignment: .trailing) {
-                    // The sum of it belongs to what is chosen beside it.
-                    if !files.isEmpty { Counts(added: files.reduce(0) { $0 + $1.additions }, removed: files.reduce(0) { $0 + $1.deletions }).padding(.trailing, 20) }
+                    // The sum of it belongs to what is chosen beside it, if there is room.
+                    if !files.isEmpty && scopes.count < 4 { Counts(added: files.reduce(0) { $0 + $1.additions }, removed: files.reduce(0) { $0 + $1.deletions }).padding(.trailing, 20) }
                 }
             if pulls { PullPage() } else if past { PastPage() } else if files.isEmpty { empty } else {
                 HStack(spacing: 9) {
                     Text(files.count == 1 ? "1 file" : "\(files.count) files").type(13, .muted, .medium)
+                    if scopes.count > 3 { Counts(added: files.reduce(0) { $0 + $1.additions }, removed: files.reduce(0) { $0 + $1.deletions }) }
                     Spacer()
                     if store.turnOnly { Text(sure == "" ? "Tap again to undo all" : "Undo turn").type(13, sure == "" ? .removed : .soft, .medium).padding(10).tap { undo("") } }
                 }.padding(.leading, 20).padding(.trailing, 12).frame(minHeight: 38)

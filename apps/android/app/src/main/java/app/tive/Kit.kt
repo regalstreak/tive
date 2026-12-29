@@ -1,5 +1,6 @@
 package app.tive
 
+import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -84,17 +85,31 @@ fun ServerSheet(store: Store, known: String?, close: () -> Unit) = Column(Modifi
 }
 
 @Composable
-fun SkillsSheet(store: Store) = Column(Modifier.heightIn(max = 620.dp).padding(horizontal = 14.dp)) {
+fun SkillsSheet(store: Store) = Column(Modifier.heightIn(max = 620.dp).padding(horizontal = 8.dp)) {
     SheetTitle("Skills")
+    // The one whose agents are chosen.
+    var open by remember { mutableStateOf<String?>(null) }
     LazyColumn(Modifier.weight(1f, fill = false)) {
         items(store.kit?.skills.orEmpty(), { it.name }) { skill ->
-            Column(Modifier.fillMaxWidth().padding(vertical = 9.dp), Arrangement.spacedBy(2.dp)) {
+            Column(Modifier.fillMaxWidth().animateContentSize(glide()).press { open = skill.name.takeIf { it != open } }.padding(vertical = 9.dp), Arrangement.spacedBy(2.dp)) {
                 val who = if (skill.shared) "Shared" else skill.agents.joinToString(", ") { id -> store.agents.firstOrNull { it.id == id }?.name ?: id }
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(Modifier.padding(horizontal = 14.dp), Arrangement.spacedBy(8.dp)) {
                     Txt(skill.name, Modifier.weight(1f), size = 16.sp, lines = 1)
                     Txt(who, size = 13.sp, color = colors.faint, lines = 1)
                 }
-                Txt(skill.about, size = 13.5.sp, color = colors.muted, lines = 2)
+                val isOpen = open == skill.name
+                Txt(skill.about, Modifier.padding(horizontal = 14.dp), size = 13.5.sp, color = colors.muted, lines = if (isOpen) 8 else 2)
+                if (isOpen) store.agents.filter { it.id in store.kit?.canSkills.orEmpty() }.forEach { agent ->
+                    val has = agent.id in skill.agents
+                    Option(agent.name, icon = "agent-${agent.id}", chosen = has) {
+                        // It has to lie with one of them.
+                        if (has && skill.agents.size == 1) store.toast = "${agent.name} is the only one that has it"
+                        else {
+                            val agents = if (has) skill.agents - agent.id else skill.agents + agent.id
+                            store.request("skill_set", "name" to JsonPrimitive(skill.name), "agents" to JsonArray(agents.map(::JsonPrimitive)))
+                        }
+                    }
+                }
             }
         }
     }
