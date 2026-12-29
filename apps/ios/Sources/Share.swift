@@ -34,6 +34,7 @@ struct ShareSheet: View {
     @Environment(Navigator.self) private var nav
     let shared: Shared
     @State private var query = ""
+    @State private var isTaken = false
 
     var body: some View {
         let wanted = query.trimmingCharacters(in: .whitespaces).lowercased()
@@ -58,9 +59,12 @@ struct ShareSheet: View {
                 }
             }.scrollDismissesKeyboard(.immediately)
         }.padding(.horizontal, 8).padding(.top, 24).presentationDragIndicator(.visible).modifier(SheetBack())
+            // Put away without a chat, it is not wanted any more, and must not come back.
+            .onDisappear { if !isTaken { shared.forget() } }
     }
 
     private func go(_ sid: String?) {
+        isTaken = true
         nav.sheet = nil
         nav.leave()
         nav.showSidebar(false)
