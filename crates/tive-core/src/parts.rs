@@ -204,6 +204,11 @@ impl Seen {
         true
     }
 
+    /// Rows were asked for that are not there yet.
+    pub fn is_waiting(&self) -> bool {
+        self.lists.values().any(|rows| rows.asked.iter().any(|piece| !rows.pieces.contains_key(piece)))
+    }
+
     pub fn row(&self, list: &str, ix: usize) -> Option<&Value> {
         let rows = self.lists.get(list)?;
         let of = |pieces: &'_ BTreeMap<usize, Vec<Value>>| {
@@ -345,6 +350,7 @@ mod tests {
         assert!(seen.wants("v", "t", 0..90).is_empty() && seen.wants("v", "x", 0..9).is_empty());
         let rows =
             |version: u64, word: &str| json!({"list": "t", "version": version, "from": 0, "rows": vec![word; 100]});
+        assert!(seen.is_waiting());
         assert!(seen.rows(rows(1, "one")));
         assert_eq!((seen.row("t", 99), seen.row("t", 100)), (Some(&json!("one")), None));
 

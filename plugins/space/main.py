@@ -4,7 +4,14 @@ import threading
 
 from tive import serve, ui
 
-COLOURS = ["blue", "purple", "pink", "orange", "yellow", "green", "sky", "grey"]
+COLOURS = ["blue", "purple", "pink", "orange", "green", "sky"]
+
+# What programs make again by themselves when it is needed, by the name of its folder.
+AGAIN = {
+    "node_modules": "npm install", "target": "a build", "dist": "a build", "build": "a build", ".next": "a build",
+    ".gradle": "a build", "DerivedData": "a build", "__pycache__": "Python", ".venv": "installing", "venv": "installing",
+    ".cache": "whoever needs it", "Caches": "whoever needs it", ".pytest_cache": "a test", ".turbo": "a build",
+}
 
 
 def human(size):
@@ -72,8 +79,14 @@ def item(view, name, size, most, tone):
         "id": name, "title": name, "note": human(size), "tone": tone, "drag": path,
         **({"icon": "folder"} if inside else {"file": name}),
         "detail": f"{size / most * 100:.0f}%" if size > most / 200 else "",
+        # Only that folder itself, as one of another kind may well have the same name.
+        **({"badge": f"Usually made again by {AGAIN[name]}"} if inside and name in AGAIN and size > 1e6 else {}),
         "do": (lambda: go(view, path)) if inside else (lambda: view.open_file(path)),
-        "menu": [{"title": "Move to the trash", "icon": "trash", "danger": True, "do": throw_away}],
+        "menu": [
+            {"title": "Show in Files", "icon": "folder-open", "do": lambda: view.open_file(path if inside else os.path.dirname(path))},
+            {"title": "Copy its path", "icon": "clip", "do": lambda: view.copy(path)},
+            {"title": "Move to the trash", "icon": "trash", "danger": True, "confirm": f"Really? {human(size)}", "do": throw_away},
+        ],
     }
 
 
@@ -84,22 +97,29 @@ def render(view):
     disk = shutil.disk_usage(folder)
     view.note = human(whole)
     view.status = "working" if left > 0 else "open"
-    top = found[: len(COLOURS)]
-    units = (("GB", 1e9), ("MB", 1e6), ("KB", 1e3))
-    unit, scale = next((pair for pair in units if top and top[0][1] >= pair[1]), units[-1])
+    # What is too thin to be seen is told by the list below.
+    top = [pair for pair in found[: len(COLOURS)] if pair[1] > whole * 0.02]
+    rest = whole - sum(size for _, size in top)
+    unit, scale = next((pair for pair in (("GB", 1e9), ("MB", 1e6)) if whole >= pair[1]), ("KB", 1e3))
+    slices = [(name, size, tone) for (name, size), tone in zip(top, COLOURS)] + ([("Everything else", rest, "grey")] if rest > 0 else [])
+    view.keys = [{"key": "cmd-up", "title": "Up", "do": lambda: go(view, os.path.dirname(folder))},
+                 {"key": "cmd-r", "title": "Measure again", "do": lambda: go(view, folder)}]
+    view.menu = [{"title": "Measure again", "icon": "reload", "do": lambda: go(view, folder)},
+                 {"title": "All of my files", "icon": "home", "do": lambda: go(view, os.path.expanduser("~"))},
+                 {"title": "This project", "icon": "folder", "do": lambda: go(view, view.project)}]
     return ui.column(
         ui.row(
             ui.button("", lambda: go(view, os.path.dirname(folder)), icon="arrow-up", tone="muted", disabled=folder == os.path.dirname(folder)),
             ui.text(folder.replace(os.path.expanduser("~"), "~", 1), strong=True, lines=1),
             ui.space(),
-            ui.badge(f"{human(disk.free)} free", "bad" if disk.free < disk.total * 0.05 else None),
+            ui.badge(f"{human(disk.free)} of {human(disk.total)} free", "bad" if disk.free < disk.total * 0.05 else None),
             gap="small",
         ),
         ui.progress(1 - left / max(len(names(folder)), 1), label=f"{left} to go") if left > 0 else None,
-        ui.chart(kind="bar", height=150, labels=[name[:10] for name, _ in top], unit=unit,
-                 series=[{"name": "Size", "values": [round(size / scale, 2) for _, size in top], "tone": "accent"}]) if len(top) > 1 else None,
-        ui.list(id="things", grow=True, empty="This folder is empty",
-                items=[item(view, name, size, whole, COLOURS[min(ix, 7)]) for ix, (name, size) in enumerate(found[:300])]),
+        ui.chart(kind="pie", unit=unit, series=[{"name": name, "values": [round(size / scale, 2 if unit == "GB" else 1)], "tone": tone}
+                                                for name, size, tone in slices]) if len(top) > 1 else None,
+        ui.list(id="things", grow=True, empty="Measuring…" if left > 0 else "This folder is empty",
+                items=[item(view, name, size, whole, COLOURS[ix] if ix < len(top) else "grey") for ix, (name, size) in enumerate(found[:300])]),
     )
 
 

@@ -94,8 +94,36 @@ impl Found {
     }
 }
 
+/// A file as it was in git: `at` is `HEAD` or a commit, with `^` for the one before it.
+fn before(path: &Path, at: &str) -> Result<Vec<u8>> {
+    let commit = at.strip_suffix('^').unwrap_or(at);
+    let is_commit = (7..=64).contains(&commit.len()) && commit.bytes().all(|c| c.is_ascii_hexdigit());
+    ensure!(commit == "HEAD" || is_commit, "that is no commit");
+    // Its own folder may be gone as well.
+    let folder = path.ancestors().skip(1).find(|folder| folder.is_dir()).context("it has no folder")?;
+    let name = format!("{at}:./{}", path.strip_prefix(folder)?.to_string_lossy().replace('\\', "/"));
+    let ask = |words: &[&str]| -> Result<Vec<u8>> {
+        let said = crate::git::git(folder).args(words).arg(&name).output()?;
+        ensure!(said.status.success(), "git does not have it there");
+        Ok(said.stdout)
+    };
+    let size: u64 = String::from_utf8_lossy(&ask(&["cat-file", "-s"])?).trim().parse()?;
+    ensure!(size <= MOST_UNPACKED as u64, "it is too large");
+    ask(&["cat-file", "blob"])
+}
+
 fn find(state: &Path, asked: &Request) -> Result<Found> {
     let path = place(asked.field("path"))?;
+    if !asked.field("was").is_empty() {
+        let mut bytes = before(&path, asked.field("was"))?;
+        let mut mime = mime(&path.to_string_lossy());
+        if let Ok(side) = asked.field("thumb").parse::<u32>() {
+            bytes = shrink(std::io::Cursor::new(bytes), side.clamp(16, 4096))?;
+            mime = if bytes.starts_with(b"\x89PNG") { "image/png" } else { "image/jpeg" };
+        }
+        let tag = sha2::Sha256::digest(&bytes).iter().take(16).map(|byte| format!("{byte:02x}")).collect();
+        return Ok(Found { body: Body::Bytes(bytes), mime, tag });
+    }
     let about = path.metadata().context("it is not there any more")?;
     // Opening a pipe would wait for ever.
     ensure!(about.is_file(), "it is not a file");
@@ -394,6 +422,31 @@ mod tests {
         assert_eq!(range(Some("bytes=10-"), 10), Err(()));
         assert_eq!(range(Some("bytes=0-1,4-5"), 10), Ok(None));
         assert_eq!(range(Some("bytes=0-0"), 0), Err(()));
+    }
+
+    #[test]
+    fn a_file_as_it_was() {
+        let folder = std::env::temp_dir().join(format!("tive-was-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(folder.join("deep")).unwrap();
+        let git = |words: &[&str]| {
+            let identity = ["-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false"];
+            assert!(crate::git::git(&folder).args(identity).args(words).output().unwrap().status.success());
+        };
+        let file = folder.join("deep/a.bin");
+        git(&["init", "-q"]);
+        for text in ["one", "two"] {
+            std::fs::write(&file, text).unwrap();
+            git(&["add", "-A"]);
+            git(&["commit", "-qm", text]);
+        }
+        std::fs::remove_dir_all(folder.join("deep")).unwrap();
+        assert_eq!(before(&file, "HEAD").unwrap(), b"two", "also when it is gone");
+        assert_eq!(before(&file, "HEAD^").unwrap(), b"one");
+        for odd in ["HEAD^^", "--all", "main", "HEAD:deep", ""] {
+            assert!(before(&file, odd).is_err(), "{odd}");
+        }
+        assert!(before(&folder.join("b.bin"), "HEAD").is_err());
+        std::fs::remove_dir_all(folder).unwrap();
     }
 
     #[test]

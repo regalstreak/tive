@@ -87,13 +87,16 @@ impl Workspace {
                         let changes = on_page(&this, own, cx, |this, window, cx| {
                             // It may hold others by now.
                             this.look_at_views(window, cx);
+                            // What it asked for while it was drawn, such as the rows of a long table.
+                            this.flush(cx);
                             let seen = &this.transcript.read(cx).replica.seen;
                             let changes =
                                 |id: &String| seen.get(id).filter(|one| !one.tree.is_null()).map(|one| one.changes);
                             let own = changes(&view)?;
                             // Those that lie in it are there only once it is.
                             let within: Vec<_> = this.held.views([&view].into_iter()).iter().map(changes).collect();
-                            let is_whole = !within.contains(&None);
+                            let is_whole =
+                                !within.contains(&None) && seen.get(&view).is_some_and(|seen| !seen.is_waiting());
                             Some((own + within.into_iter().flatten().sum::<u64>(), is_whole))
                         });
                         let (changes, is_whole) = changes.flatten().unwrap_or_default();

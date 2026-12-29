@@ -154,6 +154,7 @@ impl Workspace {
         changes.standing.more = 0;
         changes.open.clear();
         changes.diffs.clear();
+        changes.pictures.clear();
         changes.rebuild();
     }
 

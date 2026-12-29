@@ -3,13 +3,13 @@
   "description": "Looks into SQLite files: tables, rows and queries. Changes nothing",
   "icon": "file-database",
   "by": "Tive",
-  "version": "1.0",
+  "version": "1.1",
   "may": ["files"],
   "run": "main.ts",
   "views": [{ "name": "file", "title": "Database", "icon": "file-database", "hidden": true }],
   "opens": ["sqlite", "sqlite3", "db", "db3"],
   "methods": [
-    { "name": "tables", "description": "The tables of the database the user looks at, or of `path`, with their columns", "params": { "path": "of the file" }, "reads": true },
+    { "name": "tables", "description": "The tables of the database the user looks at, or of `path`, with their columns, indexes and how many rows", "params": { "path": "of the file" }, "reads": true },
     { "name": "query", "description": "Asks it in SQL. It cannot change anything", "params": { "sql": "one SELECT", "path": "of the file" }, "reads": true }
   ]
 }

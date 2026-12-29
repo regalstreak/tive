@@ -6,10 +6,11 @@ use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
+use std::sync::Arc;
 
 use gpui::{
-    AnyElement, Context, Entity, FontWeight, HighlightStyle, ListAlignment, ListState, MouseButton, SharedString,
-    StyledText, Subscription, Window, div, list, prelude::*, px,
+    AnyElement, Context, Entity, FontWeight, HighlightStyle, ListAlignment, ListState, MouseButton, ObjectFit,
+    RenderImage, SharedString, StyledText, Subscription, Window, div, img, list, prelude::*, px,
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -82,6 +83,8 @@ enum Row {
     Line(usize, usize),
     /// Said instead of a diff.
     Note(&'static str),
+    /// A picture as it was, and as it is.
+    Pictures(usize),
     /// How many files are not listed.
     More(u32),
     /// A comment, below the line it is about.
@@ -109,8 +112,25 @@ impl Shown {
     }
 }
 
+/// A picture on one side of a change.
+#[derive(Clone)]
+pub enum Side {
+    Loading,
+    There(Arc<RenderImage>),
+    /// It was new, or is gone, or cannot be shown.
+    None,
+}
+
+/// Files that a picture says more of than words.
+fn is_picture(path: &str) -> bool {
+    let end = path.rsplit('.').next().unwrap_or_default().to_lowercase();
+    ["png", "jpg", "jpeg", "gif", "webp", "bmp", "ico", "tif", "tiff", "heic"].contains(&&*end)
+}
+
 const BINARY: &str = "Not text, so there is nothing to show";
 const NO_LINES: &str = "Only its name or permissions changed";
+/// How high a picture is at most.
+const SIDE: f32 = 220.;
 const LOADING: &str = "Loading…";
 
 /// A comment that is being written.
@@ -138,6 +158,7 @@ pub struct Changes {
     pub standing: Standing,
     pub open: HashSet<String>,
     pub diffs: HashMap<String, Rc<Vec<Shown>>>,
+    pub pictures: HashMap<String, [Side; 2]>,
     /// The lines of those that go into the next commit.
     chosen: HashMap<String, Chosen>,
     /// What was committed is shown, or one commit of it.
@@ -194,6 +215,22 @@ enum Next {
 }
 
 impl Changes {
+    /// What is not committed below a folder, by path from there, with how each stands. Nothing while
+    /// something else is on the page.
+    pub fn marks(&self, folder: &Path) -> HashMap<String, &str> {
+        if self.turn || self.past.is_some() {
+            return HashMap::new();
+        }
+        // Git says where a folder really is, which it may be called otherwise.
+        let real = folder.canonicalize().ok().filter(|_| !self.standing.root.starts_with(folder));
+        let folder = real.filter(|real| real.starts_with(&self.standing.root)).unwrap_or_else(|| folder.to_owned());
+        let of = |file: &'_ File| {
+            let whole = self.standing.root.join(&file.path);
+            Some(whole.strip_prefix(&folder).ok()?.to_string_lossy().replace('\\', "/"))
+        };
+        self.standing.files.iter().filter_map(|file| Some((of(file)?, &*file.status))).collect()
+    }
+
     pub fn rebuild(&mut self) {
         let mut rows = Vec::new();
         for (ix, file) in self.standing.files.iter().enumerate() {
@@ -206,6 +243,7 @@ impl Changes {
                 continue;
             }
             match self.diffs.get(&file.path) {
+                _ if file.binary && self.pictures.contains_key(&file.path) => rows.push(Row::Pictures(ix)),
                 _ if file.binary => rows.push(Row::Note(BINARY)),
                 Some(lines) if lines.is_empty() => rows.push(Row::Note(NO_LINES)),
                 Some(lines) => {
@@ -271,6 +309,7 @@ impl Changes {
         let Some(it) = &self.unfolding else { return div().into_any_element() };
         let fits = (f32::from(self.room.height) / line_height(size)).ceil() as usize + 1;
         let content = match self.diffs.get(&file.path) {
+            _ if file.binary && self.pictures.contains_key(&file.path) => self.sides(at, theme),
             _ if file.binary => note(BINARY, theme),
             Some(lines) if lines.is_empty() => note(NO_LINES, theme),
             Some(lines) => {
@@ -284,6 +323,34 @@ impl Changes {
         let soft = (it.now * f32::from(self.room.height) / 64.).min(1.);
         let content = div().w(self.room.width).opacity(soft).child(content).into_any_element();
         motion::unfolds(it.now, self.room, content).into_any_element()
+    }
+
+    /// A picture before and after, beside each other, or the only one there is.
+    fn sides(&self, at: usize, theme: &Theme) -> gpui::Div {
+        let file = &self.standing.files[at];
+        let row = div().pl(px(32.)).pr(px(10.)).py(px(8.)).w_full().flex().gap(px(12.));
+        let Some(sides) = self.pictures.get(&file.path) else { return row };
+        let words = |text: &str| div().text_size(ui::words(11.5)).text_color(theme.faint).child(tr(text.to_owned()));
+        let shown = sides.iter().zip(["Before", "Now"]).filter_map(|(side, name)| {
+            let picture = match side {
+                Side::None => return None,
+                Side::Loading => div().h(px(SIDE)).w_full().rounded(px(8.)).bg(theme.raised).into_any_element(),
+                Side::There(picture) => {
+                    let size = picture.size(0);
+                    let shape = size.width.0 as f32 / size.height.0.max(1) as f32;
+                    // As wide as there is room, and never higher than that.
+                    let room = div().w_full().max_w(px(SIDE * shape)).aspect_ratio(shape);
+                    let picture = img(picture.clone()).size_full().object_fit(ObjectFit::Contain);
+                    room.child(picture.rounded(px(8.))).into_any_element()
+                }
+            };
+            Some(div().flex_1().min_w_0().flex().flex_col().gap(px(5.)).child(words(name)).child(picture))
+        });
+        let shown: Vec<_> = shown.collect();
+        if shown.is_empty() {
+            return note(BINARY, theme);
+        }
+        row.children(shown)
     }
 
     /// The keyboard is in the commit message.
@@ -338,6 +405,7 @@ impl Workspace {
             standing: Standing::default(),
             open: HashSet::new(),
             diffs: HashMap::new(),
+            pictures: HashMap::new(),
             chosen: HashMap::new(),
             past: None,
             late: HashSet::new(),
@@ -384,6 +452,7 @@ impl Workspace {
             changes.standing = Standing::default();
             changes.open.clear();
             changes.diffs.clear();
+            changes.pictures.clear();
             changes.writing = None;
             changes.comments = self.transcript.read(cx).replica.comments.clone();
             changes.rebuild();
@@ -519,6 +588,53 @@ impl Workspace {
         self.command("diff", json!({"path": path, "scope": scope, "commit": commit}), cx);
     }
 
+    /// Both sides of a changed picture. Of the last turn, only how it is now is known.
+    fn load_sides(&mut self, path: &str, cx: &mut Context<Self>) {
+        let Some(gate) = self.gate() else { return };
+        let Some(changes) = &mut self.changes else { return };
+        let Some(file) = changes.standing.files.iter().find(|file| file.path == path) else { return };
+        let commit = changes.past.as_ref().and_then(|past| past.open.as_ref()).map(|one| one.id.clone());
+        let old = changes.standing.root.join(file.old_path.as_deref().unwrap_or(path));
+        let whole = changes.standing.root.join(path);
+        let at = |place: &Path, was: Option<String>| {
+            let more = [("thumb", "900".to_owned())].into_iter().chain(was.map(|was| ("was", was))).collect::<Vec<_>>();
+            let more: Vec<_> = more.iter().map(|(name, value)| (*name, &**value)).collect();
+            gate.address(&place.to_string_lossy(), &more)
+        };
+        let before = match &commit {
+            Some(commit) => Some(format!("{commit}^")),
+            None => (!changes.turn).then(|| "HEAD".to_owned()),
+        };
+        let before = before.filter(|_| file.status != "added").map(|was| at(&old, Some(was)));
+        let now = (file.status != "deleted").then(|| at(&whole, commit));
+        // What was there stays until the new ones are, as it may have changed since.
+        let wait = |address: &Option<String>| if address.is_some() { Side::Loading } else { Side::None };
+        changes.pictures.entry(path.to_owned()).or_insert_with(|| [wait(&before), wait(&now)]);
+        changes.rebuild();
+        let load = cx.background_executor().spawn(async move {
+            // The way there stays open until that is done.
+            let _gate = gate;
+            [before, now].map(|address| {
+                let bytes = address.and_then(|address| tive_core::gate::fetch(&address).ok());
+                let picture = bytes.and_then(|bytes| crate::transcript::picture_of(&bytes, (900., 900.)));
+                picture.map_or(Side::None, Side::There)
+            })
+        });
+        let path = path.to_owned();
+        cx.spawn(async move |this, cx| {
+            let sides = load.await;
+            this.update(cx, |this, cx| {
+                if let Some(changes) = &mut this.changes {
+                    changes.pictures.insert(path, sides);
+                    changes.rebuild();
+                    cx.notify();
+                }
+            })
+            .ok();
+        })
+        .detach();
+    }
+
     /// Chooses a file for the next commit, or no longer. All of them, without a path.
     fn choose_file(&mut self, path: Option<&str>, on: bool, cx: &mut Context<Self>) {
         self.command("stage", json!({"path": path, "on": on}), cx);
@@ -554,7 +670,9 @@ impl Workspace {
             changes.open.remove(&other.path);
         }
         changes.open.insert(path.to_owned());
-        let asks = opens && !changes.diffs.contains_key(path);
+        let is_binary = changes.standing.files.iter().any(|file| file.path == path && file.binary);
+        // Of what is no text, there are no lines to ask for.
+        let asks = opens && !is_binary && !changes.diffs.contains_key(path);
         changes.late.remove(path);
         if asks {
             changes.unfolding = None;
@@ -562,6 +680,9 @@ impl Workspace {
             changes.unfold(path, opens);
         }
         changes.rebuild();
+        if opens && is_binary && is_picture(path) {
+            self.load_sides(path, cx);
+        }
         if asks {
             self.ask_diff(path, cx);
             let path = path.to_owned();
@@ -595,6 +716,7 @@ impl Workspace {
         changes.standing.files.clear();
         changes.open.clear();
         changes.diffs.clear();
+        changes.pictures.clear();
         changes.rebuild();
         self.refresh_changes(cx);
         cx.notify();
@@ -933,6 +1055,7 @@ impl Workspace {
                 div().when(at > 0, |d| d.pt(px(2.))).child(line).into_any_element()
             }
             Row::Note(text) => note(text, &theme).into_any_element(),
+            Row::Pictures(at) => changes.sides(at, &theme).into_any_element(),
             Row::More(count) => div()
                 .px(px(32.))
                 .py(px(10.))

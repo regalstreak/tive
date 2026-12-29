@@ -3,7 +3,7 @@
   "description": "What takes up room on this computer, folder by folder",
   "icon": "pie",
   "by": "Tive",
-  "version": "1.0",
+  "version": "1.1",
   "may": ["files"],
   "run": "main.py",
   "views": [{ "name": "main", "title": "Space", "icon": "pie", "single": true }],

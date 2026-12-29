@@ -661,7 +661,7 @@ impl Workspace {
     }
 
     pub fn refresh_panel(&mut self, cx: &mut Context<Self>) {
-        if self.shows_tool(Tool::Changes) || self.has_pull_block() {
+        if self.shows_tool(Tool::Changes) || self.shows_tool(Tool::Files) || self.has_pull_block() {
             self.refresh_changes(cx);
         }
         if self.has_pull_block() {

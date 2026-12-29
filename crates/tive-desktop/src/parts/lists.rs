@@ -7,7 +7,7 @@ use std::rc::Rc;
 use gpui::{
     AnyElement, App, ClickEvent, Context, Div, DragMoveEvent, ExternalDragPayload, ExternalPaths, FileDragPaths,
     FontWeight, ListHorizontalSizingBehavior, MouseButton, MouseDownEvent, ObjectFit, Render, ScrollStrategy,
-    SharedString, Stateful, Window, div, img, prelude::*, px, uniform_list,
+    SharedString, Stateful, Styled, Window, div, img, prelude::*, px, uniform_list,
 };
 use serde_json::{Value, json};
 use tive_core::parts::id_of;
@@ -106,6 +106,12 @@ fn pill(of: &Value, theme: &Theme) -> Option<Div> {
         Value::Object(_) => Some(badge(&said(&of["text"]), text(of, "tone"), text(of, "icon"), theme)),
         words => Some(badge(&said(words), "", "", theme)),
     }
+}
+
+/// Takes so much of the room that is left, against the others.
+fn growing<E: Styled>(mut of: E, share: f32) -> E {
+    of.style().flex_grow = Some(share);
+    of
 }
 
 /// What pressing a row does: its own, or that of the list with its id.
@@ -376,9 +382,14 @@ impl Parts {
         let whole: f32 = widths.iter().sum();
         let scroll = self.lists.entry(key.to_owned()).or_default().clone();
         let aside = scroll.0.borrow().base_handle.offset().x;
-        // What is left over goes to the first one with words in it: numbers stay together.
+        // What is left over goes to those with words in them, as much as each has: numbers stay together.
         let has_words = |column: &Value| text(column, "align") != "end" && column["mono"] != true;
-        let roomy = columns.iter().position(has_words).unwrap_or(columns.len().saturating_sub(1));
+        let none = !columns.iter().any(has_words);
+        let shares = columns.iter().zip(&widths).enumerate().map(|(ix, (column, width))| {
+            let takes = has_words(column) || (none && ix + 1 == columns.len());
+            if takes { *width } else { 0. }
+        });
+        let shares: Rc<Vec<f32>> = Rc::new(shares.collect());
         let heads = columns.iter().enumerate().map(|(ix, column)| {
             let by = if column["id"].is_null() { title(column).into() } else { column["id"].clone() };
             let (sort, sorted) = (part["sort"].clone(), text(column, "sorted"));
@@ -387,7 +398,7 @@ impl Parts {
                 .id(element("head", &format!("{key}/{ix}")))
                 .flex_none()
                 .w(px(widths[ix]))
-                .when(ix == roomy, |d| d.flex_1())
+                .map(|d| growing(d, shares[ix]))
                 .h_full()
                 .px(px(11.))
                 .flex()
@@ -432,7 +443,7 @@ impl Parts {
                     div()
                         .flex_none()
                         .w(px(*width))
-                        .when(nth == roomy, |d| d.flex_1())
+                        .map(|d| growing(d, shares[nth]))
                         .px(px(11.))
                         .flex()
                         .items_center()

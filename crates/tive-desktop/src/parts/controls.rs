@@ -273,6 +273,9 @@ impl Parts {
             input.update(cx, |input, cx| input.set_text(&given, cx));
         }
         let well = ui::field(&input, theme).py(px(if searches { 3. } else { 5. }));
+        // As many lines as the plugin thinks it takes; it grows with more.
+        let lines = part["lines"].as_u64().unwrap_or(1).clamp(1, 12);
+        let well = well.when(lines > 1, |d| d.min_h(ui::words(lines as f32 * 19. + 10.)).items_start());
         let lens = searches.then(|| ui::icon("search", theme).size(px(13.)).text_color(theme.faint));
         let lens = lens.map(|lens| div().absolute().left(px(9.)).top_0().bottom_0().flex().items_center().child(lens));
         let label = some(part, "label")

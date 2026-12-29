@@ -288,6 +288,10 @@ impl Workspace {
                 _typed: typed,
             });
         }
+        // It says which files are not committed.
+        if self.changes.is_none() {
+            self.show_changes(window, cx);
+        }
         self.refresh_files(cx);
     }
 
@@ -710,16 +714,27 @@ impl Workspace {
         let top = -f32::from(files.scroll.offset().y);
         let room = f32::from(files.scroll.bounds().size.height);
         let room = if room > 0. { room } else { 1600. };
+        let project = files.folder.clone().unwrap_or_default();
+        let marks = self.changes.as_ref().map(|changes| changes.marks(Path::new(&project))).unwrap_or_default();
+        let mark = |row: &Row| {
+            if !row.is_dir {
+                return marks.get(&row.path).copied();
+            }
+            // Folded up, a folder speaks for what is in it.
+            let within = |path: &&String| path.strip_prefix(&*row.path).is_some_and(|rest| rest.starts_with('/'));
+            (!row.open && marks.keys().any(|path| within(&path))).then_some("within")
+        };
         let in_sight = |y: f32| y + ROW > top - 200. && y < top + room + 200.;
         let mut shown = Vec::new();
         for (row, y, _) in files.left.iter().filter(|(_, y, at)| in_sight(*y) && at.elapsed() < FADE) {
             let id = ElementId::Name(format!("left {}", row.path).into());
-            let row = div().absolute().left_0().w_full().top(px(*y)).child(self.render_entry(row, false, &theme, cx));
+            let row =
+                div().absolute().left_0().w_full().top(px(*y)).child(self.render_entry(row, false, None, &theme, cx));
             shown.push(row.with_animation(id, motion::fade(), |d, t| d.opacity(1. - t)).into_any_element());
         }
         for (ix, row) in files.rows.iter().enumerate().filter(|(ix, _)| in_sight(*ix as f32 * ROW)) {
             let y = ix as f32 * ROW;
-            let entry = self.render_entry(row, Some(&row.path) == chosen.as_ref(), &theme, cx);
+            let entry = self.render_entry(row, Some(&row.path) == chosen.as_ref(), mark(row), &theme, cx);
             // What was found is simply there, and moves with every letter.
             if searching {
                 shown.push(div().absolute().left_0().w_full().top(px(y)).child(entry).into_any_element());
@@ -755,9 +770,25 @@ impl Workspace {
             .child(list.flex_1().min_h_0().pb_2())
     }
 
-    fn render_entry(&self, row: &Row, is_chosen: bool, theme: &Theme, cx: &Context<Self>) -> AnyElement {
+    fn render_entry(
+        &self,
+        row: &Row,
+        is_chosen: bool,
+        mark: Option<&str>,
+        theme: &Theme,
+        cx: &Context<Self>,
+    ) -> AnyElement {
         let theme = *theme;
-        let color = if row.ignored { theme.faint } else { theme.soft };
+        let (color, says) = match mark {
+            _ if row.ignored => (theme.faint, ""),
+            Some("added") => (theme.added, "new"),
+            Some("conflict") => (theme.removed, "conflict"),
+            Some("within") => (theme.soft, "with changes"),
+            Some(_) => (theme.tint("yellow"), "changed"),
+            None => (theme.soft, ""),
+        };
+        let dot = (mark == Some("within"))
+            .then(|| div().flex_none().ml_auto().size(px(5.)).rounded_full().bg(theme.tint("yellow")));
         let turn = ElementId::Name(format!("turn {}", row.path).into());
         let arrow =
             div().flex_none().w(px(12.)).when(row.is_dir, |d| d.child(ui::turning_arrow(turn, row.open, &theme)));
@@ -778,7 +809,9 @@ impl Workspace {
                 div()
                     .id(ElementId::Name(format!("file {}", row.path).into()))
                     .reachable(&theme)
-                    .aria_label(format!("{}{name}", if row.is_dir { "Folder " } else { "" }))
+                    .aria_label(
+                        format!("{}{name} {says}", if row.is_dir { "Folder " } else { "" }).trim_end().to_owned(),
+                    )
                     .h_full()
                     .pl(px(EDGE + 14. * row.depth as f32))
                     .pr_2()
@@ -787,7 +820,7 @@ impl Workspace {
                     .gap(px(6.))
                     .rounded(px(7.))
                     .cursor_pointer()
-                    .text_color(if is_chosen { theme.text } else { color })
+                    .text_color(if is_chosen && mark.is_none() { theme.text } else { color })
                     .when(is_chosen, |d| d.glass(Glass::Row, 8., &theme))
                     .hover(move |s| s.bg(theme.hover))
                     .child(arrow)
@@ -796,6 +829,7 @@ impl Workspace {
                     .when(!folder.is_empty(), |d| {
                         d.child(div().min_w_0().truncate().text_color(theme.faint).child(folder.to_owned()))
                     })
+                    .children(dot)
                     .on_drag(DraggedFile::new(whole), |file, _, _, cx| cx.new(|_| file.clone()))
                     .external_drag_payload(|file: &DraggedFile, _, _| file.payload())
                     .on_click(cx.listener(move |this, _, _, cx| this.open_row(&path, cx))),
