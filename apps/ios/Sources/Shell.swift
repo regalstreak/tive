@@ -5,7 +5,7 @@ enum Tool: Int, CaseIterable, Identifiable {
     case changes, files, browser, terminal, plugins
     var id: Int { rawValue }
     var icon: String { ["changes", "folder", "globe", "terminal", "puzzle"][rawValue] }
-    var title: String { ["Changes", "Files", "Browser", "Terminal", "Plugins"][rawValue] }
+    var title: String { ["Changes", "Files", "Browser", "Terminal", "Blocks"][rawValue] }
 }
 
 /// Full pages that slide over the chat.

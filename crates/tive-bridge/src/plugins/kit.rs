@@ -88,7 +88,7 @@ pub fn get(folder: &Path, id: &str) -> Result<PathBuf> {
 
 const FIRST: &str = r#"import { serve, ui } from "tive";
 
-// `tive plugin guide` explains all there is. Save this file, and what is on screen changes.
+// `tive block guide` explains all there is. Save this file, and what is on screen changes.
 serve({
   open(view) {
     view.state.count = view.kept ?? 0;
@@ -109,7 +109,7 @@ serve({
 const FIRST_PYTHON: &str = r#"from tive import serve, ui
 
 
-# `tive plugin guide` explains all there is. Save this file, and what is on screen changes.
+# `tive block guide` explains all there is. Save this file, and what is on screen changes.
 def press(view):
     view.keep((view.kept or 0) + 1)
 

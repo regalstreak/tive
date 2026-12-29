@@ -33,6 +33,7 @@ mod looks;
 mod mac;
 mod mic;
 mod motion;
+mod offer;
 mod outside;
 mod overview;
 mod palette;

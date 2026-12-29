@@ -125,7 +125,7 @@ fun SettingsPage(store: Store, nav: Navigator, askToNotify: () -> Unit, onBack: 
         }
 
         if (store.plugins.isNotEmpty()) {
-            Heading("Plugins")
+            Heading("Blocks of your own")
             PluginSettings(store)
         }
 

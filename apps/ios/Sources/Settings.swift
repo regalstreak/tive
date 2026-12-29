@@ -97,7 +97,7 @@ struct SettingsPage: View {
                         Line(title: model?.name ?? "Not chosen yet", detail: model.map { "\($0.place), for all your devices" } ?? "What turns your words into text", icon: "mic", onTap: { nav.sheet = .dictation }) { Icon("right", 15, .faint) }
                     }.onChange(of: store.connected, initial: true) { if store.connected { store.request("speech") } }
                     if !store.plugins.isEmpty {
-                        Heading(text: "Plugins")
+                        Heading(text: "Blocks of your own")
                         PluginSettings()
                     }
                     Heading(text: "This phone")

@@ -1,18 +1,19 @@
-# Writing a plugin for Tive
+# Making blocks for Tive
 
-A plugin is a small program on the computer that says *what* to show. Tive draws it with real
+What is beside the chat are blocks: terminals, files, web pages, and kinds of your own. A kind of your own is a *plugin*:
+a small program on the computer that says *what* to show. Tive draws it with real
 buttons, lists and tables of the app: on the Mac, Windows, Linux, Android and the iPhone, all from
 the same code. It can show views, open kinds of files, add commands to the search, and have
 methods that agents call.
 
 ## The quickest way
 
-    tive plugin new todo            # makes ~/.tivecode/plugins/todo (--python, --project)
-    tive plugin open todo           # shows it to the user, who is asked once whether it may run
-    tive plugin look todo           # what it shows, in words
-    tive plugin log todo            # what it printed, and what is wrong with it
-    tive plugin check todo          # opens all its views unseen, wide and narrow, and says what is wrong
-    tive plugin picture todo        # four pictures: wide and as on a phone, dark and light. Look at them
+    tive block new todo            # makes ~/.tivecode/plugins/todo (--python, --project)
+    tive block open todo           # shows it to the user, who is asked once whether it may run
+    tive block look todo           # what it shows, in words
+    tive block log todo            # what it printed, and what is wrong with it
+    tive block check todo          # opens all its views unseen, wide and narrow, and says what is wrong
+    tive block picture todo        # four pictures: wide and as on a phone, dark and light. Look at them
 
 Save a file and what is on screen changes: the plugin starts again, and what it had `keep` is there
 again. So write a little, `look`, read the `log`, and go on. Nothing has to be built. Before you say that it is done,
@@ -116,8 +117,8 @@ that shows it is drawn again. Tive keeps it over restarts, up to 4 MB for each p
 
 Methods get the same as their second argument: `add: (card, { shared, share }) => share({ cards: [...shared.cards, card] })`.
 In Python: `view.share(turn="black")`, `view.share({"live": True}, pointer=[x, y])`, and a method's third argument has
-`shared` and `share`. Agents read and change it without a method, too: `tive plugin state NAME`, `tive plugin set NAME KEY
-JSON`, `tive plugin undo NAME`. So give things names and shapes that explain themselves, such as `{"e4": "white pawn"}`.
+`shared` and `share`. Agents read and change it without a method, too: `tive block state NAME`, `tive block set NAME KEY
+JSON`, `tive block undo NAME`. So give things names and shapes that explain themselves, such as `{"e4": "white pawn"}`.
 
 What can be asked of Tive, all of it `await`able:
 
@@ -252,8 +253,8 @@ flag bell mail cloud cpu bug board list grid percent money map key target sparkl
 
 ## For agents
 
-What a plugin can do for the user, it can do for you: `tive plugin list` says which there are,
-`tive plugin call NAME METHOD '{"title": "Fix the login"}'` calls a method and prints what it returns, and
+What a plugin can do for the user, it can do for you: `tive block kinds` says which there are,
+`tive block call NAME METHOD '{"title": "Fix the login"}'` calls a method and prints what it returns, and
 `tive open FILE` shows a file to the user. Do not read a view with `look` for data that a method gives.
 
 ## Without a kit

@@ -111,7 +111,7 @@ impl Workspace {
                         }
                     }
                     match before {
-                        0 => Err("it shows nothing yet; see: tive plugin log".to_owned()),
+                        0 => Err("it shows nothing yet; see: tive block log".to_owned()),
                         _ => pose
                             .update(cx, |_, window, cx| {
                                 // A list measures its rows on the first try, a drawing its room.

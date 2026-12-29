@@ -184,6 +184,8 @@ pub struct Workspace {
     pub views: crate::plugins::Views,
     /// Blocks that lie in those.
     pub held: crate::held::HeldBlocks,
+    /// Where the next block goes, and which kind is waited for.
+    pub offered: crate::offer::Offered,
     pub gate: Option<Arc<tive_core::gate::Gate>>,
     /// Chat, totals and whether it was busy when they were last asked for.
     changes_seen: (Option<String>, Option<Totals>, bool),
@@ -398,6 +400,7 @@ impl Workspace {
             browser: None,
             views: Default::default(),
             held: Default::default(),
+            offered: Default::default(),
             gate: None,
             changes_seen: Default::default(),
             icon_panel: None,
@@ -517,6 +520,7 @@ impl Workspace {
                 }
                 // What was asked there can be asked in another way.
                 Change::Views => self.views_listed(cx),
+                Change::Plugins => self.kinds_changed(cx),
                 Change::Registry(listed, problem) => self.show_registry(listed, problem, cx),
                 Change::AgentAdded(name) => self.agent_was_added(&name, cx),
                 Change::WentBack(text) => {
@@ -1774,7 +1778,7 @@ impl Workspace {
             .on_action(cx.listener(|this, _: &ShowTerminalPanel, window, cx| {
                 this.toggle_tool(Tool::Terminal, window, cx);
             }))
-            .on_action(cx.listener(|this, _: &ShowPlugins, window, cx| this.toggle_tool(Tool::Plugins, window, cx)))
+            .on_action(cx.listener(|this, _: &ShowPlugins, window, cx| this.offer_blocks(None, window, cx)))
             .on_action(cx.listener(|this, _: &TogglePanel, window, cx| this.toggle_panel(window, cx)))
             .on_action(cx.listener(|this, told: &crate::actions::Told, window, cx| this.do_told(told, window, cx)))
             .on_action(cx.listener(|this, _: &SeeAllTabs, window, cx| this.toggle_overview(window, cx)))

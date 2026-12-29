@@ -510,8 +510,8 @@ impl Workspace {
             ("Files", "folder", Some(Tool::Files)),
             ("Browser", "globe", Some(Tool::Browser)),
             ("Changes", "changes", Some(Tool::Changes)),
-            ("Plugins", "puzzle", Some(Tool::Plugins)),
             ("The chat", "chat", None),
+            ("Another block…", "plus", None),
         ];
         let rows = kinds.into_iter().enumerate().map(|(ix, (name, icon, tool))| {
             div()
@@ -534,6 +534,7 @@ impl Workspace {
                         this.blocks.layout.place(&Block::Tool(tool).id(), &Spot::Edge(Side::Left));
                         this.choose_block(&Block::Tool(tool).id(), window, cx);
                     }
+                    None if icon == "plus" => this.offer_blocks(None, window, cx),
                     None if icon == "terminal" => this.new_shell(None, Some(Side::Right), cx),
                     None => {
                         let chat = Block::Chat(this.active).id();

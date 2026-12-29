@@ -1,6 +1,10 @@
 # Plugins: design
 
-What a plugin author reads is `crates/tive-bridge/src/plugins/GUIDE.md` (`tive plugin guide`).
+Users only hear of *blocks*: the + beside their tabs (`offer.rs` on the desktop) lists all that can be one, built in, of one's own, or
+still to be got, and `tive block` makes and tries them. "Plugin" is what the program behind a kind is called in the code, in its folder
+and in frames; `tive plugin` still works.
+
+What a plugin author reads is `crates/tive-bridge/src/plugins/GUIDE.md` (`tive block guide`).
 This is why it is as it is. The bar was Rex's "non-terminal blocks" (December 2026): blocks that
 are registered at runtime, open files for each other, take part in drag and drop, and have
 methods agents can call. There they are drawn like a terminal, and only on a Mac.
@@ -19,7 +23,7 @@ methods agents can call. There they are drawn like a terminal, and only on a Mac
 - **Changing a plugin changes what is on screen**: its folder is watched, it starts again, and its
   views are opened again with what was kept. That is how an agent builds one while you look.
 - **Files are opened by whoever says they can** (`opens`), and the user decides between several.
-- **Agents use a plugin by its methods** (`tive plugin call board add '{..}'`), with data in and
+- **Agents use a plugin by its methods** (`tive block call board add '{..}'`), with data in and
   data out; never by looking at a picture of it.
 - **Rows of long lists are asked for when they come into sight**, so 150,000 are as quick as ten.
 - **Trust.** A plugin can do what its user can. One that was not there before says who made it and
@@ -29,7 +33,7 @@ methods agents can call. There they are drawn like a terminal, and only on a Mac
 ## Blocks on the desktop
 
 Everything on the page is a block with a place of its own: a chat (`chat:<column>`), a single terminal (`terminal:<id>`), a tool (`files`, `changes`,
-`browser`, `terminal`, `plugins`, which lists what there is to open), and every view of a plugin (`view:<id>`).
+`browser`, `terminal`; `plugins`, a list of what there is to open, is only there for layouts that have it), and every view of a plugin (`view:<id>`).
 
 - `tive-core/src/layout.rs` knows only names and places: a project has one or more tabs, each a tree of splits whose
   ends are stacks (tabs of blocks), and layers that float above, each with such a tree. `target` says where a held block
@@ -115,7 +119,7 @@ written down nor undone. What is about one screen only (`screen` and `when` of p
 
 `parts.rs` says what is wrong with a tree: unknown parts and colours, things to press without a name, words too small or in the
 colour of what they lie on, too many shapes. `health.rs` measures how long it takes until something is drawn after a click, how large
-a view is, how often it draws, and its memory; a program over 1.5 GB is ended. `tive plugin check` opens all views unseen and fails
+a view is, how often it draws, and its memory; a program over 1.5 GB is ended. `tive block check` opens all views unseen and fails
 if anything is wrong. This is not a wall: a plugin still can do what its user can, which is why it is asked for first.
 
 ## Drawings, and blocks that lie in others

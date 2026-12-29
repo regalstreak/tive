@@ -68,7 +68,7 @@ private fun Problem(store: Store, nav: Navigator, view: PluginView, why: String)
         Row(Modifier, Arrangement.spacedBy(8.dp)) {
             Pill("Start again", height = 38.dp) { store.request("plugin_restart", "plugin" to JsonPrimitive(view.plugin)) }
             if (store.plugins.any { it.id == view.plugin && it.folder != null }) Pill("Have it fixed", height = 38.dp) {
-                draft.put("Fix the Tive plugin “${view.plugin}”: $why")
+                draft.put("Fix the Tive block “${view.plugin}”: $why")
                 nav.place = null
             }
         }
@@ -109,7 +109,7 @@ private fun Launcher(store: Store, nav: Navigator) {
                 }
             } else PluginRow(plugin.icon, plugin.name, plugin.problem.orEmpty()) {
                 Pill("Fix", height = 38.dp) {
-                    draft.put("Fix the Tive plugin “${plugin.id}”: ${plugin.problem}")
+                    draft.put("Fix the Tive block “${plugin.id}”: ${plugin.problem}")
                     nav.place = null
                 }
             }
@@ -122,7 +122,7 @@ private fun Launcher(store: Store, nav: Navigator) {
         }
         item {
             PluginRow("sparkle", "Make your own", "Say what you want to see, and an agent builds it", Modifier.press {
-                draft.put("Make a Tive plugin (see `tive plugin guide`) that shows ")
+                draft.put("Make a Tive block (see `tive block guide`) that shows ")
                 nav.place = null
             })
         }

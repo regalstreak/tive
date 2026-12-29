@@ -225,7 +225,7 @@ struct Sidebar: View {
         add("Changes", "What is not committed, and pull requests", "changes", here { nav.show(.changes) })
         add("Files", "", "folder", here { nav.show(.files) })
         add("Browser", "", "globe", here { nav.show(.browser) })
-        add("Plugins", "", "puzzle", here { store.chooseView(nil); nav.show(.plugins) })
+        add("Open a block", "", "puzzle", here { store.chooseView(nil); nav.show(.plugins) })
         add("Model, thinking and access", "Of this chat", "sliders", here { nav.sheet = .models })
         if store.meta.usage != nil { add("Usage and context", "What is left of your plans", "pie", here { nav.sheet = .usage }) }
         add("Saved prompts", "", "star", here { nav.sheet = .prompts(nil) })

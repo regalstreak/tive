@@ -25,7 +25,7 @@ enum class Tool(val icon: String, val title: String) {
     Files("folder", "Files"),
     Browser("globe", "Browser"),
     Terminal("terminal", "Terminal"),
-    Plugins("puzzle", "Plugins"),
+    Plugins("puzzle", "Blocks"),
 }
 
 @Composable

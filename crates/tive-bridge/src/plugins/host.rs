@@ -345,7 +345,7 @@ impl State {
             is_here && (id.split('@').next() == Some(wanted) || name.eq_ignore_ascii_case(wanted))
         };
         let mut found = self.plugins.iter().filter(|(id, plugin)| fits(id, plugin)).map(|(id, _)| id);
-        let first = found.next().ok_or_else(|| format!("there is no plugin “{wanted}”; see: tive plugin list"))?;
+        let first = found.next().ok_or_else(|| format!("there is no plugin “{wanted}”; see: tive block kinds"))?;
         Ok(first.clone())
     }
 
@@ -849,7 +849,7 @@ impl Plugins {
         }
     }
 
-    /// How plugins do, for `tive plugin health` and `check`.
+    /// How plugins do, for `tive block health` and `check`.
     async fn health(&self, wanted: Option<&str>, folder: Option<&str>) -> Answer {
         self.weigh().await;
         let state = self.lock();

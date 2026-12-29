@@ -317,7 +317,7 @@ private fun goes(store: Store, nav: Navigator, query: String, onOpened: () -> Un
         Row.Go("changes", "Changes", "What is not committed, and pull requests", "changes", here { nav.show(Tool.Changes) }),
         Row.Go("files", "Files", "", "folder", here { nav.show(Tool.Files) }),
         Row.Go("browser", "Browser", "", "globe", here { nav.show(Tool.Browser) }),
-        Row.Go("plugins", "Plugins", "", "puzzle", here { store.chooseView(null); nav.show(Tool.Plugins) }),
+        Row.Go("plugins", "Open a block", "", "puzzle", here { store.chooseView(null); nav.show(Tool.Plugins) }),
         Row.Go("models", "Model, thinking and access", "Of this chat", "sliders", here { nav.sheet = Sheet.Models }),
         Row.Go("usage", "Usage and context", "What is left of your plans", "pie", here { nav.sheet = Sheet.Usage }).takeIf { store.meta.usage != null },
         Row.Go("prompts", "Saved prompts", "", "star", here { nav.sheet = Sheet.Prompts() }),

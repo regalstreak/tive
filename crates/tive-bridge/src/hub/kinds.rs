@@ -107,7 +107,7 @@ const KINDS: &[Kind] = &[
     },
     Kind {
         name: "view",
-        about: "what a plugin shows; it has the methods of its plugin as well",
+        about: "a block of a kind of one's own; it has the methods of that as well",
         icon: "puzzle",
         is_tool: false,
         is_quiet: false,
@@ -185,7 +185,7 @@ const KINDS: &[Kind] = &[
     },
     Kind {
         name: "plugins",
-        about: "the plugins there are",
+        about: "the kinds of blocks of one's own",
         icon: "puzzle",
         is_tool: true,
         is_quiet: false,

@@ -53,7 +53,7 @@ private struct One: View {
             HStack(spacing: 8) {
                 Pill("Start again", height: 38) { store.request("plugin_restart", ["plugin": view.plugin]) }
                 if store.plugins.contains(where: { $0.id == view.plugin && $0.folder != nil }) {
-                    Pill("Have it fixed", height: 38) { store.compose("Fix the Tive plugin “\(view.plugin)”: \(why)"); nav.leave() }
+                    Pill("Have it fixed", height: 38) { store.compose("Fix the Tive block “\(view.plugin)”: \(why)"); nav.leave() }
                 }
             }
         }.padding(14).frame(maxWidth: .infinity, alignment: .leading).lit(.card, 16).padding(.horizontal, 14).padding(.vertical, 6)
@@ -114,7 +114,7 @@ private struct Launcher: View {
                             }
                         } else {
                             PluginRow(icon: plugin.icon, title: plugin.name, detail: plugin.problem ?? "") {
-                                Pill("Fix", height: 38) { store.compose("Fix the Tive plugin “\(plugin.id)”: \(plugin.problem ?? "")"); nav.leave() }
+                                Pill("Fix", height: 38) { store.compose("Fix the Tive block “\(plugin.id)”: \(plugin.problem ?? "")"); nav.leave() }
                             }
                         }
                     }
@@ -125,7 +125,7 @@ private struct Launcher: View {
                             .press { store.command("view_open", ["plugin": plugin.id, "name": view.name]) }
                     }
                     PluginRow(icon: "sparkle", title: "Make your own", detail: "Say what you want to see, and an agent builds it") {}
-                        .press { store.compose("Make a Tive plugin (see `tive plugin guide`) that shows "); nav.leave() }
+                        .press { store.compose("Make a Tive block (see `tive block guide`) that shows "); nav.leave() }
                     if !more.isEmpty { title("More from Tive") }
                     ForEach(more) { plugin in
                         PluginRow(icon: plugin.icon, title: plugin.name, detail: plugin.description) { Pill("Get", height: 38) { store.request("plugin_get", ["plugin": plugin.id]) } }

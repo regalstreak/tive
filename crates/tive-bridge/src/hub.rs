@@ -2059,7 +2059,7 @@ impl State {
                 .find_map(|key| string(command, key))
                 .unwrap_or(&starts);
             session.dialog = json!({"id": TOOLS, "method": "select",
-                "title": "Let this chat act in your terminals, browser and plugins?",
+                "title": "Let this chat act in your terminals, browser and other blocks?",
                 "message": wanted.trim(), "options": [YES_TOOLS, "No"], "prefill": ""});
             self.emit_meta(sid);
             self.announce(sid);

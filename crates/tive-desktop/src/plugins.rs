@@ -58,7 +58,7 @@ impl Workspace {
         self.gate.clone()
     }
 
-    fn project(&self, cx: &gpui::App) -> String {
+    pub fn project(&self, cx: &gpui::App) -> String {
         let replica = &self.transcript.read(cx).replica;
         replica.meta.cwd.clone().unwrap_or_else(|| replica.default_cwd.clone())
     }
@@ -90,7 +90,13 @@ impl Workspace {
     pub fn show_view(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
         self.page = crate::workspace::Page::Chat;
         let share = cx.global::<crate::prefs::Prefs>().changes_width / self.blocks.room().w.max(1.);
-        self.blocks.show_view(id, self.active, share.clamp(0.2, 0.6));
+        let block = Block::View(id.to_owned()).id();
+        match self.offered_place().filter(|_| !self.blocks.layout.has(&block)) {
+            Some(beside) => {
+                self.blocks.layout.place(&block, &tive_core::layout::Spot::With(beside));
+            }
+            None => self.blocks.show_view(id, self.active, share.clamp(0.2, 0.6)),
+        }
         self.keep_layout(cx);
         self.tools_shown(window, cx);
         cx.notify();
@@ -353,7 +359,7 @@ impl Workspace {
             self.transcript.read(cx).replica.plugins.iter().any(|known| known.id == plugin && known.folder.is_some());
         let fix = own.then(|| {
             ui::button("plugin-fix", "Have it fixed", theme).on_click(cx.listener(move |this, _, window, cx| {
-                this.compose(&format!("Fix the Tive plugin “{fixes}”: {about}"), window, cx);
+                this.compose(&format!("Fix the Tive block “{fixes}”: {about}"), window, cx);
             }))
         });
         div()
@@ -422,7 +428,7 @@ impl Workspace {
         .reachable(&theme)
         .hover(move |s| s.bg(hover))
         .on_click(cx.listener(|this, _, window, cx| {
-            this.compose("Make a Tive plugin (see `tive plugin guide`) that shows ", window, cx);
+            this.compose("Make a Tive block (see `tive block guide`) that shows ", window, cx);
         }));
         div()
             .id("plugin-launcher")
@@ -464,7 +470,7 @@ impl Workspace {
             (format!("{}.{by} It can do all that you can. In {place}", plugin.description.trim_end_matches('.')), allow)
         } else {
             let why = plugin.problem.clone().unwrap_or_default();
-            let asked = format!("Fix the Tive plugin “{id}”: {why}");
+            let asked = format!("Fix the Tive block “{id}”: {why}");
             let fix = ui::button(SharedString::from(format!("fix {id}")), "Have it fixed", theme)
                 .on_click(cx.listener(move |this, _, window, cx| this.compose(&asked, window, cx)));
             (why, fix)
@@ -478,9 +484,9 @@ impl Workspace {
         let plugins = self.transcript.read(cx).replica.plugins.clone();
         let rows = plugins.iter().map(|plugin| self.render_plugin_setting(plugin, theme, cx)).collect::<Vec<_>>();
         let more = self.render_gallery(&theme, cx);
-        let about = "Views of your own beside the chat, on all your devices. A plugin is a small program that says what \
+        let about = "Blocks of your own beside the chat, on all your devices. Each kind is a small program that says what \
             to show. Ask an agent to make one, or put one into ~/.tivecode/plugins.";
-        ui::page("Plugins", &theme)
+        ui::page("Blocks", &theme)
             .child(div().pb_4().text_color(theme.muted).child(about))
             .child(ui::card(rows, &theme))
             .when(!more.is_empty(), |d| {

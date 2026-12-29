@@ -164,7 +164,7 @@ const TABS: [(SettingsTab, &str, &str); 10] = [
     (SettingsTab::Agents, "Agents", "spark"),
     (SettingsTab::Terminal, "Terminal", "terminal"),
     (SettingsTab::Dictation, "Dictation", "mic"),
-    (SettingsTab::Plugins, "Plugins", "puzzle"),
+    (SettingsTab::Plugins, "Blocks", "puzzle"),
     (SettingsTab::Devices, "Devices", "laptop"),
     (SettingsTab::Shortcuts, "Shortcuts", "keyboard"),
     (SettingsTab::Bridge, "Bridge", "command"),

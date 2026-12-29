@@ -206,7 +206,7 @@ shortcuts! {
     "files", "Show files", "cmd-shift-e", Some("files"), ShowFiles;
     "browser", "Show browser", "cmd-shift-l", Some("browser"), ShowBrowser;
     "own-logins", "Sign-ins of its own for this project's pages, or the shared ones", "", None, OwnLogins;
-    "plugins", "Show plugins", "cmd-shift-x", Some("plugins"), ShowPlugins;
+    "plugins", "Open a block", "cmd-shift-x", Some("plugins"), ShowPlugins;
     "new-tab", "New browser or terminal tab", "cmd-t", None, NewTab;
     "terminal-panel", "Show terminal beside the chat", "ctrl-shift-`", None, ShowTerminalPanel;
     "terminal", "Show terminal", "ctrl-`", Some("terminal"), ToggleTerminal;

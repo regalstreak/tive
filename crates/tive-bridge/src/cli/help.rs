@@ -18,6 +18,15 @@ pub struct Command {
     pub actions: &'static [&'static str],
 }
 
+/// Blocks of one's own were called plugins, and their files still are.
+pub const OWN: &str = "plugin";
+
+/// Whether `tive block ACTION` is about kinds of blocks, and not about where they are.
+pub fn is_own(action: &str) -> bool {
+    let has = |tool: &str| find(tool).is_some_and(|command| command.actions.contains(&action));
+    has(OWN) && !has("block")
+}
+
 /// The commands, in the order of the help: by what one wants to do.
 pub const COMMANDS: &[Command] = &[
     Command {
@@ -280,7 +289,8 @@ pub const COMMANDS: &[Command] = &[
         example: "tive block open terminal --beside files --side bottom",
         more: &[
             "SIDE is left, right, top or bottom. BLOCK is files, terminal, browser, changes, plugins,",
-            "or the id of a view, a terminal or a page.",
+            "the id of a view, a terminal or a page, or the name of a kind of one's own.",
+            "For kinds of one's own, such as `tive block kinds`, see: tive help plugin",
         ],
         actions: &[
             "list",
@@ -308,29 +318,29 @@ pub const COMMANDS: &[Command] = &[
     },
     Command {
         tool: "plugin",
-        group: "Plugins",
-        about: "The plugins of the user: what they can do, and showing one.",
+        group: "Blocks of your own",
+        about: "Kinds of blocks made by the user or by agents: what they can do, showing one, making one.",
         usage: &[
-            "plugin list                             which there are, and what they can do",
-            r#"plugin call NAME METHOD [JSON]          as in: call board add '{"title": "Fix the login"}'"#,
-            "plugin open NAME [VIEW] [JSON]          shows a view of it to the user; prints its id",
-            "plugin look NAME|ID                     what a view shows, in words",
-            "plugin check NAME [JSON]                opens its views unseen, wide and narrow, and says what is wrong; fails if anything is",
-            "plugin health [NAME]                    what each takes, and which are slow or broken",
-            "plugin picture NAME|ID [VIEW] [JSON]    what it looks like: four files, wide and as on a phone, dark and light",
+            "block kinds                            which there are, and what they can do",
+            r#"block call NAME METHOD [JSON]          as in: call board add '{"title": "Fix the login"}'"#,
+            "block open NAME [VIEW] [JSON]          shows a view of it to the user; prints its id",
+            "block look NAME|ID                     what a view shows, in words",
+            "block check NAME [JSON]                opens its views unseen, wide and narrow, and says what is wrong; fails if anything is",
+            "block health [NAME]                    what each takes, and which are slow or broken",
+            "block picture NAME|ID [VIEW] [JSON]    what it looks like: four files, wide and as on a phone, dark and light",
             "    [--wide | --phone] [--dark | --light] [--to FOLDER]   only these",
-            "plugin state NAME [KEY]                 what its blocks share in this project, as JSON",
-            "plugin set NAME KEY JSON                changes that; every device sees it at once",
-            "plugin undo NAME [--redo]               takes the last change of it back",
-            "plugin guide                            how to write one. Read it before you do",
-            "plugin new NAME [--python] [--project]  makes a first one to go on from; prints where",
-            "plugin log NAME [--all]                 what it printed since it last changed, and what is wrong with it",
-            "plugin restart NAME",
+            "block state NAME [KEY]                 what its blocks share in this project, as JSON",
+            "block set NAME KEY JSON                changes that; every device sees it at once",
+            "block undo NAME [--redo]               takes the last change of it back",
+            "block guide                            how to write one. Read it before you do",
+            "block new NAME [--python] [--project]  makes a first one to go on from; prints where",
+            "block log NAME [--all]                 what it printed since it last changed, and what is wrong with it",
+            "block restart NAME",
         ],
-        example: "tive plugin list",
-        more: &[],
+        example: "tive block kinds",
+        more: &["`tive plugin ...` is the same, and `tive plugin list` is `tive block kinds`."],
         actions: &[
-            "list", "call", "open", "look", "log", "new", "restart", "guide", "check", "health", "picture", "state",
+            "kinds", "call", "open", "look", "log", "new", "restart", "guide", "check", "health", "picture", "state",
             "set", "undo",
         ],
     },
@@ -645,7 +655,9 @@ on stderr. Without it there are calm tables for people, in colour only on a term
 impl Command {
     /// What can follow it, for a wrong word and for completion.
     pub fn all_actions(&self) -> Vec<&'static str> {
-        self.actions.to_vec()
+        let others = COMMANDS.iter().filter(|one| self.tool == "block" && one.tool == OWN);
+        let others = others.flat_map(|one| one.actions).filter(|action| !self.actions.contains(action));
+        self.actions.iter().chain(others).copied().collect()
     }
 }
 

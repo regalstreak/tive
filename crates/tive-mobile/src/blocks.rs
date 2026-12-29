@@ -11,7 +11,7 @@ const TOOLS: [(&str, &str, &str); 5] = [
     ("files", "Files", "folder"),
     ("browser", "Browser", "globe"),
     ("terminal", "Terminals", "terminal"),
-    ("plugins", "Plugins", "puzzle"),
+    ("plugins", "Blocks", "puzzle"),
 ];
 
 /// Whether this frame for the app is a reason to look again.

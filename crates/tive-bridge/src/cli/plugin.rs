@@ -22,10 +22,11 @@ pub async fn run(mut bridge: Bridge, mut words: Words, out: &Out) -> anyhow::Res
         out.line(help::on("plugin"));
         return Ok(());
     }
-    if !help::actions("plugin").contains(&&*action) {
+    if action != "list" && !help::actions("plugin").contains(&&*action) {
         return Err(help::no_such("plugin", &action));
     }
     words.0.remove(0);
+    let action = if action == "list" { "kinds".to_owned() } else { action };
     match &*action {
         "guide" => out.line(crate::plugins::GUIDE),
         // One of our own, started by the bridge.
@@ -33,7 +34,7 @@ pub async fn run(mut bridge: Bridge, mut words: Words, out: &Out) -> anyhow::Res
             let which = words.next("which one")?;
             tokio::task::spawn_blocking(move || crate::plugins::own::run(&which)).await??;
         }
-        "list" => {
+        "kinds" => {
             let all = bridge.ask("plugins", json!({})).await?["plugins"].as_array().cloned().unwrap_or_default();
             out.value(&json!({"plugins": all}));
             for one in &all {
@@ -46,7 +47,6 @@ pub async fn run(mut bridge: Bridge, mut words: Words, out: &Out) -> anyhow::Res
                     state => format!(" ({state})"),
                 };
                 out.line(format!("{}{state}  {}", id.split('@').next().unwrap_or_default(), text("description")));
-                let mut rows: Vec<Vec<Cell>> = Vec::new();
                 for method in one["methods"].as_array().into_iter().flatten() {
                     let params = method["params"].as_object().map(|params| {
                         params
@@ -59,13 +59,11 @@ pub async fn run(mut bridge: Bridge, mut words: Words, out: &Out) -> anyhow::Res
                         .filter(|params| !params.is_empty())
                         .map(|params| format!("({params})"))
                         .unwrap_or_default();
-                    rows.push(vec![
-                        Cell::dim(method["name"].as_str().unwrap_or_default()),
-                        Cell::new(method["description"].as_str().unwrap_or_default()),
-                        Cell::dim(params),
-                    ]);
+                    // Whole, as agents read this to know what they can call.
+                    let about = plain(method["description"].as_str().unwrap_or_default());
+                    let said = format!("  {}  {about}  {params}", plain(method["name"].as_str().unwrap_or_default()));
+                    out.line(said.trim_end());
                 }
-                out.table(&rows, 1);
             }
         }
         "call" => {
@@ -117,7 +115,7 @@ pub async fn run(mut bridge: Bridge, mut words: Words, out: &Out) -> anyhow::Res
                 .with_context(|| format!("no view of “{wanted}” is open here"))
                 .map_err(|_| {
                     crate::failure::Failure::new(Code::NotFound, format!("no view of “{wanted}” is open here"))
-                        .with_next("show one with: tive plugin open NAME")
+                        .with_next("show one with: tive block open NAME")
                 })?;
             // What was just changed may still be on its way.
             tokio::time::sleep(std::time::Duration::from_millis(400)).await;
@@ -164,7 +162,7 @@ pub async fn run(mut bridge: Bridge, mut words: Words, out: &Out) -> anyhow::Res
                     }),
                     Cell::new(match one["wrong"].as_array().map(Vec::len) {
                         None | Some(0) => String::new(),
-                        Some(count) => format!("{count} wrong; see: tive plugin check"),
+                        Some(count) => format!("{count} wrong; see: tive block check"),
                     }),
                 ]);
             }
@@ -192,7 +190,7 @@ pub async fn run(mut bridge: Bridge, mut words: Words, out: &Out) -> anyhow::Res
             if wrong > 0 {
                 return Err(Failure::new(Code::Failed, format!("{wrong} wrong")).into());
             }
-            out.line("Nothing is wrong. See how it looks: tive plugin picture");
+            out.line("Nothing is wrong. See how it looks: tive block picture");
         }
         "picture" => {
             let asked = |words: &mut Words, one: &str, other: &str| match (words.flag(one), words.flag(other)) {

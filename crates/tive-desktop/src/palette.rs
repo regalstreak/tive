@@ -84,6 +84,8 @@ pub enum Choice {
     View(String, String),
     /// A command of a plugin.
     Method(String, String),
+    /// A block to open, to get or to have made.
+    Offer(crate::offer::Offer),
 }
 
 #[derive(Clone)]
@@ -103,6 +105,8 @@ pub enum Kind {
     Anywhere,
     /// Whatever can go into a message.
     Add,
+    /// Whatever can be a block.
+    Blocks,
     Models,
     /// A model for the schedule being edited.
     ScheduleModel,
@@ -227,6 +231,7 @@ impl Workspace {
             Kind::Commands => ("Search commands", String::new()),
             Kind::Anywhere => ("Go to a chat, block, file or command", String::new()),
             Kind::Add => ("Search files, skills and commands", String::new()),
+            Kind::Blocks => ("Open a block", String::new()),
             Kind::Models | Kind::ScheduleModel => ("Search models", String::new()),
             Kind::Thinking => ("Thinking level", String::new()),
             Kind::Access => ("Access", String::new()),
@@ -287,7 +292,10 @@ impl Workspace {
             InputEvent::Up => this.move_palette(-1, cx),
             InputEvent::Down => this.move_palette(1, cx),
             InputEvent::Submit => this.accept_palette(window, cx),
-            InputEvent::Cancel => this.close_palette(window, cx),
+            InputEvent::Cancel => {
+                this.offered = Default::default();
+                this.close_palette(window, cx);
+            }
             InputEvent::Tab => this.next_agent(cx),
         });
         if let Some(composer) = &self.composer {
@@ -350,6 +358,16 @@ impl Workspace {
             palette.selected = current.unwrap_or(0);
             palette.scroll.scroll_to_item(palette.selected, ScrollStrategy::Nearest);
         }
+    }
+
+    /// There is more to choose from than when it was opened.
+    pub fn list_again(&mut self, kind: &Kind, cx: &mut Context<Self>) {
+        let Some(agent) = self.palette.as_ref().filter(|p| p.kind == *kind).map(|p| p.agent.clone()) else { return };
+        let items = self.palette_items(kind, &agent, cx);
+        if let Some(palette) = &mut self.palette {
+            palette.items = items;
+        }
+        self.filter_palette(cx);
     }
 
     fn next_agent(&mut self, cx: &mut Context<Self>) {
@@ -452,6 +470,7 @@ impl Workspace {
                 all.extend(self.palette_items(&Kind::Commands, agent, cx));
                 all
             }
+            Kind::Blocks => self.offers(cx),
             Kind::Commands => {
                 let own = SHORTCUTS.iter().filter(|s| s.id != "commands").map(|s| Item {
                     label: s.label.into(),
@@ -990,6 +1009,7 @@ impl Workspace {
             }
             Choice::View(plugin, name) => self.open_view_of(&plugin, &name, cx),
             Choice::Method(plugin, method) => self.call_plugin(&plugin, &method, cx),
+            Choice::Offer(offer) => self.take_offer(offer, window, cx),
             Choice::Account(account) => {
                 self.command("account_use", json!({"account": account}), cx);
                 self.show_toast("This chat goes on with it, and so do new ones of this project".into(), cx);

@@ -49,8 +49,8 @@ pub const GUIDE: &str = "You run inside Tive, an app that shows the user this ch
 browser. The shell command `tive` lets you use both, where the user can watch. Use `tive run -- COMMAND` for what keeps \
 running, such as development servers, and for what the user may want to follow, instead of running it in the background; \
 use `tive browser` to open pages, read them, click and type, for example to check your work; \
-use `tive plugin` for the plugins of the user, whose methods you can call, and to make one if they want \
-a small app of their own beside the chat: a board, a dashboard, a viewer for some kind of file (read `tive plugin guide` \
+use `tive block kinds` for the blocks the user has, whose methods you can call, and to make one if they want \
+a small app of their own beside the chat: a board, a dashboard, a viewer for some kind of file (read `tive block guide` \
 first); use `tive show FILE` to give the user a file, such as a report or a picture, which they can open, save and share on \
 whatever device they are, and `tive open FILE` to open one beside the chat. What you open with `open` or `xdg-open` \
 lands in Tive too, which is where the user wants to see it; use another app only if they ask for one. If a web service needs a key \
@@ -239,7 +239,7 @@ async fn command(mut words: Words, out: &Out) -> anyhow::Result<()> {
     words.0.remove(0);
     // Two of them need no bridge: the guide is text, and `own` is one of our
     // plugins at work, started by the bridge as a program of its own.
-    if tool == "plugin" {
+    if tool == "plugin" || tool == "block" {
         match words.0.first().map(String::as_str) {
             Some("guide") => {
                 out.line(crate::plugins::GUIDE);
@@ -286,6 +286,9 @@ async fn command(mut words: Words, out: &Out) -> anyhow::Result<()> {
         "usage" => commands::usage(Bridge::connect().await?, words, out).await,
         "logs" => commands::logs(Bridge::connect().await?, words, out).await,
         "action" => action::run(Bridge::connect().await?, words, out).await,
+        "block" if words.0.first().is_some_and(|action| help::is_own(action)) => {
+            plugin::run(Bridge::connect().await?, words, out).await
+        }
         "block" => block::run(Bridge::connect().await?, words, out).await,
         "terminal" => terminal::run(Bridge::connect().await?, words, out).await,
         "browser" => browser::run(Bridge::connect().await?, words, out).await,

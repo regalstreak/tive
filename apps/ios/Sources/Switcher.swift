@@ -111,7 +111,7 @@ struct OpenSheet: View {
                 ForEach(now.loose) { OpenRow(block: $0, isShown: $0.id == shown) }
                 Rule().padding(.vertical, 8)
                 Option("New terminal", icon: "terminal") { nav.sheet = nil; store.command("terminal_new"); nav.show(.terminal) }
-                Option("Open a plugin", icon: "puzzle") { nav.sheet = nil; store.chooseView(nil); nav.show(.plugins) }
+                Option("Open a block of your own", icon: "puzzle") { nav.sheet = nil; store.chooseView(nil); nav.show(.plugins) }
                 ForEach(store.savedTabs, id: \.name) { saved in
                     Option(saved.name, saved.runs.isEmpty ? "A tab you saved" : "Starts \(saved.runs.joined(separator: ", "))", icon: "grid") {
                         store.command("tab_use", ["name": saved.name])

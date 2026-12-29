@@ -955,7 +955,7 @@ bridge writes it down, so there is one choice of model for all devices, and one 
 ## 5o. Plugins (`plugins/` in the bridge)
 
 A plugin is a program that says what to show, in parts, and every app draws those with its own
-controls. `PLUGINS.md` has the design and the frames, and `tive plugin guide` prints what an
+controls. `PLUGINS.md` has the design and the frames, and `tive block guide` prints what an
 author needs. What matters elsewhere:
 
 - **The bridge owns the views** and sends them to whoever looks (`view_look`): all of it first, then

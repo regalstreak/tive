@@ -129,7 +129,7 @@ fun OpenSheet(store: Store, nav: Navigator, close: () -> Unit) {
         item { Box(Modifier.padding(vertical = 8.dp)) { Rule() } }
         item {
             Option("New terminal", icon = "terminal") { close(); store.command("terminal_new"); nav.show(Tool.Terminal) }
-            Option("Open a plugin", icon = "puzzle") { close(); store.chooseView(null); nav.show(Tool.Plugins) }
+            Option("Open a block of your own", icon = "puzzle") { close(); store.chooseView(null); nav.show(Tool.Plugins) }
         }
         items(store.savedTabs.size) { ix ->
             val saved = store.savedTabs[ix]

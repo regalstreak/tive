@@ -39,7 +39,7 @@ const TOOLS: [(Tool, &str, &str, &str); 5] = [
     (Tool::Files, "files", "folder", "Files"),
     (Tool::Browser, "browser", "globe", "Browser"),
     (Tool::Terminal, "terminal-panel", "terminal", "Terminal"),
-    (Tool::Plugins, "plugins", "puzzle", "Plugins"),
+    (Tool::Plugins, "plugins", "puzzle", "Blocks"),
 ];
 
 /// A block that is held by its tab.
@@ -292,10 +292,14 @@ impl Workspace {
         let has_tools = stack.blocks.iter().any(|id| !matches!(Block::parse(id), Some(Block::Chat(_)) | None));
         // Tools are always in the same order, wherever they were dropped.
         let mut ids: Vec<_> = stack.blocks.iter().filter(|id| !is_tool(id)).cloned().collect();
-        let tools = TOOLS.iter().map(|(tool, ..)| Block::Tool(*tool).id());
-        // Those that are nowhere are offered in one place.
+        let tools = TOOLS.iter().map(|(tool, ..)| *tool);
+        // Those that are nowhere are offered in one place, and all kinds under the + of any.
         let offers = has_tools && stack.bounds.w >= ROOMY && self.blocks.offers(&shown);
-        ids.extend(tools.filter(|id| stack.blocks.contains(id) || (offers && !everywhere.contains(id))));
+        let is_offered =
+            |tool: &Tool| offers && *tool != Tool::Plugins && !everywhere.contains(&Block::Tool(*tool).id());
+        let tools = tools.filter(|tool| stack.blocks.contains(&Block::Tool(*tool).id()) || is_offered(tool));
+        ids.extend(tools.map(|tool| Block::Tool(tool).id()));
+        let add = self.render_offer(&shown, &theme, cx);
         let named = stack.bounds.w >= NAMED;
         let slide = self.blocks.slide(&shown);
         let tabs = ids.into_iter().map(|id| {
@@ -443,6 +447,7 @@ impl Workspace {
         head.child(
             div().relative().min_w_0().overflow_hidden().flex().items_center().gap(px(2.)).child(mark).children(tabs),
         )
+        .child(add.flex_none().size(px(24.)))
         .child(div().flex_1())
         .children(buttons)
         .into_any_element()

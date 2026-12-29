@@ -1521,7 +1521,7 @@ impl Workspace {
         self.chosen_terminal(cx).filter(|_| self.shows_terminal())
     }
 
-    fn place_shell(&mut self, id: &str, beside: Option<&str>, side: Option<Side>) {
+    pub fn place_shell(&mut self, id: &str, beside: Option<&str>, side: Option<Side>) {
         match (beside.filter(|anchor| self.blocks.layout.tab().has(anchor)), side) {
             (Some(anchor), None) => {
                 self.blocks.layout.place(&Block::Shell(id.to_owned()).id(), &Spot::With(anchor.to_owned()));

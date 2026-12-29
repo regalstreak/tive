@@ -27,13 +27,27 @@ fn spot(words: &mut Words, fields: &mut Value) -> anyhow::Result<()> {
     Ok(())
 }
 
+/// Those that are there without anyone making them.
+const BUILT_IN: [&str; 6] = ["files", "changes", "browser", "terminal", "plugins", "chats"];
+
 pub async fn run(mut bridge: Bridge, mut words: Words, out: &Out) -> anyhow::Result<()> {
     let action = words.next("what to do")?;
     let mut fields = json!({"op": action});
     match &*action {
         "list" => {}
         "open" | "move" => {
-            fields["block"] = words.next("which block")?.into();
+            let block = words.next("which block")?;
+            // One of the user's own kinds, by its name.
+            if action == "open"
+                && bridge.ask("plugins", json!({})).await?["plugins"].as_array().is_some_and(|all| {
+                    let is_it = |one: &Value| one["id"].as_str().and_then(|id| id.split('@').next()) == Some(&*block);
+                    !BUILT_IN.contains(&&*block) && all.iter().any(is_it)
+                })
+            {
+                words.0.splice(0..0, [action, block]);
+                return super::plugin::run(bridge, words, out).await;
+            }
+            fields["block"] = block.into();
             spot(&mut words, &mut fields)?;
         }
         "split" => {
