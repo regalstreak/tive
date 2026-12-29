@@ -6,6 +6,7 @@
 //! one wants to do; `help.rs` says what all of them are, and `api.rs` what a
 //! program can ask of them.
 
+mod action;
 pub mod api;
 mod block;
 mod bridge;
@@ -241,6 +242,7 @@ async fn command(mut words: Words, out: &Out) -> anyhow::Result<()> {
         "report" => commands::report(Bridge::connect().await?, words, out).await,
         "usage" => commands::usage(Bridge::connect().await?, words, out).await,
         "logs" => commands::logs(Bridge::connect().await?, words, out).await,
+        "action" => action::run(Bridge::connect().await?, words, out).await,
         "block" => block::run(Bridge::connect().await?, words, out).await,
         "terminal" => terminal::run(Bridge::connect().await?, words, out).await,
         "browser" => browser::run(Bridge::connect().await?, words, out).await,

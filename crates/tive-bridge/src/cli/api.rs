@@ -464,6 +464,14 @@ pub const METHODS: &[Method] = &[
         example: r#"{"name": "STRIPE_KEY"}"#,
         asks: false,
     },
+    Method {
+        name: "action",
+        about: "Does what a key or a menu of the app does, in the window that was in front last.",
+        params: &[("action", "its name and what it takes, such as `tab 2`; all of them are listed without it")],
+        answer: "answer: done, or actions [{id, label, takes, keys [{keys, from}], agents}]",
+        example: r#"{"action": "tab 2"}"#,
+        asks: true,
+    },
 ];
 
 /// The one of that name, if it is one of ours.

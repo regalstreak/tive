@@ -1008,11 +1008,48 @@ impl Workspace {
             )
             .into_any_element()
         });
-        let rows: Vec<_> = [Some(row.into_any_element()), quick].into_iter().flatten().collect();
+        let over = cx.try_global::<crate::setup::Overrides>().cloned().unwrap_or_default();
+        let detail = match (over.count(), over.problems.is_empty()) {
+            (_, false) => over.problems.join("\n"),
+            (0, _) => {
+                "Such as text-size = 15. Used as soon as it is saved, and goes before what you choose here".into()
+            }
+            (1, _) => "1 is set there, and goes before what you choose here".into(),
+            (count, _) => format!("{count} are set there, and go before what you choose here"),
+        };
+        let settings = ui::setting(
+            "Settings in a file",
+            Some(detail),
+            ui::button("settings-file", "Edit", &theme)
+                .on_click(cx.listener(|this, _, _, cx| this.edit_settings_file(cx))),
+            &theme,
+        );
+        let share = ui::setting(
+            "Your setup",
+            Some(
+                "Keys and settings, to take along or give away. Also brings over the config of Ghostty or tmux".into(),
+            ),
+            div()
+                .flex()
+                .gap_2()
+                .child(
+                    ui::button("save-setup", "Save", &theme)
+                        .on_click(cx.listener(|this, _, _, cx| this.save_setup(cx))),
+                )
+                .child(
+                    ui::button("bring-setup", "Bring over", &theme)
+                        .on_click(cx.listener(|this, _, window, cx| this.choose_setup(window, cx))),
+                ),
+            &theme,
+        );
+        let rows =
+            [Some(row.into_any_element()), Some(settings.into_any_element()), Some(share.into_any_element()), quick];
+        let rows: Vec<_> = rows.into_iter().flatten().collect();
         page = page.child(div().h(px(14.))).child(ui::card(rows, &theme));
         for (title, ids) in GROUPS {
             let shortcuts = ids.iter().filter_map(|id| keys::find(id));
-            let rows: Vec<_> = shortcuts.map(|shortcut| self.render_shortcut(shortcut, &prefs, theme, cx)).collect();
+            let rows: Vec<_> =
+                shortcuts.map(|shortcut| self.render_shortcut(shortcut, &prefs, &file, theme, cx)).collect();
             page = page.child(ui::section(title, &theme)).child(ui::card(rows, &theme));
         }
         page
@@ -1119,7 +1156,6 @@ impl Workspace {
 
     fn choose_accent(accent: usize, cx: &mut Context<Self>) {
         Prefs::change(cx, |prefs| prefs.accent = accent);
-        crate::theme::set_accent(accent);
         cx.refresh_windows();
     }
 
@@ -1168,6 +1204,7 @@ impl Workspace {
         &self,
         shortcut: &'static keys::Shortcut,
         prefs: &Prefs,
+        file: &crate::key_file::KeyFile,
         theme: Theme,
         cx: &mut Context<Self>,
     ) -> gpui::AnyElement {
@@ -1175,7 +1212,12 @@ impl Workspace {
         let recording = self.recording == Some(id);
         let changed = prefs.keys.contains_key(id);
         let keys = shortcut.display(prefs);
+        // What the file says goes first.
+        let taken = file.takes(&shortcut.keys(prefs));
+        let elsewhere: Vec<_> =
+            file.keys_of(id).map(|(keys, line)| format!("{keys}, line {line} of the file")).collect();
         let label = match keys.as_str() {
+            _ if taken && !recording => "Taken by the file".to_owned(),
             _ if recording => "Press keys…".to_owned(),
             "" => "None".to_owned(),
             keys => keys.to_owned(),
@@ -1184,6 +1226,10 @@ impl Workspace {
             .flex()
             .items_center()
             .gap_2()
+            .children(
+                (!elsewhere.is_empty())
+                    .then(|| div().flex_none().text_size(px(12.)).text_color(theme.faint).child(elsewhere.join(", "))),
+            )
             .when(changed, |d| {
                 d.child(ui::button(("reset", id.len() * 31 + id.as_bytes()[0] as usize), "Reset", &theme).on_click(
                     cx.listener(move |this, _, _, cx| {

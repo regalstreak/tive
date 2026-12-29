@@ -977,6 +977,11 @@ impl Workspace {
         self.command("terminal_new", json!({}), cx);
     }
 
+    /// The next one that starts becomes a block there.
+    pub fn place_next_shell(&mut self, beside: Option<String>, side: Option<Side>) {
+        self.terminals.place_next = Some((beside, side));
+    }
+
     /// What is in the block of a terminal.
     pub fn shell_of(&self, id: &str) -> Option<Entity<Terminal>> {
         self.terminals.all.get(id).cloned()

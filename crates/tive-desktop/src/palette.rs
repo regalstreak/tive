@@ -656,7 +656,7 @@ impl Workspace {
     }
 
     /// Tabs to use again are kept by the bridge, which knows what their terminals run.
-    fn about_saved(&mut self, kind: &str, name: &str, cx: &mut Context<Self>) {
+    pub fn about_saved(&mut self, kind: &str, name: &str, cx: &mut Context<Self>) {
         let folder = self.transcript.read(cx).replica.meta.cwd.clone();
         self.request(json!({"type": kind, "name": name, "folder": folder}), cx);
     }

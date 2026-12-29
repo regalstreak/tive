@@ -176,6 +176,8 @@ pub struct Workspace {
     pub removing_phone: Option<String>,
     /// The shortcut waiting for new keys.
     pub recording: Option<&'static str>,
+    /// Keys of the file that are on until escape.
+    pub mode: Option<String>,
     /// Only chats that work, or only those that wait.
     pub filter: Option<Mark>,
     pub show_archived: bool,
@@ -259,6 +261,7 @@ impl Workspace {
             if window.is_window_active() {
                 this.wake_connections();
                 this.look_at_computers_again(cx);
+                this.offer_actions();
                 this.mark_seen(cx);
             }
             cx.notify();
@@ -286,7 +289,11 @@ impl Workspace {
             if window.window_handle() != ours {
                 return;
             }
-            this.update(cx, |this, cx| this.record(&event.keystroke, cx)).ok();
+            this.update(cx, |this, cx| {
+                this.key_of_mode(&event.keystroke, window, cx);
+                this.record(&event.keystroke, cx);
+            })
+            .ok();
         });
         let search = cx.new(|cx| TextInput::new("Search chats", "", cx));
         let searches = cx.subscribe_in(&search, window, |this, _, event: &InputEvent, window, cx| {
@@ -351,6 +358,7 @@ impl Workspace {
             deleting: None,
             removing_phone: None,
             recording: None,
+            mode: None,
             filter: None,
             show_archived: false,
             show_later: false,
@@ -494,6 +502,7 @@ impl Workspace {
                 Change::Board if self.active == self.home => self.board_told(window, cx),
                 Change::Page(frame) if self.active == self.home => self.page_said(&frame, window, cx),
                 Change::BrowserAsk(frame) if self.active == self.home => self.browser_asked(frame, window, cx),
+                Change::AppAsk(frame) if self.active == self.home => self.action_asked(&frame, window, cx),
                 Change::Terminals => self.terminals_listed(window, cx),
                 // One just started answers whoever asked for it.
                 Change::Comments => self.comments_told(cx),
@@ -798,7 +807,8 @@ impl Workspace {
     pub fn focus_main(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         window.focus(&self.focus, cx);
         if let Some(composer) = &self.composer {
-            if self.page == Page::Chat && self.voice.is_none() {
+            // A mode has the keys, not the message.
+            if self.page == Page::Chat && self.voice.is_none() && self.mode.is_none() {
                 composer.set_visible(true);
                 composer.focus();
             } else {
@@ -1003,6 +1013,28 @@ impl Workspace {
                 }
                 cx.notify();
             }
+        }
+    }
+
+    /// In a mode, every key belongs to it.
+    fn key_of_mode(&mut self, keystroke: &gpui::Keystroke, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(mode) = self.mode.clone().filter(|_| self.recording.is_none()) else { return };
+        cx.stop_propagation();
+        let file = cx.try_global::<crate::key_file::KeyFile>();
+        // The line may have been taken out of the file meanwhile.
+        let is_there = file.is_some_and(|file| file.has_mode(&mode));
+        if keystroke.key == "escape" || !is_there {
+            self.mode = None;
+            self.focus_main_if_nothing_is(window, cx);
+        } else if let Some(action) = file.and_then(|file| crate::actions::named(file.in_mode(&mode, keystroke)?).ok()) {
+            window.dispatch_action(action, cx);
+        }
+        cx.notify();
+    }
+
+    fn focus_main_if_nothing_is(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.has_terminal_focus(window, cx) && !self.types_elsewhere(window, cx) {
+            self.focus_main(window, cx);
         }
     }
 
@@ -1531,6 +1563,7 @@ impl Workspace {
             }))
             .on_action(cx.listener(|this, _: &ShowPlugins, window, cx| this.toggle_tool(Tool::Plugins, window, cx)))
             .on_action(cx.listener(|this, _: &TogglePanel, window, cx| this.toggle_panel(window, cx)))
+            .on_action(cx.listener(|this, told: &crate::actions::Told, window, cx| this.do_told(told, window, cx)))
             .on_action(cx.listener(|this, _: &SaveFile, _, cx| this.save_file(cx)))
             .on_action(cx.listener(|this, _: &ChooseModel, window, cx| this.show_palette(Kind::Models, window, cx)))
             .on_action(cx.listener(|this, _: &ChooseThinking, window, cx| {

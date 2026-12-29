@@ -143,10 +143,13 @@ impl Prefs {
     }
 
     pub fn change(cx: &mut App, change: impl FnOnce(&mut Self)) {
-        let mut prefs = cx.global::<Self>().clone();
+        let before = cx.global::<Self>().clone();
+        let mut prefs = before.clone();
         change(&mut prefs);
+        // What `settings.conf` says is used, but not saved as if it had been chosen.
+        let (chosen, prefs) = crate::setup::parted(&before, prefs, cx);
         let path = path();
-        let saved = serde_json::to_vec_pretty(&prefs).map_err(std::io::Error::from).and_then(|body| {
+        let saved = serde_json::to_vec_pretty(&chosen).map_err(std::io::Error::from).and_then(|body| {
             if let Some(folder) = path.parent() {
                 std::fs::create_dir_all(folder)?;
             }
@@ -157,8 +160,15 @@ impl Prefs {
         if let Err(error) = saved {
             eprintln!("could not save settings: {error}");
         }
+        prefs.take_effect();
         cx.set_global(prefs);
         cx.refresh_windows();
+    }
+
+    /// For places that know no settings.
+    pub fn take_effect(&self) {
+        self.show_appearance();
+        crate::theme::set_accent(self.accent);
     }
 
     /// A terminal's text, a little below the chat's own.

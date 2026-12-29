@@ -328,6 +328,18 @@ pub const COMMANDS: &[Command] = &[
         actions: &[],
     },
     Command {
+        tool: "action",
+        group: "The window",
+        about: "Does what a key or a menu of the app does, by its name.",
+        usage: &["action list [WORDS]", "action NAME [WHAT]"],
+        example: "tive action tab 2",
+        more: &[
+            "It happens in the window that was in front last. `tive action list` has the names, and their keys.",
+            "Agents ask the user first, and cannot do what speaks for the user or changes what an agent may do.",
+        ],
+        actions: &["list"],
+    },
+    Command {
         tool: "status",
         group: "This computer",
         about: "The bridge: its version, how long it runs, who is connected, what works.",

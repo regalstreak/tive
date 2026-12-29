@@ -154,6 +154,7 @@ impl Workspace {
                 Change::Layout(frame) if id == self.home => self.layout_said(&frame, window, cx),
                 Change::Board if id == self.home => self.board_told(window, cx),
                 Change::Page(frame) if id == self.home => self.page_said(&frame, window, cx),
+                Change::AppAsk(frame) if id == self.home => self.action_asked(&frame, window, cx),
                 Change::BrowserAsk(frame) if id == self.home => self.browser_asked(frame, window, cx),
                 Change::Toast(text) => self.show_toast(text, cx),
                 Change::TerminalClosed(id, name) => self.show_closed(id, &name, cx),
@@ -414,5 +415,11 @@ impl Workspace {
         let allowed = cx.global::<crate::prefs::Prefs>().agents_browse;
         let on = crate::panes::ARE_OURS && allowed;
         self.request_home(json!({"type": "browser_host", "on": on, "allowed": allowed}));
+        self.offer_actions();
+    }
+
+    /// What is asked for with `tive action` comes to the window that said so last.
+    pub fn offer_actions(&self) {
+        self.request_home(json!({"type": "app_host"}));
     }
 }

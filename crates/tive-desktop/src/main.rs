@@ -3,6 +3,7 @@
 // Without a console behind it.
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
+mod actions;
 mod agents;
 mod bead;
 mod beside;
@@ -38,6 +39,7 @@ mod quick;
 mod schedules;
 use tive_core::service;
 mod settings;
+mod setup;
 mod sidebar;
 mod sound;
 mod ssh_asks;
@@ -212,10 +214,8 @@ fn main() {
         {
             eprintln!("could not add our font: {error:#}");
         }
-        let prefs = Prefs::load();
-        prefs.show_appearance();
-        theme::set_accent(prefs.accent);
-        cx.set_global(prefs);
+        cx.set_global(Prefs::load());
+        setup::follow(cx);
         let computers = computers::Computers::load();
         let computer = computers.current();
         cx.set_global(computers);

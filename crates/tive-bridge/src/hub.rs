@@ -1,6 +1,7 @@
 //! The one task that owns all chat state. See the crate docs.
 
 mod api;
+mod apps;
 mod back;
 mod blocks;
 mod board;
@@ -251,6 +252,8 @@ struct Connection {
     paged: bool,
     /// Agents may use the browser in it.
     has_browser: bool,
+    /// An app with a window, and when that was in front last, as a number that goes up.
+    app: u64,
 }
 
 struct Process {
@@ -953,7 +956,7 @@ impl State {
         match message {
             Msg::Connected { id, sender, local } => {
                 self.connections
-                    .insert(id, Connection { sender, viewing: None, local, paged: false, has_browser: false });
+                    .insert(id, Connection { sender, viewing: None, local, paged: false, has_browser: false, app: 0 });
                 self.send(id, &self.hello());
                 self.send(id, &self.layouts.wire());
                 self.send(id, &self.prompts.wire());
@@ -1810,6 +1813,7 @@ impl State {
             "block_tell" => !self.sessions.contains_key(text_of(command, "block")),
             "terminal_new" | "block_open" => command["run"].is_string(),
             "tab_use" => !self.saved_tabs.starts(text_of(command, "name")).is_empty(),
+            "action" => !text_of(command, "action").is_empty(),
             "browser" => matches!(text_of(command, "action"), "eval" | "click" | "type" | "key"),
             "plugin_call" => {
                 let folder = self.sessions.get(sid).and_then(|session| session.cwd.to_str());
@@ -1833,7 +1837,7 @@ impl State {
         let starts = self.saved_tabs.starts(text_of(command, "name"));
         session.tool_asks.push((conn, command.clone()));
         if session.dialog.is_null() {
-            let wanted = ["text", "run", "script", "key", "method"]
+            let wanted = ["text", "run", "script", "key", "method", "action"]
                 .iter()
                 .find_map(|key| string(command, key))
                 .unwrap_or(&starts);
@@ -3498,6 +3502,7 @@ impl State {
             || self.holds_tool(conn, &sid, &command)
             || self.board_command(conn, &command)
             || self.saved_command(conn, &command)
+            || self.app_command(conn, &command)
         {
             return;
         }

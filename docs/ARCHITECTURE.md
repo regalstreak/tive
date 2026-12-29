@@ -126,7 +126,17 @@ Env: `PORT`, `PI_TOKEN` (comma-separated allowlist), `PI_CWD`, `PI_BIN`,
   own by it, and counts the chats that wait on its icon in the Dock.
 - **Keys in a file** (`key_file.rs` on the desktop): `~/.tivecode/keys.conf`, a line for each, several keys in a row, `in terminal`, or
   `none`. Read again when it changes; mistakes are told with their line under Shortcuts. After the first of several keys, what
-  can follow is shown. It goes before what is set in the app. The message box on a Mac is a view of the system and takes its own keys first.
+  can follow is shown. It goes before what is set in the app.
+- **Actions by name** (`actions.rs`; `hub/apps.rs` passes them on). What a key or a menu does has a name, and some take a word more
+  (`tab 2`, `run npm test`, `set text-size 15`). The list of commands, `keys.conf` and `tive action NAME` go by the same ones.
+  A window says `app_host` when it comes to the front; `action {action?}` reaches the last one as `app_ask`, and `app_answer` comes
+  back. An agent asks the user first, as for a terminal, and gets only those in `FOR_AGENTS`: nothing that speaks for the user,
+  listens, starts a program or changes what an agent may do.
+- **Modes** of `keys.conf`: `[resize]` begins one, `mode resize` turns it on, and until escape every key belongs to it. On a Mac,
+  `mac::keys_first` lets keys that begin something in the file past the message box, which is a view of the system.
+- **Settings in a file** (`setup.rs`): `~/.tivecode/settings.conf` goes before what is chosen in the app, which stays as it was in
+  `desktop.json`. The same table (`SETTINGS`) writes and reads a whole setup to take along, and takes over what fits of a config of
+  Ghostty or tmux. What a setup of someone else would run or open up is shown before it is taken.
 - **The quick window** (`quick.rs` on the Mac): a small window over any app, by a key that the system listens for
   (`RegisterEventHotKey`), so no permission is needed. Off until a key is chosen under Shortcuts.
 - **Saved prompts** (`hub/prompts.rs`). `prompts` tells all devices those there are, `prompt_save {prompt: {id?,

@@ -111,6 +111,7 @@ impl Bridge {
             | "start_beside" | "tab_use" | "secret_request" | "block_open" | "block_call" | "computer_ask" => {
                 Duration::from_secs(300)
             }
+            "action" => Duration::from_secs(300),
             _ => PATIENCE,
         };
         let answered = async {

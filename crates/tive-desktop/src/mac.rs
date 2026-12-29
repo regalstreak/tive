@@ -66,6 +66,89 @@ pub fn text_views_go_first() {
     std::mem::forget(monitor);
 }
 
+/// Keys of the file that begin with one that text views know, such as ⌃B, have to
+/// get past them. What was pressed of several in a row, and when.
+#[derive(Default)]
+struct KeysFirst {
+    file: crate::key_file::KeyFile,
+    pressed: Vec<gpui::Keystroke>,
+    last: Option<std::time::Instant>,
+}
+
+thread_local! {
+    static KEYS_FIRST: std::cell::RefCell<KeysFirst> = std::cell::RefCell::default();
+}
+
+pub fn keys_first(file: crate::key_file::KeyFile) {
+    KEYS_FIRST.set(KeysFirst { file, ..KeysFirst::default() });
+}
+
+/// As the file writes it.
+fn keystroke_of(event: &NSEvent) -> Option<gpui::Keystroke> {
+    let flags = event.modifierFlags();
+    let has = |flag| flags.contains(flag);
+    let named = match event.keyCode() {
+        36 => Some("enter"),
+        48 => Some("tab"),
+        49 => Some("space"),
+        51 => Some("backspace"),
+        53 => Some("escape"),
+        115 => Some("home"),
+        116 => Some("pageup"),
+        117 => Some("delete"),
+        119 => Some("end"),
+        121 => Some("pagedown"),
+        123 => Some("left"),
+        124 => Some("right"),
+        125 => Some("down"),
+        126 => Some("up"),
+        _ => None,
+    };
+    let typed = || event.charactersIgnoringModifiers().map(|key| key.to_string());
+    let typed = named.map(str::to_owned).or_else(typed).filter(|key| !key.is_empty())?;
+    let key = typed.to_lowercase();
+    // `%` is written without the shift that it takes.
+    let shift = has(NSEventModifierFlags::Shift) && (named.is_some() || key != typed);
+    let modifiers = gpui::Modifiers {
+        control: has(NSEventModifierFlags::Control),
+        alt: has(NSEventModifierFlags::Option),
+        shift,
+        platform: has(NSEventModifierFlags::Command),
+        function: false,
+    };
+    Some(gpui::Keystroke { modifiers, key, key_char: None })
+}
+
+/// Whether this key goes past the text view, as it is one of several in a row.
+fn goes_first(event: &NSEvent) -> bool {
+    let Some(key) = keystroke_of(event) else { return false };
+    KEYS_FIRST.with_borrow_mut(|first| {
+        // As long as the window waits for the next one.
+        if first.last.is_some_and(|last| last.elapsed() > std::time::Duration::from_secs(1)) {
+            first.pressed.clear();
+        }
+        let was_waiting = !first.pressed.is_empty();
+        first.pressed.push(key);
+        let begins = first.file.begins(&first.pressed);
+        if !begins {
+            first.pressed.clear();
+        }
+        first.last = Some(std::time::Instant::now());
+        begins || was_waiting
+    })
+}
+
+/// The view of a window that is GPUI's.
+fn text_canvas(window: &objc2_app_kit::NSWindow) -> Option<Retained<NSView>> {
+    fn find(view: &NSView) -> Option<Retained<NSView>> {
+        if view.class().name().to_bytes().starts_with(b"GPUIView") {
+            return Some(view.retain());
+        }
+        view.subviews().iter().find_map(|view| find(&view))
+    }
+    find(&*window.contentView()?)
+}
+
 fn types_into_text_view(event: &NSEvent) -> bool {
     let mtm = main_thread();
     let Some(window) = event.window(mtm).or_else(|| NSApplication::sharedApplication(mtm).keyWindow()) else {
@@ -73,6 +156,12 @@ fn types_into_text_view(event: &NSEvent) -> bool {
     };
     let Some(responder) = window.firstResponder() else { return false };
     let Some(text) = responder.downcast_ref::<NSTextView>() else { return false };
+    if goes_first(event)
+        && let Some(canvas) = text_canvas(&window)
+    {
+        canvas.keyDown(event);
+        return true;
+    }
     let flags = event.modifierFlags();
     let [command, option, control, shift] = [
         NSEventModifierFlags::Command,

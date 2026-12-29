@@ -512,12 +512,7 @@ impl Workspace {
             }
             Do::Back => layout.lower(&id),
             Do::Wider | Do::Narrower => {
-                let by = if action == Do::Wider { 0.05 } else { -0.05 };
-                let at = layout.places(room).0.into_iter().find(|one| one.blocks.contains(&id)).map(|one| one.bounds);
-                let Some(at) = at else { return };
-                let is_across = at.w < room.w - 2.;
-                let part = if is_across { at.w / room.w } else { at.h / room.h };
-                layout.give(&id, part + by);
+                return self.resize_block(if action == Do::Wider { 0.05 } else { -0.05 }, window, cx);
             }
             Do::SwapLeft | Do::SwapRight | Do::SwapUp | Do::SwapDown => {
                 let side = match action {
@@ -544,6 +539,20 @@ impl Workspace {
                 self.choose_block(&Block::Shell(shell).id(), window, cx);
             }
         }
+        self.keep_layout(cx);
+        self.tools_shown(window, cx);
+        cx.notify();
+    }
+
+    /// The block in use gets so much more of the room it shares.
+    pub fn resize_block(&mut self, by: f32, window: &mut Window, cx: &mut Context<Self>) {
+        let id = self.block_in_use(window, cx);
+        let room = self.blocks.room();
+        let layout = &mut self.blocks.layout;
+        let at = layout.places(room).0.into_iter().find(|one| one.blocks.contains(&id)).map(|one| one.bounds);
+        let Some(at) = at else { return };
+        let part = if at.w < room.w - 2. { at.w / room.w } else { at.h / room.h };
+        layout.give(&id, part + by);
         self.keep_layout(cx);
         self.tools_shown(window, cx);
         cx.notify();

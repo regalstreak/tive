@@ -715,3 +715,19 @@ Answers: secret_forgotten.
 tive api secret_forget '{"name": "STRIPE_KEY"}'
 ```
 
+## `action`
+
+Does what a key or a menu of the app does, in the window that was in front last.
+
+| What | Which |
+|---|---|
+| `action` | its name and what it takes, such as `tab 2`; all of them are listed without it |
+
+Answers: answer: done, or actions [{id, label, takes, keys [{keys, from}], agents}].
+
+```bash
+tive api action '{"action": "tab 2"}'
+```
+
+May ask the user first: it acts for them.
+
