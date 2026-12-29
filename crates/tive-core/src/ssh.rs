@@ -27,7 +27,7 @@ use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
 use tokio::sync::{oneshot, watch};
 use tokio::time::{Instant, timeout};
 
-use crate::client::{Client, Event};
+use crate::client::{Client, Event, Outgoing, sides};
 use crate::mux::{Mux, Side, WeakMux};
 use crate::remote::{Line, Tunnels, read, write};
 
@@ -494,8 +494,7 @@ pub fn connect_as(
     shared: &Shared,
     asker: Asker,
 ) -> (Client, UnboundedSender<()>, Tunnels) {
-    let (commands, mut outgoing) = unbounded_channel();
-    let (events, incoming) = unbounded_channel();
+    let (client, mut outgoing, events) = sides();
     let (wake, mut woken) = unbounded_channel::<()>();
     let tunnels = Tunnels::default();
     let current = tunnels.0.clone();
@@ -530,21 +529,20 @@ pub fn connect_as(
                 () = tokio::time::sleep(wait) => wait = (wait * 2).min(RETRY.1),
                 Some(()) = woken.recv() => wait = RETRY.0,
             }
-            // Written for the connection that is gone.
-            while outgoing.try_recv().is_ok() {}
+            outgoing.forget();
             if outgoing.is_closed() {
                 return;
             }
         }
     });
-    (Client { commands, events: incoming }, wake, tunnels)
+    (client, wake, tunnels)
 }
 
 async fn session(
     mux: &Mux,
     kind: &str,
     name: &str,
-    outgoing: &mut UnboundedReceiver<Value>,
+    outgoing: &mut Outgoing,
     woken: &mut UnboundedReceiver<()>,
     events: &UnboundedSender<Event>,
 ) -> Ended {
@@ -554,6 +552,7 @@ async fn session(
         Ok(streams) => streams,
         Err(error) => return lost(error),
     };
+    outgoing.connected();
     if events.send(Event::Connected).is_err() {
         return Ended::Finished;
     }

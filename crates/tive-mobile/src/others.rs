@@ -17,7 +17,7 @@ const MOST: usize = 12;
 
 pub struct Other {
     pub id: String,
-    commands: UnboundedSender<Value>,
+    commands: tive_core::client::Commands,
     wake: UnboundedSender<()>,
     replica: Replica,
 }
@@ -98,8 +98,8 @@ impl App {
             state.others.push(other);
             let app = Arc::downgrade(self);
             self.runtime.spawn(async move {
-                while let Some(event) = client.events.recv().await {
-                    let goes_on = app.upgrade().is_some_and(|app| app.other_said(&id, event));
+                while client.events.ready().await {
+                    let goes_on = app.upgrade().is_some_and(|app| app.other_said(&id, &mut client.events));
                     if !goes_on {
                         break;
                     }
@@ -109,8 +109,9 @@ impl App {
     }
 
     /// False once it is not followed any more.
-    fn other_said(&self, id: &str, event: Event) -> bool {
+    fn other_said(&self, id: &str, events: &mut tive_core::client::Events) -> bool {
         let mut state = self.lock();
+        let Ok(event) = events.try_recv() else { return true };
         let push = match event {
             Event::Connected => state.push_command(id),
             _ => None,

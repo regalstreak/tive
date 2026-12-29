@@ -11,7 +11,6 @@ use gpui::{Context, Global, Task};
 use serde_json::{Value, json};
 use tive_core::client::Event;
 use tive_core::replica::{Change, Replica, SessionRow, Update};
-use tokio::sync::mpsc::UnboundedSender;
 
 use crate::computers::{Computers, connect_quietly};
 use crate::workspace::{Page, Workspace};
@@ -28,7 +27,7 @@ pub struct Everywhere {
     chats: HashMap<Option<String>, (Instant, Vec<SessionRow>)>,
     asked: HashMap<Option<String>, Instant>,
     /// Connections that stay, by which something can be said there. Each ends with its task.
-    open: HashMap<Option<String>, (UnboundedSender<Value>, Task<()>)>,
+    open: HashMap<Option<String>, (tive_core::client::Commands, Task<()>)>,
 }
 
 impl Global for Everywhere {}

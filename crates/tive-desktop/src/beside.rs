@@ -35,7 +35,7 @@ pub struct Column {
     /// The one its chat is on; none is this one.
     pub computer: Option<String>,
     pub transcript: Entity<Transcript>,
-    commands: UnboundedSender<Value>,
+    commands: tive_core::client::Commands,
     pub wake: Option<UnboundedSender<()>>,
     pub tunnels: Option<tive_core::remote::Tunnels>,
     /// What waits in the message box while another chat has it.

@@ -68,7 +68,7 @@ struct State {
     /// The answer being written, and whether someone keeps showing more of it.
     live: Option<Live>,
     writing: bool,
-    commands: Option<UnboundedSender<Value>>,
+    commands: Option<tive_core::client::Commands>,
     wake: Option<UnboundedSender<()>>,
     /// Counts connections, so that a late event of an old one is known as such.
     round: u64,
@@ -328,13 +328,10 @@ impl App {
         self.follow_others();
         let app = self.clone();
         self.runtime.spawn(async move {
-            while let Some(event) = client.events.recv().await {
-                // Many frames can be waiting, as after a pause.
-                let mut events = vec![event];
-                while let Ok(event) = client.events.try_recv() {
-                    events.push(event);
-                }
-                if !app.received(round, events) {
+            while client.events.ready().await {
+                // Many frames can be waiting, as after a pause. They are taken while nobody else
+                // can say anything, or that would seem to be for a connection not heard of yet.
+                if !app.received(round, std::iter::from_fn(|| client.events.try_recv().ok())) {
                     break;
                 }
             }
@@ -374,7 +371,7 @@ impl App {
         });
     }
 
-    fn received(self: &Arc<Self>, round: u64, events: Vec<Event>) -> bool {
+    fn received(self: &Arc<Self>, round: u64, events: impl IntoIterator<Item = Event>) -> bool {
         let mut state = self.lock();
         if state.round != round {
             return false;
@@ -871,8 +868,8 @@ mod tests {
             json!({"type": "session", "sid": "s", "seq": 1, "meta": {"busy": true}, "messages": [message]}),
             json!({"type": "a", "sid": "s", "seq": 2, "id": "a", "text": " `y`"}),
         ];
-        assert!(app.received(1, frames.into_iter().map(Event::Frame).collect()));
-        assert!(!app.received(0, Vec::new()), "events of an old connection are ignored");
+        assert!(app.received(1, frames.into_iter().map(Event::Frame)));
+        assert!(!app.received(0, []), "events of an old connection are ignored");
         let told = told.lock().unwrap();
         let last = |t: &str| told.iter().rfind(|update| update["t"] == t).unwrap_or_else(|| panic!("no {t}"));
         assert_eq!(last("sessions")["sessions"][0]["agent"], "codex");
@@ -895,7 +892,7 @@ mod tests {
             {"type": "code", "text": "let a = 1;", "language": "rs"}, {"type": "list", "id": "l", "count": 3, "version": 1}]});
         let rows = json!({"type": "view_rows", "view": "v", "list": "l", "from": 0, "version": 1, "rows": [{"id": 1}]});
         let shown = json!({"type": "view_shown", "view": "v", "seq": 1, "tree": tree});
-        assert!(app.received(1, [shown, rows].into_iter().map(Event::Frame).collect()));
+        assert!(app.received(1, [shown, rows].into_iter().map(Event::Frame)));
         let told = told.lock().unwrap();
         let last = |t: &str| told.iter().rfind(|update| update["t"] == t).unwrap_or_else(|| panic!("no {t}"));
         let parts = &last("view")["tree"]["children"];

@@ -4,7 +4,7 @@
 mod support;
 
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::time::Duration;
 
 use support::{Bridge, TOKEN};
@@ -62,6 +62,48 @@ async fn bad_line(to: u16, dice: Arc<Dice>, cuts: Arc<AtomicUsize>) -> u16 {
                         cuts.store(cuts.load(Ordering::Relaxed).saturating_sub(1), Ordering::Relaxed);
                         return;
                     }
+                }
+            });
+        }
+    });
+    port
+}
+
+/// Takes whoever comes at once, and passes them on as soon as the bridge is there, as where the system itself goes on trying.
+/// What an app says while it is `deaf` is lost.
+async fn patient_line(to: u16, deaf: Arc<AtomicBool>) -> u16 {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    tokio::spawn(async move {
+        while let Ok((mut app, _)) = listener.accept().await {
+            let deaf = deaf.clone();
+            tokio::spawn(async move {
+                let mut head = Vec::new();
+                while !head.ends_with(b"\r\n\r\n") {
+                    let Ok(byte) = app.read_u8().await else { return };
+                    head.push(byte);
+                }
+                let head =
+                    String::from_utf8_lossy(&head).replace(&format!("127.0.0.1:{port}"), &format!("127.0.0.1:{to}"));
+                let mut bridge = loop {
+                    match TcpStream::connect(("127.0.0.1", to)).await {
+                        Ok(bridge) => break bridge,
+                        Err(_) => tokio::time::sleep(Duration::from_millis(5)).await,
+                    }
+                };
+                bridge.write_all(head.as_bytes()).await.ok();
+                let ((mut from_app, mut to_app), (mut from_bridge, mut to_bridge)) = (app.split(), bridge.split());
+                let up = async {
+                    let mut piece = vec![0; 4096];
+                    while let Ok(count @ 1..) = from_app.read(&mut piece).await {
+                        if !deaf.load(Ordering::Relaxed) && to_bridge.write_all(&piece[..count]).await.is_err() {
+                            return;
+                        }
+                    }
+                };
+                tokio::select! {
+                    () = up => {}
+                    _ = tokio::io::copy(&mut from_bridge, &mut to_app) => {}
                 }
             });
         }
@@ -157,7 +199,21 @@ async fn nothing_is_lost_or_doubled_on_a_line_that_breaks() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_bridge_killed_at_any_moment_keeps_every_chat_once() {
-    let mut bridge = Bridge::start();
+    let bridge = Bridge::start();
+    let port = bridge.port();
+    is_killed(bridge, port, None).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn nor_does_the_order_change_if_the_next_connection_is_there_before_the_app_knows() {
+    let bridge = Bridge::start();
+    let deaf = Arc::<AtomicBool>::default();
+    let port = patient_line(bridge.port(), deaf.clone()).await;
+    is_killed(bridge, port, Some(deaf)).await;
+}
+
+/// With a line that can be `deaf`, the bridge never hears of what is said last before it is killed.
+async fn is_killed(mut bridge: Bridge, port: u16, deaf: Option<Arc<AtomicBool>>) {
     let sid = {
         let mut app = bridge.connect();
         let sid = app.new_chat(&bridge.project("a")).0;
@@ -167,11 +223,13 @@ async fn a_bridge_killed_at_any_moment_keeps_every_chat_once() {
     // `TIVE_DICE` tries other moments.
     let seed = std::env::var("TIVE_DICE").ok().and_then(|seed| seed.parse().ok()).unwrap_or(11);
     let dice = Dice(AtomicU64::new(seed));
-    let mut phone = Phone::new(bridge.port());
+    let mut phone = Phone::new(port);
     phone.until("a connection", |replica| replica.connected).await;
     phone.replica.open(&sid);
     phone.until("the chat", |replica| is_answered(replica, "first")).await;
     for number in 0..6 {
+        let hears = |hears: bool| deaf.iter().for_each(|deaf| deaf.store(!hears, Ordering::Relaxed));
+        hears(false);
         phone.replica.send(&format!("before {number}"), Vec::new());
         // It hears of it, or not, or has begun to answer.
         let wait = tokio::time::sleep(Duration::from_millis(dice.throw(60)));
@@ -180,8 +238,12 @@ async fn a_bridge_killed_at_any_moment_keeps_every_chat_once() {
             () = phone.until("nothing", |_| false) => {}
         }
         bridge.kill();
-        phone.until("it to hear of that", |replica| !replica.connected).await;
+        hears(true);
         bridge.launch();
+        if deaf.is_some() {
+            // Not a moment to look at what comes, until there is a new connection.
+            std::thread::sleep(Duration::from_millis(700));
+        }
         phone.until("it to be back", |replica| replica.connected && !replica.is_loading()).await;
         phone.turn(&format!("after {number}")).await;
     }

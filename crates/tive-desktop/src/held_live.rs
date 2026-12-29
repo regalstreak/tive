@@ -26,7 +26,7 @@ const MOST_TEXT: usize = 400_000;
 /// A chat with a message box of its own.
 pub struct HeldChat {
     transcript: Entity<Transcript>,
-    commands: UnboundedSender<Value>,
+    commands: tive_core::client::Commands,
     input: Entity<TextInput>,
     _wake: Option<UnboundedSender<()>>,
     _tunnels: Option<tive_core::remote::Tunnels>,

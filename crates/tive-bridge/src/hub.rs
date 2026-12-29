@@ -2287,6 +2287,7 @@ impl State {
                 let (at, through) = (&mark["at"], &mark["through"]);
                 self.link.say(json!({"type": "mark", "id": mark["id"], "at": at, "through": through}));
                 self.unreached.reached(text_of(mark, "last"));
+                self.unreached.written_down(sid);
             }
             Err(error) => log!("could not write down {}: {error}", short(sid)),
         }
@@ -2319,7 +2320,7 @@ impl State {
             .map(|held| (text_of(&held, "id").to_owned(), held))
             .collect();
         let notes = held.values().flat_map(|held| held["notes"].as_array().into_iter().flatten());
-        let reached: Vec<_> = notes.map(|note| text_of(&note["note"]["command"], "id").to_owned()).collect();
+        let reached: Vec<_> = notes.map(|note| note["note"]["command"].clone()).collect();
         for path in files {
             // Half written when the bridge was killed; the one before it is whole.
             if path.extension().is_some_and(|extension| extension == "tmp") {
@@ -2338,6 +2339,8 @@ impl State {
                 continue;
             };
             session.queue = self.queues.get(&sid).cloned().unwrap_or_default();
+            // Killed between writing this down and forgetting that it was on its way.
+            self.unreached.reached(text_of(&live["mark"], "last"));
             let there = held.remove(text_of(&live["mark"], "id"));
             let was_busy = session.busy;
             let done = path.with_extension("done");

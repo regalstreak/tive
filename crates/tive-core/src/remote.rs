@@ -17,7 +17,7 @@ use tokio::sync::watch;
 use tokio::task::{JoinHandle, JoinSet};
 use tokio::time::{Instant, timeout};
 
-use crate::client::{Client, Event};
+use crate::client::{Client, Event, Outgoing, sides};
 use crate::mux::{Mux, Pair};
 
 /// An attempt to connect can hang where a new one gets through at once, so the
@@ -117,8 +117,7 @@ fn connect_from(
     mut endpoint: Option<Endpoint>,
     shared: Option<Shared>,
 ) -> (Client, UnboundedSender<()>, Tunnels) {
-    let (commands, mut outgoing) = unbounded_channel();
-    let (events, incoming) = unbounded_channel();
+    let (client, mut outgoing, events) = sides();
     let (wake, mut woken) = unbounded_channel::<()>();
     let tunnels = Tunnels::default();
     let current = tunnels.0.clone();
@@ -160,7 +159,7 @@ fn connect_from(
             }
             if at_once {
                 wait = RETRY.0;
-                while outgoing.try_recv().is_ok() {}
+                outgoing.forget();
                 continue;
             }
             // An attempt that failed can take as long as that too.
@@ -181,13 +180,13 @@ fn connect_from(
                     }
                 }
             }
-            while outgoing.try_recv().is_ok() {}
+            outgoing.forget();
         }
         if let Some(endpoint) = endpoint.filter(|_| shared.is_none()) {
             Endpoint::close(&endpoint).await;
         }
     });
-    (Client { commands, events: incoming }, wake, tunnels)
+    (client, wake, tunnels)
 }
 
 type Streams = (Connection, SendStream, RecvStream, Value);
@@ -234,7 +233,7 @@ async fn session(
     endpoint: &mut Option<Endpoint>,
     direct: &mut Vec<SocketAddr>,
     limit: Duration,
-    outgoing: &mut UnboundedReceiver<Value>,
+    outgoing: &mut Outgoing,
     woken: &mut UnboundedReceiver<()>,
     events: &UnboundedSender<Event>,
     current: &watch::Sender<Option<Line>>,
@@ -269,6 +268,7 @@ async fn session(
     bridge.code = None;
     current.send_replace(Some(Line::Direct(connection.clone())));
     let knows_also = first["also"] == true;
+    outgoing.connected();
     if events.send(Event::Connected).is_err() || events.send(Event::Frame(first)).is_err() {
         return Ended::Finished;
     }
