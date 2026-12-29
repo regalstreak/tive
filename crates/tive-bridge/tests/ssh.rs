@@ -97,6 +97,16 @@ async fn a_computer_is_reached_by_ssh() {
     let address = gate.address(&film.to_string_lossy(), &[]);
     let (head, body) = http(&address, "GET", "Range: bytes=2000000-\r\n", b"").await;
     assert!(head.starts_with("HTTP/1.1 206") && body == bytes[2_000_000..], "{head}");
+    // All of it, for whoever drags it out of the window; never half of it, nor over another.
+    let copy = bridge.dir.join("copy of film.mp4");
+    let get = |most: u64| {
+        let (address, copy) = (address.clone(), copy.clone());
+        tokio::task::spawn_blocking(move || tive_core::gate::fetch_to(&address, &copy, most))
+    };
+    assert!(get(1000).await.unwrap().unwrap_err().to_string().contains("too large") && !copy.exists());
+    get(u64::MAX).await.unwrap().unwrap();
+    assert!(std::fs::read(&copy).unwrap() == bytes);
+    assert!(get(u64::MAX).await.unwrap().is_err(), "it is there already");
     let (head, body) = http(&address, "PUT", "Content-Length: 5\r\n", b"hello").await;
     let saved: serde_json::Value = serde_json::from_slice(&body).unwrap();
     assert!(head.starts_with("HTTP/1.1 201"), "{head}");

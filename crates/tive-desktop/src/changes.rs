@@ -949,6 +949,7 @@ impl Workspace {
     }
 
     fn render_change_row(&mut self, ix: usize, theme: &Theme, cx: &mut Context<Self>) -> AnyElement {
+        let there = self.elsewhere();
         let theme = *theme;
         let Some((changes, row)) = self.changes.as_ref().and_then(|c| Some((c, c.rows.get(ix)?.clone()))) else {
             return div().into_any_element();
@@ -1014,7 +1015,7 @@ impl Workspace {
                 let whole = changes.standing.root.join(&file.path);
                 let line = div()
                     .id(("file", at))
-                    .on_drag(DraggedFile::new(whole), |file, _, _, cx| cx.new(|_| file.clone()))
+                    .on_drag(DraggedFile::of(whole, there.clone()), |file, _, _, cx| cx.new(|_| file.taken()))
                     .external_drag_payload(|file: &DraggedFile, _, _| file.payload())
                     .reachable(&theme)
                     .aria_label(format!("{}, {} added, {} removed", file.path, file.additions, file.deletions))

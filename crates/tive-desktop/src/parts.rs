@@ -31,7 +31,7 @@ use crate::transcript::Transcript;
 use crate::ui::{self, Reachable as _};
 use crate::workspace::Workspace;
 
-pub use lists::DraggedFile;
+pub use lists::{DraggedFile, Elsewhere};
 
 /// From here on, a list and what is chosen in it are side by side.
 pub const WIDE: f32 = 600.;

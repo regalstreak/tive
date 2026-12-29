@@ -53,6 +53,11 @@ fn dropped(paths: Value, at: Option<(f32, f32)>) -> Value {
 }
 
 impl Workspace {
+    /// Where files that are dragged from here are.
+    pub fn elsewhere(&mut self) -> crate::parts::Elsewhere {
+        (!self.is_here()).then(|| self.gate())
+    }
+
     /// The way to the files of the computer looked at, made when it is first needed.
     pub fn gate(&mut self) -> Option<Arc<Gate>> {
         if self.gate.is_none() {
@@ -220,7 +225,11 @@ impl Workspace {
                 self.view_event(view, action, dropped(json!(paths), *at), cx);
             }
             PartsEvent::Dropped { action, paths, at } => {
-                self.send_files(view.to_owned(), action.clone(), paths.clone(), *at, cx)
+                let (view, action, at) = (view.to_owned(), action.clone(), *at);
+                let then = move |this: &mut Self, there: Vec<String>, cx: &mut Context<Self>| {
+                    this.view_event(&view, &action, dropped(json!(there), at), cx);
+                };
+                self.send_files(paths.clone(), then, cx);
             }
         }
     }
@@ -229,16 +238,14 @@ impl Workspace {
         self.request(json!({"type": "view_event", "view": view, "action": action, "value": value}), cx);
     }
 
-    /// Dropped on a view of another computer, which first has to have them.
-    fn send_files(
+    /// Dropped on something of another computer, which first has to have them. `then` hears where they are there.
+    pub fn send_files(
         &mut self,
-        view: String,
-        action: Value,
         paths: Vec<PathBuf>,
-        at: Option<(f32, f32)>,
+        then: impl FnOnce(&mut Self, Vec<String>, &mut Context<Self>) + 'static,
         cx: &mut Context<Self>,
     ) {
-        let Some(gate) = self.gate() else { return };
+        let Some(gate) = self.gate() else { return self.show_toast("Your computer cannot be reached".into(), cx) };
         let count = if paths.len() == 1 { "1 file".to_owned() } else { format!("{} files", paths.len()) };
         self.show_toast(format!("Sending {count}…"), cx);
         let sending = cx.background_executor().spawn(async move {
@@ -253,7 +260,7 @@ impl Workspace {
             this.update(cx, |this, cx| match sent {
                 Ok(there) => {
                     this.show_toast(format!("Sent {count}"), cx);
-                    this.view_event(&view, &action, dropped(json!(there), at), cx);
+                    then(this, there, cx);
                 }
                 Err(why) => this.show_toast(format!("Not sent: {why}"), cx),
             })

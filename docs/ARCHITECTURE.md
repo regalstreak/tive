@@ -342,6 +342,9 @@ goes to everyone, and content ops go to that session's viewers.
 - **A chat moves** with `tive move` (`cli/moving.rs`, `hub/moving.rs`, `git/moving.rs`): `chat_give` packs what was said and the project as
   a git bundle, with what is not committed as one commit more; `chat_take` unpacks it. A project that is there already is not
   touched: the chat gets a copy of it. The agent begins anew and is told what was said.
+- **Dragging** to and from another computer: what is dropped on a terminal, a view or Files of it is sent there first and its path of there
+  typed (`send_files`). A file dragged from its Files or Changes sets out as a copy when the drag begins (`DraggedFile::taken`), for the
+  app it is let go over.
 - **`tive pair`** (`cli/device.rs`) shows the code in a terminal, for a computer without a screen; `tive device` lists and removes
   who may connect. Never for an agent. `packaging/docker/Dockerfile` is such a computer.
 - **Updates** (`update.rs` in the core, `updates.rs` in the app, `tive update` for a computer without one). A build that was given an

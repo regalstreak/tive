@@ -3,6 +3,7 @@
 
 use std::cell::RefCell;
 use std::collections::HashMap;
+use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::Arc;
 
@@ -965,7 +966,8 @@ impl Render for Terminal {
             }))
             .on_drop(cx.listener(|this, paths: &gpui::ExternalPaths, window, cx| {
                 cx.stop_propagation();
-                this.paste_in(&format!("{} ", quoted(paths.paths())), cx);
+                // The window knows whether its computer has them.
+                cx.emit(Say(json!({"type": "dropped", "paths": paths.paths()})));
                 window.focus(&this.focus, cx);
             }))
             .on_drop(cx.listener(|this, file: &DraggedFile, window, cx| {
@@ -1759,8 +1761,24 @@ impl Workspace {
         }
         let id = id.to_owned();
         let terminal = cx.new(|cx| Terminal::new(id.clone(), cx));
-        cx.subscribe_in(&terminal, window, |this, _, Say(command), window, cx| match command["type"].as_str() {
+        cx.subscribe_in(&terminal, window, |this, terminal, Say(command), window, cx| match command["type"].as_str() {
             Some("open_path") => this.open_path_of_shell(command, window, cx),
+            Some("dropped") => {
+                let paths: Vec<PathBuf> = serde_json::from_value(command["paths"].clone()).unwrap_or_default();
+                let terminal = terminal.downgrade();
+                let put = move |paths: Vec<PathBuf>, cx: &mut Context<Self>| {
+                    let text = format!("{} ", quoted(&paths));
+                    terminal.update(cx, |terminal, cx| terminal.paste_in(&text, cx)).ok();
+                };
+                match this.is_here() {
+                    true => put(paths, cx),
+                    false => this.send_files(
+                        paths,
+                        move |_, there, cx| put(there.into_iter().map(PathBuf::from).collect(), cx),
+                        cx,
+                    ),
+                }
+            }
             // The setting stays for people who want this automatic.
             Some("wants_to_copy") => match command["text"].as_str() {
                 Some(text) => this.show_toast_copy(

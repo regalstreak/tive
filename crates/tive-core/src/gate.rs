@@ -87,6 +87,39 @@ pub fn fetch(address: &str) -> std::io::Result<Vec<u8>> {
     }
 }
 
+/// Writes what is at an address into a new file, however large it is, unless it has more than `most` bytes.
+pub fn fetch_to(address: &str, file: &std::path::Path, most: u64) -> std::io::Result<()> {
+    use std::io::{BufRead as _, BufReader, Error, Read as _};
+    let mut stream = BufReader::new(knock(address, "GET", "")?);
+    let (mut first, mut size) = (String::new(), None);
+    stream.read_line(&mut first)?;
+    loop {
+        let mut line = String::new();
+        if stream.read_line(&mut line)? == 0 {
+            return Err(Error::other("no answer"));
+        }
+        let Some((name, value)) = line.split_once(':') else { break };
+        if name.eq_ignore_ascii_case("content-length") {
+            size = value.trim().parse::<u64>().ok();
+        }
+    }
+    if first.split(' ').nth(1) != Some("200") {
+        return Err(Error::other(first.trim().to_owned()));
+    }
+    let size = size.ok_or_else(|| Error::other("it does not say how large it is"))?;
+    if size > most {
+        return Err(Error::other("it is too large for that"));
+    }
+    let written = std::fs::File::create_new(file).and_then(|mut to| std::io::copy(&mut stream.take(size), &mut to));
+    match written {
+        Ok(count) if count == size => Ok(()),
+        ended => {
+            std::fs::remove_file(file).ok();
+            Err(ended.err().unwrap_or_else(|| Error::other("it broke off")))
+        }
+    }
+}
+
 /// Puts a file where an address says, and says what it is called there.
 pub fn send(address: &str, file: &std::path::Path) -> std::io::Result<String> {
     use std::io::{Error, Read as _};

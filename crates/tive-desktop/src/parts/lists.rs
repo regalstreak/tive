@@ -3,6 +3,9 @@
 use std::ops::Range;
 use std::path::PathBuf;
 use std::rc::Rc;
+use std::sync::mpsc::{Receiver, channel};
+use std::sync::{Arc, Mutex, PoisonError};
+use std::time::Duration;
 
 use gpui::{
     AnyElement, App, ClickEvent, Context, Div, DragMoveEvent, ExternalDragPayload, ExternalPaths, FileDragPaths,
@@ -10,6 +13,7 @@ use gpui::{
     SharedString, Stateful, Styled, Window, div, img, prelude::*, px, uniform_list,
 };
 use serde_json::{Value, json};
+use tive_core::gate::Gate;
 use tive_core::parts::id_of;
 
 use super::reading::{Shot, badge};
@@ -31,18 +35,60 @@ const LETTER: f32 = 7.4;
 pub struct DraggedFile {
     pub path: PathBuf,
     name: SharedString,
+    /// If it is on another computer, its address, and the copy that is on its way.
+    there: Option<(Option<Arc<Gate>>, Copying)>,
 }
+
+/// Nothing for files of this computer, and otherwise the way to them, if there is one just now.
+pub type Elsewhere = Option<Option<Arc<Gate>>>;
+type Copying = Arc<Mutex<Option<Receiver<Option<PathBuf>>>>>;
+
+/// Larger ones are saved with the button, or `tive copy`.
+const MOST_DRAGGED: u64 = 200 << 20;
+/// How long another app may be kept waiting for one of another computer.
+const DRAG_WAITS: Duration = Duration::from_millis(1500);
 
 impl DraggedFile {
     pub fn new(path: PathBuf) -> Self {
         let name = path.file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_default();
-        Self { path, name: name.into() }
+        Self { path, name: name.into(), there: None }
     }
 
-    /// For other apps. Of another computer, there is nothing here to give.
+    /// One of the computer looked at, see `Workspace::elsewhere`.
+    pub fn of(path: PathBuf, elsewhere: Elsewhere) -> Self {
+        Self { there: elsewhere.map(|gate| (gate, Copying::default())), ..Self::new(path) }
+    }
+
+    /// Someone began to drag it. A copy of one from another computer sets out, should it leave the window.
+    pub fn taken(&self) -> Self {
+        if let Some((Some(gate), copying)) = &self.there {
+            let (address, name) = (gate.address(&self.path.to_string_lossy(), &[]), self.name.to_string());
+            let (gate, (done, copy)) = (gate.clone(), channel());
+            *copying.lock().unwrap_or_else(PoisonError::into_inner) = Some(copy);
+            std::thread::spawn(move || {
+                // The way there stays open until that is done.
+                let _gate = gate;
+                let folder = std::env::temp_dir().join("tive-dragged").join(uuid::Uuid::new_v4().simple().to_string());
+                let file = folder.join(name);
+                let made = std::fs::create_dir_all(&folder);
+                let copied = made.and_then(|()| tive_core::gate::fetch_to(&address, &file, MOST_DRAGGED));
+                done.send(copied.is_ok().then_some(file)).ok();
+            });
+        }
+        self.clone()
+    }
+
+    /// For other apps.
     pub fn payload(&self) -> Option<ExternalDragPayload> {
-        let is_folder = self.path.metadata().ok()?.is_dir();
-        Some(ExternalDragPayload::Files(FileDragPaths::new([(self.path.clone(), is_folder)])))
+        let path = match &self.there {
+            None => self.path.clone(),
+            Some((_, copying)) => {
+                let copy = copying.lock().unwrap_or_else(PoisonError::into_inner).take()?;
+                copy.recv_timeout(DRAG_WAITS).ok().flatten()?
+            }
+        };
+        let is_folder = path.metadata().ok()?.is_dir();
+        Some(ExternalDragPayload::Files(FileDragPaths::new([(path, is_folder)])))
     }
 }
 

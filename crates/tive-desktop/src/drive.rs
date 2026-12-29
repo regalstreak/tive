@@ -3,7 +3,7 @@
 //!
 //! `TIVE_KEYS` is a list of steps: a keystroke for GPUI (`cmd-k`), a keystroke
 //! through AppKit (`!cmd-k`), `=text_to_put` in the composer, `+/file/to/attach`,
-//! `scroll@x,y,by`, `rest@x,y`, `pinch@x,y,by`, `swipe@x,y,by`, `wheel@x,y,steps`, `click@x,y` (or `,twice` or `,right`), `drag@x,y,to_x`, `visit@address`, `link@of_another_computer`, `echo@40` and `draw@40` to measure the terminal and the window, `chats@20` to measure opening them, `js@script_for_the_page()`, `tap@x,y` and `type@some_text` by way of the system, `edit@text_of_the_open_file`, `page@/file.png` for a picture of the web page, `wait`, or with the `pictures` feature `shot@/file.png`.
+//! `scroll@x,y,by`, `rest@x,y`, `pinch@x,y,by`, `swipe@x,y,by`, `wheel@x,y,steps`, `click@x,y` (or `,twice` or `,right`), `drag@x,y,to_x`, `visit@address`, `link@of_another_computer`, `echo@40` and `draw@40` to measure the terminal and the window, `chats@20` to measure opening them, `drop@x,y,/file`, `js@script_for_the_page()`, `tap@x,y` and `type@some_text` by way of the system, `edit@text_of_the_open_file`, `page@/file.png` for a picture of the web page, `wait`, or with the `pictures` feature `shot@/file.png`.
 
 use std::path::PathBuf;
 use std::time::Duration;
@@ -208,6 +208,25 @@ pub fn press_keys(workspace: Entity<Workspace>, window: &Window, cx: &mut App) {
                                 times[times.len() / 2],
                                 times[times.len() - 1]
                             );
+                        }
+                    }
+                    // A file of this computer, let go of there.
+                    _ if step.starts_with("drop@") => {
+                        let mut parts = step["drop@".len()..].splitn(3, ',');
+                        let mut number = || parts.next().and_then(|n| n.parse::<f32>().ok()).unwrap_or(0.);
+                        let position = point(px(number()), px(number()));
+                        let paths = vec![PathBuf::from(parts.next().unwrap_or_default())];
+                        let paths = gpui::ExternalPaths(paths.into());
+                        for event in [
+                            gpui::FileDropEvent::Entered { position, paths },
+                            gpui::FileDropEvent::Pending { position },
+                            gpui::FileDropEvent::Submit { position },
+                        ] {
+                            cx.update(|window, cx| {
+                                window.dispatch_event(PlatformInput::FileDrop(event), cx);
+                                window.draw(cx).clear(cx);
+                            })
+                            .ok();
                         }
                     }
                     // Opens that many chats, one after the other, until each is drawn.

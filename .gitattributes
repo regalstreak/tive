@@ -1,0 +1,5 @@
+# The same on every system: texts are built into the programs, and tests compare them.
+* text=auto eol=lf
+*.png binary
+*.ttf binary
+*.jar binary

@@ -23,7 +23,7 @@ use crate::lang::tr;
 use crate::motion::{self, FADE, SHIFT};
 use crate::panel::{EDGE, Tool};
 use crate::panes::{Editor, Viewer};
-use crate::parts::DraggedFile;
+use crate::parts::{DraggedFile, Elsewhere};
 use crate::prefs::Prefs;
 use crate::theme::{MONO, Theme};
 use crate::transcript::{Transcript, decode_picture, picture_of};
@@ -491,8 +491,7 @@ impl Workspace {
         let saving = cx.background_executor().spawn(async move {
             // The way there stays open until that is done.
             let _gate = gate;
-            let bytes = tive_core::gate::fetch(&address).map_err(|error| error.to_string())?;
-            std::fs::write(&to, bytes).map_err(|error| error.to_string())
+            tive_core::gate::fetch_to(&address, &to, u64::MAX).map_err(|error| error.to_string())
         });
         cx.spawn(async move |this, cx| {
             let said = match saving.await {
@@ -683,6 +682,7 @@ impl Workspace {
     }
 
     pub fn render_files(&mut self, width: f32, theme: Theme, cx: &mut Context<Self>) -> AnyElement {
+        let there = self.elsewhere();
         let Some(files) = &self.files else { return div().into_any_element() };
         // The editor is AppKit's, so it takes the size each frame.
         if let Some(editor) = files.editor.as_ref() {
@@ -691,7 +691,7 @@ impl Workspace {
         let has_file = files.shown.is_some();
         let wide = width >= WIDE;
         let tree = (wide || !has_file).then(|| {
-            let tree = self.render_tree(files, theme, cx);
+            let tree = self.render_tree(files, there, theme, cx);
             div()
                 .h_full()
                 .map(|d| {
@@ -706,7 +706,13 @@ impl Workspace {
         div().size_full().flex().children(tree).children(file).children(nothing).into_any_element()
     }
 
-    fn render_tree(&self, files: &Files, theme: Theme, cx: &Context<Self>) -> impl IntoElement + use<> {
+    fn render_tree(
+        &self,
+        files: &Files,
+        there: Elsewhere,
+        theme: Theme,
+        cx: &Context<Self>,
+    ) -> impl IntoElement + use<> {
         let chosen = files.shown.as_ref().map(|shown| shown.path.clone());
         let searching = !files.found.0.is_empty();
         let none = files.rows.is_empty() && searching;
@@ -729,12 +735,12 @@ impl Workspace {
         for (row, y, _) in files.left.iter().filter(|(_, y, at)| in_sight(*y) && at.elapsed() < FADE) {
             let id = ElementId::Name(format!("left {}", row.path).into());
             let row =
-                div().absolute().left_0().w_full().top(px(*y)).child(self.render_entry(row, false, None, &theme, cx));
+                div().absolute().left_0().w_full().top(px(*y)).child(self.render_entry(row, false, None, &there, &theme, cx));
             shown.push(row.with_animation(id, motion::fade(), |d, t| d.opacity(1. - t)).into_any_element());
         }
         for (ix, row) in files.rows.iter().enumerate().filter(|(ix, _)| in_sight(*ix as f32 * ROW)) {
             let y = ix as f32 * ROW;
-            let entry = self.render_entry(row, Some(&row.path) == chosen.as_ref(), mark(row), &theme, cx);
+            let entry = self.render_entry(row, Some(&row.path) == chosen.as_ref(), mark(row), &there, &theme, cx);
             // What was found is simply there, and moves with every letter.
             if searching {
                 shown.push(div().absolute().left_0().w_full().top(px(y)).child(entry).into_any_element());
@@ -775,6 +781,7 @@ impl Workspace {
         row: &Row,
         is_chosen: bool,
         mark: Option<&str>,
+        there: &Elsewhere,
         theme: &Theme,
         cx: &Context<Self>,
     ) -> AnyElement {
@@ -830,7 +837,7 @@ impl Workspace {
                         d.child(div().min_w_0().truncate().text_color(theme.faint).child(folder.to_owned()))
                     })
                     .children(dot)
-                    .on_drag(DraggedFile::new(whole), |file, _, _, cx| cx.new(|_| file.clone()))
+                    .on_drag(DraggedFile::of(whole, there.clone()), |file, _, _, cx| cx.new(|_| file.taken()))
                     .external_drag_payload(|file: &DraggedFile, _, _| file.payload())
                     .on_click(cx.listener(move |this, _, _, cx| this.open_row(&path, cx))),
             )
