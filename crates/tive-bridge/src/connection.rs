@@ -153,6 +153,12 @@ pub async fn listen(config: Arc<Config>, hub: Hub, health: watch::Receiver<Healt
                     });
                     return respond(&mut stream, status, &body).await;
                 }
+                // Its secret stands for one schedule, and lets nobody in to anything else.
+                if let Some(secret) = request.path.strip_prefix("/hook/")
+                    && state.held
+                {
+                    return hooked(stream, &request, secret, &hub).await;
+                }
                 // A token is far too long to be guessed, so nobody is ever locked out:
                 // any program here could do that to the user.
                 if !allowed {
@@ -182,6 +188,32 @@ pub async fn listen(config: Arc<Config>, hub: Hub, health: watch::Receiver<Healt
         }
     });
     Ok(())
+}
+
+/// Starts a schedule that waits for a webhook, with what was sent.
+async fn hooked<S: AsyncRead + AsyncWrite + Unpin>(mut stream: S, request: &Request, secret: &str, hub: &Hub) {
+    const MOST: usize = 256 * 1024;
+    if request.method != "POST" {
+        return respond(&mut stream, "405 Method Not Allowed", &json!({"error": "send a POST"})).await;
+    }
+    let length = request.header("content-length").and_then(|length| length.parse::<usize>().ok()).unwrap_or(0);
+    if length > MOST {
+        return respond(&mut stream, "413 Content Too Large", &json!({"error": "that is too much"})).await;
+    }
+    let mut body = request.rest.clone();
+    let read = async {
+        while body.len() < length && stream.read_buf(&mut body).await? > 0 {}
+        io::Result::Ok(())
+    };
+    if !matches!(tokio::time::timeout(HEAD_TIMEOUT, read).await, Ok(Ok(()))) {
+        return;
+    }
+    body.truncate(length);
+    let (answer, heard) = tokio::sync::oneshot::channel();
+    let body = String::from_utf8_lossy(&body).into_owned();
+    hub.send(Msg::Hooked { secret: secret.to_owned(), body, answer });
+    let Ok((status, said)) = heard.await else { return };
+    respond(&mut stream, status, &said).await;
 }
 
 async fn upgrade<S>(mut stream: S, request: Request, hub: Hub) -> io::Result<()>

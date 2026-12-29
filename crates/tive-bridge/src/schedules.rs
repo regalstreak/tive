@@ -39,6 +39,9 @@ pub struct Schedule {
     #[serde(default)]
     pub thinking_level: Option<String>,
     pub enabled: bool,
+    /// Whoever knows this may start it, by the address that has it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hook: Option<String>,
     pub created_at: i64,
     #[serde(default)]
     pub last_run_at: Option<i64>,
@@ -62,9 +65,32 @@ pub struct Run {
     error: Option<String>,
 }
 
+/// What a schedule waits for that has no time.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Event {
+    /// With this label, or any if that is empty.
+    Issue(String),
+}
+
+/// `on issue`, `on issue LABEL` or `on webhook`, as it is kept where the cron is otherwise.
+fn on_event(cadence: &str) -> Option<Result<String>> {
+    let rest = cadence.trim().strip_prefix("on ").or_else(|| cadence.trim().strip_prefix("On "))?;
+    let (what, label) = rest.trim().split_once(' ').unwrap_or((rest.trim(), ""));
+    let label = label.trim();
+    Some(match (&*what.to_lowercase(), label) {
+        ("webhook", "") => Ok("on webhook".into()),
+        ("issue", label) if label.chars().count() <= 50 && !label.chars().any(char::is_control) => {
+            Ok(format!("on issue {label}").trim_end().to_owned())
+        }
+        _ => Err(anyhow::anyhow!("it can wait “on issue”, “on issue LABEL” or “on webhook”")),
+    })
+}
+
 #[derive(Clone, Copy, PartialEq)]
 pub enum Reason {
     Due,
+    /// Something happened that it waits for.
+    Event,
     Manual,
 }
 
@@ -91,23 +117,35 @@ impl Schedule {
         ensure!(prompt.chars().count() <= 20_000, "prompt is too long");
         // A client that edits a schedule sends its `cron` back; `cadence` is a
         // preset the user just picked.
-        let cron = to_cron(text("cadence").or_else(|| text("cron")).unwrap_or_default())?;
-        let parsed = Cron::parse(&cron)?;
+        let when = text("cadence").or_else(|| text("cron")).unwrap_or_default();
+        let event = on_event(when).transpose()?;
+        let cron = event.clone().map_or_else(|| to_cron(when), Ok)?;
         let tz = text("tz")
             .map(str::to_owned)
             .or_else(|| existing.map(|e| e.tz.clone()))
             .or_else(|| iana_time_zone::get_timezone().ok())
             .unwrap_or_else(|| "UTC".into());
         let zone: Tz = tz.parse().ok().with_context(|| format!("unknown timezone: {tz}"))?;
-        let first = parsed.next(zone, Utc::now()).context("that cadence never comes around")?;
-        if let Some(second) = parsed.next(zone, first) {
-            let period = (second - first).num_milliseconds();
-            ensure!(period >= MIN_PERIOD_MS, "a schedule can run at most every {} minutes", MIN_PERIOD_MS / 60_000);
+        let mut first = None;
+        if event.is_none() {
+            let parsed = Cron::parse(&cron)?;
+            let next = parsed.next(zone, Utc::now()).context("that cadence never comes around")?;
+            if let Some(second) = parsed.next(zone, next) {
+                let period = (second - next).num_milliseconds();
+                ensure!(period >= MIN_PERIOD_MS, "a schedule can run at most every {} minutes", MIN_PERIOD_MS / 60_000);
+            }
+            first = Some(next.timestamp_millis());
         }
+        let hook = (cron == "on webhook").then(|| {
+            // Never one that a client made up, which could be guessed.
+            let known = existing.and_then(|e| e.hook.clone());
+            known.unwrap_or_else(|| format!("{}{}", uuid::Uuid::new_v4().simple(), uuid::Uuid::new_v4().simple()))
+        });
         let model = input.get("model").and_then(|m| {
             let id = string(m, "modelId")?;
             let label = string(m, "label").unwrap_or(id);
-            Some(json!({"provider": string(m, "provider").unwrap_or_default(), "modelId": id, "label": label}))
+            Some(json!({"agent": string(m, "agent"), "provider": string(m, "provider").unwrap_or_default(), "modelId": id,
+                "label": label}))
         });
         let existing = existing.cloned();
         let kept = existing.as_ref();
@@ -125,7 +163,8 @@ impl Schedule {
             last_run_at: kept.and_then(|e| e.last_run_at),
             last_sid: kept.and_then(|e| e.last_sid.clone()),
             last_status: kept.and_then(|e| e.last_status.clone()),
-            due_at: Some(first.timestamp_millis()),
+            due_at: first,
+            hook,
             runs: existing.map(|e| e.runs).unwrap_or_default(),
         })
     }
@@ -177,12 +216,37 @@ impl Schedules {
         self.list.iter().filter_map(|schedule| schedule.cwd.as_ref().map(PathBuf::from))
     }
 
-    pub fn wire(&self) -> Value {
-        self.list.iter().map(wire).collect()
+    /// For the apps, with the address of those that have one. It is of this computer alone.
+    pub fn wire(&self, port: u16) -> Value {
+        let one = |schedule: &Schedule| {
+            let mut wire = wire(schedule);
+            wire["address"] = schedule.hook.as_ref().map(|hook| format!("http://127.0.0.1:{port}/hook/{hook}")).into();
+            wire
+        };
+        self.list.iter().map(one).collect()
     }
 
     pub fn get(&self, id: &str) -> Option<&Schedule> {
         self.list.iter().find(|s| s.id == id)
+    }
+
+    /// Those that wait for something to be looked for: which, where, and for what.
+    pub fn waiting(&self) -> Vec<(String, Option<String>, Event)> {
+        let waits = self.list.iter().filter(|schedule| schedule.enabled);
+        let issue = |schedule: &Schedule| schedule.cron.strip_prefix("on issue").map(|l| Event::Issue(l.trim().into()));
+        waits.filter_map(|one| Some((one.id.clone(), one.cwd.clone(), issue(one)?))).collect()
+    }
+
+    pub fn waits_for_issues(&self) -> bool {
+        !self.waiting().is_empty()
+    }
+
+    /// The one that an address starts.
+    pub fn hook(&self, secret: &str) -> Option<String> {
+        let is_it = |schedule: &&Schedule| {
+            schedule.enabled && schedule.hook.as_deref().is_some_and(|hook| crate::config::same_token(hook, secret))
+        };
+        self.list.iter().find(is_it).map(|schedule| schedule.id.clone())
     }
 
     pub fn put(&mut self, input: &Value) -> Result<Value> {
@@ -235,17 +299,24 @@ impl Schedules {
         if active >= HARD_MAX_CONCURRENT {
             return Some("too many runs already active");
         }
-        if reason == Reason::Manual {
+        // What happens elsewhere can happen as often as it likes.
+        if reason != Reason::Due {
             let recent = schedule.last_run_at.is_some_and(|at| now_ms() - at < MANUAL_COOLDOWN_MS);
-            return recent.then_some("just ran, try again in a moment");
+            if recent || reason == Reason::Manual {
+                return recent.then_some("just ran, try again in a moment");
+            }
         }
         let previous = schedule.last_sid.clone().filter(|sid| is_busy(sid));
         if previous.is_some() {
-            self.record(id, "skipped", previous, None);
+            if reason == Reason::Due {
+                self.record(id, "skipped", previous, None);
+            }
             return Some("previous run still going");
         }
         if active >= MAX_CONCURRENT {
-            self.record(id, "skipped", None, None);
+            if reason == Reason::Due {
+                self.record(id, "skipped", None, None);
+            }
             return Some("too many scheduled runs at once");
         }
         None
@@ -270,7 +341,12 @@ fn wire(schedule: &Schedule) -> Value {
     let mut wire = serde_json::to_value(schedule).unwrap_or_default();
     // Not `cadence`: that is an input, and a client sending this object back
     // would be handing us prose.
-    wire["cadenceLabel"] = describe(&schedule.cron).into();
+    wire["cadenceLabel"] = match schedule.cron.strip_prefix("on ") {
+        Some("webhook") => "On a webhook".into(),
+        Some("issue") => "On a new issue".into(),
+        Some(issue) => format!("On an issue labelled {}", issue.trim_start_matches("issue ")).into(),
+        None => describe(&schedule.cron).into(),
+    };
     wire["nextRunAt"] = schedule.enabled.then(|| schedule.next_after(Utc::now())).flatten().into();
     wire
 }

@@ -257,6 +257,7 @@ const GROUPS: [(&str, &[&str]); 5] = [
             "terminal-larger",
             "terminal-smaller",
             "terminal-usual",
+            "agents",
             "schedules",
             "settings",
             "computer",
@@ -708,6 +709,13 @@ impl Workspace {
                 "Tell me when an agent is done",
                 None,
                 tells("tells-done", "tellsDone", !replica.mutes_done),
+                &theme,
+            )
+            .into_any_element(),
+            ui::setting(
+                "Only the device I am at",
+                Some("Phones hear of it three minutes later, if you have not looked by then".into()),
+                tells("one-device", "oneDevice", !replica.all_devices),
                 &theme,
             )
             .into_any_element(),

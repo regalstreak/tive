@@ -562,6 +562,13 @@ shell command, it falls under whatever the agent has to ask for before it runs o
 - **Pages** cannot change what an agent reads: scripts of ours run in a world of their own.
   Only `eval` runs in that of the page.
 
+## 5u. Only the device in use makes a noise (`hub/attention.rs`)
+
+Apps say `used {phone?}` every half minute while the user does something there: a computer goes by the system (any app,
+on a Mac) or by its window, a phone by what is tapped in the app. While that is a computer, phones are woken three minutes
+later, and only if the question is still open or the chat still unread. While it is a phone, other apps get `status` with
+`elsewhere` and say nothing. `oneDevice` in the settings turns it off.
+
 ## 5t. All agents at once (`roster` in the core, `roster.rs`)
 
 `roster` sorts the chats of every project into who needs the user, works, is done and unread, or was put away. The
@@ -958,6 +965,12 @@ survives on disk.
 The wire object is round-trippable: the bridge sends `cron` plus a display-only
 `cadenceLabel`, and reads the write-only `cadence`, so an editor can send back
 the object it was given.
+
+- **Waiting for something** instead of a time (`hub/triggers.rs`): `on issue`, `on issue LABEL` and `on webhook` stand
+  where the cron does. Issues are looked for every two minutes, by `gh`. Strangers can open them, so one only counts if
+  someone of the project wrote it, or if it has the label asked for, which strangers cannot give. A webhook is a `POST` to
+  `/hook/<secret>` at the port of the bridge, so only from this computer unless the user leads a tunnel there; the
+  secret starts that one schedule and nothing else. What came along is given as what others wrote.
 
 ## 7. Client contract
 

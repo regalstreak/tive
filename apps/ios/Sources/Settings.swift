@@ -87,6 +87,8 @@ struct SettingsPage: View {
                         Rule(inset: 16)
                         Switch(title: "When an agent is done", detail: "With what it came to", on: Binding { store.tellsDone } set: { store.request("settings_set", ["tellsDone": $0]) })
                         Rule(inset: 16)
+                        Switch(title: "Only the device I am at", detail: "Phones hear of it three minutes later, if you have not looked by then", on: Binding { store.oneDevice } set: { store.request("settings_set", ["oneDevice": $0]) })
+                        Rule(inset: 16)
                         Switch(title: "Quiet hours", detail: "Nothing is told from \(clock(hours[0])) to \(clock(hours[1]))", on: Binding { store.quiet != nil } set: { store.request("settings_set", ["quiet": $0 ? hours as Any : NSNull()]) })
                     }
                     Heading(text: "Dictation")

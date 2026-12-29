@@ -1170,6 +1170,17 @@ pub fn set_icon(png: Option<&[u8]>) {
     unsafe { NSApplication::sharedApplication(main_thread()).setApplicationIconImage(image.as_deref()) };
 }
 
+#[link(name = "CoreGraphics", kind = "framework")]
+unsafe extern "C" {
+    fn CGEventSourceSecondsSinceLastEventType(state: i32, kind: u32) -> f64;
+}
+
+/// Seconds since the user last did anything at this computer, in whichever app.
+pub fn idle() -> Option<f64> {
+    // SAFETY: a question without side effects. The session of the user, and any kind of input.
+    Some(unsafe { CGEventSourceSecondsSinceLastEventType(0, u32::MAX) })
+}
+
 /// The number on the icon in the Dock; none for zero.
 pub fn badge(count: usize) {
     let label = (count > 0).then(|| NSString::from_str(&count.to_string()));

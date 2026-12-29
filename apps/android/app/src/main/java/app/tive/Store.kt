@@ -171,6 +171,7 @@ class Store(val context: Context) {
     /** What all devices tell, and from when to when they tell nothing, in minutes after midnight. */
     var tellsNeeds by mutableStateOf(true)
     var tellsDone by mutableStateOf(true)
+    var oneDevice by mutableStateOf(true)
     var quiet by mutableStateOf<List<Int>?>(null)
     /** The colors of terminals in the dark and in the light, if not the usual ones; and all there are, once asked for. */
     var lookDark by mutableStateOf<TerminalLook?>(null)
@@ -303,8 +304,9 @@ class Store(val context: Context) {
         }
         "settings" -> {
             val (needs, done, hours) = Triple(update.flag("tellsNeeds"), update.flag("tellsDone"), update.read<List<Int>>("quiet"))
+            val one = update.flag("oneDevice")
             val (now, dark, light) = Triple(update.flag("steers"), update.read<TerminalLook>("lookDark"), update.read<TerminalLook>("lookLight"));
-            { steers = now; lookDark = dark; lookLight = light; tellsNeeds = needs; tellsDone = done; quiet = hours }
+            { steers = now; lookDark = dark; lookLight = light; tellsNeeds = needs; tellsDone = done; quiet = hours; oneDevice = one }
         }
         "report" -> {
             val text = update.text("text").orEmpty();

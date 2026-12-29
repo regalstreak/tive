@@ -171,6 +171,23 @@ fn issue(one: &Value) -> Value {
         "at": at.map(|at| at.timestamp_millis()), "task": task})
 }
 
+/// The newest open issues, with who may be trusted: anyone can open one of a public project.
+pub fn latest_issues(root: &Path) -> Outcome<Vec<Value>> {
+    let seen = gh(root, &["api", "repos/{owner}/{repo}/issues?state=open&sort=created&direction=desc&per_page=50"])?;
+    let seen: Vec<Value> = serde_json::from_str(&seen).map_err(|error| error.to_string())?;
+    // GitHub counts pull requests as issues here.
+    let issues = seen.iter().filter(|one| !one["pull_request"].is_object());
+    Ok(issues
+        .map(|one| {
+            let mut told = one.clone();
+            (told["author"], told["url"]) = (one["user"].clone(), one["html_url"].clone());
+            let mut told = issue(&told);
+            told["trusted"] = is_trusted(one).into();
+            told
+        })
+        .collect())
+}
+
 /// Merges it the way the repository usually does.
 pub fn merge(root: &Path, number: u64) -> Outcome<()> {
     let usual = gh(root, &["repo", "view", "--json", "viewerDefaultMergeMethod", "-q", ".viewerDefaultMergeMethod"]);

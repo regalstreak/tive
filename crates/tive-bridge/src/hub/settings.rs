@@ -27,6 +27,8 @@ struct Chosen {
     terminals: crate::shells::Usual,
     /// How long what was closed can be brought back, in seconds.
     undo_for: u64,
+    /// Only the device that the user is at makes a noise, and the phones later if that did not help.
+    one_device: bool,
 }
 
 impl Default for Chosen {
@@ -41,6 +43,7 @@ impl Default for Chosen {
             programs_tell: None,
             terminals: Default::default(),
             undo_for: 60,
+            one_device: true,
         }
     }
 }
@@ -58,12 +61,16 @@ impl Settings {
         Self { file, chosen }
     }
 
+    pub(super) fn one_device(&self) -> bool {
+        self.chosen.one_device
+    }
+
     pub(super) fn wire(&self) -> Value {
         json!({"type": "settings", "steers": self.chosen.steers, "lookDark": self.chosen.look_dark,
             "lookLight": self.chosen.look_light, "tellsDone": self.chosen.tells_done,
             "tellsNeeds": self.chosen.tells_needs, "quiet": self.chosen.quiet,
             "programsTell": self.chosen.programs_tell, "terminals": self.chosen.terminals,
-            "undoFor": self.chosen.undo_for})
+            "undoFor": self.chosen.undo_for, "oneDevice": self.chosen.one_device})
     }
 
     pub(super) fn terminals(&self) -> crate::shells::Usual {
@@ -85,7 +92,14 @@ impl State {
     }
 
     /// Wakes the phones, unless the user wants to hear nothing of that now.
-    pub(super) fn tell_phones(&self, needs: bool, notice: &Value) {
+    /// Or not yet, if they are told of it where they are.
+    pub(super) fn tell_phones(&mut self, needs: bool, notice: &Value) {
+        if !self.holds_for_computer(needs, notice) {
+            self.wake_phones(needs, notice);
+        }
+    }
+
+    pub(super) fn wake_phones(&self, needs: bool, notice: &Value) {
         let chosen = &self.settings.chosen;
         let now = chrono::Timelike::num_seconds_from_midnight(&chrono::Local::now()) / 60;
         let wants = if needs { chosen.tells_needs } else { chosen.tells_done };
@@ -121,7 +135,11 @@ impl State {
                     self.settings.chosen.steers = steers;
                 }
                 let chosen = &mut self.settings.chosen;
-                for (key, tells) in [("tellsDone", &mut chosen.tells_done), ("tellsNeeds", &mut chosen.tells_needs)] {
+                for (key, tells) in [
+                    ("tellsDone", &mut chosen.tells_done),
+                    ("tellsNeeds", &mut chosen.tells_needs),
+                    ("oneDevice", &mut chosen.one_device),
+                ] {
                     *tells = command[key].as_bool().unwrap_or(*tells);
                 }
                 if let Some(seconds) = command["undoFor"].as_u64() {

@@ -2,6 +2,7 @@
 
 mod api;
 mod apps;
+mod attention;
 mod back;
 mod blocks;
 mod board;
@@ -23,6 +24,7 @@ mod saved;
 mod scratch;
 mod secrets;
 mod settings;
+mod triggers;
 mod undo;
 mod updates;
 mod usage;
@@ -139,7 +141,21 @@ pub enum Msg {
     FilesChanged,
     /// Something that was put away until later is due back.
     Later,
+    /// Whether phones have to hear of a chat after all, see `attention.rs`.
+    StillNews(String),
     LookAtPulls,
+    LookAtIssues,
+    /// What is open where schedules wait for an issue: which they are, and with what label.
+    IssuesSeen {
+        schedules: Vec<(String, String)>,
+        issues: Vec<Value>,
+    },
+    /// A request for the address of a schedule, and who waits to hear what came of it.
+    Hooked {
+        secret: String,
+        body: String,
+        answer: tokio::sync::oneshot::Sender<(&'static str, Value)>,
+    },
     LookAtPorts,
     /// By terminal.
     Ports(HashMap<String, Vec<u16>>),
@@ -687,6 +703,8 @@ struct State {
     used: usage::Usage,
     settings: settings::Settings,
     secrets: secrets::Secrets,
+    attention: attention::Attention,
+    triggers: triggers::Triggers,
     /// Pages of projects, for the browser.
     sites: crate::site::Sites,
     plugins: crate::plugins::Plugins,
@@ -817,6 +835,8 @@ pub async fn run(config: Config) -> anyhow::Result<()> {
         used: usage::Usage::load(config.state_dir.join("usage.json")),
         settings,
         secrets: secrets::Secrets::default(),
+        attention: attention::Attention::default(),
+        triggers: triggers::Triggers::load(config.state_dir.join("triggers.json")),
         pages: crate::pages::Pages::new(&config.state_dir, hub.clone()),
         sites: crate::site::Sites::load(&config.state_dir),
         plugins: crate::plugins::Plugins::load(&config.state_dir, hub.clone()),
@@ -975,7 +995,7 @@ impl State {
                 self.send(id, &self.used.wire());
                 self.send(id, &self.saved_tabs.wire());
                 self.send(id, &self.updates_wire());
-                self.send(id, &json!({"type": "schedules", "schedules": self.schedules.wire()}));
+                self.send(id, &json!({"type": "schedules", "schedules": self.schedules.wire(self.config.port)}));
                 self.send(id, &self.pages.wire());
                 self.send(id, &self.plugins.wire());
                 self.send(id, &self.plugins.views());
@@ -992,6 +1012,7 @@ impl State {
                 self.board.forget(conn);
                 self.keys.forget(conn);
                 self.secrets_left(conn);
+                self.attention_left(conn);
             }
             Msg::Held(Some(frame)) => self.held(&frame),
             Msg::Holding(link, held) => {
@@ -1215,8 +1236,9 @@ impl State {
             Msg::ScheduleTick => {
                 if self.lock.held {
                     for id in self.schedules.take_due() {
-                        self.run_schedule(&id, Reason::Due);
+                        self.run_schedule(&id, Reason::Due, None);
                     }
+                    self.watch_triggers();
                 }
             }
             Msg::PrepareSearch => {
@@ -1228,6 +1250,10 @@ impl State {
                 self.board_sweep();
                 self.shells.save_output();
             }
+            Msg::LookAtIssues => self.look_at_issues(),
+            Msg::IssuesSeen { schedules, issues } => self.issues_seen(schedules, &issues),
+            Msg::Hooked { secret, body, answer } => drop(answer.send(self.hooked(&secret, &body))),
+            Msg::StillNews(sid) => self.still_news(&sid),
             Msg::EventsTick => self.events_poll(),
             Msg::BoardTick => self.board_poll(),
         }
@@ -1605,7 +1631,7 @@ impl State {
             status["name"] = session.title().unwrap_or("Chat").into();
             status["snippet"] = session.outcome().into();
         }
-        self.broadcast(&status);
+        self.broadcast_news(&status);
         if has_news {
             self.has_news(sid, done);
         }
@@ -3376,16 +3402,20 @@ impl State {
 
     // --- schedules ---
 
-    fn run_schedule(&mut self, id: &str, reason: Reason) -> Value {
+    /// `more` is what it was waiting for, to be told below its prompt.
+    fn run_schedule(&mut self, id: &str, reason: Reason, more: Option<&str>) -> Value {
         let sessions = &self.sessions;
         let busy = |sid: &str| sessions.get(sid).is_some_and(|s| s.busy);
         if let Some(why) = self.schedules.refusal(id, reason, busy) {
-            if reason == Reason::Due {
+            if reason != Reason::Manual {
                 self.broadcast_schedules();
             }
             return json!({"skipped": why});
         }
-        let Some(schedule) = self.schedules.get(id).cloned() else { return Value::Null };
+        let Some(mut schedule) = self.schedules.get(id).cloned() else { return Value::Null };
+        if let Some(more) = more {
+            schedule.prompt += &format!("\n\n{more}");
+        }
         let sid = uuid::Uuid::new_v4().to_string();
         let folder = schedule.cwd.as_ref().map_or_else(|| self.config.cwd.clone(), PathBuf::from);
         let trusted = self.is_trusted(&folder);
@@ -3431,7 +3461,7 @@ impl State {
     }
 
     fn broadcast_schedules(&self) {
-        self.broadcast(&json!({"type": "schedules", "schedules": self.schedules.wire()}));
+        self.broadcast(&json!({"type": "schedules", "schedules": self.schedules.wire(self.config.port)}));
     }
 
     fn prompt(&mut self, sid: &str, id: &str, message: &str, images: Vec<Value>) -> bool {
@@ -3529,6 +3559,7 @@ impl State {
             || self.settings_command(conn, &command)
             || self.secret_command(conn, &command)
             || self.roster_command(conn, &command)
+            || self.used_command(conn, &command)
         {
             return;
         }
@@ -4437,13 +4468,17 @@ impl State {
                 self.send(conn, &list);
             }
             "list_schedules" => {
-                self.send(conn, &json!({"type": "schedules", "id": id, "schedules": self.schedules.wire()}));
+                self.send(
+                    conn,
+                    &json!({"type": "schedules", "id": id, "schedules": self.schedules.wire(self.config.port)}),
+                );
             }
             "save_schedule" => {
                 let input = command.get("schedule").unwrap_or(&command);
                 match self.schedules.put(input) {
                     Ok(schedule) => {
                         self.broadcast_schedules();
+                        self.watch_triggers();
                         self.send(conn, &json!({"type": "schedule_saved", "id": id, "schedule": schedule}));
                     }
                     Err(problem) => self.send(conn, &error(&problem.to_string())),
@@ -4462,7 +4497,7 @@ impl State {
                 if self.schedules.get(schedule).is_none() {
                     return self.send(conn, &error("no such schedule"));
                 }
-                let mut ran = self.run_schedule(schedule, Reason::Manual);
+                let mut ran = self.run_schedule(schedule, Reason::Manual, None);
                 ran["type"] = "schedule_ran".into();
                 ran["id"] = id.clone();
                 ran["scheduleId"] = schedule.into();

@@ -82,3 +82,66 @@ fn what_is_typed_is_what_comes_next() {
     assert_eq!(text(&said["msg"], "text"), "and again");
     app.wait_done(at, &sid);
 }
+
+/// Stands in for `tive-push`: says when a phone is woken.
+fn pushes() -> (String, std::sync::mpsc::Receiver<()>) {
+    use std::io::{Read as _, Write as _};
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = format!("http://{}", listener.local_addr().unwrap());
+    let (sender, woken) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        for stream in listener.incoming() {
+            let mut stream = stream.unwrap();
+            stream.read(&mut [0; 4096]).ok();
+            stream.write_all(b"HTTP/1.1 204 No Content\r\nConnection: close\r\n\r\n").ok();
+            sender.send(()).ok();
+        }
+    });
+    (address, woken)
+}
+
+#[test]
+fn only_the_device_in_use_is_told_and_phones_later_if_nobody_looked() {
+    if !fake() {
+        return;
+    }
+    use base64::Engine as _;
+    use std::time::Duration;
+    let (push, woken) = pushes();
+    let mut bridge = Bridge::start_with(vec![("TIVE_PUSH_URL".into(), push), ("TIVE_PHONES_MS".into(), "1500".into())]);
+    bridge.kill();
+    let key = base64::prelude::BASE64_STANDARD.encode([7; 32]);
+    let phone = json!([{"id": "p", "name": "Pixel", "pairedAt": 1, "push": {"token": "t", "key": key}}]);
+    std::fs::write(bridge.dir.join("state/devices.json"), phone.to_string()).unwrap();
+    bridge.launch();
+    let mut app = bridge.connect();
+    let ask = |app: &mut support::Client| {
+        let (sid, _) = app.new_chat(&bridge.project("a"));
+        let from = app.prompt(&sid, "ASK", &uuid::Uuid::new_v4().to_string());
+        let dialog = asked(app, &sid, from);
+        (sid, dialog, from)
+    };
+    let soon = Duration::from_millis(900);
+    // The one that is answered also gets done, which is another story.
+    app.send(json!({"type": "settings_set", "tellsDone": false}));
+    // Nobody is at the computer.
+    ask(&mut app);
+    woken.recv_timeout(Duration::from_secs(5)).expect("the phone is told");
+    // Someone is, and answers there.
+    app.send(json!({"type": "used"}));
+    let (sid, dialog, _) = ask(&mut app);
+    app.send(json!({"type": "ui_response", "sid": sid, "id": dialog["id"], "value": dialog["options"][0]}));
+    // Or does not.
+    let (_, _, _) = ask(&mut app);
+    assert!(woken.recv_timeout(soon).is_err(), "too early");
+    woken.recv_timeout(Duration::from_secs(5)).expect("the phone is told of the one that still waits");
+    assert!(woken.recv_timeout(soon).is_err(), "but not of the one that was answered");
+    // On the phone, the computer keeps quiet.
+    let mut held = bridge.connect();
+    held.send(json!({"type": "used", "phone": true}));
+    held.listen(Duration::from_millis(200));
+    let (sid, _, from) = ask(&mut app);
+    let is_it = |f: &Value| f["type"] == "status" && f["sid"] == *sid && f["blocked"] == true;
+    assert_eq!(app.wait(from, "its status", is_it)["elsewhere"], true);
+    assert!(held.wait(0, "its status", is_it)["elsewhere"].is_null());
+}

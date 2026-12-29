@@ -96,6 +96,10 @@ fun SettingsPage(store: Store, nav: Navigator, askToNotify: () -> Unit, onBack: 
                 Rule(16.dp)
                 Line("When an agent is done") { Toggle(store.tellsDone, "When an agent is done") { set("tellsDone", JsonPrimitive(!store.tellsDone)) } }
                 Rule(16.dp)
+                Line("Only the device I am at", "Phones hear of it three minutes later, if you have not looked by then") {
+                    Toggle(store.oneDevice, "Only the device I am at") { set("oneDevice", JsonPrimitive(!store.oneDevice)) }
+                }
+                Rule(16.dp)
                 val hours = store.quiet ?: listOf(22 * 60, 7 * 60)
                 fun clock(at: Int) = "%d:%02d".format(at / 60, at % 60)
                 Line("Quiet hours", "Nothing is told from ${clock(hours[0])} to ${clock(hours[1])}") {

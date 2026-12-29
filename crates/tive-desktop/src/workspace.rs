@@ -428,6 +428,9 @@ impl Workspace {
         if this.is_first_start() {
             this.install_bridge(window, cx);
         }
+        if this.is_first && std::env::var_os("TIVE_BACKGROUND").is_none() {
+            this.says_when_used(window, cx);
+        }
         let looking = cx.background_executor().spawn(async { crate::service::newer_version() });
         cx.spawn(async move |this, cx| {
             let newer = looking.await;
@@ -663,6 +666,27 @@ impl Workspace {
                 actions: asks.map(|asks| notice_buttons(&asks)).unwrap_or_default(),
             });
         }
+    }
+
+    /// Tells the bridge while someone is at this computer, so that phones do not make a noise
+    /// as well. In any app where the system knows that, as notices show over all of them.
+    fn says_when_used(&self, window: &mut Window, cx: &mut Context<Self>) {
+        const EVERY: Duration = Duration::from_secs(30);
+        cx.spawn_in(window, async move |this, cx| {
+            loop {
+                let there = this.update_in(cx, |this, window, cx| {
+                    let is_used = crate::mac::idle().map_or(window.is_window_active(), |idle| idle < 60.);
+                    if is_used && cx.global::<Prefs>().notifications {
+                        this.request_home(json!({"type": "used"}));
+                    }
+                });
+                if there.is_err() {
+                    return;
+                }
+                cx.background_executor().timer(EVERY).await;
+            }
+        })
+        .detach();
     }
 
     /// What was pressed in a notice. The bridge takes it only while that question is open.

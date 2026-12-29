@@ -13,12 +13,14 @@ use crate::theme::Theme;
 use crate::ui::{self, Reachable as _};
 use crate::workspace::Workspace;
 
-const PRESETS: [(&str, &str); 5] = [
+const PRESETS: [(&str, &str); 7] = [
     ("Every 30 minutes", "30m"),
     ("Hourly", "1h"),
     ("Daily at 9", "daily@09:00"),
     ("Weekdays at 9", "weekdays@09:00"),
     ("Mondays at 9", "mon@09:00"),
+    ("On a new issue", "on issue"),
+    ("On a webhook", "on webhook"),
 ];
 
 pub struct ScheduleForm {
@@ -54,7 +56,7 @@ impl Workspace {
             id: schedule.map(|s| s.id.clone()),
             name,
             prompt: cx.new(|cx| TextInput::new("What should the agent do?", &prompt, cx).multiline()),
-            when: cx.new(|cx| TextInput::new("daily@09:00, 2h, or cron like 0 9 * * 1-5", &when, cx)),
+            when: cx.new(|cx| TextInput::new("daily@09:00, 2h, 0 9 * * 1-5, or on issue bug", &when, cx)),
             cwd,
             model: schedule.and_then(|s| s.model.clone()),
             enabled: schedule.is_none_or(|s| s.enabled),
@@ -216,7 +218,16 @@ impl Workspace {
             .items_center()
             .when(!deleting, |d| d.invisible().group_hover("schedule", |s| s.visible()))
             .when(!deleting, |d| {
-                d.children(last.map(|sid| {
+                d.children(s.address.clone().map(|address| {
+                    tool("address", "copy", "Copy the address that starts it").on_click(cx.listener(
+                        move |this, _, _, cx| {
+                            cx.stop_propagation();
+                            cx.write_to_clipboard(gpui::ClipboardItem::new_string(address.clone()));
+                            this.show_toast("Copied. A POST to it starts the agent, from this computer".into(), cx);
+                        },
+                    ))
+                }))
+                .children(last.map(|sid| {
                     tool("last", "chat", "Open the last run").on_click(cx.listener(move |this, _, window, cx| {
                         cx.stop_propagation();
                         this.open(&sid, window, cx);

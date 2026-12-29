@@ -46,6 +46,7 @@ enum Mark: Int { case blocked, working, unseen }
     /// What all devices tell, and from when to when they tell nothing, in minutes after midnight.
     private(set) var tellsNeeds = true
     private(set) var tellsDone = true
+    private(set) var oneDevice = true
     private(set) var quiet: [Int]?
     /// The colors of terminals in the dark and in the light, if not the usual ones; and all there are, once asked for.
     private(set) var lookDark: Look?
@@ -233,8 +234,8 @@ enum Mark: Int { case blocked, working, unseen }
             }
         case "settings":
             let now = u["steers"].flag, dark = Look(u["lookDark"]), light = Look(u["lookLight"])
-            let needs = u["tellsNeeds"].flag, done = u["tellsDone"].flag, hours = u["quiet"].isThere ? u["quiet"].list.map(\.int) : nil
-            return { [self] in (steers, lookDark, lookLight) = (now, dark, light); (tellsNeeds, tellsDone, quiet) = (needs, done, hours) }
+            let one = u["oneDevice"].flag, needs = u["tellsNeeds"].flag, done = u["tellsDone"].flag, hours = u["quiet"].isThere ? u["quiet"].list.map(\.int) : nil
+            return { [self] in (steers, lookDark, lookLight) = (now, dark, light); (tellsNeeds, tellsDone, quiet, oneDevice) = (needs, done, hours, one) }
         case "report":
             let text = u["text"].str
             return { [self] in UIPasteboard.general.string = text; toast = "Copied. Read it before you send it to someone" }

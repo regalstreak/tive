@@ -90,6 +90,11 @@ pub fn set_icon(_: Option<&[u8]>) {}
 /// Text fields are ours here, so all keys come by us anyway.
 pub fn keys_first(_: crate::key_file::KeyFile) {}
 
+/// Nothing here says when the user last did something.
+pub fn idle() -> Option<f64> {
+    None
+}
+
 /// There is no such number on the icon here.
 pub fn badge(_: usize) {}
 

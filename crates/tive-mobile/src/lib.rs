@@ -90,6 +90,8 @@ struct State {
     others_last: Value,
     /// The app is on screen.
     is_seen: bool,
+    /// When the computer last heard that the user does something here.
+    used: Option<std::time::Instant>,
     /// Answers that were tapped on a notification, by what they were asked as.
     answers: HashMap<String, std::sync::mpsc::Sender<Value>>,
 }
@@ -546,7 +548,7 @@ impl App {
             // The app left the screen, after which it can end at any time.
             "keep" => {
                 let mut state = self.lock();
-                state.is_seen = false;
+                (state.is_seen, state.used) = (false, None);
                 state.leave_others();
                 drop(state);
                 let app = self.clone();
@@ -694,6 +696,12 @@ impl App {
         let model = Model::deserialize(&call["model"]).ok();
         let mut state = self.lock();
         state.gone &= text("do") != "open";
+        // Then computers make no noise; see `attention.rs` in the bridge.
+        let is_news = state.used.is_none_or(|at| at.elapsed() > std::time::Duration::from_secs(40));
+        if state.is_seen && state.replica.connected && is_news {
+            state.used = Some(std::time::Instant::now());
+            state.replica.request(json!({"type": "used", "phone": true}));
+        }
         if matches!(text("do"), "open" | "new" | "branch") {
             self.keep_chat(&state);
         }

@@ -679,6 +679,8 @@ pub struct Schedule {
     pub prompt: String,
     pub cron: String,
     pub cadence_label: String,
+    /// Where it can be started from, if it waits for that.
+    pub address: Option<String>,
     pub cwd: Option<String>,
     pub model: Option<Model>,
     pub enabled: bool,
@@ -1226,6 +1228,8 @@ pub struct Replica {
     pub look_light: Option<Look>,
     /// The user does not want to be told that an agent is done, or that one needs them, and nothing in the quiet.
     pub mutes_done: bool,
+    /// Every device makes a noise, also those the user is not at.
+    pub all_devices: bool,
     pub mutes_needs: bool,
     pub quiet: Option<[u16; 2]>,
     /// Whether programs in terminals may send notices. None until the user has said so.
@@ -1778,6 +1782,7 @@ impl Replica {
                 (self.look_dark, self.look_light) = (look("lookDark"), look("lookLight"));
                 (self.mutes_done, self.mutes_needs) = (frame["tellsDone"] == false, frame["tellsNeeds"] == false);
                 self.quiet = parse(&frame["quiet"]);
+                self.all_devices = frame["oneDevice"] == false;
                 self.programs_tell = parse(&frame["programsTell"]);
                 self.usual_terminal = parse(&frame["terminals"]);
                 self.undo_for = parse(&frame["undoFor"]);
@@ -1996,10 +2001,12 @@ impl Replica {
     fn status(&mut self, frame: &Value) -> Vec<Change> {
         let sid: String = parse(&frame["sid"]);
         let busy = frame["busy"] == true;
+        // Not of a chat that is to be quiet, nor here while the user is at the phone.
+        let tells = frame["muted"] != true && frame["elsewhere"] != true;
         let mut changes = Vec::new();
         if let Some(row) = self.sessions.iter_mut().find(|s| s.sid == sid) {
             row.busy = busy;
-            let needs = frame["blocked"] == true && !row.blocked && frame["muted"] != true;
+            let needs = frame["blocked"] == true && !row.blocked && tells;
             row.blocked = frame["blocked"] == true;
             if needs {
                 let what = parse(&frame["activity"]);
@@ -2021,7 +2028,7 @@ impl Replica {
             }
             changes.push(Change::Sessions);
         }
-        if frame["done"] == true && frame["muted"] != true {
+        if frame["done"] == true && tells {
             changes.push(Change::Done { title: parse(&frame["name"]), snippet: parse(&frame["snippet"]), sid });
         }
         changes

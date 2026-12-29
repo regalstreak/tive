@@ -28,6 +28,7 @@ import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 
 private val PRESETS = listOf(
+    "On a new issue" to "on issue",
     "Every 30 minutes" to "30m",
     "Hourly" to "1h",
     "Daily at 9" to "daily@09:00",

@@ -175,7 +175,7 @@ fn dressed(part: &Value) -> Value {
 fn settings(replica: &Replica) -> Value {
     let look = |look: &Option<tive_core::look::Look>| look.as_ref().map(tive_core::look::Look::made_readable);
     json!({"t": "settings", "steers": !replica.waits, "lookDark": look(&replica.look_dark),
-        "lookLight": look(&replica.look_light), "tellsDone": !replica.mutes_done, "tellsNeeds": !replica.mutes_needs,
+        "lookLight": look(&replica.look_light), "tellsDone": !replica.mutes_done, "oneDevice": !replica.all_devices, "tellsNeeds": !replica.mutes_needs,
         "quiet": replica.quiet})
 }
 
