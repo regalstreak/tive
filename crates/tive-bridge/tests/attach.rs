@@ -88,7 +88,8 @@ fn new_sid() -> String {
 
 /// The id of a process that has ended.
 fn dead_pid() -> u32 {
-    let mut child = std::process::Command::new("true").spawn().unwrap();
+    let (program, args): (_, &[&str]) = if cfg!(windows) { ("cmd", &["/c", "exit"]) } else { ("true", &[]) };
+    let mut child = std::process::Command::new(program).args(args).spawn().unwrap();
     child.wait().unwrap();
     child.id()
 }
@@ -208,7 +209,9 @@ fn a_chat_belongs_to_one_live_terminal() {
     let bridge = Bridge::start();
     let mut app = bridge.connect();
     let sid = new_sid();
-    let (me, someone_else) = (std::process::id(), std::os::unix::process::parent_id());
+    // Any other program that runs, such as the bridge.
+    let lock: Value = serde_json::from_slice(&std::fs::read(bridge.dir.join("state/bridge.lock")).unwrap()).unwrap();
+    let (me, someone_else) = (std::process::id(), lock["pid"].as_u64().unwrap() as u32);
 
     let mut dead = Terminal::attach(&bridge, &sid, dead_pid());
     let mut first = Terminal::attach(&bridge, &sid, me);

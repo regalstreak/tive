@@ -56,7 +56,7 @@ What an agent starts to keep running, such as a development server, is a termina
 
 Settings, Devices, **Show code**: scan it with Tive on the phone, or paste the link on another computer. A computer you reach by `ssh`
 needs only its address. Devices speak to each other directly where they can, and always encrypted. Whatever is connected can do
-all that you can, so connect only what is yours.
+all that you can, unless you choose beside its name that it may only chat, or only look. So connect only what is yours.
 
 ## Make it yours
 
