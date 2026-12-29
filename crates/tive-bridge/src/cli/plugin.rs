@@ -123,6 +123,110 @@ pub async fn run(mut bridge: Bridge, mut words: Words, out: &Out) -> anyhow::Res
             out.value(&json!({"id": view["id"], "text": said["text"]}));
             out.line(said["text"].as_str().unwrap_or_default());
         }
+        // --- those of others ---
+        "find" => {
+            let wanted = words.rest().to_lowercase();
+            let there = bridge.ask("plugin_gallery", json!({"now": true})).await?;
+            let is_it = |one: &&Value| {
+                let said = ["id", "name", "description", "by"].map(|key| one[key].as_str().unwrap_or_default());
+                wanted.split_whitespace().all(|word| said.iter().any(|said| said.to_lowercase().contains(word)))
+            };
+            let found: Vec<_> = there["plugins"].as_array().into_iter().flatten().filter(is_it).cloned().collect();
+            out.value(&json!({"plugins": found}));
+            for one in &found {
+                let of = |key: &str| plain(one[key].as_str().unwrap_or_default());
+                let there = if one["there"] == true { "  (you have it)" } else { "" };
+                let from = if of("from").is_empty() { "Tive".to_owned() } else { of("from") };
+                out.line(format!("{}  {}  ·  {from}{there}", of("id"), of("description")));
+            }
+            if found.is_empty() {
+                out.line("Nothing of the kind. One from elsewhere: tive block add ADDRESS");
+            }
+        }
+        "add" => {
+            let (path, name) = (words.option("--path")?, words.option("--as")?);
+            let from = words.next("where it is: an address, a folder, an archive, or a name from `tive block find`")?;
+            let there = bridge.ask("plugin_gallery", json!({})).await?;
+            let is_known = there["plugins"].as_array().into_iter().flatten().any(|one| one["id"] == *from);
+            if is_known && path.is_none() && name.is_none() {
+                bridge.ask("plugin_get", json!({"plugin": from})).await?;
+                out.value(&json!({"plugin": from}));
+                out.line(format!("Got {from}. Show it with: tive block open {from}"));
+                return Ok(());
+            }
+            // Of the folder one is in, which the bridge does not know.
+            let whole = if cfg!(windows) { std::path::absolute(&from) } else { std::fs::canonicalize(&from) };
+            let here = whole.ok().filter(|here| here.exists());
+            let from = here.map_or(from, |here| here.to_string_lossy().into_owned());
+            let made = bridge.ask("plugin_add", json!({"from": from, "path": path, "as": name})).await?;
+            out.value(&made);
+            let of = |key: &str| plain(made[key].as_str().unwrap_or_default());
+            out.line(format!("Added {} as {}. {}", of("name"), of("plugin"), of("asks")));
+            out.line("It does not run until the user allows it, in Tive.");
+        }
+        "update" => {
+            let anyway = words.flag("--anyway");
+            let mut names: Vec<_> = words.0.drain(..).collect();
+            if names.is_empty() {
+                bridge.ask("plugin_gallery", json!({"now": true})).await?;
+                let all = bridge.ask("plugins", json!({})).await?;
+                let newer = all["plugins"].as_array().into_iter().flatten().filter(|one| one["newer"] == true);
+                names = newer.filter_map(|one| Some(one["id"].as_str()?.to_owned())).collect();
+                if names.is_empty() {
+                    out.line("All blocks are the newest there are");
+                }
+            }
+            let (mut done, mut failed) = (Vec::new(), None);
+            for name in names {
+                match bridge.ask("plugin_update", json!({"plugin": name, "anyway": anyway})).await {
+                    Ok(told) if told["new"] == true => {
+                        out.line(format!("{name} is the newest now. Back to the one before: tive block back {name}"));
+                        done.push(name);
+                    }
+                    Ok(_) => out.line(format!("{name} is the newest already")),
+                    // The others can still be done.
+                    Err(why) => {
+                        eprintln!("{name}: {why:#}");
+                        failed = Some(
+                            Failure::new(Code::BadRequest, format!("{name} was not updated"))
+                                .with_next("with --anyway it is, and `tive block back` brings back what you have now"),
+                        );
+                    }
+                }
+            }
+            out.value(&json!({"updated": done}));
+            if let Some(failed) = failed {
+                return Err(failed.into());
+            }
+        }
+        "back" => {
+            let name = words.next("which block")?;
+            bridge.ask("plugin_back", json!({"plugin": name})).await?;
+            out.line(format!("{name} is as it was before. The same again undoes this"));
+        }
+        "remove" => {
+            let name = words.next("which block")?;
+            bridge.ask("plugin_remove", json!({"plugin": name})).await?;
+            out.line(format!("{name} is in the trash. What it kept is still there"));
+        }
+        "pack" => {
+            let to = words.option("--to")?;
+            let to = to.map(|to| std::path::absolute(&to).map_or(to, |to| to.to_string_lossy().into_owned()));
+            let name = words.next("which block")?;
+            let made = bridge.ask("plugin_pack", json!({"plugin": name, "to": to})).await?;
+            out.value(&json!({"path": made["path"]}));
+            out.line(made["path"].as_str().unwrap_or_default());
+        }
+        "lists" => {
+            let (add, remove) = (words.option("--add")?, words.option("--remove")?);
+            let told = bridge.ask("plugin_list", json!({"add": add, "remove": remove})).await?;
+            out.value(&json!({"lists": told["lists"]}));
+            let lists: Vec<_> = told["lists"].as_array().into_iter().flatten().filter_map(Value::as_str).collect();
+            lists.iter().for_each(|list| out.line(plain(list)));
+            if lists.is_empty() {
+                out.line("None. Whoever keeps one tells you its address: tive block lists --add ADDRESS");
+            }
+        }
         "log" => {
             let all = words.flag("--all");
             let name = words.next("which plugin")?;

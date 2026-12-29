@@ -35,6 +35,8 @@ pub enum Offer {
     Fix(String, String),
     /// One of ours that is not there yet.
     Get(String),
+    /// One of others, from an address.
+    Add(String),
     Make,
 }
 
@@ -140,6 +142,19 @@ impl Workspace {
         all
     }
 
+    /// What was typed at the + is where a block of others lies, as far as one can tell.
+    pub fn offer_of(typed: &str) -> Option<Item> {
+        let typed = typed.trim();
+        let is_place = typed.contains('/') && !typed.contains(char::is_whitespace) && typed.len() > 3;
+        is_place.then(|| Item {
+            label: format!("Get {typed}"),
+            detail: "Made by someone else. You are told what it may do before it runs".into(),
+            icon: Some("download"),
+            current: false,
+            choice: Choice::Offer(Offer::Add(typed.to_owned())),
+        })
+    }
+
     pub fn take_offer(&mut self, offer: Offer, window: &mut Window, cx: &mut Context<Self>) {
         self.page = Page::Chat;
         match offer {
@@ -181,13 +196,17 @@ impl Workspace {
                 self.request(json!({"type": "plugin_get", "plugin": kind}), cx);
             }
             Offer::Fix(kind, why) => self.compose(&format!("Fix the Tive block “{kind}”: {why}"), window, cx),
+            Offer::Add(from) => {
+                self.show_toast("Getting it…".into(), cx);
+                self.request(json!({"type": "plugin_add", "from": from}), cx);
+            }
             Offer::Make => self.compose("Make a Tive block (see `tive block guide`) that shows ", window, cx),
         }
         cx.notify();
     }
 
     /// All of what it may do, which a line in a list may cut off.
-    fn ask_to_allow(&mut self, kind: &str, window: &mut Window, cx: &mut Context<Self>) {
+    pub fn ask_to_allow(&mut self, kind: &str, window: &mut Window, cx: &mut Context<Self>) {
         let plugins = &self.transcript.read(cx).replica.plugins;
         let Some(plugin) = plugins.iter().find(|one| one.id == kind) else { return };
         let (yes, question) = (plugin.allowed(), format!("Let “{}” run?", plugin.name));

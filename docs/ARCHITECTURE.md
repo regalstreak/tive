@@ -1010,6 +1010,11 @@ author needs. What matters elsewhere:
   open it with the system's program.
 - **Our own have no other way in.** Files and Viewer are processes of the bridge's own program
   (`tive-bridge plugin files`), which speak the same protocol.
+- **Blocks of others** (`gallery.rs`) come from git, a folder, a zip, or a list that somebody keeps (`plugin_list`: JSON with `blocks`, each with
+  `id`, `name`, `description`, `icon`, `by`, `from`, `path` and the `commit` that is got, whatever its author does later). They are only
+  files until the user allows them: no hook, link or install script of theirs does anything. `.tive-source.json` says where one came from and what
+  its files were, so an update never takes away what was changed here without saying so, and keeps the one before (`plugins-before`). After one,
+  a block that can do everything has to be allowed again; one that is held to `may` goes on. Lists are not signed yet.
 - **A program that knows nothing of Tive can be one** (`terminal` instead of `run` in `plugin.json`): `open_any` starts it with
   `terminal_new`, once for each project, and answers `terminal` in place of `view`. It may do all that the user can, so its line is
   told before the user agrees, and nothing runs until then. The path of a file it opens is quoted, or refused if a shell could take it for more.

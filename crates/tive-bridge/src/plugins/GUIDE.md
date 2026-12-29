@@ -360,6 +360,13 @@ What a plugin can do for the user, it can do for you: `tive block kinds` says wh
 `tive block call NAME METHOD '{"title": "Fix the login"}'` calls a method and prints what it returns, and
 `tive open FILE` shows a file to the user. Do not read a view with `look` for data that a method gives.
 
+## Giving it to others
+
+Put its folder into a git repository, by itself or beside others, and tell them `tive block add ada/blocks/clock` (GitHub), or any git address with
+`--path clock`. `tive block pack clock` makes a zip that can be added as well. They are told what it `may` do, and allow it once. When you push
+something newer, their Tive offers it. So raise `version`, say what it needs in `description`, and ask for as little in `may` as it can do with.
+What a person has from others: `tive block find`, `add`, `update`, `back` and `remove`.
+
 ## Without a kit
 
 A program in any language gets lines of JSON-RPC 2.0 on stdin and writes some to stdout. stderr is the log.

@@ -60,6 +60,11 @@ pub struct Plugin {
     pub terminal: Option<String>,
     /// Why that cannot run here.
     pub lacks: Option<String>,
+    /// Where it was got, if that was not from Tive, and whether there is something newer there.
+    pub from: Option<String>,
+    pub newer: bool,
+    /// The one before the last update is still there.
+    pub before: bool,
     /// It is in the folder of the user already. Only of those one can get.
     pub there: bool,
 }

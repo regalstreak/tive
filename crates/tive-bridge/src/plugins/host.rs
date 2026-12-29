@@ -18,6 +18,7 @@ use tokio::io::{AsyncBufReadExt as _, AsyncRead, AsyncReadExt as _, AsyncWriteEx
 use tokio::sync::mpsc::{UnboundedSender, unbounded_channel};
 use tokio::sync::oneshot;
 
+use super::gallery::{self, Address, Entry};
 use super::health::{self, Health};
 use super::shared::{How, Shelf};
 use super::{kit, manifest, may, own, parts, shared};
@@ -147,6 +148,8 @@ struct Settings {
     off: BTreeSet<String>,
     /// By ending. `tive` is what the apps show by themselves.
     openers: BTreeMap<String, String>,
+    /// Addresses of lists of blocks that the user wants to choose from.
+    lists: Vec<String>,
 }
 
 struct Waits {
@@ -165,6 +168,10 @@ struct State {
     closed: Vec<(Instant, String, View)>,
     settings: Settings,
     projects: BTreeSet<PathBuf>,
+    /// What those lists had when they were last read, and what there is something newer of.
+    listed: Vec<Entry>,
+    newer: BTreeSet<String>,
+    looked: Option<Instant>,
     waiting: HashMap<u64, Waits>,
     /// Questions of plugins to the hub.
     asked: HashMap<String, oneshot::Sender<Value>>,
@@ -195,6 +202,39 @@ pub struct Ask {
     pub is_trusted: bool,
     pub by: Option<String>,
     pub command: Value,
+}
+
+/// So long what others have is not asked for again by itself.
+const LOOK_AGAIN: Duration = Duration::from_secs(3600);
+const LARGEST_LIST: usize = 4 << 20;
+
+/// Work with files and other programs, away from what answers everybody.
+async fn blocking<T: Send + 'static>(work: impl FnOnce() -> anyhow::Result<T> + Send + 'static) -> Result<T, String> {
+    let done = tokio::task::spawn_blocking(work).await.map_err(|why| why.to_string())?;
+    done.map_err(|why| format!("{why:#}"))
+}
+
+/// A list of blocks that somebody keeps on the web.
+async fn read_list(address: &str) -> Result<Vec<Entry>, String> {
+    if !address.starts_with("https://") {
+        return Err("a list has an address that starts with https://".into());
+    }
+    let http = crate::speech::http().map_err(|why| why.to_string())?;
+    let read = async {
+        let mut answer = http.get(address).send().await?.error_for_status()?;
+        let mut body = Vec::new();
+        while let Some(piece) = answer.chunk().await? {
+            anyhow::ensure!(body.len() + piece.len() <= LARGEST_LIST, "it is too large");
+            body.extend_from_slice(&piece);
+        }
+        anyhow::Ok(serde_json::from_slice::<Value>(&body)?)
+    };
+    let read = tokio::time::timeout(Duration::from_secs(20), read).await.map_err(|_| "it does not answer")?;
+    let list = read.map_err(|why| format!("it is no list of blocks: {why:#}"))?;
+    if !list["blocks"].is_array() {
+        return Err("it is no list of blocks".into());
+    }
+    Ok(gallery::entries(&list))
 }
 
 const IN_TERMINAL: &str = "it is a program in a terminal, and has no view to look at";
@@ -318,6 +358,13 @@ impl State {
             }
             wire["problem"] = json!(plugin.manifest.as_ref().err().or(plugin.problem.as_ref()));
             wire["folder"] = json!(plugin.folder);
+            if let Some(place) = plugin.folder.as_deref().filter(|_| plugin.place == Place::User) {
+                let source = gallery::source(place);
+                let is_ours = source.as_ref().is_none_or(|source| source.address.from == gallery::OURS);
+                wire["from"] = json!(source.map(|source| source.address.says()).filter(|_| !is_ours));
+                wire["newer"] = (self.newer.contains(id) || (is_ours && kit::is_old(place, id))).into();
+                wire["before"] = place.parent().is_some_and(|all| gallery::has_before(all, id)).into();
+            }
             wire["place"] = match &plugin.place {
                 Place::Own => "tive".into(),
                 Place::User => "user".into(),
@@ -1836,6 +1883,106 @@ impl Plugins {
         Ok(frame)
     }
 
+    // --- blocks of others ---
+
+    /// What there is to get: ours, and what is in the lists of the user.
+    fn gallery(&self) -> Value {
+        let folder = self.folder();
+        let mut all = kit::all(&folder);
+        let state = self.lock();
+        let ours: BTreeSet<_> = all.iter().map(|one| text(one, "id").to_owned()).collect();
+        all.extend(state.listed.iter().filter(|one| !ours.contains(&one.id)).map(|one| {
+            json!({"id": one.id, "name": one.name, "description": one.description, "icon": one.icon, "by": one.by,
+                "version": one.version, "from": one.address.says(), "there": folder.join(&one.id).exists()})
+        }));
+        json!({"type": "plugin_gallery", "plugins": all, "lists": state.settings.lists})
+    }
+
+    /// Reads the lists, and asks where blocks came from whether there is something newer.
+    async fn look_around(&self) {
+        let (lists, got): (Vec<_>, Vec<_>) = {
+            let mut state = self.lock();
+            state.looked = Some(Instant::now());
+            let folder = |(id, plugin): (&String, &Plugin)| {
+                let place = plugin.folder.clone().filter(|_| plugin.place == Place::User)?;
+                Some((id.clone(), place))
+            };
+            (state.settings.lists.clone(), state.plugins.iter().filter_map(folder).collect())
+        };
+        let mut listed: Vec<Entry> = Vec::new();
+        for list in &lists {
+            match read_list(list).await {
+                Ok(all) => listed.extend(all),
+                Err(why) => eprintln!("[plugins] {list}: {why}"),
+            }
+        }
+        // Who comes first has the name.
+        let mut seen = BTreeSet::new();
+        listed.retain(|one| seen.insert(one.id.clone()));
+        let pinned: HashMap<_, _> = listed.iter().map(|one| (one.id.clone(), one.clone())).collect();
+        let asked = got.into_iter().filter_map(|(id, place)| {
+            let source = gallery::source(&place).filter(|source| source.address.is_git())?;
+            let list = pinned.get(&id).filter(|one| one.address.from == source.address.from).cloned();
+            Some(tokio::task::spawn_blocking(move || {
+                let newest = match list {
+                    Some(list) => list.commit,
+                    None => source.address.newest().ok()?,
+                };
+                (!newest.eq_ignore_ascii_case(&source.commit)).then_some(id)
+            }))
+        });
+        let mut newer = BTreeSet::new();
+        for one in asked.collect::<Vec<_>>() {
+            newer.extend(one.await.ok().flatten());
+        }
+        let is_news = {
+            let mut state = self.lock();
+            if !listed.is_empty() || lists.is_empty() {
+                state.listed = listed;
+            }
+            std::mem::replace(&mut state.newer, newer) != state.newer
+        };
+        if is_news {
+            self.tell_all(self.wire());
+        }
+    }
+
+    /// Something new lies among the blocks. Whatever was allowed under that name was another one.
+    async fn arrived(&self, id: &str, is_ours: bool) {
+        {
+            let mut state = self.lock();
+            state.settings.allowed.remove(id);
+            state.settings.granted.remove(id);
+        }
+        let plugins = self.clone();
+        tokio::task::spawn_blocking(move || plugins.scan()).await.ok();
+        if is_ours {
+            // Whoever asks for one of ours has decided.
+            let place = self.folder().join(id);
+            self.lock().allow(id, place, None);
+        }
+        self.save_settings();
+        self.tell_all(self.wire());
+    }
+
+    /// Other files are in its place now. One that is held to what the user agreed to goes on, as it can do
+    /// no more than before; one that can do everything has to be allowed again.
+    async fn replaced(&self, id: &str, is_ours: bool) {
+        let plugins = self.clone();
+        tokio::task::spawn_blocking(move || plugins.scan()).await.ok();
+        {
+            let mut state = self.lock();
+            let is_held = may::is_held() && state.may(id).is_some();
+            if !is_ours && !is_held {
+                state.settings.allowed.remove(id);
+                state.settings.granted.remove(id);
+                state.plugins.get_mut(id).into_iter().for_each(Plugin::stop);
+            }
+        }
+        self.save_settings();
+        self.tell_all(self.wire());
+    }
+
     // --- what apps and `tive` want ---
 
     pub fn ask(&self, ask: Ask) {
@@ -1902,14 +2049,112 @@ impl Plugins {
                 Ok(self.wire())
             }
             "plugin_get" => {
-                let made = kit::get(&self.folder(), &wanted_plugin).map_err(|why| why.to_string())?;
-                self.scan();
-                // Whoever asks for one of ours has decided.
-                self.lock().allow(&wanted_plugin, made, None);
-                self.save_settings();
-                let wire = self.wire();
-                self.tell_all(wire);
+                let (id, blocks) = (wanted_plugin.clone(), self.folder());
+                let entry = self.lock().listed.iter().find(|one| one.id == id).cloned();
+                let is_ours = kit::fresh(&id).is_some();
+                let got = blocking(move || {
+                    let got = match (kit::fresh(&id), entry) {
+                        (Some(got), _) => got?,
+                        (None, Some(entry)) => gallery::get(&entry.address, Some(&entry.commit))?,
+                        _ => anyhow::bail!("there is no such block to get"),
+                    };
+                    gallery::install(&got, &blocks, Some(&id)).map(|id| (id, got.manifest.clone()))
+                });
+                let (id, _) = got.await?;
+                self.arrived(&id, is_ours).await;
                 Ok(self.wire())
+            }
+            // From an address. It lies there until the user has read what it may do.
+            "plugin_add" => {
+                let (from, path, name, blocks) = (of("from"), of("path"), of("as"), self.folder());
+                let got = blocking(move || {
+                    let mut address = Address::parse(&from)?;
+                    if !path.is_empty() {
+                        address.path = path;
+                    }
+                    let got = gallery::get(&address, None)?;
+                    let id = gallery::install(&got, &blocks, Some(&*name).filter(|name| !name.is_empty()))?;
+                    Ok((id, got.manifest.clone()))
+                });
+                let (id, manifest) = got.await?;
+                self.arrived(&id, false).await;
+                Ok(json!({"type": "plugin_added", "plugin": id, "name": manifest.name, "asks": manifest.asks()}))
+            }
+            "plugin_update" => {
+                let id = self.lock().find(&wanted_plugin, folder.as_deref())?;
+                let (blocks, anyway, name) = (self.folder(), command["anyway"] == true, id.clone());
+                let entry = self.lock().listed.iter().find(|one| one.id == id).cloned();
+                let done = blocking(move || {
+                    let place = blocks.join(&name);
+                    let source = gallery::source(&place);
+                    let is_ours = source.as_ref().is_none_or(|source| source.address.from == gallery::OURS);
+                    let got = match (kit::fresh(&name).filter(|_| is_ours), &source) {
+                        (Some(got), _) => got?,
+                        (None, Some(source)) => {
+                            // Got from a list, it stays with what the list has looked at.
+                            let entry = entry.filter(|entry| entry.address.from == source.address.from);
+                            gallery::get(&source.address, entry.as_ref().map(|entry| &*entry.commit))?
+                        }
+                        (None, None) => anyhow::bail!("it was made here, so there is nothing newer of it"),
+                    };
+                    let mine = source.as_ref().map(|source| gallery::changed(&place, source));
+                    if !anyway {
+                        match mine.as_deref() {
+                            Some([]) => {}
+                            Some(files) => anyhow::bail!("{} was changed here, and would be lost", files.join(", ")),
+                            None => anyhow::bail!("it may have been changed here, and that would be lost"),
+                        }
+                    }
+                    if source.is_some_and(|source| source.files == got.source.files) {
+                        // Something else was changed there. It is not to be asked about again.
+                        gallery::write_source(&place, &got.source)?;
+                        return Ok((false, is_ours));
+                    }
+                    gallery::replace(&got, &blocks, &name).map(|()| (true, is_ours))
+                });
+                let (is_new, is_ours) = done.await?;
+                self.lock().newer.remove(&id);
+                if is_new {
+                    self.replaced(&id, is_ours).await;
+                }
+                Ok(json!({"type": "plugin_updated", "plugin": id, "new": is_new}))
+            }
+            "plugin_back" => {
+                let id = self.lock().find(&wanted_plugin, folder.as_deref())?;
+                let (blocks, name) = (self.folder(), id.clone());
+                blocking(move || gallery::go_back(&blocks, &name)).await?;
+                self.replaced(&id, false).await;
+                Ok(json!({"type": "plugin_updated", "plugin": id, "new": true}))
+            }
+            "plugin_pack" => {
+                let id = self.lock().find(&wanted_plugin, folder.as_deref())?;
+                let place = self.lock().plugins.get(&id).and_then(|plugin| plugin.folder.clone());
+                let place = place.ok_or("it is part of Tive, so everybody has it")?;
+                let to = match wanted(&command, "to") {
+                    Some(to) => crate::media::place(to).map_err(|why| why.to_string())?,
+                    None => std::env::home_dir().ok_or("there is no home folder")?.join("Downloads"),
+                };
+                let name = id.split('@').next().unwrap_or(&id).to_owned();
+                let file = blocking(move || gallery::pack(&place, &name, &to)).await?;
+                Ok(json!({"type": "plugin_packed", "plugin": id, "path": file}))
+            }
+            "plugin_list" => {
+                let (add, remove) = (of("add"), of("remove"));
+                if !add.is_empty() {
+                    let list = read_list(&add).await?;
+                    let mut state = self.lock();
+                    if !state.settings.lists.contains(&add) {
+                        state.settings.lists.push(add);
+                    }
+                    let known: BTreeSet<_> = state.listed.iter().map(|one| one.id.clone()).collect();
+                    state.listed.extend(list.into_iter().filter(|one| !known.contains(&one.id)));
+                }
+                if !remove.is_empty() {
+                    self.lock().settings.lists.retain(|list| *list != remove);
+                    self.look_around().await;
+                }
+                self.save_settings();
+                Ok(self.gallery())
             }
             "plugin_new" => {
                 let folder = match (command["project"] == true, &folder) {
@@ -1939,7 +2184,20 @@ impl Plugins {
                 lines.extend(plugin.log.iter().skip(start).cloned());
                 Ok(json!({"type": "plugin_log", "text": lines.join("\n")}))
             }
-            "plugin_gallery" => Ok(json!({"type": "plugin_gallery", "plugins": kit::gallery(&self.folder())})),
+            "plugin_gallery" => {
+                let is_due = self.lock().looked.is_none_or(|looked| looked.elapsed() > LOOK_AGAIN);
+                if command["now"] == true {
+                    self.look_around().await;
+                } else if command["look"] == true && is_due {
+                    // That takes as long as the network does. What is known is shown meanwhile.
+                    let plugins = self.clone();
+                    tokio::spawn(async move {
+                        plugins.look_around().await;
+                        plugins.tell(conn, plugins.gallery());
+                    });
+                }
+                Ok(self.gallery())
+            }
             "plugin_shared" => {
                 let plugin = self.lock().find(&wanted_plugin, folder.as_deref())?;
                 let (values, steps) = self.shelf(&plugin, &here, |shelf| (shelf.all(), shelf.steps()));

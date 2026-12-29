@@ -2103,7 +2103,8 @@ impl Replica {
                 let is_new = self.seen.get_mut(&id).is_some_and(|seen| seen.rows(frame));
                 if is_new { vec![Change::View(id)] } else { Vec::new() }
             }
-            "view_opened" | "file_opened" | "view_says" | "view_text" => vec![Change::Plugin(frame)],
+            "view_opened" | "file_opened" | "view_says" | "view_text" | "plugin_added" | "plugin_updated"
+            | "plugin_packed" => vec![Change::Plugin(frame)],
             "going_back" if ours => {
                 self.going = Some(parse(&frame));
                 vec![Change::Meta]

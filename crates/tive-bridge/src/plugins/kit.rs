@@ -5,6 +5,7 @@ use std::path::{Path, PathBuf};
 use anyhow::{Context as _, Result, ensure};
 use serde_json::{Value, json};
 
+use super::gallery::{self, Got};
 use super::manifest::{Manifest, is_id};
 
 pub const GUIDE: &str = include_str!("GUIDE.md");
@@ -91,7 +92,7 @@ pub fn write(folder: &Path) -> std::io::Result<()> {
 }
 
 /// What there is to get, and whether it is there already.
-pub fn gallery(folder: &Path) -> Vec<Value> {
+pub fn all(folder: &Path) -> Vec<Value> {
     let ours = OURS.iter().filter_map(|(id, files)| Some((id, Manifest::parse(files.first()?.1, id).ok()?)));
     ours.map(|(id, manifest)| {
         let mut wire = manifest.wire();
@@ -101,13 +102,20 @@ pub fn gallery(folder: &Path) -> Vec<Value> {
     .collect()
 }
 
-/// Puts one of ours in the folder of the user, who can then change it.
-pub fn get(folder: &Path, id: &str) -> Result<PathBuf> {
-    let (_, files) = OURS.iter().find(|(known, _)| *known == id).context("there is no such plugin to get")?;
-    let place = folder.join(id);
-    ensure!(!place.exists(), "it is there already");
-    put(&place, files)?;
-    Ok(place)
+fn ours(id: &str) -> Option<&'static [(&'static str, &'static str)]> {
+    OURS.iter().find(|(known, _)| *known == id).map(|(_, files)| *files)
+}
+
+/// One of ours as it is in this version, if there is one of that name.
+pub fn fresh(id: &str) -> Option<Result<Got>> {
+    ours(id).map(|files| gallery::ours(id, files))
+}
+
+/// Whether the one that is there is not what this version has.
+pub fn is_old(place: &Path, id: &str) -> bool {
+    let differs =
+        |(name, text): &(&str, &str)| std::fs::read(place.join(name)).ok().as_deref() != Some(text.as_bytes());
+    ours(id).is_some_and(|files| files.iter().any(differs))
 }
 
 const FIRST: &str = r#"import { serve, ui } from "tive";
@@ -208,12 +216,15 @@ mod tests {
             new(&folder, "my bugs", true, Path::new("/kit")).is_err()
                 && new(&folder, " ! ", true, Path::new("/kit")).is_err()
         );
-        assert!(gallery(&folder).iter().all(|one| one["there"] == false));
+        assert!(all(&folder).iter().all(|one| one["there"] == false));
         for (id, _) in OURS {
-            get(&folder, id).unwrap();
-            assert!(get(&folder, id).is_err());
+            let got = fresh(id).unwrap().unwrap();
+            gallery::install(&got, &folder, None).unwrap();
+            assert!(gallery::install(&got, &folder, None).is_err() && !is_old(&folder.join(id), id));
         }
-        assert!(gallery(&folder).iter().all(|one| one["there"] == true));
+        assert!(all(&folder).iter().all(|one| one["there"] == true));
+        std::fs::write(folder.join("board/main.ts"), "older").unwrap();
+        assert!(is_old(&folder.join("board"), "board"));
         std::fs::remove_dir_all(folder).unwrap();
     }
 }

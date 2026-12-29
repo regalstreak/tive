@@ -365,6 +365,79 @@ fn a_program_in_a_terminal_is_a_block() {
 }
 
 #[test]
+fn a_block_of_others_is_got_updated_and_taken_back() {
+    let dir = std::env::temp_dir().join(format!("tive-others-{}", uuid::Uuid::new_v4().simple()));
+    let repo = dir.join("clock");
+    std::fs::create_dir_all(repo.join("clock")).unwrap();
+    let git = |words: &[&str]| {
+        let identity = ["-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false"];
+        let ran = std::process::Command::new("git").current_dir(&repo).args(identity).args(words).output().unwrap();
+        assert!(ran.status.success(), "{}", String::from_utf8_lossy(&ran.stderr));
+    };
+    let write = |version: &str| {
+        let manifest = json!({"name": "Clock", "by": "Ada", "version": version, "run": "main.ts"});
+        std::fs::write(repo.join("clock/plugin.json"), manifest.to_string()).unwrap();
+        std::fs::write(repo.join("clock/main.ts"), format!("// {version}")).unwrap();
+        git(&["add", "-A"]);
+        git(&["commit", "-qm", version]);
+    };
+    git(&["init", "-q"]);
+    write("1");
+    // An address on the web that leads to this folder.
+    let base = format!("url.file://{}.insteadOf", repo.to_string_lossy().replace('\\', "/"));
+    let env =
+        [("GIT_CONFIG_COUNT", "1"), ("GIT_CONFIG_KEY_0", &*base), ("GIT_CONFIG_VALUE_0", "https://blocks.test/clock")];
+    let bridge = Bridge::start_with(env.iter().map(|(name, value)| (name.to_string(), value.to_string())).collect());
+    let mut app = bridge.connect();
+    let mut number = 100;
+    let mut ask = |app: &mut Client, mut command: Value| {
+        number += 1;
+        command["id"] = number.into();
+        app.send(command);
+        app.wait(0, "an answer", |frame| frame["id"] == number)
+    };
+    let mut clock = |app: &mut Client| {
+        ask(app, json!({"type": "plugin_gallery", "now": true}));
+        let all = ask(app, json!({"type": "plugins"}));
+        all["plugins"].as_array().unwrap().iter().find(|one| one["id"] == "clock").cloned().unwrap()
+    };
+    let mut other = 1000;
+    let mut tell = |app: &mut Client, mut command: Value| {
+        other += 1;
+        command["id"] = other.into();
+        app.send(command);
+        app.wait(0, "an answer", |frame| frame["id"] == other)
+    };
+
+    let nowhere = tell(&mut app, json!({"type": "plugin_add", "from": "http://blocks.test/clock"}));
+    assert!(text(&nowhere, "message").contains("https"), "{nowhere}");
+    let added = tell(&mut app, json!({"type": "plugin_add", "from": "https://blocks.test/clock"}));
+    assert_eq!(text(&added, "plugin"), "clock", "{added}");
+    let now = clock(&mut app);
+    assert_eq!((text(&now, "state"), text(&now, "from")), ("new", "blocks.test/clock/clock"), "{now}");
+    assert_eq!(now["newer"], false);
+    tell(&mut app, json!({"type": "plugin_set", "plugin": "clock", "allowed": true}));
+    assert_eq!(clock(&mut app)["state"], "on");
+
+    write("2");
+    assert_eq!(clock(&mut app)["newer"], true);
+    let mine = std::path::PathBuf::from(text(&clock(&mut app), "folder")).join("main.ts");
+    std::fs::write(&mine, "// mine").unwrap();
+    let refused = tell(&mut app, json!({"type": "plugin_update", "plugin": "clock"}));
+    assert!(text(&refused, "message").contains("main.ts was changed here"), "{refused}");
+    let done = tell(&mut app, json!({"type": "plugin_update", "plugin": "clock", "anyway": true}));
+    assert_eq!(done["new"], true, "{done}");
+    let now = clock(&mut app);
+    // It can do all that the user can, so what is new in it has to be allowed again.
+    assert_eq!((text(&now, "version"), text(&now, "state")), ("2", "new"), "{now}");
+    assert!(now["newer"] == false && now["before"] == true, "{now}");
+    tell(&mut app, json!({"type": "plugin_back", "plugin": "clock"}));
+    assert_eq!(std::fs::read_to_string(&mine).unwrap(), "// mine");
+    assert_eq!(clock(&mut app)["version"], "1");
+    std::fs::remove_dir_all(dir).ok();
+}
+
+#[test]
 fn ours_from_the_gallery_work() {
     if !has("node") || !has("python3") {
         return eprintln!("no Node or Python here");

@@ -442,8 +442,11 @@ struct Plugin: Identifiable {
     let id: String, name: String, description: String, icon: String, by: String, state: String, folder: String?, project: String?, problem: String?, views: [Kind]
     /// What it may do: in words, and as it goes back with the user's yes.
     let asks: String, may: [String]?
+    /// Where it was got, if not from Tive, and whether there is something newer there.
+    let from: String?, newer: Bool
 
     init(_ j: J) {
+        from = j["from"].text; newer = j["newer"].flag
         id = j["id"].str; name = j["name"].str; description = j["description"].str; icon = j["icon"].str; by = j["by"].str; state = j["state"].str
         folder = j["folder"].text; project = j["project"].text; problem = j["problem"].text
         views = j["views"].list.map { Kind(name: $0["name"].str, title: $0["title"].str, icon: $0["icon"].str, hidden: $0["hidden"].flag) }

@@ -19,7 +19,7 @@ import kotlinx.serialization.json.JsonPrimitive
 /** Views of plugins, and what there is to open. */
 @Composable
 fun ViewsPage(store: Store, nav: Navigator) {
-    LaunchedEffect(store.connected) { if (store.connected) store.request("plugin_gallery") }
+    LaunchedEffect(store.connected) { if (store.connected) store.request("plugin_gallery", "look" to JsonPrimitive(true)) }
     val views = store.ownViews
     val chosen = store.view
     Column(Modifier.fillMaxSize().imePadding()) {
@@ -115,6 +115,13 @@ private fun Launcher(store: Store, nav: Navigator) {
                 }
             }
         }
+        val newer = here.filter { it.newer }
+        if (newer.isNotEmpty()) item { Title("There is something newer") }
+        items(newer, { "newer ${it.id}" }) { plugin ->
+            PluginRow(plugin.icon, plugin.name, plugin.from?.let { "From $it" }.orEmpty()) {
+                Pill("Update", height = 38.dp) { store.request("plugin_update", "plugin" to JsonPrimitive(plugin.id)) }
+            }
+        }
         item { Title("Open") }
         items(ready, { (plugin, view) -> "${plugin.id} ${view.name}" }) { (plugin, view) ->
             PluginRow(view.icon.ifEmpty { plugin.icon }, view.title.ifEmpty { plugin.name }, plugin.description, Modifier.press {
@@ -127,9 +134,9 @@ private fun Launcher(store: Store, nav: Navigator) {
                 nav.place = null
             })
         }
-        if (more.isNotEmpty()) item { Title("More from Tive") }
+        if (more.isNotEmpty()) item { Title("More to get") }
         items(more, { "get ${it.id}" }) { plugin ->
-            PluginRow(plugin.icon, plugin.name, plugin.description) { Pill("Get", height = 38.dp) { store.request("plugin_get", "plugin" to JsonPrimitive(plugin.id)) } }
+            PluginRow(plugin.icon, plugin.name, plugin.description + plugin.from?.let { " · From $it" }.orEmpty()) { Pill("Get", height = 38.dp) { store.request("plugin_get", "plugin" to JsonPrimitive(plugin.id)) } }
         }
     }
 }

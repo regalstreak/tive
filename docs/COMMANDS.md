@@ -374,6 +374,14 @@ tive block new NAME [--python] [--project]  makes a first one to go on from; pri
 tive block new NAME --terminal "lazygit"     makes a program there is a block of its own [--icon NAME]
 tive block log NAME [--all]                 what it printed since it last changed, and what is wrong with it
 tive block restart NAME
+tive block find [WORDS]                     blocks one can get, from Tive and from your lists
+tive block add NAME|ADDRESS                 gets one: by its name there, from GitHub (ada/blocks/clock), any git
+tive     [--path FOLDER] [--as NAME]        address, a folder or a zip. It does not run until the user allows it
+tive block update [NAME] [--anyway]         takes what is newer; all of them, or one, also over your own changes
+tive block back NAME                        the one before the last update
+tive block remove NAME                      into the trash
+tive block pack NAME [--to FOLDER]          one zip file of it, for others to add
+tive block lists [--add URL] [--remove URL] lists of blocks that others keep, to find more in
 ```
 
 `tive plugin ...` is the same, and `tive plugin list` is `tive block kinds`.

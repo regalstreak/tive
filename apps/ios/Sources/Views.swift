@@ -18,7 +18,7 @@ struct ViewsPage: View {
             Group { if let chosen { One(view: chosen).id(chosen.id) } else { Launcher() } }.transition(.opacity).frame(maxWidth: .infinity, maxHeight: .infinity)
         }
         .animation(.glide, value: chosen?.id)
-        .onChange(of: store.connected, initial: true) { if store.connected { store.request("plugin_gallery") } }
+        .onChange(of: store.connected, initial: true) { if store.connected { store.request("plugin_gallery", ["look": true]) } }
         .sheet(item: $store.sharing) { Sharing(file: $0).presentationDetents([.medium, .large]) }
     }
 }
@@ -118,6 +118,13 @@ private struct Launcher: View {
                             }
                         }
                     }
+                    let newer = here.filter(\.newer)
+                    if !newer.isEmpty { title("There is something newer") }
+                    ForEach(newer) { plugin in
+                        PluginRow(icon: plugin.icon, title: plugin.name, detail: plugin.from.map { "From \($0)" } ?? "") {
+                            Pill("Update", height: 38) { store.request("plugin_update", ["plugin": plugin.id]) }
+                        }
+                    }
                     title("Open")
                     ForEach(ready.indices, id: \.self) { ix in
                         let (plugin, view) = ready[ix]
@@ -126,9 +133,9 @@ private struct Launcher: View {
                     }
                     PluginRow(icon: "sparkle", title: "Make your own", detail: "Say what you want to see, and an agent builds it") {}
                         .press { store.compose("Make a Tive block (see `tive block guide`) that shows "); nav.leave() }
-                    if !more.isEmpty { title("More from Tive") }
+                    if !more.isEmpty { title("More to get") }
                     ForEach(more) { plugin in
-                        PluginRow(icon: plugin.icon, title: plugin.name, detail: plugin.description) { Pill("Get", height: 38) { store.request("plugin_get", ["plugin": plugin.id]) } }
+                        PluginRow(icon: plugin.icon, title: plugin.name, detail: plugin.description + (plugin.from.map { " · From \($0)" } ?? "")) { Pill("Get", height: 38) { store.request("plugin_get", ["plugin": plugin.id]) } }
                     }
                 }.padding(.horizontal, 8).padding(.bottom, 40)
             }

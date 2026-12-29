@@ -1,6 +1,7 @@
 //! Plugins: programs that say what to show, which every app draws with its own parts.
 //! See `docs/PLUGINS.md` for why, and `GUIDE.md` for how one is written.
 
+mod gallery;
 mod health;
 mod host;
 mod kit;

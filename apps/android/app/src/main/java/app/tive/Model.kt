@@ -444,6 +444,8 @@ data class Plugin(
     val folder: String? = null, val project: String? = null, val problem: String? = null, val views: List<PluginKind> = emptyList(),
     /** What it may do: in words, and as it goes back with the user's yes. */
     val asks: String = "It can do all that you can.", val may: JsonElement? = null,
+    /** Where it was got, if not from Tive, and whether there is something newer there. */
+    val from: String? = null, val newer: Boolean = false,
 )
 
 /** What such a page looks like now, and the size it has for itself. */

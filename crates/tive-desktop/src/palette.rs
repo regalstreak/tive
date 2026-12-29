@@ -239,7 +239,7 @@ impl Workspace {
             Kind::Commands => ("Search commands", String::new()),
             Kind::Anywhere => ("Go to a chat, block, file or command", String::new()),
             Kind::Add => ("Search files, skills and commands", String::new()),
-            Kind::Blocks => ("Open a block", String::new()),
+            Kind::Blocks => ("Open a block, or paste where to get one", String::new()),
             Kind::Models | Kind::ScheduleModel => ("Search models", String::new()),
             Kind::Thinking => ("Thinking level", String::new()),
             Kind::Access => ("Access", String::new()),
@@ -898,6 +898,10 @@ impl Workspace {
             self.command("files", json!({"query": query.trim()}), cx);
         }
         let Some(palette) = &mut self.palette else { return };
+        if palette.kind == Kind::Blocks {
+            palette.items.retain(|item| !matches!(item.choice, Choice::Offer(crate::offer::Offer::Add(_))));
+            palette.items.extend(Self::offer_of(&query));
+        }
         palette.shown = search(&query, palette.items.iter().map(|i| (i.label.as_str(), i.detail.as_str())));
         palette.selected = 0;
         palette.scroll.scroll_to_item(0, ScrollStrategy::Top);

@@ -132,7 +132,7 @@ impl Workspace {
     /// The tool as one left it, or what there is to open.
     pub fn show_plugins(&mut self, cx: &mut Context<Self>) {
         if !std::mem::replace(&mut self.views.has_asked, true) {
-            self.request(json!({"type": "plugin_gallery"}), cx);
+            self.request(json!({"type": "plugin_gallery", "look": true}), cx);
         }
     }
 
@@ -277,6 +277,16 @@ impl Workspace {
                 Some(view) => self.show_view(view, window, cx),
                 None => self.show_file_elsewhere(frame, window, cx),
             },
+            // It lies there, and the next question is whether it may run.
+            "plugin_added" => self.ask_to_allow(&text("plugin"), window, cx),
+            "plugin_updated" => {
+                let plugins = &self.transcript.read(cx).replica.plugins;
+                if plugins.iter().any(|one| one.id == text("plugin") && one.state == "new") {
+                    self.ask_to_allow(&text("plugin"), window, cx);
+                }
+            }
+            "plugin_packed" if self.is_here() => cx.reveal_path(std::path::Path::new(&text("path"))),
+            "plugin_packed" => self.show_toast(format!("It is in {} there", text("path")), cx),
             "view_says" => match &*text("do") {
                 "toast" => self.show_toast(text("text"), cx),
                 "copy" => {
@@ -534,13 +544,32 @@ impl Workspace {
         let more = self.render_gallery(&theme, cx);
         let about = "Blocks of your own beside the chat, on all your devices. Each kind is a small program that says what \
             to show. Ask an agent to make one, or put one into ~/.tivecode/plugins.";
+        let get = ui::button("get-block", "Get a block…", &theme)
+            .on_click(cx.listener(|this, _, window, cx| this.offer_blocks(None, window, cx)));
         ui::page("Blocks", &theme)
-            .child(div().pb_4().text_color(theme.muted).child(about))
+            .child(div().pb_3().text_color(theme.muted).child(about))
+            .child(div().pb_4().flex().child(get))
             .child(ui::card(rows, &theme))
             .when(!more.is_empty(), |d| {
                 let more = more.into_iter().map(|row| div().px(px(6.)).py(px(3.)).child(row).into_any_element());
                 d.child(ui::section("More from Tive", &theme)).child(ui::card(more, &theme))
             })
+    }
+
+    /// Files that were changed here would be lost, so that is asked for.
+    fn update_block(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let name = self.transcript.read(cx).replica.plugins.iter().find(|one| one.id == id).map(|one| one.name.clone());
+        let question = format!("Update “{}”?", name.unwrap_or_default());
+        let detail = "What was changed in its files here is lost, but you can go back to the one before.";
+        let answer = window.prompt(gpui::PromptLevel::Info, &question, Some(detail), &["Update", "Cancel"], cx);
+        let id = id.to_owned();
+        cx.spawn(async move |this, cx| {
+            if answer.await == Ok(0) {
+                let update = json!({"type": "plugin_update", "plugin": id, "anyway": true});
+                this.update(cx, |this, cx| this.request(update, cx)).ok();
+            }
+        })
+        .detach();
     }
 
     fn render_plugin_setting(&self, plugin: &Plugin, theme: Theme, cx: &mut Context<Self>) -> AnyElement {
@@ -604,8 +633,23 @@ impl Workspace {
             "project" => {
                 format!(" · Of {}", crate::palette::folder_name(plugin.project.as_deref().unwrap_or_default()))
             }
-            _ => String::new(),
+            _ => plugin.from.as_ref().map_or_else(String::new, |from| format!(" · From {from}")),
         };
+        let ask = |what: &str, label: &'static str, kind: &'static str, cx: &mut Context<Self>| {
+            let id = id.clone();
+            small(what, label)
+                .on_click(cx.listener(move |this, _, _, cx| this.request(json!({"type": kind, "plugin": id}), cx)))
+        };
+        let update = plugin.newer.then(|| {
+            let id = id.clone();
+            ui::primary(named("update"), "Update", &theme)
+                .h(ui::row(24.))
+                .text_size(ui::words(12.))
+                .on_click(cx.listener(move |this, _, window, cx| this.update_block(&id, window, cx)))
+        });
+        let back = plugin.before.then(|| ask("back", "Back to the one before", "plugin_back", cx));
+        let pack = (plugin.folder.is_some() && plugin.state != "broken")
+            .then(|| ask("pack", "Pack for others", "plugin_pack", cx));
         let icon = ui::icon(ui::known_icon(&plugin.icon), &theme);
         let about = format!("{}{where_from}", plugin.description);
         let head = crate::settings::row(icon, plugin.name.clone(), about, control.into_any_element(), is_on, theme);
@@ -621,7 +665,17 @@ impl Workspace {
             .children(asks)
             .children(problem)
             .children(files)
-            .child(div().flex().gap(px(6.)).children(place).children(remove));
+            .child(
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .gap(px(6.))
+                    .children(update)
+                    .children(place)
+                    .children(pack)
+                    .children(back)
+                    .children(remove),
+            );
         div().child(head).when(has_more, |d| d.child(below)).into_any_element()
     }
 }

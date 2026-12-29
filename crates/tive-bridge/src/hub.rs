@@ -2044,6 +2044,9 @@ impl State {
             "tab_use" => !self.saved_tabs.starts(text_of(command, "name")).is_empty(),
             "action" => !text_of(command, "action").is_empty(),
             "plugin_share" => true,
+            // They bring in programs of others, or take away what the user has.
+            "plugin_add" | "plugin_get" | "plugin_update" | "plugin_back" | "plugin_remove" => true,
+            "plugin_list" => command["add"].is_string() || command["remove"].is_string(),
             "plugin_undo" => true,
             "browser" => matches!(text_of(command, "action"), "eval" | "click" | "type" | "key"),
             "plugin_call" => {
@@ -2068,7 +2071,7 @@ impl State {
         let starts = self.saved_tabs.starts(text_of(command, "name"));
         session.tool_asks.push((conn, command.clone()));
         if session.dialog.is_null() {
-            let wanted = ["text", "run", "script", "key", "method", "action"]
+            let wanted = ["text", "run", "script", "key", "method", "action", "from", "add", "plugin"]
                 .iter()
                 .find_map(|key| string(command, key))
                 .unwrap_or(&starts);
@@ -4316,10 +4319,10 @@ impl State {
                 self.plugins.ask(crate::plugins::Ask { conn, folder, is_trusted, by, command });
             }
             "plugins" | "views" | "plugin_set" | "plugin_restart" | "plugin_remove" | "plugin_get" | "plugin_new"
-            | "plugin_log" | "plugin_gallery" | "plugin_call" | "opener_set" | "view_open" | "open_file"
-            | "plugin_shared" | "plugin_share" | "plugin_undo" | "picture_answer" | "plugin_health"
-            | "plugin_check" | "view_undo" | "view_look" | "view_leave" | "view_close" | "view_reopen"
-            | "view_text" | "view_event" | "view_rows" => {
+            | "plugin_add" | "plugin_update" | "plugin_back" | "plugin_pack" | "plugin_list" | "plugin_log"
+            | "plugin_gallery" | "plugin_call" | "opener_set" | "view_open" | "open_file" | "plugin_shared"
+            | "plugin_share" | "plugin_undo" | "picture_answer" | "plugin_health" | "plugin_check" | "view_undo"
+            | "view_look" | "view_leave" | "view_close" | "view_reopen" | "view_text" | "view_event" | "view_rows" => {
                 let folder = self.project_of(&sid, &command);
                 let is_trusted = folder.as_ref().is_some_and(|folder| self.is_trusted(folder));
                 let folder = folder.map(|folder| folder.to_string_lossy().into_owned());
