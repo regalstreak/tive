@@ -1250,7 +1250,7 @@ impl Workspace {
             ),
             None => ui::setting(
                 if devices.is_empty() { "Connect a phone or a computer" } else { "Connect another one" },
-                Some("Until you do, nothing outside this computer can reach it".into()),
+                devices.is_empty().then(|| "Until you do, nothing outside this computer can reach it".into()),
                 ui::primary("pair", "Show code", &theme).on_click(cx.listener(|this, _, _, cx| {
                     this.request(serde_json::json!({"type": "pair"}), cx);
                 })),

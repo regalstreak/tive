@@ -396,7 +396,10 @@ impl Parts {
         let line = self.menu_on(line, menu, cx);
         let line = match some(item, "drag") {
             Some(path) => line
-                .on_drag(DraggedFile::new(path.into()), |file, _, _, cx| cx.new(|_| file.clone()))
+                .on_drag(
+                    DraggedFile::of(path.into(), self.is_elsewhere.then(|| self.gate.clone())),
+                    |file, _, _, cx| cx.new(|_| file.taken()),
+                )
                 .external_drag_payload(|file: &DraggedFile, _, _| file.payload()),
             None => line,
         };

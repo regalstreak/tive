@@ -176,7 +176,9 @@ impl Workspace {
             let id = &id;
             if !self.views.shown.contains_key(id) {
                 let (transcript, gate, view) = (self.transcript.clone(), self.gate(), id.clone());
+                let is_elsewhere = !self.is_here();
                 let parts = cx.new(|cx| Parts::new(id.clone(), transcript, gate, page.clone(), cx));
+                parts.update(cx, |parts, _| parts.is_elsewhere = is_elsewhere);
                 let events = cx.subscribe_in(&parts, window, move |this, _, event: &PartsEvent, window, cx| {
                     this.part_used(&view, event, window, cx);
                 });

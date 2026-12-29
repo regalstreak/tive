@@ -60,6 +60,8 @@ pub struct Parts {
     view: String,
     transcript: Entity<Transcript>,
     gate: Option<Arc<Gate>>,
+    /// The files it names are on another computer.
+    pub is_elsewhere: bool,
     /// Draws the blocks that lie in this one.
     page: WeakEntity<Workspace>,
     tree: Rc<Value>,
@@ -207,6 +209,7 @@ impl Parts {
             view,
             transcript,
             gate,
+            is_elsewhere: false,
             page,
             tree: Rc::new(Value::Null),
             width: 440.,
