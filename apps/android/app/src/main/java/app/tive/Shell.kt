@@ -155,6 +155,7 @@ fun Shell(store: Store, shared: Intent?, onShared: () -> Unit, askToNotify: () -
         }
         // A view that was just opened, by the user or by the agent of this chat.
         LaunchedEffect(store.viewsCalled) { if (store.viewsCalled > 0) nav.show(Tool.Plugins) }
+        LaunchedEffect(store.shellsCalled) { if (store.shellsCalled > 0) nav.show(Tool.Terminal) }
         LaunchedEffect(store.filesCalled) { if (store.filesCalled > 0) nav.show(Tool.Files) }
         LaunchedEffect(store.pagesCalled) { if (store.pagesCalled > 0) nav.show(Tool.Browser) }
         LaunchedEffect(store.composeCalled) { if (store.composeCalled > 0) nav.place = null }

@@ -65,6 +65,10 @@ pub struct Manifest {
     pub by: String,
     pub version: String,
     pub run: Option<Run>,
+    /// A command line instead: the block is a terminal with this program in it, which knows nothing of Tive.
+    pub terminal: Option<String>,
+    /// How to get that program, for whoever does not have it.
+    pub install: String,
     pub views: Vec<ViewKind>,
     /// Endings of files it can show, best at first.
     pub opens: Vec<String>,
@@ -74,6 +78,21 @@ pub struct Manifest {
     pub background: bool,
     /// What it may do. Without it, all that the user can.
     pub may: Option<Vec<String>>,
+}
+
+/// Where the path of a file goes in `terminal`.
+const FILE: &str = "{file}";
+/// What a line can begin with that is no program.
+const SHELL_WORDS: [&str; 8] = ["cd", "exec", "env", "source", "export", "eval", "while", "for"];
+
+/// A path as every shell takes it for one word and nothing else. Names that could be more than that
+/// in one of them are refused: a file from elsewhere must not run anything by what it is called.
+fn quoted(path: &str) -> Result<String, String> {
+    let odd: &[char] = if cfg!(windows) { &['"', '$', '`', '%', '\''] } else { &['\\'] };
+    if path.contains(char::is_control) || path.contains(odd) {
+        return Err("a file with such a name cannot be given to a program in a terminal".into());
+    }
+    Ok(if cfg!(windows) { format!("\"{path}\"") } else { format!("'{}'", path.replace('\'', r"'\''")) })
 }
 
 impl Manifest {
@@ -87,7 +106,25 @@ impl Manifest {
         if manifest.name.trim().is_empty() {
             manifest.name = id.to_owned();
         }
-        ensure!(manifest.run.is_some(), "plugin.json does not say what to run");
+        match manifest.terminal.as_deref().map(str::trim) {
+            Some(line) => {
+                ensure!(
+                    !line.is_empty() && !line.contains(char::is_control),
+                    "“terminal” has to be one line, a command"
+                );
+                ensure!(manifest.run.is_none(), "plugin.json has “run” and “terminal”; it can only be one of them");
+                ensure!(manifest.may.is_none(), "a program in a terminal cannot be held to “may”; leave it out");
+                ensure!(
+                    manifest.methods.is_empty() && manifest.commands.is_empty() && manifest.views.len() < 2,
+                    "a program in a terminal has no methods, commands or several views"
+                );
+                ensure!(
+                    manifest.opens.is_empty() || line.contains(FILE),
+                    "“terminal” has to say where the file goes that it opens, with {FILE}"
+                );
+            }
+            None => ensure!(manifest.run.is_some(), "plugin.json does not say what to run"),
+        }
         if let Some(problem) = manifest.may.as_deref().and_then(super::may::problem) {
             anyhow::bail!(problem);
         }
@@ -113,6 +150,36 @@ impl Manifest {
         Ok(manifest)
     }
 
+    /// What it runs in its terminal, with the file it is to show. `None` if it is no terminal.
+    pub fn line(&self, file: Option<&str>) -> Option<Result<String, String>> {
+        let line = self.terminal.as_deref()?.trim();
+        let Some(file) = file else {
+            // Without a file, the program starts as it does by itself.
+            return Some(Ok(line.replace(FILE, "").trim().to_owned()));
+        };
+        Some(quoted(file).map(|file| line.replace(FILE, &file)))
+    }
+
+    /// For the user, before they agree.
+    pub fn asks(&self) -> String {
+        match &self.terminal {
+            Some(line) => format!("It runs “{line}” in a terminal, which can do all that you can."),
+            None => super::may::says(self.wants()),
+        }
+    }
+
+    /// Why its program cannot be started here, if that can be known.
+    pub fn lacks(&self) -> Option<String> {
+        let program = self.terminal.as_deref()?.split_whitespace().next()?;
+        // Something the shell has to make sense of first is for the shell to complain about.
+        let is_plain = program.chars().all(|c| c.is_ascii_alphanumeric() || "-_.+".contains(c));
+        if !is_plain || SHELL_WORDS.contains(&program) || find_program(program).is_some() {
+            return None;
+        }
+        let how = if self.install.is_empty() { String::new() } else { format!(". To get it: {}", self.install) };
+        Some(format!("{program} is not installed{how}"))
+    }
+
     pub fn view(&self, name: Option<&str>) -> Option<&ViewKind> {
         match name {
             Some(name) => self.views.iter().find(|view| view.name == name),
@@ -123,7 +190,8 @@ impl Manifest {
     pub fn wire(&self) -> Value {
         json!({"name": self.name, "description": self.description, "icon": self.icon, "by": self.by,
             "version": self.version, "views": self.views, "opens": self.opens, "methods": self.methods,
-            "commands": self.commands, "may": self.may, "asks": super::may::says(self.wants())})
+            "commands": self.commands, "may": self.may, "terminal": self.terminal, "install": self.install,
+            "lacks": self.lacks(), "asks": self.asks()})
     }
 }
 
@@ -225,6 +293,40 @@ pub fn fingerprint(folder: &Path) -> u64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_program_in_a_terminal() {
+        let parse = |text: &str| Manifest::parse(text, "git");
+        let git = parse(r#"{"name": "Git", "terminal": "surely-not-there-9", "install": "brew install it"}"#).unwrap();
+        assert_eq!(git.line(None), Some(Ok("surely-not-there-9".into())));
+        assert_eq!(git.lacks().unwrap(), "surely-not-there-9 is not installed. To get it: brew install it");
+        assert!(git.asks().contains("“surely-not-there-9”"));
+        let shows = parse(r#"{"terminal": "cat {file} | less", "opens": ["log"]}"#).unwrap();
+        assert_eq!(shows.line(None), Some(Ok("cat  | less".into())));
+        for wrong in [
+            r#"{"terminal": " "}"#,
+            r#"{"terminal": "a\nb"}"#,
+            r#"{"terminal": "a", "run": "main.ts"}"#,
+            r#"{"terminal": "a", "may": []}"#,
+            r#"{"terminal": "a", "opens": ["md"]}"#,
+        ] {
+            assert!(parse(wrong).is_err(), "{wrong}");
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_name_cannot_run_anything() {
+        for name in ["/a/$(touch x).log", "/a/`id`; ls.log", "/a/it's & 'so'.log", "/a/%PATH% \"b\".log"] {
+            let echo = format!("printf %s {}", quoted(name).unwrap());
+            for shell in ["/bin/sh", "/bin/bash", "/bin/zsh"] {
+                let Ok(ran) = std::process::Command::new(shell).args(["-c", &echo]).output() else { continue };
+                assert_eq!(String::from_utf8_lossy(&ran.stdout), name, "{shell}");
+            }
+        }
+        // In fish, this would leave the quotes.
+        assert!(quoted("/a/b\\").is_err() && quoted("/a\nb").is_err());
+    }
 
     #[test]
     fn little_has_to_be_said() {

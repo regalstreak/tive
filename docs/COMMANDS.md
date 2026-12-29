@@ -371,6 +371,7 @@ tive block set NAME KEY JSON                changes that; every device sees it a
 tive block undo NAME [--redo]               takes the last change of it back
 tive block guide                            how to write one. Read it before you do
 tive block new NAME [--python] [--project]  makes a first one to go on from; prints where
+tive block new NAME --terminal "lazygit"     makes a program there is a block of its own [--icon NAME]
 tive block log NAME [--all]                 what it printed since it last changed, and what is wrong with it
 tive block restart NAME
 ```

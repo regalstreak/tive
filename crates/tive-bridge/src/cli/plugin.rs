@@ -95,7 +95,7 @@ pub async fn run(mut bridge: Bridge, mut words: Words, out: &Out) -> anyhow::Res
                     "key": key}),
                 )
                 .await?;
-            let id = made["view"].as_str().unwrap_or_default().to_owned();
+            let id = made["view"].as_str().or(made["terminal"].as_str()).unwrap_or_default().to_owned();
             out.value(&json!({"id": id}));
             out.line(out.id(&id));
         }
@@ -133,9 +133,15 @@ pub async fn run(mut bridge: Bridge, mut words: Words, out: &Out) -> anyhow::Res
         }
         "new" => {
             let (python, project) = (words.flag("--python"), words.flag("--project"));
+            let (terminal, icon) = (words.option("--terminal")?, words.option("--icon")?);
             let name = words.rest();
             ensure!(!name.trim().is_empty(), "say what it is called");
-            let made = bridge.ask("plugin_new", json!({"name": name, "python": python, "project": project})).await?;
+            let made = bridge
+                .ask(
+                    "plugin_new",
+                    json!({"name": name, "python": python, "project": project, "terminal": terminal, "icon": icon}),
+                )
+                .await?;
             out.value(&json!({"folder": made["folder"]}));
             out.line(made["folder"].as_str().unwrap_or_default());
         }

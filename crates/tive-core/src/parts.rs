@@ -56,6 +56,10 @@ pub struct Plugin {
     pub may: Option<Vec<String>>,
     /// The same in words.
     pub asks: String,
+    /// The command it runs in a terminal, if it is a program rather than a view.
+    pub terminal: Option<String>,
+    /// Why that cannot run here.
+    pub lacks: Option<String>,
     /// It is in the folder of the user already. Only of those one can get.
     pub there: bool,
 }

@@ -334,6 +334,7 @@ pub const COMMANDS: &[Command] = &[
             "block undo NAME [--redo]               takes the last change of it back",
             "block guide                            how to write one. Read it before you do",
             "block new NAME [--python] [--project]  makes a first one to go on from; prints where",
+            r#"block new NAME --terminal "lazygit"     makes a program there is a block of its own [--icon NAME]"#,
             "block log NAME [--all]                 what it printed since it last changed, and what is wrong with it",
             "block restart NAME",
         ],

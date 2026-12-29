@@ -249,6 +249,9 @@ struct Job {
     has_ended: bool,
     /// None if something ended it.
     code: Option<i64>,
+    /// The kind of block that it is, with `id` and `icon`, if someone made it one.
+    #[serde(default, skip_serializing_if = "Value::is_null")]
+    kind: Value,
 }
 
 impl Job {
@@ -573,6 +576,19 @@ impl Shells {
             }
             return Ok(id);
         };
+        let kind = command["kind"].clone();
+        if !kind.is_null() {
+            // One of a kind, with the same to show, is enough for a project.
+            let is_it = |shell: &Shell| {
+                let same = |job: &Job| job.kind["id"] == kind["id"] && job.command == line && !job.has_ended;
+                shell.folder == folder && shell.job.as_ref().is_some_and(same)
+            };
+            let there = self.all.iter().find(|(_, shell)| is_it(shell)).map(|(id, _)| id.clone());
+            if let Some(there) = there {
+                self.reopen(&there);
+                return Ok(there);
+            }
+        }
         if self.all.len() >= MOST {
             // One that is over makes room.
             let over = |shell: &Shell| shell.viewers.is_empty() && shell.job.as_ref().is_some_and(|job| job.has_ended);
@@ -582,7 +598,7 @@ impl Shells {
         self.run(&id, &with_shell(self.usual.shell(), line, &self.state), folder, command)?;
         self.rename(&id, command["name"].as_str().unwrap_or(line));
         let by = (!by.is_empty()).then(|| by.to_owned());
-        let job = Job { command: line.into(), by, again: command["again"] == true, has_ended: false, code: None };
+        let job = Job { command: line.into(), by, again: command["again"] == true, has_ended: false, code: None, kind };
         self.all.entry(id.clone()).and_modify(|shell| shell.job = Some(job));
         Ok(id)
     }
@@ -594,6 +610,11 @@ impl Shells {
             self.ended(id);
             return (true, Vec::new());
         };
+        // Whoever leaves such a program is done with the block as well. If it failed, one wants to read why.
+        if !job.kind.is_null() && code == Some(0) {
+            self.ended(id);
+            return (true, Vec::new());
+        }
         (job.has_ended, job.code) = (true, code);
         self.say(id, None);
         self.link.end(id);
@@ -611,7 +632,14 @@ impl Shells {
         let words = ["/usr/bin/tail", "-n", "+1", "-f", file].map(str::to_owned);
         let id = self.run(&uuid::Uuid::new_v4().to_string(), &words, folder, &Value::Null)?;
         self.rename(&id, name);
-        let job = Job { command: name.into(), by: Some(by.into()), again: false, has_ended: false, code: None };
+        let job = Job {
+            command: name.into(),
+            by: Some(by.into()),
+            again: false,
+            has_ended: false,
+            code: None,
+            kind: Value::Null,
+        };
         self.all.entry(id.clone()).and_modify(|shell| shell.job = Some(job));
         Ok(id)
     }

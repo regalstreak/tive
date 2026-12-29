@@ -195,6 +195,8 @@ pub struct Ask {
     pub command: Value,
 }
 
+const IN_TERMINAL: &str = "it is a program in a terminal, and has no view to look at";
+
 fn text<'a>(value: &'a Value, key: &str) -> &'a str {
     value[key].as_str().unwrap_or_default()
 }
@@ -703,6 +705,9 @@ impl Plugins {
         if let Some(program) = &plugin.program {
             return Ok(program.run);
         }
+        if manifest.terminal.is_some() {
+            return Err(IN_TERMINAL.into());
+        }
         let started = self.start(id, plugin, &manifest, run, projects);
         state.last = run;
         let Some(plugin) = state.plugins.get_mut(id) else { return Err("the plugin is not there any more".into()) };
@@ -952,6 +957,15 @@ impl Plugins {
     async fn check(&self, plugin: &str, params: &Value, folder: &str) -> Answer {
         let id = self.lock().find(plugin, Some(folder))?;
         let manifest = self.lock().plugins.get(&id).ok_or("the plugin is not there any more")?.manifest.clone()?;
+        if let Some(line) = manifest.line(None) {
+            let mut health = self.health(Some(&id), Some(folder)).await?["plugins"][0].take();
+            let told = match manifest.lacks() {
+                Some(why) => json!({"view": "terminal", "wrong": why}),
+                None => json!({"view": "terminal", "shows": format!("runs {}", line?)}),
+            };
+            health["views"] = json!([told]);
+            return Ok(json!({"type": "plugin_check", "health": health}));
+        }
         let mut views = Vec::new();
         // One that others open needs to be told what it is to show.
         let kinds = manifest.views.iter().filter(|kind| !kind.hidden || !params.is_null());
@@ -1253,17 +1267,19 @@ impl Plugins {
                     let made = self.pose_for(&view, plugin, wanted(&params, "name"), params["params"].clone())?;
                     return Ok(json!({"view": made}));
                 }
-                let made =
-                    self.open(plugin, wanted(&params, "name"), params["params"].clone(), &folder, by.as_deref())?;
+                let name = wanted(&params, "name");
+                let made = self.open_any(plugin, name, params["params"].clone(), &folder, by.as_deref()).await?;
                 // One that is to lie in another is not shown by itself.
                 if params["show"] != false {
                     let at = wanted(&params, "show").unwrap_or("beside");
                     if !["beside", "float", "tab", "window"].contains(&at) {
                         return Err(format!("a view cannot be shown at “{at}”: beside, float, tab or window"));
                     }
-                    to_lookers(json!({"type": "view_opened", "view": made, "from": view, "at": at}))?;
+                    let mut frame = json!({"type": "view_opened", "view": made["view"], "terminal": made["terminal"]});
+                    (frame["from"], frame["at"]) = (view.into(), at.into());
+                    to_lookers(frame)?;
                 }
-                Ok(json!({"view": made}))
+                Ok(made)
             }
             "close_view" => {
                 self.close(&view);
@@ -1433,6 +1449,43 @@ impl Plugins {
     }
 
     // --- views ---
+
+    /// Opens what a plugin has to show: a view, or its program in a terminal. Says which, by `view` or `terminal`.
+    async fn open_any(
+        &self,
+        wanted: &str,
+        name: Option<&str>,
+        params: Value,
+        folder: &str,
+        by: Option<&str>,
+    ) -> Answer {
+        let (id, manifest) = {
+            let state = self.lock();
+            let id = state.find(wanted, Some(folder))?;
+            let plugin = state.plugins.get(&id).ok_or("the plugin is not there any more")?;
+            let manifest = plugin.manifest.clone()?;
+            // A view waits until it may run. A command must not even start.
+            if manifest.terminal.is_some() {
+                match state.standing(&id, plugin) {
+                    "on" => {}
+                    "off" => return Err("the plugin is switched off".into()),
+                    _ => return Err("the user has not allowed this plugin yet".into()),
+                }
+            }
+            (id, manifest)
+        };
+        let Some(line) = manifest.line(params["path"].as_str()) else {
+            return self.open(&id, name, params, folder, by).map(|view| json!({"view": view}));
+        };
+        if let Some(why) = manifest.lacks() {
+            return Err(why);
+        }
+        let kind = json!({"id": id, "icon": manifest.icon});
+        let title = params["path"].as_str().and_then(|path| Path::new(path).file_name());
+        let title = title.map_or_else(|| manifest.name.clone(), |name| name.to_string_lossy().into_owned());
+        let command = json!({"type": "terminal_new", "cwd": folder, "run": line?, "name": title, "again": by.is_none(), "kind": kind});
+        Ok(json!({"terminal": self.ask_hub(command).await?["terminal"]}))
+    }
 
     /// Opens a view, or shows something else in the one that is there.
     fn open(
@@ -1768,8 +1821,9 @@ impl Plugins {
                 // One made for files, if there is one.
                 manifest.and_then(|manifest| manifest.view(Some("file")).map(|view| view.name.clone()))
             };
-            frame["view"] =
-                self.open(&with, name.as_deref(), json!({"path": place}), folder.unwrap_or_default(), by)?.into();
+            let here = folder.unwrap_or_default();
+            let made = self.open_any(&with, name.as_deref(), json!({"path": place}), here, by).await?;
+            (frame["view"], frame["terminal"]) = (made["view"].clone(), made["terminal"].clone());
         }
         Ok(frame)
     }
@@ -1855,11 +1909,16 @@ impl Plugins {
                     (true, _) => return Err("the project is not trusted yet".into()),
                     _ => self.folder(),
                 };
-                let made = kit::new(&folder, &of("name"), command["python"] == true, &self.kit())
-                    .map_err(|why| why.to_string())?;
+                let made = match wanted(&command, "terminal") {
+                    Some(line) => kit::new_terminal(&folder, &of("name"), line, &of("icon")),
+                    None => kit::new(&folder, &of("name"), command["python"] == true, &self.kit()),
+                };
+                let made = made.map_err(|why| why.to_string())?;
                 self.know_project(&here);
                 self.scan();
-                Ok(json!({"type": "plugin_made", "folder": made}))
+                Ok(
+                    json!({"type": "plugin_made", "folder": made, "plugin": made.file_name().map(|id| id.to_string_lossy())}),
+                )
             }
             "plugin_log" => {
                 let state = self.lock();
@@ -1931,16 +1990,18 @@ impl Plugins {
             }
             "view_open" => {
                 let name = wanted(&command, "name");
-                let made = self.open(&wanted_plugin, name, command["params"].clone(), &here, by.as_deref())?;
+                let made = self.open_any(&wanted_plugin, name, command["params"].clone(), &here, by.as_deref()).await?;
+                let mut frame = json!({"type": "view_opened", "view": made["view"], "terminal": made["terminal"]});
                 // One that an agent opens is shown where the user is.
                 if command["show"] == true {
-                    if let Some(view) = self.lock().views.get_mut(&made) {
+                    if let Some(view) = self.lock().views.get_mut(text(&made, "view")) {
                         view.is_told = by.is_some();
                     }
                     self.tell_all(self.views());
-                    self.tell_all(json!({"type": "view_opened", "view": made, "sid": by, "show": true}));
+                    (frame["sid"], frame["show"]) = (json!(by), true.into());
+                    self.tell_all(frame.clone());
                 }
-                Ok(json!({"type": "view_opened", "view": made}))
+                Ok(frame)
             }
             "open_file" => {
                 let mut frame = self.open_file(&command, folder.as_deref(), by.as_deref(), None).await?;

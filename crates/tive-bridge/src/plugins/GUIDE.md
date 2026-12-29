@@ -87,6 +87,7 @@ leave out arguments they do not need.
 | `methods` | `[{"name", "description", "params": {"name": "what it is"}, "reads": true}]`. Only those named here can be called, by agents and by other plugins. `params` is for them to read, and is not checked. With `reads`, agents need not ask before |
 | `commands` | `[{"method": "refresh", "title": "Refresh the board", "icon"}]`: for the search of the app |
 | `may` | What it may do, as the next part says. `[]` for one that only shows things |
+| `terminal`, `install` | Instead of `run`: a program that runs in a terminal, see below, and how to get it |
 | `background` | `true` if it has to go on while nobody looks. Otherwise it ends a minute and a half after |
 
 Its folder is its name: small letters, digits and `-`. In `~/.tivecode/plugins` it is there for every
@@ -110,6 +111,17 @@ It is held to that, with whatever it starts: the rest is refused, by Tive and on
 (`EPERM`, or a file that is not there). It always reads its own folder and the system, and has `tive.data` and `os.tmpdir()` to write to;
 its environment has no keys of the user. **Without `may` it can do all that the user can**, and that is what they are told. Some things
 need that: programs with sign-ins of their own such as `gh`, Docker, the clipboard, other apps. If it wants more than before, the user is asked again.
+
+### A program there is already
+
+What runs in a terminal can be a block without any code: `tive block new "Git" --terminal lazygit`, or a `plugin.json` like this.
+
+    {"name": "Git", "description": "Branches and commits, with the keyboard", "icon": "branch",
+     "terminal": "lazygit", "install": "brew install lazygit"}
+
+It opens at + as other blocks do, once in each project, and in the project's folder. It goes away when the program ends well, and stays
+to be read when it fails. `install` is told to those who lack the program. To show files with it, name them and say where the
+path goes: `"opens": ["md"], "terminal": "glow -p {file}"`. Such a block has no methods and shares nothing: agents use the program itself.
 
 ## A view
 

@@ -320,7 +320,7 @@ impl Blocks {
         self.show(Block::Tool(tool).id(), chat, share);
     }
 
-    fn show(&mut self, id: String, chat: u64, share: f32) {
+    pub fn show(&mut self, id: String, chat: u64, share: f32) {
         self.layout.keep_zoom(&id);
         if self.layout.has(&id) {
             return self.layout.choose(&id);

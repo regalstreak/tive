@@ -150,6 +150,7 @@ class Store(val context: Context) {
 
     /** How often something wanted to be on screen. */
     var viewsCalled by mutableIntStateOf(0)
+    var shellsCalled by mutableIntStateOf(0)
     var filesCalled by mutableIntStateOf(0)
     var pagesCalled by mutableIntStateOf(0)
     var composeCalled by mutableIntStateOf(0)
@@ -1099,6 +1100,13 @@ class Store(val context: Context) {
     private fun pluginSaid(frame: JsonObject) {
         // What an agent shows goes to its own chat, and not over another one.
         if (frame.flag("show") && frame.text("sid") != open) return
+        // One that is a program shows in a terminal.
+        val shell = frame.text("terminal")
+        if (shell != null) {
+            meta.cwd?.let { chosenShell[it] = shell }
+            shellsCalled++
+            return
+        }
         when (frame.text("type")) {
             "view_opened" -> showView(frame.text("view") ?: return)
             "file_opened" -> {

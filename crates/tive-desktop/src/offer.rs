@@ -97,7 +97,9 @@ impl Workspace {
                 let icon = ui::known_icon(if view.icon.is_empty() { &kind.icon } else { &view.icon });
                 let title = if view.title.is_empty() { &kind.name } else { &view.title };
                 let offer = Offer::View(kind.id.clone(), view.name.clone());
-                all.push(item(title.clone(), kind.description.clone(), icon, offer));
+                let about = [&kind.description, kind.terminal.as_ref().unwrap_or(&kind.description)];
+                let about = about.into_iter().find(|about| !about.is_empty()).cloned().unwrap_or_default();
+                all.push(item(title.clone(), kind.lacks.clone().unwrap_or(about), icon, offer));
             }
         }
         all.push(own("Make your own…", "Say what you want to see, and an agent builds it", "sparkle", Offer::Make));
@@ -170,12 +172,7 @@ impl Workspace {
             Offer::View(kind, name) => self.open_view_of(&kind, &name, cx),
             Offer::Again(id) => match Block::parse(&id) {
                 Some(Block::View(view)) => self.show_view(&view, window, cx),
-                Some(Block::Shell(shell)) => {
-                    let beside = self.offered_place();
-                    let side = beside.is_none().then_some(Side::Right);
-                    self.place_shell(&shell, beside.as_deref(), side);
-                    self.choose_block(&id, window, cx);
-                }
+                Some(Block::Shell(shell)) => self.show_shell(&shell, window, cx),
                 _ => {}
             },
             Offer::Allow(kind) => self.ask_to_allow(&kind, window, cx),
@@ -208,6 +205,23 @@ impl Workspace {
             }
         })
         .detach();
+    }
+
+    /// Shows a terminal as a block, where it is or where the next one goes, as a view.
+    pub fn show_shell(&mut self, shell: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let id = Block::Shell(shell.to_owned()).id();
+        self.page = Page::Chat;
+        match self.offered_place().filter(|_| !self.blocks.layout.has(&id)) {
+            Some(beside) => {
+                self.blocks.layout.place(&id, &Spot::With(beside));
+            }
+            None => {
+                let share = cx.global::<crate::prefs::Prefs>().changes_width / self.blocks.room().w.max(1.);
+                self.blocks.show(id.clone(), self.active, share.clamp(0.2, 0.6));
+            }
+        }
+        self.choose_block(&id, window, cx);
+        self.tools_shown(window, cx);
     }
 
     /// Those that were just got or allowed are there now, and are shown.

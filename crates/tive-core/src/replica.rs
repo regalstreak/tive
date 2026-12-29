@@ -1226,6 +1226,16 @@ pub struct Job {
     pub has_ended: bool,
     /// None if something ended it.
     pub code: Option<i64>,
+    /// The kind of block that it is, if it is not just a command.
+    pub kind: Option<JobKind>,
+}
+
+/// A program that someone made a block of its own.
+#[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq)]
+#[serde(default)]
+pub struct JobKind {
+    pub id: String,
+    pub icon: String,
 }
 
 impl Job {
@@ -1259,6 +1269,11 @@ impl Shell {
             _ if self.rang => format!("• {label}"),
             _ => label,
         }
+    }
+
+    /// The icon of its kind, or that of any terminal.
+    pub fn icon(&self) -> &str {
+        self.job.as_ref().and_then(|job| job.kind.as_ref()).map_or("terminal", |kind| &kind.icon)
     }
 
     pub fn title(&self) -> String {
@@ -2591,7 +2606,13 @@ mod tests {
         };
         let shell = |id: &str, code: Option<i64>| Shell {
             id: id.into(),
-            job: Some(Job { command: "make".into(), by: Some("a".into()), has_ended: code.is_some(), code }),
+            job: Some(Job {
+                command: "make".into(),
+                by: Some("a".into()),
+                has_ended: code.is_some(),
+                code,
+                kind: None,
+            }),
             ..Shell::default()
         };
         r.sessions = vec![agent("1", true, false), agent("2", true, false)];
@@ -2621,7 +2642,7 @@ mod tests {
         ];
         r.terminals = vec![Shell {
             id: "t".into(),
-            job: Some(Job { command: "make".into(), by: Some("a".into()), has_ended: true, code: Some(2) }),
+            job: Some(Job { command: "make".into(), by: Some("a".into()), has_ended: true, code: Some(2), kind: None }),
             ..Shell::default()
         }];
         let blocks: Vec<_> = r.blocks().into_iter().map(|block| (block.id, block.kind, block.state)).collect();

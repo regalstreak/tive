@@ -269,6 +269,9 @@ impl Workspace {
             return;
         }
         match frame["type"].as_str().unwrap_or_default() {
+            "view_opened" | "file_opened" if frame["terminal"].is_string() => {
+                self.show_shell(&text("terminal"), window, cx);
+            }
             "view_opened" => self.show_view_at(&text("view"), &text("at"), window, cx),
             "file_opened" => match frame["view"].as_str() {
                 Some(view) => self.show_view(view, window, cx),

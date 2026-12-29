@@ -137,6 +137,7 @@ enum Mark: Int { case blocked, working, unseen }
     @ObservationIgnored private var watched: String?
     /// How often something wanted to be on screen.
     private(set) var viewsCalled = 0
+    private(set) var shellsCalled = 0
     private(set) var filesCalled = 0
     private(set) var pagesCalled = 0
     private(set) var composeCalled = 0
@@ -842,6 +843,12 @@ enum Mark: Int { case blocked, working, unseen }
     private func pluginSaid(_ frame: J) {
         // What an agent shows goes to its own chat, and not over another one.
         if frame["show"].flag && frame["sid"].text != open { return }
+        // One that is a program shows in a terminal.
+        if let shell = frame["terminal"].text {
+            if let cwd = meta.cwd { chosenShell[cwd] = shell }
+            shellsCalled += 1
+            return
+        }
         switch frame["type"].str {
         case "view_opened": showView(frame["view"].str)
         case "file_opened":

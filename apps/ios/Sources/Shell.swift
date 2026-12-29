@@ -141,6 +141,7 @@ struct Main: View {
         }
         // Something was just opened, by the user or by the agent of this chat.
         .onChange(of: store.viewsCalled) { nav.show(.plugins) }
+        .onChange(of: store.shellsCalled) { nav.show(.terminal) }
         .onChange(of: store.filesCalled) { nav.show(.files) }
         .onChange(of: store.pagesCalled) { nav.show(.browser) }
         .onChange(of: store.composeCalled) { nav.leave() }

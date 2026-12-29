@@ -305,6 +305,65 @@ fn those_of_a_project_wait_for_its_trust_and_python_is_as_good() {
     }
 }
 
+#[cfg(unix)]
+#[test]
+fn a_program_in_a_terminal_is_a_block() {
+    let bridge = Bridge::start();
+    let folder = bridge.project("a");
+    std::fs::write(folder.join("it's $(touch bad).note"), "hello from a file\n").unwrap();
+    let mut app = bridge.connect();
+    let sid = app.new_chat(&folder).0;
+    let mut number = 100;
+    let mut ask = |app: &mut Client, mut command: Value| {
+        number += 1;
+        (command["id"], command["sid"]) = (number.into(), sid.clone().into());
+        app.send(command);
+        app.wait(0, "an answer", |frame| frame["id"] == number)
+    };
+    let made =
+        ask(&mut app, json!({"type": "plugin_new", "name": "My Notes", "terminal": "cat {file} -", "icon": "code"}));
+    let place = std::path::PathBuf::from(text(&made, "folder"));
+    let open = json!({"type": "view_open", "plugin": "my-notes"});
+    let refused = ask(&mut app, open.clone());
+    assert!(text(&refused, "message").contains("not allowed"), "it does not run before the user agreed: {refused}");
+    let all = ask(&mut app, json!({"type": "plugin_set", "plugin": "my-notes", "allowed": true}));
+    let it = all["plugins"].as_array().unwrap().iter().find(|one| one["id"] == "my-notes").unwrap().clone();
+    assert!(it["state"] == "on" && text(&it, "asks").contains("“cat {file} -”"), "{it}");
+
+    let first = ask(&mut app, open.clone());
+    assert_eq!(ask(&mut app, open.clone())["terminal"], first["terminal"], "one is enough");
+    let shells = app.wait(0, "its icon", |frame| {
+        let all = frame["terminals"].as_array().map(Vec::as_slice).unwrap_or_default();
+        frame["type"] == "terminals" && all.iter().any(|one| one["job"]["kind"]["icon"] == "code")
+    });
+    assert_eq!(shells["terminals"][0]["name"], "My Notes");
+
+    // It shows files, whatever they are called.
+    let manifest = r#"{"name": "My Notes", "icon": "code", "terminal": "cat {file} -", "opens": ["note"]}"#;
+    std::fs::write(place.join("plugin.json"), manifest).unwrap();
+    let shown = ask(&mut app, json!({"type": "open_file", "path": "it's $(touch bad).note"}));
+    let terminal = text(&shown, "terminal").to_owned();
+    assert!(!terminal.is_empty() && first["terminal"] != shown["terminal"], "{shown}");
+    let end = std::time::Instant::now() + std::time::Duration::from_secs(20);
+    loop {
+        let said = ask(&mut app, json!({"type": "terminal_text", "terminal": terminal, "lines": 0}));
+        if text(&said, "text").contains("hello from a file") {
+            break;
+        }
+        assert!(std::time::Instant::now() < end, "{said}");
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    }
+    assert!(!folder.join("bad").exists());
+
+    // Whoever leaves it is done with the block as well.
+    let mark = app.mark();
+    app.send(json!({"type": "terminal_type", "terminal": terminal, "text": "\u{4}"}));
+    app.wait(mark, "it is gone", |frame| {
+        let all = frame["terminals"].as_array().map(Vec::as_slice).unwrap_or_default();
+        frame["type"] == "terminals" && all.len() == 1
+    });
+}
+
 #[test]
 fn ours_from_the_gallery_work() {
     if !has("node") || !has("python3") {

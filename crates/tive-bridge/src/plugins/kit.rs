@@ -147,14 +147,31 @@ def render(view):
 serve(render=render, methods={"count": lambda params, view: view.kept or 0 if view else 0})
 "#;
 
-/// A first one to go on from. Says where it is.
-pub fn new(folder: &Path, name: &str, python: bool, kit: &Path) -> Result<PathBuf> {
+/// Where one of this name goes, if there is none yet.
+fn place_of(folder: &Path, name: &str) -> Result<PathBuf> {
     let id: String =
         name.trim().to_lowercase().chars().map(|c| if c.is_ascii_alphanumeric() { c } else { '-' }).collect();
     let id = id.split('-').filter(|part| !part.is_empty()).collect::<Vec<_>>().join("-");
     ensure!(is_id(&id), "it needs a name");
     let place = folder.join(&id);
     ensure!(!place.exists(), "{} is there already", place.display());
+    Ok(place)
+}
+
+/// One that is a program in a terminal. It needs nothing but the line that starts it.
+pub fn new_terminal(folder: &Path, name: &str, line: &str, icon: &str) -> Result<PathBuf> {
+    let place = place_of(folder, name)?;
+    let icon = if icon.is_empty() { "terminal" } else { icon };
+    let manifest = json!({"name": name.trim(), "description": "", "icon": icon, "terminal": line.trim()});
+    let manifest = serde_json::to_string_pretty(&manifest)?;
+    Manifest::parse(&manifest, "it")?;
+    put(&place, &[("plugin.json", &manifest)])?;
+    Ok(place)
+}
+
+/// A first one to go on from. Says where it is.
+pub fn new(folder: &Path, name: &str, python: bool, kit: &Path) -> Result<PathBuf> {
+    let place = place_of(folder, name)?;
     let file = if python { "main.py" } else { "main.ts" };
     let manifest = json!({"name": name.trim(), "description": "", "icon": "puzzle", "version": "0.1", "run": file, "may": [],
         "methods": [{"name": "count", "description": "How often it was pressed", "reads": true}]});

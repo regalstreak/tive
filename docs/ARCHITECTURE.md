@@ -1003,6 +1003,9 @@ author needs. What matters elsewhere:
   open it with the system's program.
 - **Our own have no other way in.** Files and Viewer are processes of the bridge's own program
   (`tive-bridge plugin files`), which speak the same protocol.
+- **A program that knows nothing of Tive can be one** (`terminal` instead of `run` in `plugin.json`): `open_any` starts it with
+  `terminal_new`, once for each project, and answers `terminal` in place of `view`. It may do all that the user can, so its line is
+  told before the user agrees, and nothing runs until then. The path of a file it opens is quoted, or refused if a shell could take it for more.
 - **What is hard to draw is worked out once.** `chart.rs` in the core turns a chart into lines, bars, slices and places to point at,
   from 0 to 1; `shaped.rs` makes trees into lists whose rows unfold, and panes into tabs where there is no room. What is unfolded
   belongs to the screen (`Seen::act`), so the plugin does not hear of it. Edges between panes are kept in the app's settings.

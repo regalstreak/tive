@@ -266,7 +266,8 @@ impl Workspace {
             Some(Block::Shell(id)) => {
                 let shells = &self.transcript.read(cx).replica.terminals;
                 let shell = shells.iter().find(|shell| shell.id == id);
-                (shell.map_or_else(|| "Terminal".into(), tive_core::replica::Shell::label), "terminal")
+                let icon = shell.map_or("terminal", |shell| ui::known_icon(shell.icon()));
+                (shell.map_or_else(|| "Terminal".into(), tive_core::replica::Shell::label), icon)
             }
             Some(Block::Page(page)) => {
                 // What did not load has no name of its own here, but the bridge knows where it was to go.

@@ -49,6 +49,8 @@ enum Does {
     Action(&'static str),
     Layout(BlockAction),
     Rename,
+    /// Offers this program with all other blocks from now on.
+    Keep,
     Close,
 }
 
@@ -75,8 +77,35 @@ impl Workspace {
         if matches!(block, Block::Shell(_) | Block::Page(_)) {
             all.push(("Rename…".into(), String::new(), Does::Rename));
         }
+        if self.program_of(id, cx).is_some() {
+            all.push(("Offer this program as a block".into(), String::new(), Does::Keep));
+        }
         all.push(("Close".into(), String::new(), Does::Close));
         all
+    }
+
+    /// What a terminal runs, if someone gave it a command that is no kind of its own yet.
+    fn program_of(&self, id: &str, cx: &Context<Self>) -> Option<(String, String)> {
+        let Some(Block::Shell(shell)) = Block::parse(id) else { return None };
+        let replica = &self.transcript.read(cx).replica;
+        let shell = replica.terminals.iter().find(|one| one.id == shell)?;
+        let job = shell.job.as_ref().filter(|job| job.kind.is_none())?;
+        let line = job.command.trim();
+        // What only followed something is no command that one could give again.
+        let is_line = !line.is_empty() && !line.contains(char::is_control);
+        let is_known = replica.plugins.iter().any(|plugin| plugin.terminal.as_deref() == Some(line));
+        (is_line && !is_known).then(|| (shell.name.clone().unwrap_or_else(|| line.to_owned()), line.to_owned()))
+    }
+
+    fn keep_program(&mut self, id: &str, cx: &mut Context<Self>) {
+        let Some((name, line)) = self.program_of(id, cx) else { return };
+        // Named after the program, unless the user had a better one.
+        let first = line.split_whitespace().next().and_then(|word| word.rsplit(['/', '\\']).next()).unwrap_or(&line);
+        let name = if name == line { first.to_owned() } else { name };
+        let made = json!({"type": "plugin_new", "name": name, "terminal": line});
+        self.request(made, cx);
+        let words = format!("{name} is offered at + from now on, once you allow it there");
+        self.show_toast(words, cx);
     }
 
     pub fn show_block_menu(&mut self, id: String, at: Point<Pixels>, cx: &mut Context<Self>) {
@@ -92,6 +121,7 @@ impl Workspace {
                 let bare = id.split_once(':').map_or(id, |(_, bare)| bare).to_owned();
                 self.show_palette(Kind::RenameTerminal(bare), window, cx);
             }
+            Does::Keep => self.keep_program(id, cx),
             Does::Close => self.close_block(id, window, cx),
             Does::Action(name) => {
                 self.go_to_block(id, window, cx);
