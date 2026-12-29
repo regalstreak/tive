@@ -65,7 +65,8 @@ impl State {
                 }
                 let mut agents = crate::kit::setup(&home, &installed, &state, &text);
                 for one in &mut agents {
-                    one["hooks"] = one["agent"].as_str().is_some_and(|agent| crate::kit::has_hooks(&home, agent)).into();
+                    one["hooks"] =
+                        one["agent"].as_str().is_some_and(|agent| crate::kit::has_hooks(&home, agent)).into();
                 }
                 let frame = json!({"type": "setup", "id": command["id"], "agents": agents});
                 return hub.send(Msg::Reply { conn, frame });

@@ -1177,6 +1177,12 @@ impl Workspace {
                         ui::button("update-agents", if updating { "Updating…" } else { "Update all" }, &theme)
                             .on_click(cx.listener(|this, _, _, cx| this.request(json!({"type": "agents_update"}), cx))),
                     )
+                    .when(self.has_others(cx), |d| {
+                        d.child(
+                            ui::button("update-everywhere", "On all computers", &theme)
+                                .on_click(cx.listener(|this, _, _, cx| this.update_everywhere(cx))),
+                        )
+                    })
                     .child(ui::button("check-agents", "Check again", &theme).on_click(cx.listener(
                         |this, _, _, cx| {
                             this.request(serde_json::json!({"type": "models", "refresh": true}), cx);

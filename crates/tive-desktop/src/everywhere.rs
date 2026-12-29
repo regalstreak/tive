@@ -10,7 +10,7 @@ use std::time::{Duration, Instant};
 use gpui::{Context, Global, Task};
 use serde_json::{Value, json};
 use tive_core::client::Event;
-use tive_core::replica::{Change, Replica, SessionRow};
+use tive_core::replica::{Change, Replica, SessionRow, Update};
 use tokio::sync::mpsc::UnboundedSender;
 
 use crate::computers::{Computers, connect_quietly};
@@ -19,6 +19,8 @@ use crate::workspace::{Page, Workspace};
 /// How long one may take, and how long its answer is good for.
 const PATIENCE: Duration = Duration::from_secs(12);
 const FRESH: Duration = Duration::from_secs(60);
+/// A little more than the bridge gives an update.
+const LONGEST: Duration = Duration::from_secs(9 * 60);
 
 /// By computer; none is the one this runs on.
 #[derive(Default)]
@@ -45,6 +47,30 @@ impl Everywhere {
     pub fn say(&self, computer: &Option<String>, command: Value) -> bool {
         self.open.get(computer).is_some_and(|(commands, _)| commands.send(command).is_ok())
     }
+}
+
+async fn within<T>(longest: Duration, what: impl Future<Output = T>, cx: &gpui::AsyncApp) -> Option<T> {
+    let timer = cx.background_executor().timer(longest);
+    futures::pin_mut!(timer, what);
+    match futures::future::select(what, timer).await {
+        futures::future::Either::Left((came, _)) => Some(came),
+        futures::future::Either::Right(_) => None,
+    }
+}
+
+/// In one line: what is new, and what did not work.
+fn came_of(updates: &[Update]) -> String {
+    let named = |state: &str| {
+        let those = updates.iter().filter(|one| one.state == state).map(|one| &*one.name);
+        those.collect::<Vec<_>>().join(", ")
+    };
+    let (new, failed) = (named("updated"), named("failed"));
+    let parts = [
+        (!new.is_empty()).then(|| format!("{new} updated")),
+        (!failed.is_empty()).then(|| format!("{failed} could not be updated")),
+    ];
+    let parts: Vec<_> = parts.into_iter().flatten().collect();
+    if parts.is_empty() { "all agents are up to date".into() } else { parts.join("; ") }
 }
 
 impl Workspace {
@@ -103,6 +129,62 @@ impl Workspace {
         known.chain([None]).filter(|computer| *computer != self.computer).collect()
     }
 
+    pub fn has_others(&self, cx: &gpui::App) -> bool {
+        self.computer.is_some() || !cx.global::<Computers>().all().is_empty()
+    }
+
+    /// Has the agents of every computer updated. What came of it on the others is told here.
+    pub fn update_everywhere(&mut self, cx: &mut Context<Self>) {
+        self.request(json!({"type": "agents_update"}), cx);
+        for computer in self.other_computers(cx) {
+            let known = cx.global::<Computers>().find(computer.as_deref()).map(|one| one.name.clone());
+            let name = known.unwrap_or_else(crate::computers::own_name);
+            let mut connected = connect_quietly(computer.as_deref(), cx);
+            cx.spawn(async move |this, cx| {
+                let events = &mut connected.client.events;
+                let is_there = async {
+                    while let Some(event) = events.recv().await {
+                        match event {
+                            Event::Connected => return true,
+                            Event::Refused(_) => return false,
+                            _ => {}
+                        }
+                    }
+                    false
+                };
+                let is_there = within(PATIENCE, is_there, cx).await == Some(true);
+                let tell = |cx: &mut gpui::AsyncApp, said: String| {
+                    this.update(cx, |this, cx| this.show_toast(said, cx)).ok();
+                };
+                if !is_there {
+                    return tell(cx, format!("{name} cannot be reached, so its agents stay as they are"));
+                }
+                connected.client.commands.send(json!({"type": "agents_update"})).ok();
+                let events = &mut connected.client.events;
+                let came_of = async {
+                    let (mut replica, mut has_begun) = (Replica::default(), false);
+                    while let Some(event) = events.recv().await {
+                        if matches!(event, Event::Disconnected(_)) {
+                            return None;
+                        }
+                        let is_news = replica.hear(event).iter().any(|change| matches!(change, Change::Updates));
+                        let runs = replica.updates.iter().any(|one| one.state == "running");
+                        has_begun |= runs;
+                        if is_news && has_begun && !runs {
+                            return Some(came_of(&replica.updates));
+                        }
+                    }
+                    None
+                };
+                match within(LONGEST, came_of, cx).await.flatten() {
+                    Some(said) => tell(cx, format!("{name}: {said}")),
+                    None => tell(cx, format!("{name} did not say what came of the updates")),
+                }
+            })
+            .detach();
+        }
+    }
+
     /// Asks all but the one looked at, unless they said it a moment ago.
     pub fn ask_everywhere(&mut self, cx: &mut Context<Self>) {
         let others = self.other_computers(cx);
@@ -117,7 +199,6 @@ impl Workspace {
             asked.insert(computer.clone(), Instant::now());
             let mut connected = connect_quietly(computer.as_deref(), cx);
             cx.spawn(async move |this, cx| {
-                let timer = cx.background_executor().timer(PATIENCE);
                 let answer = async {
                     let mut replica = Replica::default();
                     while let Some(event) = connected.client.events.recv().await {
@@ -133,11 +214,7 @@ impl Workspace {
                     }
                     None
                 };
-                futures::pin_mut!(timer, answer);
-                let rows = match futures::future::select(answer, timer).await {
-                    futures::future::Either::Left((rows, _)) => rows,
-                    futures::future::Either::Right(_) => None,
-                };
+                let rows = within(PATIENCE, answer, cx).await.flatten();
                 let Some(rows) = rows else { return };
                 this.update(cx, |this, cx| {
                     cx.global_mut::<Everywhere>().chats.insert(computer, (Instant::now(), rows));
@@ -147,5 +224,18 @@ impl Workspace {
             })
             .detach();
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn what_came_of_updates_is_one_line() {
+        let one = |name: &str, state: &str| Update { name: name.into(), state: state.into(), ..Update::default() };
+        let all = [one("Pi", "updated"), one("Codex", "current"), one("Claude Code", "failed")];
+        assert_eq!(came_of(&all), "Pi updated; Claude Code could not be updated");
+        assert_eq!(came_of(&all[1..2]), "all agents are up to date");
     }
 }
