@@ -80,6 +80,8 @@ struct State {
     /// What the screen was told last.
     behind: bool,
     open: Value,
+    /// The project whose blocks the bridge tells.
+    board_of: Option<String>,
     viewed: Option<Viewed>,
     /// How terminals are to be read; None as they are.
     clear: Option<tools::Clear>,
@@ -154,6 +156,15 @@ impl State {
         let behind = self.is_behind();
         if std::mem::replace(&mut self.behind, behind) != behind {
             updates.push(json!({"t": "behind", "behind": behind}));
+        }
+    }
+
+    /// Wants to hear of the blocks of the project that is open, and of no other, to save data.
+    fn follow_board(&mut self) {
+        let folder = self.replica.meta.cwd.clone().filter(|_| self.replica.can("board"));
+        if folder.is_some() && folder != self.board_of {
+            self.replica.request(json!({"type": "board_follow", "folder": folder}));
+            self.board_of = folder;
         }
     }
 
@@ -408,6 +419,8 @@ impl App {
                             }
                         }
                         Some("error") if frame["cmd"] == "open" => state.gone = true,
+                        // A new connection, which follows nothing yet.
+                        Some("hello") => state.board_of = None,
                         // Rows go on as they are; the rest of the view stays as it was.
                         Some("view_rows") => {
                             if !state.replica.apply(frame.clone()).is_empty() {
@@ -426,13 +439,14 @@ impl App {
                 if let Change::Terminal(frame) = change {
                     redrawn |= state.terminal(frame, &mut updates);
                 }
-                arranged |= matches!(change, Change::Layouts | Change::Layout(_));
+                arranged |= matches!(change, Change::Layouts | Change::Layout(_) | Change::Board);
             }
             state.follow_answer(&changes);
             draw::changes(&state.replica, state.live.as_ref(), changes, &mut updates);
         }
         // Once for all that came at once.
         updates.extend(state.screen().filter(|_| redrawn));
+        state.follow_board();
         state.tell_open(arranged, &mut updates);
         state.tell_behind(&mut updates);
         Self::flush(&mut state);

@@ -485,11 +485,13 @@ struct ListedAgent: Identifiable {
 struct OpenBlock: Identifiable, Equatable {
     /// As a layout calls it; `live:` and `sid:` are in none.
     let id: String, kind: String, title: String, icon: String, state: String, rang: Bool, floats: Bool, fills: Bool
+    /// Of a web page, if the computer says it.
+    let address: String
     var key: String { id.firstIndex(of: ":").map { String(id[id.index(after: $0)...]) } ?? id }
 
     init(_ j: J) {
         id = j["id"].str; kind = j["kind"].str; title = j["title"].str; icon = j["icon"].str; state = j["state"].str
-        rang = j["rang"].flag; floats = j["floats"].flag; fills = j["fills"].flag
+        rang = j["rang"].flag; floats = j["floats"].flag; fills = j["fills"].flag; address = j["address"].str
     }
 }
 

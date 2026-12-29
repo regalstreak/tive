@@ -524,6 +524,8 @@ fun WebPage(store: Store, nav: Navigator) {
     LaunchedEffect(store.wantsPage) {
         val page = store.wantsPage ?: return@LaunchedEffect
         store.wantsPage = null
+        // One that is open already is not opened again.
+        tabs.all.firstOrNull { it.address.trimEnd('/') == page.trimEnd('/') }?.let { tabs.chosen = it; return@LaunchedEffect }
         if (tab.address.isNotEmpty()) tabs.add()
         visit(tabs.chosen, page)
     }

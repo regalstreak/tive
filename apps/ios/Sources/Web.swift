@@ -477,6 +477,9 @@ private struct Wanted: ViewModifier {
         content.onChange(of: store.wantsPage, initial: true) {
             guard let page = store.wantsPage else { return }
             store.wantsPage = nil
+            // One that is open already is not opened again.
+            let same = { (one: String) in one.hasSuffix("/") ? String(one.dropLast()) : one }
+            if let known = tabs.all.first(where: { !$0.address.isEmpty && same($0.address) == same(page) }) { tabs.chosen = known.id; return }
             if !tabs.tab.address.isEmpty { tabs.add() }
             tabs.tab.visit(page)
         }

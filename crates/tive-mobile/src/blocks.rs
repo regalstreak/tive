@@ -2,12 +2,14 @@
 //! A phone shows one of them at a time, or two where there is room.
 
 use serde_json::{Value, json};
+use tive_core::board::Card;
 use tive_core::layout::{Layout, Tab};
 use tive_core::replica::{Block, BlockState, Replica, Shell};
 
 /// What every project has, and a computer shows as one block each.
-const TOOLS: [(&str, &str, &str); 5] = [
+const TOOLS: [(&str, &str, &str); 6] = [
     ("changes", "Changes", "changes"),
+    ("pull", "Pull request", "branch"),
     ("files", "Files", "folder"),
     ("browser", "Browser", "globe"),
     ("terminal", "Terminals", "terminal"),
@@ -54,14 +56,30 @@ fn known(replica: &Replica, folder: &str, id: &str) -> Option<Value> {
             Some(json!({"id": id, "kind": "view", "title": view.title, "icon": "puzzle",
                 "state": if view.state.is_empty() { "open" } else { &*view.state }}))
         }
-        // Only the computer that has it knows what it shows.
+        // The bridge knows where it is. An older one does not, only the computer that has it.
         "page" => {
+            let card = replica.board.by_id(key);
             let title = replica.pages.iter().find(|page| page.id == key && page.folder == folder);
-            let title = title.map_or("Web page on your computer", |page| &*page.title);
-            Some(json!({"id": id, "kind": "page", "title": title, "icon": "globe", "state": "open"}))
+            let title = card.map(name_of).or_else(|| title.map(|page| page.title.clone()));
+            let title = title.filter(|title| !title.is_empty());
+            Some(json!({"id": id, "kind": "page", "title": title.unwrap_or_else(|| "Web page on your computer".into()),
+                "icon": "globe", "state": "open", "address": card.and_then(|card| card.address.as_ref())}))
         }
         _ => None,
     }
+}
+
+fn name_of(card: &Card) -> String {
+    let address = card.address.clone().unwrap_or_default();
+    if card.title.is_empty() { address } else { card.title.clone() }
+}
+
+/// What runs with nothing to see: ports that lead elsewhere, and files on their way.
+fn quiet(card: &Card) -> Value {
+    let far = card.progress.map(|far| format!(" · {far} %")).unwrap_or_default();
+    let icon = if card.kind == "copy" { "folder" } else { "globe" };
+    json!({"id": format!("quiet:{}", card.id), "kind": "quiet", "title": format!("{}{far}", card.title), "icon": icon,
+        "state": card.state})
 }
 
 fn tab(replica: &Replica, folder: &str, tab: &Tab) -> Value {
@@ -88,6 +106,12 @@ pub fn open(replica: &Replica) -> Value {
         replica.views.iter().filter(|view| view.folder == folder || (view.by.is_some() && view.by == replica.open));
     let views = views.map(|view| format!("view:{}", view.id)).filter(|id| !layout.has(id));
     loose.extend(views.filter_map(|id| known(replica, folder, &id)));
+    let cards = || replica.board.of(folder);
+    // Pages that were closed only in the layout, or that an agent keeps, go on there.
+    let unseen = cards().filter(|card| card.kind == "page" && !layout.has(&card.place));
+    let unseen = unseen.filter(|card| !replica.pages.iter().any(|page| page.id == card.id));
+    loose.extend(unseen.filter_map(|card| known(replica, folder, &card.place)));
+    loose.extend(cards().filter(|card| matches!(&*card.kind, "forward" | "copy")).map(quiet));
     let pages = replica.pages.iter().filter(|page| page.folder == folder);
     loose.extend(pages.map(|page| {
         let title = if page.title.is_empty() { &page.address } else { &page.title };
@@ -149,5 +173,34 @@ mod tests {
         );
         assert_eq!(titles(&open["loose"]), ["Terminal 2", "Other"]);
         assert_eq!(open["loose"][1]["state"], "waiting");
+    }
+
+    #[test]
+    fn what_the_bridge_keeps_is_named_and_can_be_reached() {
+        let mut replica = Replica::default();
+        let layout = json!({"tabs": [{"name": "", "tiled": {"stack": {"blocks": ["page:a", "page:old", "pull"], "chosen": 0}}}],
+            "active": 0});
+        for frame in [
+            json!({"type": "sessions", "sessions": [{"sid": "s", "name": "Fix it", "cwd": "/w"}]}),
+            json!({"type": "layouts", "layouts": [{"folder": "/w", "rev": 1, "layout": layout}]}),
+            json!({"type": "board", "blocks": [
+                {"id": "a", "place": "page:a", "kind": "page", "title": "Shop", "address": "http://localhost:3000/", "project": "/w"},
+                {"id": "b", "place": "page:b", "kind": "page", "address": "https://b.dev/", "project": "/w"},
+                {"id": "c", "place": "copy:c", "kind": "copy", "title": "film.mov", "progress": 40, "state": "working", "project": "/w"},
+                {"id": "d", "place": "copy:d", "kind": "copy", "title": "other", "project": "/else"}]}),
+        ] {
+            replica.apply(frame);
+        }
+        replica.open("s");
+        let open = open(&replica);
+        let page = &open["tabs"][0]["blocks"][0];
+        assert_eq!((&page["title"], &page["address"]), (&json!("Shop"), &json!("http://localhost:3000/")));
+        assert_eq!(open["tabs"][0]["blocks"][1]["title"], "Web page on your computer");
+        assert_eq!(open["tabs"][0]["blocks"][2]["title"], "Pull request");
+        let loose: Vec<_> = open["loose"].as_array().unwrap().iter().map(|one| (&one["id"], &one["title"])).collect();
+        assert_eq!(
+            loose,
+            [(&json!("page:b"), &json!("https://b.dev/")), (&json!("quiet:c"), &json!("film.mov · 40 %"))]
+        );
     }
 }

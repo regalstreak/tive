@@ -27,9 +27,12 @@ extension Navigator {
         let parts = id.split(separator: ":", maxSplits: 1).map(String.init), key = parts.count > 1 ? parts[1] : ""
         switch parts[0] {
         case "chat": leave()
-        case "changes": show(.changes)
+        case "changes", "pull": show(.changes)
         case "files": show(.files)
-        case "browser", "page": show(.browser)
+        case "browser": show(.browser)
+        case "page":
+            if let one = store.openNow.all.first(where: { $0.id == id }), !one.address.isEmpty { store.wantsPage = one.address }
+            show(.browser)
         case "terminal":
             if !key.isEmpty, let cwd = store.meta.cwd { store.chosenShell[cwd] = key }
             show(.terminal)
@@ -82,13 +85,13 @@ private struct OpenRow: View {
                 Text(block.kind == "sid" ? tidyTitle(block.title) : block.title).type(16).lineLimit(1).frame(maxWidth: .infinity, alignment: .leading)
                 if block.state == "working" { Working(dot: 4) } else if block.state == "waiting" || block.rang { Dot(.working).accessibilityLabel("Needs you") } else if block.state == "failed" { Dot(.removed).accessibilityLabel("Failed") } else if block.state == "done" { Dot(.added).accessibilityLabel("Done") }
             }.padding(.leading, 14).padding(.trailing, block.kind == "sid" ? 14 : 4).frame(minHeight: 50)
-                .press(14, onHold: { more() }) { nav.sheet = nil; nav.go(store, block.id) }
+                .press(14, onHold: { more() }) { if block.kind != "quiet" { nav.sheet = nil; nav.go(store, block.id) } }
             // As a button too, since nobody can see that a row can be held.
-            if block.kind == "live" { RoundButton("close", "Close \(block.title)", size: 38, glyph: 13, color: .faint) { store.request("page_close", ["page": block.key]) } } else if block.kind != "sid" { RoundButton("more", "More for \(block.title)", size: 38, glyph: 17, color: .faint, onTap: more) }
+            if block.kind == "live" || block.kind == "quiet" { RoundButton("close", "Close \(block.title)", size: 38, glyph: 13, color: .faint) { if block.kind == "live" { store.request("page_close", ["page": block.key]) } else { store.request("block_close", ["block": block.key]) } } } else if block.kind != "sid" { RoundButton("more", "More for \(block.title)", size: 38, glyph: 17, color: .faint, onTap: more) }
         }.background { if isShown { Pane(lit: .row, corner: 14) } }
     }
 
-    private func more() { if block.kind != "sid" && block.kind != "live" { nav.sheet = .arrange(block) } }
+    private func more() { if !["sid", "live", "quiet"].contains(block.kind) { nav.sheet = .arrange(block) } }
 }
 
 struct OpenSheet: View {

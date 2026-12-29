@@ -581,9 +581,11 @@ fun ago(mtime: Double): String {
 @Immutable
 @Serializable
 data class OpenBlock(
-    /** As a layout calls it; `live:` and `sid:` are in none. */
+    /** As a layout calls it; `live:`, `sid:` and `quiet:`, which has nothing to see, are in none. */
     val id: String = "", val kind: String = "", val title: String = "", val icon: String = "",
     val state: String = "", val rang: Boolean = false, val floats: Boolean = false, val fills: Boolean = false,
+    /** Of a web page, if the computer says it. */
+    val address: String? = null,
 ) {
     val key get() = id.substringAfter(':')
 }

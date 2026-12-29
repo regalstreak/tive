@@ -47,9 +47,15 @@ fun Navigator.go(store: Store, id: String) {
     val key = id.substringAfter(':')
     when (id.substringBefore(':')) {
         "chat" -> place = null
-        "changes" -> show(Tool.Changes)
+        "changes", "pull" -> show(Tool.Changes)
         "files" -> show(Tool.Files)
-        "browser", "page" -> show(Tool.Browser)
+        "browser" -> show(Tool.Browser)
+        "page" -> {
+            store.openNow.all.firstOrNull { it.id == id }?.address?.let { store.wantsPage = it }
+            show(Tool.Browser)
+        }
+        // It works, and there is nothing to show of it.
+        "quiet" -> {}
         "terminal" -> {
             if (':' in id) store.meta.cwd?.let { store.chosenShell[it] = key }
             show(Tool.Terminal)
@@ -87,7 +93,7 @@ private fun Group(text: String, end: @Composable () -> Unit = {}) = Row(
 @Composable
 private fun OpenRow(store: Store, nav: Navigator, block: OpenBlock, isShown: Boolean, close: () -> Unit) = Row(
     Modifier.fillMaxWidth().then(if (isShown) Modifier.lit(Lit.Row, RoundedCornerShape(14.dp)) else Modifier)
-        .press(RoundedCornerShape(14.dp), onHold = { nav.sheet = Sheet.Arrange(block) }) { close(); nav.go(store, block.id) }
+        .press(RoundedCornerShape(14.dp), onHold = { if (block.kind != "quiet") nav.sheet = Sheet.Arrange(block) }) { if (block.kind != "quiet") { close(); nav.go(store, block.id) } }
         .heightIn(min = 50.dp).padding(start = 14.dp),
     Arrangement.spacedBy(14.dp), Alignment.CenterVertically,
 ) {
@@ -100,10 +106,11 @@ private fun OpenRow(store: Store, nav: Navigator, block: OpenBlock, isShown: Boo
         block.state == "done" -> Dot(colors.added, label = "Done")
     }
     // As a button too, since nobody can see that a row can be held.
-    if (block.kind != "sid" && block.kind != "live") RoundButton("more", "More for ${block.title}", size = 38.dp, glyph = 17.dp, color = colors.faint) {
+    if (block.kind !in listOf("sid", "live", "quiet")) RoundButton("more", "More for ${block.title}", size = 38.dp, glyph = 17.dp, color = colors.faint) {
         nav.sheet = Sheet.Arrange(block)
-    } else if (block.kind == "live") RoundButton("close", "Close ${block.title}", size = 38.dp, glyph = 13.dp, color = colors.faint) {
-        store.request("page_close", "page" to JsonPrimitive(block.key))
+    } else if (block.kind != "sid") RoundButton("close", "Close ${block.title}", size = 38.dp, glyph = 13.dp, color = colors.faint) {
+        if (block.kind == "live") store.request("page_close", "page" to JsonPrimitive(block.key))
+        else store.request("block_close", "block" to JsonPrimitive(block.key))
     } else Spacer(Modifier.width(14.dp))
 }
 
