@@ -11,7 +11,7 @@ remote = ["dep:iroh"]
 ssh = ["remote", "tokio/process", "dep:sha2", "dep:libc"]
 
 [dependencies]
-iroh = { version = "1.7", default-features = false, features = ["tls-ring", "portmapper"], optional = true }
+iroh = { version = "1.7", default-features = false, features = ["tls-ring-ml-kem", "portmapper"], optional = true }
 tive-proto.workspace = true
 futures-util.workspace = true
 percent-encoding = "2"
@@ -29,6 +29,10 @@ sha2 = { version = "0.10", optional = true }
 
 [target.'cfg(unix)'.dependencies]
 libc = { version = "0.2", optional = true }
+
+[dev-dependencies]
+noq = { version = "1.7", default-features = false, features = ["ring-ml-kem"] }
+rustls = { version = "0.23", default-features = false, features = ["ring"] }
 
 [[example]]
 name = "versions"

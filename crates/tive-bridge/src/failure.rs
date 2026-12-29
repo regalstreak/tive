@@ -148,6 +148,7 @@ pub fn code_of(words: &str) -> Code {
         Code::NotFound
     } else if has(&[
         "does not want",
+        "only the user",
         "do not let",
         "only on the computer",
         "only of this project",

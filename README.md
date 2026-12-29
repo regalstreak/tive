@@ -16,6 +16,8 @@ For the phone, build `scripts/build-android.sh`, install the APK, and scan the
 code in the Mac app under Settings, Devices. The two connect directly when they
 can, and are always encrypted.
 
+For a server or another computer: `docs/SERVER.md`.
+
 Sessions you start with `pi` in a terminal show up in the app too.
 
 ## Plugins
@@ -40,6 +42,10 @@ cargo test
 
 `docs/ARCHITECTURE.md` explains how it works and `docs/RUST_REWRITE.md` what is
 planned.
+
+## Security
+
+`SECURITY.md` says what Tive holds against, and how to report a hole.
 
 ## Licence
 

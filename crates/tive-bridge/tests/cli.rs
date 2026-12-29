@@ -73,6 +73,85 @@ fn a_failure_says_its_kind_and_a_script_gets_a_number_for_it() {
     assert!(why.contains("cannot reach Tive"), "{why}");
 }
 
+/// What an agent may do with each command. A new one has to be put here, by whoever
+/// thought about that: whether it only looks or shows, whether the user is asked
+/// before it acts, or whether it is for people alone.
+const LOOKS: &[&str] = &[
+    "agents",
+    "show",
+    "list",
+    "read",
+    "wait",
+    "selected",
+    "events",
+    "status",
+    "costs",
+    "usage",
+    "logs",
+    "report",
+    "api",
+    "completion",
+    "ids",
+    "words",
+    "help",
+    // Its own words and its own name for things, in its own project.
+    "say",
+    "notice",
+    "rename",
+    "undo",
+    "close",
+    "block",
+    "agent",
+    "open",
+];
+const ASKS: &[&str] = &[
+    "run", "tell", "call", "terminal", "browser", "secret", "plugin", "action", "again", "app",
+    // By way of `hub/far.rs`: only once the user let it use that computer.
+    "computer", "copy", "forward",
+];
+const REFUSED: &[&[&str]] = &[
+    &["pair"],
+    &["move", "x", "--to", "y"],
+    &["service", "stop"],
+    &["update"],
+    &["device", "remove", "x"],
+    &["computer", "add", "a@b"],
+    &["computer", "setup", "a@b"],
+    &["computer", "remove", "x"],
+    &["guest", "add", "x"],
+    &["returns", "add", "x"],
+    &["setup", "add", "claude"],
+];
+
+#[test]
+fn it_was_decided_for_every_command_what_an_agent_may_do() {
+    let (bridge, project) = ready();
+    let mut app = bridge.connect();
+    let (sid, _) = app.new_chat(&bridge.project("a"));
+    let (_, all, _) = tive(&bridge, &project, &["help"]);
+    let all: std::collections::BTreeSet<_> = all
+        .lines()
+        .filter_map(|line| line.strip_prefix("  tive ").filter(|line| !line.starts_with(' ')))
+        .filter_map(|line| line.split_whitespace().next())
+        .collect();
+    assert!(all.len() > 30, "{all:?}");
+    let known = |tool: &str| {
+        LOOKS.contains(&tool)
+            || ASKS.contains(&tool)
+            || REFUSED.iter().any(|words| words[0] == tool)
+            || ELSEWHERE.contains(&tool)
+    };
+    let new: Vec<_> = all.iter().filter(|tool| !known(tool)).collect();
+    assert!(new.is_empty(), "decide what an agent may do with these, and put them in the lists here: {new:?}");
+    for words in REFUSED {
+        let (code, _, why) = tive_in(&bridge, &project, &sid, words);
+        assert_eq!(code, 4, "tive {}: {why}", words.join(" "));
+    }
+}
+
+/// Those with tests of their own about it.
+const ELSEWHERE: &[&str] = &[];
+
 #[test]
 fn only_a_person_lets_others_in() {
     let (bridge, project) = ready();

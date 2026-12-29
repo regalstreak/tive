@@ -348,6 +348,11 @@ goes to everyone, and content ops go to that session's viewers.
   address and keys reads a signed list there, checks what it gets by its sum, and puts it in place while the app is not looked at and
   no agent works, or when it is quit. The one before is kept (`updates/before`). Any of the keys built in will do, so that one can be
   replaced: `crates/tive-core/examples/versions.rs` makes keys and lists. Linux from a `.deb` and Windows only tell.
+- **Terminals of another computer** can be blocks here: `tive terminal attach ID --on NAME` (`cli/attach.rs`) shows one in the terminal
+  it is typed in, and leaves out what programs ask a terminal, as the bridge there has answered. The app offers it with the list
+  of computers.
+- **Packages**: `scripts/build-server.sh` for Linux without a screen (`docs/SERVER.md`), `scripts/make-manifests.sh` for Homebrew,
+  winget and the AUR. Neither publishes anything.
 - **Links of another computer** open in the browser of this one (`follow_there`): its own ports are made ports here first, and so
   is the port that a sign-in is told to come back to (`links::returns_to`).
 - **`tive computer setup user@host`** (`cli/setup.rs`) puts the bridge there with one ssh and a small shell script, and makes it a service
@@ -1015,6 +1020,11 @@ looked at. Columns under 300 points make way for a while.
   not outside of it, through links, or files that make something run later (`RUNS`).
 - **Phones** can do everything the user can, terminals included, and nothing takes back what
   one did before it was removed. Tunnels lead to any port but that of the bridge.
+
+- **What an agent may do** is decided for every command: `tests/cli.rs` has the lists (looks, asks, refused), and fails for a
+  command that is in none of them. `SECURITY.md` says what Tive holds against, and what not.
+- **Later computers.** iroh agrees on keys with X25519 and ML-KEM-768 at once (`tls-ring-ml-kem`), so that what someone writes down
+  today cannot be read by a quantum computer. With a device that has only the first way it uses that one.
 
 ## 6. Schedules
 

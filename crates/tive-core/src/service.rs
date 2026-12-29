@@ -36,7 +36,7 @@ impl Service {
         self.state().join("config.json")
     }
 
-    fn program(&self) -> PathBuf {
+    pub fn program(&self) -> PathBuf {
         self.state().join("bin").join(PROGRAM)
     }
 

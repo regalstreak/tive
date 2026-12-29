@@ -137,6 +137,14 @@ fn ports_and_folders() -> (BTreeMap<u16, (String, String)>, HashMap<String, Stri
 }
 
 /// What every program in a terminal of ours has in its environment: which one that is.
+/// Whether macOS lets us, and with us all agents and terminals, read what it protects:
+/// Desktop, Documents, Downloads, other disks. None elsewhere, where nothing is held back.
+/// Looking at this one file tells it without a question to the user.
+pub fn may_read_all() -> Option<bool> {
+    let protected = std::env::home_dir()?.join("Library/Application Support/com.apple.TCC/TCC.db");
+    cfg!(target_os = "macos").then(|| std::fs::File::open(protected).is_ok())
+}
+
 pub const TERMINAL: &str = "TIVE_TERMINAL";
 
 /// The mark in the environment of processes, by process.

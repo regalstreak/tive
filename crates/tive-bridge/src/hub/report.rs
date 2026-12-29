@@ -65,6 +65,14 @@ impl State {
             count(self.plugins.views(), "views"),
         )
         .ok();
+        if let Some(all) = crate::servers::may_read_all() {
+            writeln!(
+                said,
+                "macOS lets it read {}",
+                if all { "all files" } else { "protected folders only once asked" }
+            )
+            .ok();
+        }
         said.push_str("\nAgents\n");
         for kind in translate::KINDS {
             let how = match (self.programs.get(kind.id), self.catalogs.get(kind.id).and_then(|c| c.problem.as_ref())) {

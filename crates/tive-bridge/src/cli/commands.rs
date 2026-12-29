@@ -559,6 +559,14 @@ pub async fn status(mut bridge: Bridge, words: Words, out: &Out) -> anyhow::Resu
         vec![Cell::dim("terminals"), Cell::new(count("terminals").to_string())],
         vec![Cell::dim("pages"), Cell::new(format!("{}, and {} views", count("pages"), count("views")))],
     ];
+    let mut rows = rows;
+    if let Some(all) = said["readsAll"].as_bool() {
+        let how = match all {
+            true => "macOS lets agents and terminals read all of them",
+            false => "macOS asks about Desktop, Documents and the like, one by one",
+        };
+        rows.push(vec![Cell::dim("files"), Cell::new(how)]);
+    }
     out.table(&rows, 1);
     Ok(())
 }

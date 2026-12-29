@@ -116,7 +116,7 @@ impl State {
                     "terminals": self.shells.wire()["terminals"].as_array().map_or(0, Vec::len),
                     "pages": self.pages.wire()["pages"].as_array().map_or(0, Vec::len),
                     "views": self.plugins.views()["views"].as_array().map_or(0, Vec::len),
-                    "folder": folder,
+                    "folder": folder, "readsAll": crate::servers::may_read_all(),
                     "owner": self.config.owner, "port": self.config.port, "held": self.lock.held})
             }
             "report" => self.report_frame(&id),

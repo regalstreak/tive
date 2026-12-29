@@ -619,6 +619,25 @@ mod tests {
         assert!(ended.elapsed() < RETRY.0, "it does not wait before it connects again");
     }
 
+    /// Who writes down today what goes over the wire cannot read it with a computer of
+    /// later: the keys are agreed on in two ways at once, of which only one has to hold.
+    #[tokio::test]
+    async fn the_keys_hold_against_later_computers() {
+        let here = || Endpoint::builder(presets::N0DisableRelay).clear_address_lookup();
+        let computer = here().alpns(vec![ALPN.to_vec()]).bind().await.unwrap();
+        let port = computer.bound_sockets().iter().find(|socket| socket.is_ipv4()).unwrap().port();
+        let address = EndpointAddr::new(computer.id()).with_ip_addr((Ipv4Addr::LOCALHOST, port).into());
+        // This one agrees to nothing else.
+        let provider = rustls::crypto::CryptoProvider {
+            kx_groups: vec![noq::crypto::rustls::X25519MLKEM768],
+            ..rustls::crypto::ring::default_provider()
+        };
+        let phone = here().crypto_provider(Arc::new(provider)).bind().await.unwrap();
+        let accepting = async { computer.accept().await.unwrap().await };
+        let (there, connection) = tokio::join!(accepting, phone.connect(address, ALPN));
+        assert!(there.is_ok() && connection.is_ok());
+    }
+
     #[tokio::test]
     async fn waking_starts_an_attempt_over_that_hangs() {
         let (_computer, mut client, wake) = pair(false, Arc::default()).await;

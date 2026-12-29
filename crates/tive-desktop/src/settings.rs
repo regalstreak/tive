@@ -1405,6 +1405,21 @@ impl Workspace {
             )
             .into_any_element(),
         ];
+        // It is the bridge that macOS asks about, as all agents and terminals are its own.
+        let protected = (cfg!(target_os = "macos") && self.is_our_bridge()).then(|| {
+            ui::setting(
+                "Files that macOS protects",
+                Some("It asks about Desktop, Documents, Downloads and other disks one by one. To be asked no more, add tive-bridge, which this shows, to the list that opens".into()),
+                ui::button("full-disk", "Open", &theme).on_click(|_, _, cx| {
+                    let program = crate::service::Service::of_this_mac().program();
+                    std::process::Command::new("open").arg("-R").arg(program).spawn().ok();
+                    cx.open_url("x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles");
+                }),
+                &theme,
+            )
+            .into_any_element()
+        });
+        let rows = rows.into_iter().chain(protected);
         ui::page("Bridge", &theme)
             .child(div().mt(px(-8.)).mb(px(14.)).text_color(theme.muted).child(
                 "The helper that runs your agents, also while this window is closed. It starts with your computer.",

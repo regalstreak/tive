@@ -20,6 +20,9 @@ use crate::failure::{Code, Failure};
 
 pub async fn run(mut words: Words, out: &Out) -> anyhow::Result<()> {
     let action = if words.0.is_empty() { "list".into() } else { words.0.remove(0) };
+    if ["rename", "remove"].contains(&&*action) {
+        change(|_| ())?;
+    }
     match &*action {
         "list" => {
             words.nothing_left("computer")?;
