@@ -917,3 +917,29 @@ fn grid(lines: bool, camera: Camera, theme: &Theme) -> impl IntoElement + use<> 
     };
     canvas(|_, _, _| (), paint).absolute().size_full()
 }
+
+#[cfg(test)]
+mod tests {
+    use gpui::WindowAppearance;
+
+    use super::*;
+
+    #[test]
+    fn check_judges_by_the_colours_we_paint() {
+        for (dark, theme) in [(true, WindowAppearance::Dark), (false, WindowAppearance::Light)] {
+            let theme = Theme::new(theme);
+            for name in
+                ["text", "line", "raised", "page", "white", "black", "accent", "good", "bad", "busy", "muted", "sky"]
+            {
+                let (ours, share) = drawing::ink(name, dark).unwrap();
+                let painted = ink(name, &theme).unwrap();
+                let color = u32::from(painted.opacity(1. / painted.a).to_rgb()) >> 8;
+                let far = [16, 8, 0].map(|shift| (color >> shift & 255).abs_diff(ours >> shift & 255));
+                assert!(
+                    far.iter().all(|far| *far < 2) && (painted.a - share).abs() < 0.01,
+                    "{name} {color:06x} {ours:06x}"
+                );
+            }
+        }
+    }
+}

@@ -21,7 +21,8 @@ Nothing of a plugin runs before the user has allowed it, also with `"may": []`, 
 Save a file and what is on screen changes: the plugin starts again, and what it had `keep` is there
 again. So write a little, `look`, read the `log`, and go on. Nothing has to be built. Before you say that it is done,
 let `check` find nothing and look at the pictures, as the user will: is anything cut off, crowded, or hard to read?
-`check` does not see colours, nor what lies on what: only the pictures show that. For them the app has to be open on the computer; `check` and `look` need no app.
+`check` also says which words and shapes of a drawing vanish in the dark or in the light, in what it shows at first. What is crowded, cut off
+or part of a picture it does not see: look for that yourself. For `picture` the app has to be open on the computer; `check` and `look` need no app.
 
 `main.ts` and `main.mjs` are run by the Node of the computer (or Bun) and `main.py` by its Python 3, as the user:
 `node:fs`, `node:os`, `node:child_process`, `fetch` and all the rest are there. The kits are found by themselves. Packages

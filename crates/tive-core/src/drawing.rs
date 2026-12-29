@@ -316,6 +316,178 @@ pub fn made(tool: &str, points: &[Point], zoom: f32) -> Option<Value> {
     })
 }
 
+/// What the colours of shapes are in the dark and in the light, and how much of what is behind they cover.
+/// The colours a user chose may be others, but these are what a plugin is judged by.
+pub fn ink(name: &str, dark: bool) -> Option<(u32, f32)> {
+    let (in_dark, in_light) = match name {
+        "" | "none" => return None,
+        "text" | "line" => (0xededf0, 0x1d1d1f),
+        "raised" => (0x1a1a1c, 0xf2f2f4),
+        "page" => (0x000000, 0xffffff),
+        "white" => (0xffffff, 0xffffff),
+        "black" => (0x000000, 0x000000),
+        "accent" => (0x3b93ff, 0x0a6cff),
+        "good" => (0x5fd38d, 0x1a8f4c),
+        "bad" => (0xff7b7b, 0xd1383d),
+        "busy" => (0xe0a368, 0xb86e2c),
+        other => {
+            let tint = crate::kind::TINTS.iter().find(|(name, ..)| *name == other);
+            tint.map_or((0x8e8e96, 0x6e6e73), |(_, dark, light)| (*dark, *light))
+        }
+    };
+    Some((if dark { in_dark } else { in_light }, if name == "line" { 0.18 } else { 1. }))
+}
+
+/// How much of a colour is seen where it covers only a part.
+const SOFT: f32 = 0.18;
+/// Words and signs with less contrast than this are as good as gone. Dim ones have more.
+const GONE: f32 = 1.4;
+/// Areas and lines may be faint on purpose, but not in one light only.
+const GONE_AREA: f32 = 1.06;
+const SEEN_AREA: f32 = 1.2;
+
+/// The colour at a place below the shape `ix`, or nothing if there is a picture, of which nobody knows.
+fn behind(shapes: &[Shape], ix: usize, at: Point, dark: bool) -> Option<u32> {
+    let page = ink("page", dark)?.0;
+    shapes[..ix].iter().filter(|shape| shape.is_at(at, 0.)).try_fold(page, |below, shape| match shape.kind {
+        Kind::Picture | Kind::Block => None,
+        Kind::Rect | Kind::Circle | Kind::Line => {
+            Some(shape.filled(dark).map_or(below, |(color, share)| crate::look::mixed(below, color, share)))
+        }
+        Kind::Text | Kind::Icon => Some(below),
+    })
+}
+
+impl Shape {
+    fn named(&self, key: &str) -> &str {
+        self.of[key].as_str().unwrap_or_default()
+    }
+
+    /// Without any colour of its own, it is like a card.
+    fn is_plain(&self) -> bool {
+        matches!(self.kind, Kind::Rect | Kind::Circle) && self.of["fill"].is_null() && self.of["line"].is_null()
+    }
+
+    fn shown(&self) -> f32 {
+        1. - number(&self.of["fade"]).unwrap_or(0.).clamp(0., 1.)
+    }
+
+    /// Its area, and how much that covers.
+    fn filled(&self, dark: bool) -> Option<(u32, f32)> {
+        if self.kind == Kind::Line && !self.closed {
+            return None;
+        }
+        let (color, share) = ink(if self.is_plain() { "raised" } else { self.named("fill") }, dark)?;
+        Some((color, share * if self.of["soft"] == true { SOFT } else { 1. } * self.shown()))
+    }
+
+    /// A place where there is something of it.
+    fn middle(&self) -> Point {
+        let area = self.area;
+        match (self.kind, &self.points[..]) {
+            (Kind::Line, [a, b, ..]) => ((a.0 + b.0) / 2., (a.1 + b.1) / 2.),
+            (Kind::Text, _) => {
+                // Words need not fill the room they were given.
+                let size = number(&self.of["size"]).unwrap_or(14.);
+                let wide = (self.named("text").chars().count() as f32 * size * 0.56).min(area.w);
+                let x = match self.named("align") {
+                    "center" => area.x + area.w / 2.,
+                    "end" => area.x + area.w - wide / 2.,
+                    _ => area.x + wide / 2.,
+                };
+                (x, area.y + (size * 0.675).min(area.h / 2.))
+            }
+            _ => (area.x + area.w / 2., area.y + area.h / 2.),
+        }
+    }
+}
+
+/// What cannot be seen in the dark or in the light, as it has nearly the colour of what it lies on:
+/// easily overlooked by whoever only looks at one of them.
+pub fn vanishing(part: &Value) -> Vec<String> {
+    use crate::look::{contrast, mixed};
+    let shapes = shapes(part);
+    let mut gone: std::collections::BTreeMap<(bool, bool, String), (usize, String)> = Default::default();
+    for (ix, shape) in shapes.iter().enumerate().filter(|(_, shape)| shape.shown() > 0.1) {
+        let below = [true, false].map(|dark| behind(&shapes, ix, shape.middle(), dark));
+        let [Some(on_dark), Some(on_light)] = below else { continue };
+        let of = |name: &str, usual: &str| if name.is_empty() { usual.to_owned() } else { name.to_owned() };
+        let is_box = matches!(shape.kind, Kind::Rect | Kind::Circle);
+        // How far each light lets it be seen.
+        let seen = |name: &str| {
+            [(true, on_dark), (false, on_light)].map(|(dark, below)| {
+                ink(name, dark).map_or(1., |(color, share)| contrast(mixed(below, color, share), below))
+            })
+        };
+        let mut lost = |name: String, is_words: bool, dark: bool| {
+            let entry =
+                gone.entry((dark, is_words, name)).or_insert_with(|| (0, shape.name().chars().take(24).collect()));
+            entry.0 += 1;
+        };
+        let words = shape.named("text");
+        let has_words = !words.trim().is_empty() && !matches!(shape.kind, Kind::Icon);
+        if has_words || shape.kind == Kind::Icon {
+            let fill = shape.named("fill");
+            // Those without a tone get one that can be read, unless they lie on something else.
+            let name = if is_box && shape.named("tone").is_empty() && !fill.is_empty() && fill != "none" {
+                None
+            } else {
+                Some(of(shape.named("tone"), "text"))
+            };
+            for (dark, below) in [(true, on_dark), (false, on_light)] {
+                let on = shape.filled(dark).filter(|_| is_box);
+                let on = on.map_or(below, |(color, share)| mixed(below, color, share));
+                if let Some(name) = &name
+                    && ink(name, dark).is_some_and(|(color, share)| contrast(mixed(on, color, share), on) < GONE)
+                {
+                    lost(name.clone(), true, dark);
+                }
+            }
+        }
+        if has_words && is_box {
+            // Its words show where it is.
+            continue;
+        }
+        let areas = || {
+            [(true, on_dark), (false, on_light)].map(|(dark, below)| {
+                shape.filled(dark).map_or(1., |(color, share)| contrast(mixed(below, color, share), below))
+            })
+        };
+        let line = match shape.kind {
+            Kind::Line => of(shape.named("line"), "text"),
+            _ if shape.is_plain() || shape.thick == 0. => String::new(),
+            _ => shape.named("line").to_owned(),
+        };
+        if !is_box && shape.kind != Kind::Line {
+            continue;
+        }
+        let (areas, lines) = (areas(), seen(&line));
+        let best = [areas[0].max(lines[0]), areas[1].max(lines[1])];
+        for (dark, here, other) in [(true, best[0], best[1]), (false, best[1], best[0])] {
+            if here < GONE_AREA && other >= SEEN_AREA {
+                let fill = shape.named("fill");
+                lost(if fill.is_empty() || fill == "none" { line.clone() } else { fill.to_owned() }, false, dark);
+            }
+        }
+    }
+    let said = gone.into_iter().map(|((dark, is_words, color), (count, name))| {
+        let light = if dark { "dark" } else { "light" };
+        let what = match (is_words, count) {
+            (true, 1) => "words or a sign".to_owned(),
+            (true, _) => format!("{count} words or signs"),
+            (false, 1) => "a shape".to_owned(),
+            (false, _) => format!("{count} shapes"),
+        };
+        let such = if name.is_empty() { String::new() } else { format!(", such as “{name}”,") };
+        let instead = match is_words {
+            true => "put them in a shape with a `fill` and without a `tone`",
+            false => "use a tone, or give it a `line`",
+        };
+        format!("in the {light}, {what} in “{color}”{such} cannot be seen on what is behind: {instead}")
+    });
+    said.collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -364,5 +536,58 @@ mod tests {
             json!({"tool": "rect", "x": 1.0, "y": 1.0, "w": 4.0, "h": 8.0})
         );
         assert!(made("rect", &[(5., 9.), (5., 10.)], 1.).is_none() && made("pen", &[(1., 1.)], 1.).is_some());
+    }
+
+    fn lost(items: Value) -> Vec<String> {
+        vanishing(&json!({"items": items}))
+    }
+
+    #[test]
+    fn what_vanishes_in_one_light_is_told() {
+        let square = |fill: &str| json!({"shape": "rect", "x": 0, "y": 0, "w": 40, "h": 40, "fill": fill});
+        let sign = |tone: &str| json!({"shape": "text", "x": 0, "y": 0, "w": 40, "h": 40, "size": 30, "align": "center", "text": "♜", "tone": tone});
+        // Straight on the ground, or on what is soft: once in each light.
+        let said = lost(json!([sign("black"), sign("white"), sign("black")]));
+        assert_eq!(said.len(), 2, "{said:?}");
+        assert!(said[0].starts_with("in the light, words or a sign in “white”, such as “♜”"), "{said:?}");
+        assert!(said[1].starts_with("in the dark, 2 words or signs in “black”"), "{said:?}");
+        let soft = json!({"shape": "rect", "x": 0, "y": 0, "w": 40, "h": 40, "fill": "grey", "soft": true});
+        assert_eq!(lost(json!([soft, sign("white")])).len(), 1);
+        // On something of a colour both are seen, and what is not above it does not count.
+        assert_eq!(lost(json!([square("green"), sign("white"), sign("black")])), Vec::<String>::new());
+        assert_eq!(lost(json!([sign("white"), square("green")])).len(), 1);
+        // A shape picks what can be read on it, unless told otherwise.
+        let disc = |fill: &str, line: &str| json!({"shape": "circle", "x": 4, "y": 4, "w": 30, "h": 30, "fill": fill, "line": line, "text": "♜"});
+        assert_eq!(lost(json!([disc("white", "none"), disc("black", "none")])), Vec::<String>::new());
+        let mut own = disc("white", "none");
+        own["tone"] = "white".into();
+        assert_eq!(lost(json!([own])).len(), 2);
+    }
+
+    #[test]
+    fn shapes_may_be_faint_but_not_gone_in_one_light() {
+        let one = |fields: Value| {
+            let mut shape = json!({"shape": "rect", "x": 0, "y": 0, "w": 40, "h": 40});
+            shape.as_object_mut().unwrap().extend(fields.as_object().unwrap().clone());
+            lost(json!([shape]))
+        };
+        assert!(one(json!({"fill": "white"}))[0].starts_with("in the light, a shape in “white”"));
+        assert!(one(json!({"fill": "black"}))[0].starts_with("in the dark, a shape in “black”"));
+        for fine in [
+            json!({}),
+            json!({"fill": "raised"}),
+            json!({"fill": "page"}),
+            json!({"fill": "white", "line": "line"}),
+            json!({"fill": "yellow", "soft": true}),
+            json!({"fill": "none", "do": "tap", "name": "a place to tap"}),
+            json!({"fill": "white", "fade": 1}),
+        ] {
+            assert_eq!(one(fine.clone()), Vec::<String>::new(), "{fine}");
+        }
+        let line = |ink: &str| lost(json!([{"shape": "line", "points": [0, 0, 50, 50], "line": ink}]));
+        assert_eq!((line("white").len(), line("line").len(), line("").len()), (1, 0, 0));
+        // Nobody knows what is in a picture.
+        let picture = json!({"shape": "picture", "x": 0, "y": 0, "w": 99, "h": 99, "path": "/a.png"});
+        assert_eq!(lost(json!([picture, {"shape": "text", "text": "Hi", "tone": "white"}])), Vec::<String>::new());
     }
 }

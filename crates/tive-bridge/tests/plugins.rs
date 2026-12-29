@@ -764,6 +764,8 @@ fn a_whiteboard_a_canvas_and_chess_are_for_devices_and_agents_alike() {
     };
     for plugin in ["chess", "whiteboard", "canvas"] {
         ask(&mut mac, json!({"type": "plugin_get", "plugin": plugin}));
+        let said = ask(&mut mac, json!({"type": "plugin_check", "plugin": plugin}));
+        assert_eq!(said["health"]["wrong"], json!([]), "{plugin}");
     }
     let call = |plugin: &str, method: &str, params: Value| json!({"type": "plugin_call", "plugin": plugin, "method": method, "params": params});
     let named =
@@ -884,4 +886,11 @@ fn the_examples_of_the_guide_work() {
     ask(&mut app, add);
     let list = ask(&mut app, json!({"type": "plugin_call", "plugin": "todo", "method": "list"}));
     assert_eq!(list["result"][0]["title"], "Fix the login", "{list}");
+    // What one does not see on a screen that is light, or dark, is told.
+    let gone = r#"import { draw, serve, ui } from "tive";
+        serve({ render: () => ui.column(ui.drawing({ items: [draw.text("King", { x: 0, y: 0, tone: "white" })] })) });"#;
+    std::fs::write(plugins.join("todo/main.ts"), gone).unwrap();
+    let said = ask(&mut app, json!({"type": "plugin_check", "plugin": "todo"}));
+    let wrong = said["health"]["wrong"].as_array().unwrap();
+    assert!(wrong.len() == 1 && wrong[0].as_str().unwrap().starts_with("in the light, words"), "{said}");
 }

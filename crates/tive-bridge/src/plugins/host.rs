@@ -1025,7 +1025,7 @@ impl Plugins {
             health["views"] = json!([told]);
             return Ok(json!({"type": "plugin_check", "health": health}));
         }
-        let mut views = Vec::new();
+        let (mut views, mut unseen) = (Vec::new(), BTreeSet::new());
         // One that others open needs to be told what it is to show.
         let kinds = manifest.views.iter().filter(|kind| !kind.hidden || !params.is_null());
         for (kind, wide) in kinds.flat_map(|kind| [(kind, true), (kind, false)]) {
@@ -1041,7 +1041,7 @@ impl Plugins {
                         let state = self.lock();
                         let Some(one) = state.views.get(&view) else { break Err("it closed itself".to_owned()) };
                         if !one.tree.is_null() {
-                            break Ok(parts::outline(&one.tree));
+                            break Ok(one.tree.clone());
                         }
                         if let Some(why) = state.plugins.get(&id).and_then(|plugin| plugin.problem.clone()) {
                             break Err(why);
@@ -1055,7 +1055,10 @@ impl Plugins {
             self.unpose(&view);
             let mut told = json!({"view": kind.name, "wide": wide, "after": start.elapsed().as_millis() as u64});
             match shown {
-                Ok(text) => told["shows"] = text.into(),
+                Ok(tree) => {
+                    told["shows"] = parts::outline(&tree).into();
+                    unseen.extend(parts::vanishing(&tree));
+                }
                 Err(why) => told["wrong"] = why.into(),
             }
             views.push(told);
@@ -1065,6 +1068,7 @@ impl Plugins {
             let why = format!("the method “{}” has no description, so no agent knows what it is for", method.name);
             health["wrong"].as_array_mut().into_iter().for_each(|wrong| wrong.push(why.clone().into()));
         }
+        health["wrong"].as_array_mut().into_iter().for_each(|wrong| wrong.extend(unseen.iter().map(|why| json!(why))));
         health["views"] = views.into();
         Ok(json!({"type": "plugin_check", "health": health}))
     }

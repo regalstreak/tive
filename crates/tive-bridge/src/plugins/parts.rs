@@ -127,6 +127,18 @@ fn look(part: &Value, depth: usize, found: &mut BTreeSet<String>) {
     }
 }
 
+/// What of the drawings on a view cannot be seen in the dark or in the light.
+pub fn vanishing(tree: &Value) -> BTreeSet<String> {
+    if tree["type"] == "drawing" {
+        return tive_core::drawing::vanishing(tree).into_iter().collect();
+    }
+    match tree {
+        Value::Array(all) => all.iter().flat_map(vanishing).collect(),
+        Value::Object(all) => all.values().flat_map(vanishing).collect(),
+        _ => BTreeSet::new(),
+    }
+}
+
 /// What a chart cannot show is easily overlooked, as something is drawn nevertheless.
 fn charted(part: &serde_json::Map<String, Value>, found: &mut BTreeSet<String>) {
     let kind = part.get("kind").and_then(Value::as_str).unwrap_or("line");
