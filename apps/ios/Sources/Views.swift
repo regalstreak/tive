@@ -31,6 +31,10 @@ private struct One: View {
     var body: some View {
         VStack(spacing: 0) {
             if let problem = view.problem { broken(problem) }
+            // What it offers as a whole.
+            if let menu = store.trees[view.id]?.parts("menu"), !menu.isEmpty {
+                RoundButton("more", "What it offers", size: 34, glyph: 17) { store.held(view.id, nav).menu(view.title, menu) }.frame(maxWidth: .infinity, alignment: .trailing).padding(.trailing, 6)
+            }
             if let tree = store.trees[view.id] {
                 // Something in it that is wider than the screen must not move the page.
                 Color.clear.overlay(alignment: .topLeading) { ViewTree(tree: tree).environment(store.held(view.id, nav)) }.clipped()

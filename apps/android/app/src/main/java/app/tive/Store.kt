@@ -1014,9 +1014,20 @@ class Store(val context: Context) {
     fun watch(view: String?, instead: String? = null) {
         if (instead != null && looked != instead) return
         looked = view
-        tell("look", "view" to text(view))
+        look()
     }
     private var looked: String? = null
+
+    /** Views that lie in the one looked at, and how often. */
+    private val alsoLooked = HashMap<String, Int>()
+
+    fun watchInside(view: String, on: Boolean) {
+        val times = (alsoLooked[view] ?: 0) + if (on) 1 else -1
+        if (times > 0) alsoLooked[view] = times else alsoLooked.remove(view)
+        look()
+    }
+
+    private fun look() = tell("look", "view" to text(looked), "also" to JsonArray(alsoLooked.keys.map(::JsonPrimitive)))
 
     fun want(view: String, list: String, from: Int, to: Int) =
         tell("want", "view" to text(view), "list" to text(list), "from" to JsonPrimitive(from), "to" to JsonPrimitive(to))
