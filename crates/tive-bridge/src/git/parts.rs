@@ -165,7 +165,11 @@ impl Repo {
         }
         let mut chosen = self.chosen(&states)?;
         for line in lines {
-            if on { drop(chosen.insert(*line)) } else { drop(chosen.remove(line)) }
+            if on {
+                chosen.insert(*line)
+            } else {
+                chosen.remove(line)
+            };
         }
         if chosen == there {
             return self.stage_whole(&[path]);

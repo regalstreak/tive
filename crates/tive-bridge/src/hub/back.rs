@@ -292,7 +292,7 @@ impl State {
         let mut frame = json!({"type": "going_back", "id": command["id"], "sid": sid, "message": command["message"],
             "messages": count, "files": [], "left": []});
         let (hub, cwd, sid) = (self.hub.clone(), session.cwd.clone(), sid.to_owned());
-        tokio::task::spawn_blocking(move || {
+        self.in_order(&sid.clone(), move || {
             if let Some((files, left)) = Repo::find(&cwd).and_then(|repo| repo.changed_since(&sid, prompt).ok()) {
                 (frame["files"], frame["left"]) = (json!(files), json!(left));
             }
@@ -313,7 +313,7 @@ impl State {
         if let Some(session) = self.sessions.get_mut(&sid) {
             session.busy = true;
         }
-        tokio::task::spawn_blocking(move || {
+        self.in_order(&sid.clone(), move || {
             let files = Repo::find(&cwd).ok_or("this folder is not a git repository".to_owned());
             let files = files.and_then(|repo| repo.undo_since(&sid, prompt));
             hub.send(Msg::WentBack { conn, command, files });

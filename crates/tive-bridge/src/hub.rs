@@ -67,6 +67,8 @@ const SCAN_DELAY: Duration = Duration::from_millis(300);
 /// An agent that prints nothing is asked for its state anyway after this long.
 const BOOT_SILENT: Duration = Duration::from_secs(8);
 const BOOT_DEAD: Duration = Duration::from_secs(45);
+/// How long an agent waits for a turn to be recorded.
+const RECORDING: Duration = Duration::from_millis(2500);
 /// From a prompt being written to the turn starting.
 const TURN_START: Duration = Duration::from_secs(30);
 const HEARTBEAT: Duration = Duration::from_secs(5);
@@ -246,6 +248,8 @@ pub enum Msg {
     /// The working tree when a turn started.
     TurnBegan {
         sid: String,
+        /// Which turn that was, as another may have begun since.
+        turn: u64,
         tree: Option<String>,
     },
     /// What is uncommitted where a chat works.
@@ -371,6 +375,10 @@ struct Session {
     tasks: HashMap<String, String>,
     /// The working tree when the current turn started.
     began: Option<String>,
+    /// The turn whose beginning is being recorded. What the agent is told waits for that.
+    recording: Option<u64>,
+    /// Ends with the last work on the snapshots of this chat, see `in_order`.
+    snapshots: Option<tokio::sync::oneshot::Receiver<()>>,
     /// The number of the prompt that this turn began with.
     began_at: usize,
     /// The last step back, until something is said again.
@@ -466,6 +474,8 @@ impl Session {
             worktree: Value::Null,
             tasks: HashMap::new(),
             began: None,
+            recording: None,
+            snapshots: None,
             began_at: 0,
             undone: None,
             changes: Value::Null,
@@ -1271,11 +1281,7 @@ impl State {
                 }
                 self.client_prompt(conn, &sid, &prompt);
             }
-            Msg::TurnBegan { sid, tree } => {
-                if let Some(session) = self.sessions.get_mut(&sid) {
-                    session.began = tree;
-                }
-            }
+            Msg::TurnBegan { sid, turn, tree } => self.turn_recorded(&sid, turn, tree),
             Msg::WentBack { conn, command, files } => self.files_went_back(conn, command, files),
             Msg::Limits { agent, list } => {
                 self.plans.insert(agent, (Instant::now(), list.clone()));
@@ -2305,8 +2311,9 @@ impl State {
         });
         log!("goes on with {} {} busy={}", session.kind.id, short(sid), session.busy);
         self.ask_levels(sid);
-        let Some(session) = self.sessions.get(sid) else { return };
+        self.hub.send(Msg::TurnBegan { sid: sid.to_owned(), turn: 0, tree: None });
         // Had it been told something that it never began with.
+        let Some(session) = self.sessions.get(sid) else { return };
         let waiting = session.outstanding.values().next().filter(|_| session.busy && !session.turn_active);
         if let Some(command) = waiting.cloned() {
             self.hub.after(TURN_START, Msg::TurnOverdue { sid: sid.to_owned(), run, watch: 0, command });
@@ -2532,17 +2539,53 @@ impl State {
         Ok(())
     }
 
-    /// Records how a turn finds the working tree. The agent takes longer to
-    /// start than this does, so it is not made to wait.
+    /// Work on the snapshots of a chat, one after the other: the end of a turn has to be
+    /// written down before the next begins, and before anyone goes back.
+    fn in_order(&mut self, sid: &str, work: impl FnOnce() + Send + 'static) {
+        let Some(session) = self.sessions.get_mut(sid) else { return };
+        let (done, next) = tokio::sync::oneshot::channel();
+        let before = session.snapshots.replace(next);
+        tokio::spawn(async move {
+            if let Some(before) = before {
+                before.await.ok();
+            }
+            tokio::task::spawn_blocking(work).await.ok();
+            drop(done);
+        });
+    }
+
+    /// Records how a turn finds the working tree. An agent that is quicker than that would
+    /// have its first changes taken for ours, so it is told once this is done.
     fn turn_begins(&mut self, sid: &str) {
         let Some(session) = self.sessions.get_mut(sid) else { return };
         let prompts = session.messages.all().iter().filter(|m| m.role == Role::User && m.notice().is_none()).count();
         session.began_at = prompts.saturating_sub(1);
         let (hub, sid, cwd) = (self.hub.clone(), sid.to_owned(), session.cwd.clone());
-        tokio::task::spawn_blocking(move || {
+        self.runs += 1;
+        let turn = self.runs;
+        session.recording = Some(turn);
+        // In a repository so large, going back may miss something, but nobody waits for it.
+        self.hub.after(RECORDING, Msg::TurnBegan { sid: sid.clone(), turn, tree: None });
+        self.in_order(&sid.clone(), move || {
             let tree = Repo::find(&cwd).and_then(|repo| repo.snapshot().ok());
-            hub.send(Msg::TurnBegan { sid, tree });
+            hub.send(Msg::TurnBegan { sid, turn, tree });
         });
+    }
+
+    fn turn_recorded(&mut self, sid: &str, turn: u64, tree: Option<String>) {
+        let Some(session) = self.sessions.get_mut(sid) else { return };
+        if session.recording == Some(turn) {
+            session.recording = None;
+            session.began = tree;
+        }
+        // Also what a bridge before this one held back.
+        if session.recording.is_none()
+            && let Some(process) = session.process.as_mut().filter(|process| process.live)
+        {
+            for command in std::mem::take(&mut process.queued) {
+                self.write(sid, command);
+            }
+        }
     }
 
     fn turn_ended(&mut self, sid: &str) {
@@ -2550,7 +2593,7 @@ impl State {
         let Some(session) = self.sessions.get_mut(sid) else { return };
         let (hub, sid, cwd, began) = (self.hub.clone(), sid.to_owned(), session.cwd.clone(), session.began.take());
         let at = session.began_at;
-        tokio::task::spawn_blocking(move || {
+        self.in_order(&sid.clone(), move || {
             let Some(repo) = Repo::find(&cwd) else { return };
             if let Some(before) = began
                 && let Ok(after) = repo.snapshot()
@@ -2723,7 +2766,7 @@ impl State {
         let Some(session) = self.sessions.get_mut(sid) else { return false };
         let Some(process) = &mut session.process else { return false };
         process.engaged = true;
-        if !process.live {
+        if !process.live || session.recording.is_some() {
             process.queued.push(command);
             return true;
         }
