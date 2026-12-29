@@ -369,16 +369,15 @@ impl Blocks {
         self.layout.place(&id, &spot);
     }
 
-    /// Shows a tool where it is, else below the chat.
-    pub fn show_below(&mut self, tool: Tool, chat: u64, share: f32) {
-        let id = Block::Tool(tool).id();
-        self.layout.keep_zoom(&id);
-        if self.layout.has(&id) {
-            return self.layout.choose(&id);
+    /// Shows a block where it is, else below the chat.
+    pub fn show_below(&mut self, id: &str, chat: u64, share: f32) {
+        self.layout.keep_zoom(id);
+        if self.layout.has(id) {
+            return self.layout.choose(id);
         }
         let spot = self.beside(chat, Side::Bottom);
-        if self.layout.place(&id, &spot) && matches!(spot, Spot::Beside(..)) {
-            self.layout.give(&id, share);
+        if self.layout.place(id, &spot) && matches!(spot, Spot::Beside(..)) {
+            self.layout.give(id, share);
         }
     }
 

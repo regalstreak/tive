@@ -182,7 +182,7 @@ pub fn press_keys(workspace: Entity<Workspace>, window: &Window, cx: &mut App) {
                     _ if step.starts_with("echo@") => {
                         let count = step["echo@".len()..].parse().unwrap_or(20);
                         let pieces = |cx: &mut gpui::AsyncWindowContext| {
-                            workspace.update(cx, |w, cx| w.terminal(cx).map_or(0, |t| t.read(cx).pieces))
+                            workspace.update(cx, |w, cx| w.terminal().map_or(0, |t| t.read(cx).pieces))
                         };
                         let (mut back, mut drawn) = (Vec::new(), Vec::new());
                         for _ in 0..count {

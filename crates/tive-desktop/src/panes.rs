@@ -895,7 +895,7 @@ impl Web {
         let (send, plays) = futures::channel::oneshot::channel();
         let send = Cell::new(Some(send));
         let done = RcBlock::new(move |state: WKMediaPlaybackState| {
-            drop(send.take().map(|send| send.send(state == WKMediaPlaybackState::Playing)));
+            let _ = send.take().map(|send| send.send(state == WKMediaPlaybackState::Playing));
         });
         // SAFETY: As above.
         unsafe { self.page.requestMediaPlaybackStateWithCompletionHandler(&done) };

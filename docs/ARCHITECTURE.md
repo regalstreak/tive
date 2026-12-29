@@ -859,6 +859,9 @@ atomically. Every change has a number (`rev`) that goes up with it.
 - `tive block list|open|move|split|float|fill|focus|swap|resize|close` arranges it from
   the command line, with `--json`. The change is made in the bridge, so it works whether
   or not an app is open; an agent arranges only the project it works in.
+- **Terminals** are blocks, each of them (`terminal:ID`), behind the same tabs or side by side like any other. `terminal` in a
+  layout, from before or from whoever asks for “terminal”, means all of the project that are nowhere yet: the app puts them
+  there (`unfold_terminals`) and starts the first one if there is none. In commands it means the one in sight (`stands_for`).
 - **Web pages** are tabs of the browser, or blocks of their own: `page:KEY` in the layout (`browser.rs`). The
   desktop app keeps the page itself; its address is with the bridge (§5l), so it comes back after a restart and on
   other devices. With an older bridge it is in `desktop.json`. A closed page stays loaded and quiet for a minute (`parked`),

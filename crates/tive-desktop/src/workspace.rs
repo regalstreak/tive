@@ -1719,7 +1719,7 @@ impl Workspace {
     /// To the next tab where the keyboard is in one, and else to the next chat.
     fn step(&mut self, by: isize, window: &mut Window, cx: &mut Context<Self>) {
         if self.has_terminal_focus(window, cx) {
-            self.step_terminal(by, cx);
+            self.step_terminal(by, window, cx);
         } else if self.is_in_browser(window, cx) {
             self.step_page(by, cx);
         } else if self.is_in_view(window, cx) {
@@ -2507,7 +2507,6 @@ impl Render for Workspace {
             .children(composer)
             .children(voice)
             .children((shown == 1.).then(|| self.render_edge(sidebar_width, cx)))
-            .children(self.render_split_drag(cx))
             .children(self.render_palette(theme, window, cx))
             .children(self.render_ssh_question(theme, cx))
             .children(self.render_row_menu(theme, window, cx))

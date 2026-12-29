@@ -1,11 +1,10 @@
 //! Terminals in the project of the open chat, along the bottom of the page or in
 //! the panel. The bridge runs them; this draws them and passes on what is typed.
 
-use std::cell::{Cell as Slot, RefCell};
+use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
 use std::sync::Arc;
-use std::time::Instant;
 
 use alacritty_terminal::grid::Scroll;
 use alacritty_terminal::index::{Column, Line, Point as Cell, Side as Half};
@@ -17,7 +16,7 @@ use gpui::{
     fill, font, point, prelude::*, px, rgb, size,
 };
 use serde_json::{Value, json};
-use tive_core::layout::{Side, Spot};
+use tive_core::layout::{Layout, Side, Spot};
 use tive_core::links::Lead;
 use tive_core::look::Look;
 use tive_core::replica::Pane;
@@ -27,13 +26,10 @@ use crate::blocks::Block;
 use crate::dragging::DraggedText;
 use crate::glass::{Glass, Material as _};
 use crate::input::{InputEvent, TextInput};
-use crate::keys::{
-    ClearTerminal, Copy, CopyColored, FindInChat, FocusDown, FocusLeft, FocusRight, FocusUp, Paste, ResetTerminal,
-};
+use crate::keys::{ClearTerminal, Copy, CopyColored, FindInChat, Paste, ResetTerminal};
 use crate::lang::tr;
-use crate::motion::{Glide, between};
-use crate::palette::Kind;
-use crate::panel::{EDGE, Held, Tool};
+use crate::motion::Glide;
+use crate::panel::Tool;
 use crate::parts::DraggedFile;
 use crate::prefs::Prefs;
 use crate::theme::Theme;
@@ -45,9 +41,6 @@ use crate::workspace::{Page, Workspace};
 const A_LOT: usize = 100_000;
 const TEXT: f32 = 12.;
 const PADDING: f32 = 12.;
-/// Between terminals that share a tab.
-const APART: f32 = 6.;
-
 /// The line between rows, which follows the text size.
 fn line(size: f32, tall: f32) -> f32 {
     (size * tall.clamp(1., 2.5)).round().max(1.)
@@ -58,95 +51,6 @@ const BLINK: std::time::Duration = std::time::Duration::from_millis(530);
 
 /// Before the id of a terminal, in the tag of its notice.
 pub const NOTICE: &str = "terminal:";
-
-/// A part of the room: left, top, width and height, each of 1.
-type Part = [f32; 4];
-
-/// Divides the room among the terminals of a tab, and says where it can be
-/// divided otherwise.
-fn divide(pane: &Pane, room: Part, shells: &mut Vec<(String, Part)>, edges: &mut Vec<Edge>) {
-    match pane {
-        Pane::Shell { terminal } => shells.push((terminal.clone(), room)),
-        Pane::Split { split, column, ratio, parts } => {
-            let [x, y, w, h] = room;
-            let rooms = if *column {
-                [[x, y, w, h * ratio], [x, y + h * ratio, w, h * (1. - ratio)]]
-            } else {
-                [[x, y, w * ratio, h], [x + w * ratio, y, w * (1. - ratio), h]]
-            };
-            for (part, room) in parts.iter().zip(rooms) {
-                divide(part, room, shells, edges);
-            }
-            edges.push(Edge { split: *split, column: *column, ratio: *ratio, room });
-        }
-    }
-}
-
-/// A tab without the terminals that are elsewhere.
-fn among(pane: &Pane, ours: &[String]) -> Option<Pane> {
-    match pane {
-        Pane::Shell { terminal } => ours.contains(terminal).then(|| pane.clone()),
-        Pane::Split { split, column, ratio, parts } => {
-            let mut left: Vec<_> = parts.iter().filter_map(|part| among(part, ours)).collect();
-            match left.len() {
-                0 | 1 => left.pop(),
-                _ => Some(Pane::Split {
-                    split: *split,
-                    column: *column,
-                    ratio: *ratio,
-                    parts: left.try_into().unwrap_or_else(|_| parts.clone()),
-                }),
-            }
-        }
-    }
-}
-
-/// What can be dragged between two parts.
-#[derive(Clone, Copy)]
-struct Edge {
-    split: usize,
-    column: bool,
-    ratio: f32,
-    room: Part,
-}
-
-/// A terminal on its way to its place.
-struct Moving {
-    room: [Glide; 4],
-    /// From `SMALL` to its full size, in its place.
-    zoom: Glide,
-    since: Option<Instant>,
-    /// Dimmed while another one has the keyboard.
-    lit: Glide,
-    /// To show it a little longer than it is there.
-    terminal: Option<Entity<Terminal>>,
-}
-
-/// One that ended. It shrinks in its place while the others take the room.
-struct Leaving {
-    terminal: Entity<Terminal>,
-    at: Part,
-    zoom: Glide,
-    since: Instant,
-    /// For this frame.
-    now: (f32, f32),
-}
-
-// As Rex does it, measured frame by frame from a recording at 120 Hz: places
-// and sizes follow the spring of `motion`, opacity is linear in time.
-const SMALL: f32 = 0.87;
-const COMES: f32 = 0.15;
-const GOES: f32 = 0.13;
-
-/// Where a terminal is in this frame, and where it will be.
-struct Placed {
-    id: String,
-    now: Part,
-    then: Part,
-    zoom: f32,
-    opacity: f32,
-    lit: f32,
-}
 
 pub struct Terminal {
     id: String,
@@ -1268,57 +1172,44 @@ fn paint(ink: Ink, theme: &Theme, look: Option<&Look>) -> Hsla {
     }
 }
 
-/// Which terminals this window has looked at, and which it shows.
+/// The terminals this window has looked at. Each is a block of its own.
 #[derive(Default)]
 pub struct Terminals {
     all: HashMap<String, Entity<Terminal>>,
-    /// The one last looked at, by folder.
-    chosen: HashMap<String, String>,
-    /// All that were looked at, the last one at the end.
+    /// All that were typed in, the last one at the end.
     recent: Vec<String>,
-    strip: ui::Strip,
     /// The bridge has said which there are.
     pub listed: bool,
     /// A first one was asked for, for this folder.
     starting: Option<String>,
-    /// It gets the keyboard once it is there.
+    /// Terminals were asked for: one of them gets the keyboard once it is there.
     pub wants_keyboard: bool,
-    /// The same for one that is a block of its own.
+    /// The same for a certain one.
     wants_shell: Option<String>,
-    /// The next one that starts becomes a block: beside or behind another, if any.
+    /// One to go to as soon as the layout of its project is here: the folder and its id.
+    goes_to: Option<(String, String)>,
+    /// The layout before and after they were put away.
+    pub put_away: Option<(Layout, Layout)>,
+    /// The next one that starts goes beside or behind another, if any.
     place_next: Option<(Option<String>, Option<Side>)>,
     /// And floats there at once.
     floats_next: bool,
-    /// The terminals in sight.
-    moving: HashMap<String, Moving>,
-    placed: Vec<Placed>,
-    leaving: Vec<Leaving>,
-    /// How much of the space around cards there is; none for a single terminal.
-    cards: Glide,
-    carded: f32,
-    edges: Vec<Edge>,
-    /// Another tab comes into sight, from this side.
-    turning: Glide,
-    side: f32,
-    turned: f32,
-    /// All of the room, as it was drawn.
-    room: Rc<Slot<Bounds<Pixels>>>,
-    dragging: Option<Edge>,
     /// What is typed in one of these goes to all of them.
     together: Vec<String>,
 }
 
 impl Terminals {
-    fn choose(&mut self, folder: String, id: String) {
-        self.recent.retain(|other| *other != id);
-        self.recent.push(id.clone());
-        self.chosen.insert(folder, id);
+    /// It is the one used last.
+    fn use_now(&mut self, id: &str) {
+        if self.recent.last().is_none_or(|last| last != id) {
+            self.recent.retain(|other| other != id);
+            self.recent.push(id.to_owned());
+        }
     }
 
-    /// Of these, the one last looked at, or else the newest.
-    fn latest<'a>(&self, among: &[&'a str]) -> Option<&'a str> {
-        let known = self.recent.iter().rev().find_map(|id| among.iter().find(|other| *other == id));
-        known.or(among.last()).copied()
+    /// Of these, the one used last, or else the first.
+    fn latest<'a>(&self, among: &'a [String]) -> Option<&'a String> {
+        self.recent.iter().rev().find_map(|id| among.iter().find(|other| *other == id)).or(among.first())
     }
 }
 
@@ -1334,37 +1225,146 @@ impl Workspace {
         cx.notify();
     }
 
-    fn shows_terminal(&self) -> bool {
-        self.shows_tool(Tool::Terminal)
+    /// The terminals in the tab that is looked at, also those behind others.
+    pub fn shells_here(&self) -> Vec<String> {
+        let blocks = self.blocks.layout.tab().blocks();
+        let shells = blocks.iter().filter_map(|id| match Block::parse(id) {
+            Some(Block::Shell(shell)) => Some(shell),
+            _ => None,
+        });
+        shells.collect()
+    }
+
+    pub fn shells_in_sight(&self) -> Vec<String> {
+        self.shells_here().into_iter().filter(|id| self.blocks.shows(&Block::Shell(id.clone()))).collect()
+    }
+
+    /// The one used last, of those in sight if there are any.
+    pub fn last_shell(&self) -> Option<String> {
+        let in_sight = self.shells_in_sight();
+        self.terminals.latest(&in_sight).or(self.terminals.latest(&self.shells_here())).cloned()
     }
 
     pub fn toggle_terminal(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.page = Page::Chat;
-        let focused = self.terminal(cx).is_some_and(|t| t.read(cx).focus.is_focused(window));
         // From elsewhere, the shortcut first brings the keyboard there.
-        if focused {
+        if self.has_terminal_focus(window, cx) {
             return self.hide_tool(Tool::Terminal, window, cx);
         }
-        self.show_below(cx);
-        self.show_terminal();
+        match self.last_shell() {
+            Some(shell) => self.choose_block(&Block::Shell(shell).id(), window, cx),
+            None if self.terminals_back(cx) => self.tools_shown(window, cx),
+            None => {
+                self.show_below(&Block::Tool(Tool::Terminal).id(), cx);
+                self.show_terminal();
+            }
+        }
         cx.notify();
     }
 
-    /// Below the chat, unless terminals are somewhere already.
-    fn show_below(&mut self, cx: &mut Context<Self>) {
+    /// Those that were put away come back as they lay, if nothing else was moved since.
+    pub fn terminals_back(&mut self, cx: &mut Context<Self>) -> bool {
+        let here = self.blocks.kept(self.active);
+        let Some((before, _)) = self.terminals.put_away.take().filter(|(_, after)| *after == here) else {
+            return false;
+        };
+        let running = |id: &String| match Block::parse(id) {
+            Some(Block::Shell(shell)) => self.transcript.read(cx).replica.terminals.iter().any(|one| one.id == shell),
+            _ => true,
+        };
+        if !before.blocks().iter().all(running) {
+            return false;
+        }
+        self.blocks.bring_back(before, self.active);
+        self.keep_layout(cx);
+        self.show_terminal();
+        cx.notify();
+        true
+    }
+
+    /// Below the chat, unless it is somewhere already.
+    fn show_below(&mut self, id: &str, cx: &mut Context<Self>) {
         let share = cx.global::<Prefs>().terminal_height / self.blocks.room().h.max(1.);
-        self.blocks.show_below(Tool::Terminal, self.active, share.clamp(0.15, 0.6));
+        self.blocks.show_below(id, self.active, share.clamp(0.15, 0.6));
         self.keep_layout(cx);
     }
 
     pub fn show_terminal(&mut self) {
         self.terminals.starting = None;
-        self.terminals.wants_keyboard = true;
+        match self.last_shell() {
+            Some(shell) => self.focus_shell(shell),
+            None => self.terminals.wants_keyboard = true,
+        }
     }
 
     /// The terminal gets the keyboard back from what was over it.
     pub fn return_to_terminal(&mut self) {
-        self.terminals.wants_keyboard = self.shows_terminal();
+        if let Some(shell) = self.last_shell() {
+            self.focus_shell(shell);
+        }
+    }
+
+    /// `terminal` in a layout means all of the project that are nowhere yet: they come there, one
+    /// behind the other, as blocks of their own. Layouts from before have it, and so has whoever
+    /// asks for terminals by that name. Without any, the first one is started.
+    fn unfold_terminals(&mut self, cx: &mut Context<Self>) {
+        let tool = Block::Tool(Tool::Terminal).id();
+        if !self.terminals.listed || !self.blocks.layout.tab().has(&tool) || !self.has_its_layout(cx) {
+            return;
+        }
+        let replica = &self.transcript.read(cx).replica;
+        let Some(folder) = replica.meta.cwd.clone().filter(|_| replica.open.is_some()) else { return };
+        let layout = &self.blocks.layout;
+        let shells = replica.shells().map(|shell| shell.id.clone());
+        let ours: Vec<_> = shells.filter(|id| !layout.has(&Block::Shell(id.clone()).id())).collect();
+        let mut tabs: Vec<_> = replica.terminal_tabs.iter().filter_map(|tab| among(tab, &ours)).collect();
+        // From a bridge that knows of no tabs.
+        if tabs.is_empty() {
+            tabs.extend(ours.iter().cloned().map(|terminal| Pane::Shell { terminal }));
+        }
+        if tabs.is_empty() {
+            // All of them are somewhere: the one used last comes here.
+            let blocks = self.blocks.layout.blocks();
+            let placed = blocks.iter().filter_map(|id| match Block::parse(id) {
+                Some(Block::Shell(shell)) => Some(shell),
+                _ => None,
+            });
+            let placed: Vec<_> = placed.collect();
+            let Some(last) = self.terminals.latest(&placed).cloned() else {
+                if self.terminals.starting.as_ref() != Some(&folder) {
+                    self.terminals.starting = Some(folder);
+                    self.command("terminal_new", json!({}), cx);
+                }
+                return;
+            };
+            let id = Block::Shell(last.clone()).id();
+            self.blocks.layout.remove(&id);
+            self.blocks.layout.replace(&tool, &id);
+            return self.unfolded(last, cx);
+        }
+        let last = self.terminals.latest(&ours).cloned().unwrap_or_default();
+        let at = tabs.iter().position(|tab| tab.shells().contains(&&*last)).unwrap_or(0);
+        let first = first_of(&tabs[at]).to_owned();
+        self.blocks.layout.replace(&tool, &Block::Shell(first.clone()).id());
+        // In the order they had. Those that shared a tab there lie beside each other only in the one shown.
+        let mut anchor = first.clone();
+        for shell in tabs[at + 1..].iter().chain(&tabs[..at]).flat_map(Pane::shells) {
+            let spot = Spot::With(Block::Shell(anchor).id());
+            self.blocks.layout.place(&Block::Shell(shell.to_owned()).id(), &spot);
+            anchor = shell.to_owned();
+        }
+        self.blocks.layout.choose(&Block::Shell(first).id());
+        lay_out(&mut self.blocks.layout, &tabs[at]);
+        self.unfolded(last, cx);
+    }
+
+    fn unfolded(&mut self, last: String, cx: &mut Context<Self>) {
+        self.blocks.layout.choose(&Block::Shell(last.clone()).id());
+        if std::mem::take(&mut self.terminals.wants_keyboard) {
+            self.focus_shell(last);
+        }
+        self.keep_layout(cx);
+        cx.notify();
     }
 
     /// The bridge is gone, and what it showed with it.
@@ -1377,11 +1377,10 @@ impl Workspace {
     pub fn terminals_listed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.terminals.listed = true;
         let replica = &self.transcript.read(cx).replica;
-        let before = self.terminals.all.len();
         let gone = |id: &String| !replica.terminals.iter().any(|shell| shell.id == *id);
         // After `exit`, one goes on typing in the next one.
         let typing = |(id, t): (&String, &Entity<Terminal>)| gone(id) && t.read(cx).focus.is_focused(window);
-        self.terminals.wants_keyboard |= self.terminals.all.iter().any(typing);
+        let typed = self.terminals.all.iter().find(|one| typing(*one)).map(|(id, _)| Block::Shell(id.clone()).id());
         self.terminals.all.retain(|id, _| replica.terminals.iter().any(|shell| shell.id == *id));
         let here = &self.terminals.all;
         self.terminals.together.retain(|id| here.contains_key(id));
@@ -1390,21 +1389,19 @@ impl Workspace {
         }
         self.mark_together(cx);
         let replica = &self.transcript.read(cx).replica;
-        // The last one is gone when someone types `exit`.
         let left: Vec<_> = replica.terminals.iter().map(|shell| shell.id.clone()).collect();
-        let ended = self.terminals.all.len() < before && self.tool_shells(cx).is_empty();
         let is_gone = |id: &String| matches!(Block::parse(id), Some(Block::Shell(shell)) if !left.contains(&shell));
         let blocks: Vec<_> = self.blocks.layout.blocks().into_iter().filter(is_gone).collect();
         if !blocks.is_empty() {
+            let beside = typed.as_ref().map(|id| self.blocks.stack_of(id)).unwrap_or_default();
             blocks.iter().for_each(|id| self.blocks.layout.remove(id));
             self.leave_empty(cx);
             self.keep_layout(cx);
-            self.focus_main(window, cx);
-        }
-        if ended && self.shows_terminal() {
-            self.blocks.layout.remove(&crate::blocks::Block::Tool(Tool::Terminal).id());
-            self.keep_layout(cx);
-            self.focus_main(window, cx);
+            let next = beside.iter().filter_map(|id| Block::parse(id)).find(|block| self.blocks.shows(block));
+            match next {
+                Some(Block::Shell(shell)) => self.focus_shell(shell),
+                _ => self.focus_main(window, cx),
+            }
         }
         cx.notify();
     }
@@ -1421,22 +1418,15 @@ impl Workspace {
                 self.keep_layout(cx);
                 return cx.notify();
             }
-            if let Some(folder) = self.transcript.read(cx).replica.meta.cwd.clone() {
-                self.terminals.choose(folder, id.to_owned());
-                self.terminals.wants_keyboard = true;
+            // It comes to where terminals were asked for, or behind the one used last.
+            if !self.blocks.layout.tab().has(&Block::Tool(Tool::Terminal).id()) {
+                self.open_terminal(id, cx);
             }
             return cx.notify();
         }
         if let Some(terminal) = self.terminals.all.get(id) {
             terminal.update(cx, |terminal, cx| terminal.take(frame, cx));
         }
-    }
-
-    /// The terminals of the project that are in the tool: those that are blocks are not.
-    fn tool_shells(&self, cx: &gpui::App) -> Vec<String> {
-        let layout = &self.blocks.layout;
-        let shells = self.transcript.read(cx).replica.shells().map(|shell| shell.id.clone());
-        shells.filter(|id| !layout.has(&Block::Shell(id.clone()).id())).collect()
     }
 
     /// A program has something to tell. It is shown here until the user allows that it is a
@@ -1469,9 +1459,8 @@ impl Workspace {
                 self.open(&sid, window, cx);
             }
             // Its layout comes from the bridge.
-            self.terminals.choose(folder, id.to_owned());
-            self.show_below(cx);
-            return self.show_terminal();
+            self.terminals.goes_to = Some((folder, id.to_owned()));
+            return;
         }
         let block = Block::Shell(id.to_owned()).id();
         match self.blocks.layout.has(&block) {
@@ -1529,11 +1518,6 @@ impl Workspace {
         shells.iter().find(|shell| shell.id == id)?.ports.first().copied()
     }
 
-    /// The one in sight there.
-    pub fn shown_in_tool(&self, cx: &Context<Self>) -> Option<String> {
-        self.chosen_terminal(cx).filter(|_| self.shows_terminal())
-    }
-
     pub fn place_shell(&mut self, id: &str, beside: Option<&str>, side: Option<Side>) {
         match (beside.filter(|anchor| self.blocks.layout.tab().has(anchor)), side) {
             (Some(anchor), None) => {
@@ -1580,171 +1564,27 @@ impl Workspace {
 
     /// It gets the keyboard, now or once it is there.
     pub fn focus_shell(&mut self, id: String) {
+        self.terminals.use_now(&id);
         self.terminals.wants_shell = Some(id);
     }
 
     /// The terminal with the keyboard, if it is a block of its own.
     pub fn shell_in_use(&self, window: &Window, cx: &Context<Self>) -> Option<String> {
         let has_keys = |id: &&String| self.terminals.all.get(*id).is_some_and(|t| t.read(cx).has_keyboard(window, cx));
-        let blocks = self.blocks.layout.tab().blocks();
-        let shells = blocks.iter().filter_map(|id| match Block::parse(id) {
-            Some(Block::Shell(shell)) => Some(shell),
-            _ => None,
-        });
-        let shells: Vec<_> = shells.collect();
-        shells.iter().find(has_keys).cloned()
-    }
-
-    /// The id of the one to show for the open chat.
-    fn chosen_terminal(&self, cx: &Context<Self>) -> Option<String> {
-        let replica = &self.transcript.read(cx).replica;
-        let chosen = self.terminals.chosen.get(replica.meta.cwd.as_ref()?);
-        let ours = self.tool_shells(cx);
-        if let Some(id) = chosen.filter(|id| ours.contains(id)) {
-            return Some(id.clone());
-        }
-        let ours: Vec<_> = ours.iter().map(|id| &**id).collect();
-        self.terminals.latest(&ours).map(str::to_owned)
-    }
-
-    /// The tabs of the project.
-    fn terminal_tabs(&self, cx: &Context<Self>) -> Vec<Pane> {
-        let replica = &self.transcript.read(cx).replica;
-        let ours = self.tool_shells(cx);
-        let mut tabs: Vec<_> = replica.terminal_tabs.iter().filter_map(|tab| among(tab, &ours)).collect();
-        // From a bridge that knows of no tabs.
-        if tabs.is_empty() {
-            tabs.extend(ours.into_iter().map(|terminal| Pane::Shell { terminal }));
-        }
-        tabs
-    }
-
-    /// Which tab the chosen terminal is in.
-    fn chosen_tab(&self, tabs: &[Pane], cx: &Context<Self>) -> usize {
-        let chosen = self.chosen_terminal(cx).unwrap_or_default();
-        tabs.iter().position(|tab| tab.shells().contains(&&*chosen)).unwrap_or(0)
+        self.shells_here().iter().find(has_keys).cloned()
     }
 
     pub fn split_terminal(&mut self, column: bool, window: &Window, cx: &mut Context<Self>) {
-        if let Some(shell) = self.shell_in_use(window, cx) {
-            let side = if column { Side::Bottom } else { Side::Right };
-            return self.new_shell(Some(Block::Shell(shell).id()), Some(side), cx);
-        }
-        match self.chosen_terminal(cx).filter(|_| self.shows_terminal()) {
-            Some(beside) => self.command("terminal_new", json!({"beside": beside, "column": column}), cx),
+        let side = if column { Side::Bottom } else { Side::Right };
+        match self.shell_in_use(window, cx).or_else(|| self.last_shell()) {
+            Some(shell) => self.new_shell(Some(Block::Shell(shell).id()), Some(side), cx),
             None => self.show_toast("Open a terminal first".into(), cx),
         }
     }
 
-    /// The keyboard goes to the terminal next to this one.
-    fn focus_beside(&mut self, x: f32, y: f32, cx: &mut Context<Self>) -> bool {
-        let chosen = self.chosen_terminal(cx);
-        let middle = |[left, top, w, h]: Part| (left + w / 2., top + h / 2.);
-        let Some(from) = self.terminals.placed.iter().find(|p| Some(&p.id) == chosen.as_ref()) else { return false };
-        let from = middle(from.then);
-        let away = self.terminals.placed.iter().filter_map(|placed| {
-            let to = middle(placed.then);
-            let (dx, dy) = (to.0 - from.0, to.1 - from.1);
-            let (along, aside) = (dx * x + dy * y, (dx * y).abs() + (dy * x).abs());
-            (along > 0.01).then_some((along + aside * 2., placed.id.clone()))
-        });
-        let next = away.min_by(|a, b| a.0.total_cmp(&b.0)).map(|(_, id)| id);
-        let folder = self.transcript.read(cx).replica.meta.cwd.clone();
-        let next = folder.zip(next);
-        next.map(|(folder, id)| self.choose_terminal(folder, id, cx)).is_some()
-    }
-
-    /// Where every terminal of the tab in sight is in this frame.
-    fn place_terminals(&mut self, window: &Window, cx: &mut Context<Self>) {
-        let chosen = self.chosen_terminal(cx);
-        let tabs = self.terminal_tabs(cx);
-        let Some(tab) = tabs.get(self.chosen_tab(&tabs, cx)) else {
-            self.terminals.placed.clear();
-            self.terminals.leaving.clear();
-            return self.terminals.moving.clear();
-        };
-        let (mut shells, mut edges) = (Vec::new(), Vec::new());
-        divide(tab, [0., 0., 1., 1.], &mut shells, &mut edges);
-        let terminals = &mut self.terminals;
-        if let Some(dragging) = terminals.dragging {
-            // Until the bridge has heard of it.
-            fn drag(pane: &mut Pane, to: &Edge) {
-                if let Pane::Split { split, ratio, parts, .. } = pane {
-                    if *split == to.split {
-                        *ratio = to.ratio;
-                    }
-                    parts.iter_mut().for_each(|part| drag(part, to));
-                }
-            }
-            let mut tab = tab.clone();
-            drag(&mut tab, &dragging);
-            (shells, edges) = (Vec::new(), Vec::new());
-            divide(&tab, [0., 0., 1., 1.], &mut shells, &mut edges);
-        }
-        // Another tab, or another project, unless one of them was here before.
-        let stays = shells.iter().any(|(id, _)| terminals.moving.contains_key(id));
-        if !stays {
-            if !terminals.moving.is_empty() {
-                let before = |tab: &Pane| tab.shells().iter().any(|id| terminals.moving.contains_key(*id));
-                let (from, to) = (tabs.iter().position(before), tabs.iter().position(|other| other == tab));
-                terminals.side = if from > to { -1. } else { 1. };
-                terminals.turning = Glide::from(0.);
-            }
-            terminals.moving.clear();
-            terminals.leaving.clear();
-        }
-        terminals.turned = terminals.turning.to(1., window, cx);
-        let still = cx.reduce_motion();
-        let ended = terminals.moving.extract_if(|id, _| !shells.iter().any(|(shell, _)| shell == id));
-        let ended = ended.filter_map(|(id, moving)| {
-            let at = terminals.placed.iter().find(|placed| placed.id == id)?.now;
-            let since = Instant::now();
-            Some(Leaving { terminal: moving.terminal?, at, zoom: Glide::from(1.), since, now: (1., 1.) })
-        });
-        terminals.leaving.extend(ended.filter(|_| stays && !still));
-        terminals.leaving.retain_mut(|leaving| {
-            let opacity = 1. - leaving.since.elapsed().as_secs_f32() / GOES;
-            leaving.now = (leaving.zoom.to(SMALL, window, cx), opacity);
-            window.request_animation_frame();
-            opacity > 0.
-        });
-        for leaving in &terminals.leaving {
-            leaving.terminal.update(cx, |terminal, _| terminal.zoom = leaving.now.0);
-        }
-        // Cards from the start if that is how they first appear.
-        if !stays {
-            terminals.cards = Glide::default();
-        }
-        terminals.carded = terminals.cards.to(if shells.len() > 1 { 1. } else { 0. }, window, cx);
-        terminals.placed.clear();
-        for (id, then) in shells {
-            let moving = terminals.moving.entry(id.clone()).or_insert_with(|| Moving {
-                room: then.map(Glide::from),
-                zoom: Glide::from(if stays { SMALL } else { 1. }),
-                since: (stays && !still).then(Instant::now),
-                lit: Glide::default(),
-                terminal: None,
-            });
-            let mut now = then;
-            for (glide, part) in moving.room.iter_mut().zip(&mut now) {
-                if terminals.dragging.is_some() {
-                    glide.snap(*part);
-                }
-                *part = glide.to(*part, window, cx);
-            }
-            let zoom = moving.zoom.to(1., window, cx);
-            let opacity = moving.since.map_or(1., |since| (since.elapsed().as_secs_f32() / COMES).min(1.));
-            if opacity < 1. {
-                window.request_animation_frame();
-            }
-            let lit = moving.lit.to(if Some(&id) == chosen.as_ref() { 1. } else { 0. }, window, cx);
-            terminals.placed.push(Placed { id, now, then, zoom, opacity, lit });
-        }
-        terminals.edges = edges;
-    }
-
-    pub fn terminal(&self, cx: &Context<Self>) -> Option<Entity<Terminal>> {
-        self.terminals.all.get(&self.chosen_terminal(cx)?).cloned()
+    /// The one used last.
+    pub fn terminal(&self) -> Option<Entity<Terminal>> {
+        self.terminals.all.get(&self.last_shell()?).cloned()
     }
 
     /// The keyboard is in the search of one.
@@ -1753,18 +1593,11 @@ impl Workspace {
     }
 
     pub fn has_terminal_focus(&self, window: &Window, cx: &Context<Self>) -> bool {
-        let has_keys = |terminal: Entity<Terminal>| terminal.read(cx).has_keyboard(window, cx);
-        self.terminal(cx).is_some_and(has_keys) || self.shell_in_use(window, cx).is_some()
+        self.shell_in_use(window, cx).is_some()
     }
 
     pub fn new_terminal(&mut self, cx: &mut Context<Self>) {
         self.command("terminal_new", json!({}), cx);
-    }
-
-    fn choose_terminal(&mut self, folder: String, id: String, cx: &mut Context<Self>) {
-        self.terminals.choose(folder, id);
-        self.terminals.wants_keyboard = true;
-        cx.notify();
     }
 
     /// All terminals in sight get what is typed in one, until this is done again.
@@ -1773,16 +1606,9 @@ impl Workspace {
             self.terminals.together.clear();
             return self.mark_together(cx);
         }
-        let mut shells: Vec<_> = match self.shows_terminal() {
-            true => self.terminals.placed.iter().map(|placed| placed.id.clone()).collect(),
-            false => Vec::new(),
-        };
-        shells.extend(self.blocks.layout.tab().blocks().iter().filter_map(|id| match Block::parse(id) {
-            Some(Block::Shell(shell)) => Some(shell),
-            _ => None,
-        }));
+        let shells = self.shells_in_sight();
         if shells.len() < 2 {
-            return self.show_toast("There is only one terminal in this tab".into(), cx);
+            return self.show_toast("There is only one terminal in sight".into(), cx);
         }
         if !self.has_terminal_focus(window, cx) {
             self.terminals.wants_shell = shells.first().cloned();
@@ -1816,23 +1642,32 @@ impl Workspace {
         }
     }
 
-    pub fn step_terminal(&mut self, by: isize, cx: &mut Context<Self>) {
-        let tabs = self.terminal_tabs(cx);
-        let folder = self.transcript.read(cx).replica.meta.cwd.clone();
-        let Some(folder) = folder.filter(|_| !tabs.is_empty()) else { return };
-        let next = (self.chosen_tab(&tabs, cx) as isize + by).rem_euclid(tabs.len() as isize) as usize;
-        if let Some(id) = tabs[next].shells().first() {
-            self.choose_terminal(folder, (*id).to_owned(), cx);
+    /// To the next one behind the same tabs, or else in this tab of the project.
+    pub fn step_terminal(&mut self, by: isize, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(now) = self.shell_in_use(window, cx).map(|id| Block::Shell(id).id()) else { return };
+        let is_shell = |id: &String| matches!(Block::parse(id), Some(Block::Shell(_)));
+        let mut all: Vec<_> = self.blocks.stack_of(&now).into_iter().filter(is_shell).collect();
+        if all.len() < 2 {
+            all = self.shells_here().into_iter().map(|id| Block::Shell(id).id()).collect();
         }
+        let Some(at) = all.iter().position(|id| *id == now) else { return };
+        let next = (at as isize + by).rem_euclid(all.len() as isize) as usize;
+        self.choose_block(&all[next], window, cx);
     }
 
-    /// Ends one, and shows the one next to it if it was in sight.
-    /// Shows one of the open chat, wherever terminals are shown.
+    /// Shows one of the open chat: where it is, else behind the one used last, else below the chat.
     pub fn open_terminal(&mut self, id: &str, cx: &mut Context<Self>) {
-        let Some(folder) = self.transcript.read(cx).replica.meta.cwd.clone() else { return };
-        self.show_below(cx);
-        self.show_terminal();
-        self.choose_terminal(folder, id.to_owned(), cx);
+        self.page = Page::Chat;
+        let block = Block::Shell(id.to_owned()).id();
+        match self.last_shell().filter(|_| !self.blocks.layout.has(&block)) {
+            Some(last) => {
+                self.blocks.layout.place(&block, &Spot::With(Block::Shell(last).id()));
+                self.keep_layout(cx);
+            }
+            None => self.show_below(&block, cx),
+        }
+        self.focus_shell(id.to_owned());
+        cx.notify();
     }
 
     /// What would be lost with a terminal: a program that is at work, or serves.
@@ -1873,32 +1708,27 @@ impl Workspace {
 
     fn end_terminal(&mut self, id: &str, cx: &mut Context<Self>) {
         self.remember_closed(self.blocks.kept(self.active), Some(id.to_owned()), cx);
-        if self.chosen_terminal(cx).as_deref() == Some(id) {
-            let tabs = self.terminal_tabs(cx);
-            let tab = tabs.get(self.chosen_tab(&tabs, cx)).map(Pane::shells).unwrap_or_default();
-            // In the same tab, if there is another one in it.
-            let mut shells = if tab.len() > 1 { tab } else { tabs.iter().flat_map(Pane::shells).collect() };
-            shells.retain(|shell| *shell != id);
-            let next = self.terminals.latest(&shells).map(str::to_owned);
-            if let Some((folder, next)) = self.transcript.read(cx).replica.meta.cwd.clone().zip(next) {
-                self.choose_terminal(folder, next, cx);
-            }
-        }
         self.request(json!({"type": "terminal_close", "terminal": id, "undo": true}), cx);
     }
 
     pub fn end_this_terminal(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(id) = self.shell_in_use(window, cx).or_else(|| self.chosen_terminal(cx)) {
+        if let Some(id) = self.shell_in_use(window, cx).or_else(|| self.last_shell()) {
             self.close_terminals(vec![id], window, cx);
         }
     }
 
-    /// Every project has terminals of its own; the first is started when shown.
+    /// Every terminal in the tab is there before it is drawn.
     pub fn prepare_terminal(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        for id in self.blocks.layout.tab().blocks() {
-            if let Some(Block::Shell(shell)) = Block::parse(&id) {
-                self.know_terminal(&shell, window, cx);
-            }
+        if self.terminals.listed
+            && self.terminals.goes_to.as_ref().is_some_and(|(folder, _)| self.looks_at_layout_of(folder))
+        {
+            let (_, id) = self.terminals.goes_to.take().unwrap_or_default();
+            self.open_terminal(&id, cx);
+        }
+        self.unfold_terminals(cx);
+        self.shells_here().iter().for_each(|id| self.know_terminal(id, window, cx));
+        if let Some(id) = self.shell_in_use(window, cx) {
+            self.terminals.use_now(&id);
         }
         let wanted = self.terminals.wants_shell.take_if(|id| self.terminals.all.contains_key(id));
         if let Some(terminal) = wanted.and_then(|id| self.shell_of(&id)) {
@@ -1907,22 +1737,6 @@ impl Workspace {
             }
             window.focus(&terminal.read(cx).focus.clone(), cx);
         }
-        if !self.shows_terminal() || !self.terminals.listed {
-            return;
-        }
-        let Some(id) = self.chosen_terminal(cx) else {
-            let replica = &self.transcript.read(cx).replica;
-            let folder = replica.meta.cwd.clone().filter(|_| replica.open.is_some());
-            if folder.is_some() && self.terminals.starting != folder {
-                self.terminals.starting = folder;
-                self.command("terminal_new", json!({}), cx);
-            }
-            return;
-        };
-        self.place_terminals(window, cx);
-        let shown: Vec<_> = self.terminals.placed.iter().map(|placed| placed.id.clone()).collect();
-        shown.iter().chain([&id]).for_each(|id| self.know_terminal(id, window, cx));
-        self.show_prepared(id, window, cx);
     }
 
     /// It is drawn, and so the bridge is asked for what is in it.
@@ -1960,326 +1774,70 @@ impl Workspace {
         self.terminals.all.insert(id, terminal);
     }
 
-    fn show_prepared(&mut self, id: String, window: &mut Window, cx: &mut Context<Self>) {
-        let terminals = &mut self.terminals;
-        for placed in &terminals.placed {
-            let terminal = &terminals.all[&placed.id];
-            terminal.update(cx, |terminal, _| terminal.zoom = placed.zoom);
-            if let Some(moving) = terminals.moving.get_mut(&placed.id) {
-                moving.terminal = Some(terminal.clone());
-            }
-        }
-        if std::mem::take(&mut self.terminals.wants_keyboard) {
-            if let Some(composer) = &self.composer {
-                composer.blur();
-            }
-            window.focus(&self.terminals.all[&id].read(cx).focus.clone(), cx);
-        }
+    /// While one starts that was asked for.
+    pub fn render_terminal_starts(theme: &Theme) -> AnyElement {
+        let waits = div().size_full().flex().items_center().justify_center();
+        waits.child(ui::working("terminal-starts", theme)).into_any_element()
     }
 
-    /// The terminals of the project as tabs, and the chosen one.
-    pub fn render_terminal(&self, theme: Theme, window: &Window, cx: &mut Context<Self>) -> AnyElement {
-        let shells: Vec<_> = self.transcript.read(cx).replica.shells().cloned().collect();
-        let panes = self.terminal_tabs(cx);
-        let at = self.chosen_tab(&panes, cx);
-        let folder = self.transcript.read(cx).replica.meta.cwd.clone().unwrap_or_default();
-        let tabs = panes.iter().enumerate().filter_map(|(ix, pane)| {
-            let ids: Vec<_> = pane.shells().into_iter().map(str::to_owned).collect();
-            let first = ids.first()?.clone();
-            let name = shells.iter().find(|shell| shell.id == first).map(tive_core::replica::Shell::label);
-            // It rang, or says something, for which nobody has looked there yet; also one of the others there.
-            let rang = shells.iter().any(|shell| shell.rang && ids[1..].contains(&shell.id));
-            let of_tab = shells.iter().filter(|shell| ids.contains(&shell.id));
-            let says = of_tab.filter_map(|shell| shell.says.as_ref()?.message.clone()).next();
-            let renamed = first.clone();
-            let name_of_tab = name.clone().unwrap_or_default();
-            let close = cx.listener(move |this: &mut Self, _: &gpui::ClickEvent, window, cx| {
-                cx.stop_propagation();
-                this.close_terminals(ids.clone(), window, cx);
-            });
-            let (folder, key) = (folder.clone(), gpui::ElementId::Name(format!("terminal-{first}").into()));
-            let shown = if rang { format!("• {name_of_tab}") } else { name_of_tab.clone() };
-            let tab = ui::open_tab(key, shown, ix == at, "End this terminal", close, &theme);
-            // Dragged out of here, it is a block of its own.
-            let held = Held { id: Block::Shell(first.clone()).id(), title: name_of_tab, icon: "terminal" };
-            let tab = tab.on_drag(held, |held, _, _, cx| cx.new(|_| held.clone()));
-            let tab = tab.on_click(cx.listener(move |this, event: &gpui::ClickEvent, window, cx| {
-                if event.click_count() == 2 {
-                    this.terminals.wants_keyboard = false;
-                    return this.show_palette(Kind::RenameTerminal(first.clone()), window, cx);
-                }
-                this.choose_terminal(folder.clone(), first.clone(), cx);
-            }));
-            let rename = cx.listener(move |this: &mut Self, _: &MouseDownEvent, window, cx| {
-                this.show_palette(Kind::RenameTerminal(renamed.clone()), window, cx);
-            });
-            let tip = says.unwrap_or_else(|| "Double-click to rename".into());
-            Some(tab.on_mouse_down(MouseButton::Right, rename).hint(tip))
+    /// What can be done with what a terminal shows, at its name.
+    pub fn render_shell_buttons(
+        &self,
+        id: &str,
+        theme: &Theme,
+        cx: &mut Context<Self>,
+    ) -> Vec<gpui::Stateful<gpui::Div>> {
+        let selected = self.terminals.all.get(id).and_then(|terminal| terminal.read(cx).selected());
+        let quote = selected.map(|text| {
+            let button = ui::button("terminal-to-chat", "Add to message", theme).h(ui::row(24.));
+            let quote = cx.listener(move |this, _, window, cx| this.quote("From the terminal:", "", &text, window, cx));
+            button.text_size(ui::words(12.)).on_click(quote)
         });
-        let tabs: Vec<_> = tabs.collect();
-        let terminal = self.terminal(cx);
-        let selected = terminal.as_ref().and_then(|terminal| terminal.read(cx).selected());
-        let bar = div()
-            .flex_none()
-            .h(ui::row(32.))
-            .pl(px(EDGE))
-            .pr(px(6.))
-            .flex()
-            .items_center()
-            .gap(px(2.))
-            .text_size(ui::words(12.))
-            .child(ui::tabs("terminal-tabs", &self.terminals.strip, at, tabs, &theme, window, cx))
-            .child(
-                ui::icon_button("new-terminal", "plus", &theme)
-                    .size(px(24.))
-                    .flex_none()
-                    .hint(crate::sidebar::tip("new-tab", cx))
-                    .on_click(cx.listener(|this, _, _, cx| this.new_terminal(cx))),
-            )
-            .child(div().flex_1())
-            .children(selected.map(|text| {
-                ui::button("terminal-to-chat", "Add to message", &theme)
-                    .h(ui::row(24.))
-                    .text_size(ui::words(12.))
-                    .on_click(cx.listener(move |this, _, window, cx| {
-                        this.quote("From the terminal:", "", &text, window, cx);
-                    }))
-            }))
-            .child(
-                ui::icon_button("split-right", "split-right", &theme)
-                    .size(px(24.))
-                    .flex_none()
-                    .hint(crate::sidebar::tip("split-right", cx))
-                    .on_click(cx.listener(|this, _, window, cx| this.split_terminal(false, window, cx))),
-            )
-            .child(
-                ui::icon_button("split-down", "split-down", &theme)
-                    .size(px(24.))
-                    .flex_none()
-                    .hint(crate::sidebar::tip("split-down", cx))
-                    .on_click(cx.listener(|this, _, window, cx| this.split_terminal(true, window, cx))),
-            );
-        let body = div().flex_1().min_h_0().relative().overflow_hidden().children(self.render_panes(theme, cx));
-        div()
-            .size_full()
-            .flex()
-            .flex_col()
-            .on_action(cx.listener(|this, _: &FocusLeft, window, cx| this.go_from_terminal(Side::Left, window, cx)))
-            .on_action(cx.listener(|this, _: &FocusRight, window, cx| this.go_from_terminal(Side::Right, window, cx)))
-            .on_action(cx.listener(|this, _: &FocusUp, window, cx| this.go_from_terminal(Side::Top, window, cx)))
-            .on_action(cx.listener(|this, _: &FocusDown, window, cx| this.go_from_terminal(Side::Bottom, window, cx)))
-            .child(bar)
-            .child(body)
-            .into_any_element()
-    }
-
-    /// To the terminal beside this one, or else to the block beside them all.
-    fn go_from_terminal(&mut self, side: Side, window: &mut Window, cx: &mut Context<Self>) {
-        let (x, y) = match side {
-            Side::Left => (-1., 0.),
-            Side::Right => (1., 0.),
-            Side::Top => (0., -1.),
-            Side::Bottom => (0., 1.),
-        };
-        if !self.focus_beside(x, y, cx) {
-            self.go_beside(side, window, cx);
-        }
-    }
-
-    /// The terminals of the chosen tab, each on a card of its own if there are
-    /// several, and what is between them.
-    fn render_panes(&self, theme: Theme, cx: &mut Context<Self>) -> Vec<AnyElement> {
-        let terminals = &self.terminals;
-        let (measured, page) = (terminals.room.clone(), cx.entity().downgrade());
-        let measure = canvas(
-            move |bounds, window, _| {
-                if measured.replace(bounds).size != bounds.size {
-                    window.on_next_frame(move |_, cx| drop(page.update(cx, |_, cx| cx.notify())));
-                }
-            },
-            |_, (), _, _| {},
-        );
-        let room = terminals.room.get().size;
-        let several = terminals.placed.len() > 1;
-        // Beside each other, they and the edges of the room are equally far apart.
-        let margin = APART * terminals.carded;
-        let whole = (f32::from(room.width) - margin, f32::from(room.height) - margin);
-        let in_points = |[x, y, w, h]: Part, margin: f32| {
-            let whole = (f32::from(room.width) - margin, f32::from(room.height) - margin);
-            let size = (w * whole.0 - margin, h * whole.1 - margin);
-            (margin + x * whole.0, margin + y * whole.1, size.0.max(0.), size.1.max(0.))
-        };
-        let carded = terminals.carded;
-        // What comes and goes lies on top of what makes room for it.
-        let mut on_top = Vec::new();
-        let folder = self.transcript.read(cx).replica.meta.cwd.clone().unwrap_or_default();
-        let chosen = self.chosen_terminal(cx);
-        let mut all = vec![measure.absolute().size_full().into_any_element()];
-        for placed in &terminals.placed {
-            let Some(terminal) = terminals.all.get(&placed.id).cloned() else { continue };
-            let (x, y, w, h) = in_points(placed.now, margin);
-            let zoom = placed.zoom;
-            // It has its size from the start, or it would be laid out over and over.
-            let (.., full_w, full_h) = in_points(placed.then, if several { APART } else { 0. });
-            let turn = (1. - terminals.turned) * 18. * terminals.side;
-            let is_chosen = Some(&placed.id) == chosen.as_ref();
-            let (id, closed, folder) = (placed.id.clone(), placed.id.clone(), folder.clone());
-            let choose = cx.listener(move |this: &mut Self, _: &MouseDownEvent, _, cx| {
-                this.terminals.choose(folder.clone(), id.clone());
-                cx.notify();
+        let split = |name: &'static str, side: Side| {
+            let anchor = Block::Shell(id.to_owned()).id();
+            let split = cx.listener(move |this: &mut Self, _: &gpui::ClickEvent, _, cx| {
+                this.new_shell(Some(anchor.clone()), Some(side), cx);
             });
-            let close = ui::icon_button("close-pane", "close", &theme)
-                .absolute()
-                .top(px(5.))
-                .right(px(5.))
-                .size(px(20.))
-                .rounded(px(6.))
-                .bg(theme.popover)
-                .invisible()
-                .group_hover("pane", |s| s.visible())
-                .hint("End this terminal")
-                .on_click(cx.listener(move |this, _, window, cx| {
-                    this.close_terminals(vec![closed.clone()], window, cx);
-                }));
-            let pane = div()
-                .id(gpui::ElementId::Name(format!("pane-{}", placed.id).into()))
-                .group("pane")
-                .absolute()
-                .left(px(x + w * (1. - zoom) / 2. + turn))
-                .top(px(y + h * (1. - zoom) / 2.))
-                .w(px(w * zoom))
-                .h(px(h * zoom))
-                .overflow_hidden()
-                .opacity(placed.opacity * between(0.2, 1., terminals.turned))
-                .capture_any_mouse_down(choose)
-                .rounded(px(10. * carded))
-                .border(px(1.))
-                .border_color(theme.hairline.blend(theme.text.opacity(0.22 * placed.lit)).opacity(carded))
-                .bg(if is_chosen || !several { theme.canvas } else { theme.code })
-                .child(
-                    div()
-                        .absolute()
-                        .left_0()
-                        .top_0()
-                        .w(px(full_w * zoom))
-                        .h(px(full_h * zoom))
-                        .pt(px(if several { 8. * zoom } else { 0. }))
-                        .opacity(between(1., between(0.6, 1., placed.lit), carded))
-                        .child(terminal),
-                )
-                .when(several, |d| d.child(close));
-            let pane = pane.into_any_element();
-            if zoom < 1. { on_top.push(pane) } else { all.push(pane) }
-        }
-        for leaving in &terminals.leaving {
-            let (zoom, opacity) = leaving.now;
-            let (x, y, w, h) = in_points(leaving.at, APART);
-            on_top.push(
-                div()
-                    .absolute()
-                    .left(px(x + w * (1. - zoom) / 2.))
-                    .top(px(y + h * (1. - zoom) / 2.))
-                    .w(px(w * zoom))
-                    .h(px(h * zoom))
-                    .pt(px(8. * zoom))
-                    .overflow_hidden()
-                    .rounded(px(10.))
-                    .border_1()
-                    .border_color(theme.hairline)
-                    .bg(theme.canvas)
-                    .opacity(opacity.max(0.))
-                    .child(leaving.terminal.clone())
-                    .into_any_element(),
-            );
-        }
-        // One that is being started takes a moment.
-        if terminals.placed.is_empty() && terminals.leaving.is_empty() {
-            let waits = div().absolute().inset_0().flex().items_center().justify_center();
-            all.push(waits.child(ui::working("terminal-starts", &theme)).into_any_element());
-        }
-        all.extend(on_top);
-        for edge in &terminals.edges {
-            let (edge, [x, y, w, h]) = (*edge, edge.room);
-            let handle = div()
-                .id(("split", edge.split))
-                .absolute()
-                .occlude()
-                .rounded_full()
-                .hover(move |s| s.bg(theme.accent.opacity(0.5)))
-                .on_mouse_down(
-                    MouseButton::Left,
-                    cx.listener(move |this, _, _, _| this.terminals.dragging = Some(edge)),
-                );
-            let handle = if edge.column {
-                let top = (y + h * edge.ratio) * whole.1;
-                handle
-                    .left(px(margin + x * whole.0))
-                    .w(px(w * whole.0 - margin))
-                    .top(px(top))
-                    .h(px(APART))
-                    .cursor_row_resize()
-            } else {
-                let left = (x + w * edge.ratio) * whole.0;
-                handle
-                    .top(px(margin + y * whole.1))
-                    .h(px(h * whole.1 - margin))
-                    .left(px(left))
-                    .w(px(APART))
-                    .cursor_col_resize()
-            };
-            all.push(handle.into_any_element());
-        }
-        all
-    }
-
-    /// While something between terminals is dragged, all of the window listens.
-    pub fn render_split_drag(&self, cx: &mut Context<Self>) -> Option<impl IntoElement + use<>> {
-        let edge = self.terminals.dragging?;
-        let done = |this: &mut Self, cx: &mut Context<Self>| {
-            if let Some(edge) = this.terminals.dragging {
-                let say = json!({"type": "terminal_split", "split": edge.split, "ratio": edge.ratio});
-                this.request(say, cx);
-            }
+            ui::icon_button(name, name, theme).hint(crate::sidebar::tip(name, cx)).on_click(split)
         };
-        let cover = div().absolute().inset_0().occlude();
-        let cover = if edge.column { cover.cursor_row_resize() } else { cover.cursor_col_resize() };
-        Some(
-            cover
-                .on_mouse_move(cx.listener(move |this, event: &MouseMoveEvent, _, cx| {
-                    // Let go outside of the window.
-                    if event.pressed_button != Some(MouseButton::Left) {
-                        done(this, cx);
-                        this.terminals.dragging = None;
-                        return cx.notify();
-                    }
-                    let room = this.terminals.room.get();
-                    let at = event.position - room.origin;
-                    let [x, y, w, h] = edge.room;
-                    let ratio =
-                        if edge.column { (at.y / room.size.height - y) / h } else { (at.x / room.size.width - x) / w };
-                    if let Some(edge) = &mut this.terminals.dragging {
-                        // The middle holds it for a moment.
-                        let ratio = if (ratio - 0.5).abs() < 0.012 { 0.5 } else { ratio.clamp(0.1, 0.9) };
-                        if ratio == 0.5 && edge.ratio != 0.5 {
-                            crate::mac::tick();
-                        }
-                        edge.ratio = ratio;
-                    }
-                    cx.notify();
-                }))
-                .on_mouse_up(
-                    MouseButton::Left,
-                    cx.listener(move |this, _, _, cx| {
-                        done(this, cx);
-                        // As it will come back from the bridge.
-                        if let Some(edge) = this.terminals.dragging.take() {
-                            this.transcript.update(cx, |t, _| t.replica.resize_split(edge.split, edge.ratio));
-                        }
-                        cx.notify();
-                    }),
-                ),
-        )
+        let splits = [split("split-right", Side::Right), split("split-down", Side::Bottom)];
+        quote.into_iter().chain(splits).collect()
     }
+}
+
+/// A tab without the terminals that are elsewhere.
+fn among(pane: &Pane, ours: &[String]) -> Option<Pane> {
+    match pane {
+        Pane::Shell { terminal } => ours.contains(terminal).then(|| pane.clone()),
+        Pane::Split { split, column, ratio, parts } => {
+            let mut left: Vec<_> = parts.iter().filter_map(|part| among(part, ours)).collect();
+            match left.len() {
+                0 | 1 => left.pop(),
+                _ => Some(Pane::Split {
+                    split: *split,
+                    column: *column,
+                    ratio: *ratio,
+                    parts: left.try_into().unwrap_or_else(|_| parts.clone()),
+                }),
+            }
+        }
+    }
+}
+
+fn first_of(pane: &Pane) -> &str {
+    pane.shells().first().copied().unwrap_or_default()
+}
+
+/// Puts the terminals that shared a tab beside each other, as they were. The first is there already.
+fn lay_out(layout: &mut Layout, pane: &Pane) {
+    let Pane::Split { column, ratio, parts, .. } = pane else { return };
+    let block = |pane: &Pane| Block::Shell(first_of(pane).to_owned()).id();
+    for pair in parts.windows(2) {
+        let side = if *column { Side::Bottom } else { Side::Right };
+        layout.place(&block(&pair[1]), &Spot::Beside(block(&pair[0]), side));
+        layout.give(&block(&pair[1]), 1. - ratio);
+    }
+    parts.iter().for_each(|part| lay_out(layout, part));
 }
 
 #[cfg(test)]
@@ -2297,19 +1855,23 @@ mod tests {
         assert!(super::line(20., 1.42) > super::line(12., 1.42));
     }
 
-    use super::{Pane, divide};
+    use super::{Block, Layout, Pane, Side, Spot, first_of, lay_out};
     use serde_json::json;
 
     #[test]
-    fn the_room_is_divided_as_it_was_split() {
+    fn terminals_that_shared_a_tab_lie_beside_each_other() {
         let tab: Pane = serde_json::from_value(json!({"split": 1, "column": false, "ratio": 0.25, "parts": [
             {"terminal": "a"},
             {"split": 2, "column": true, "ratio": 0.5, "parts": [{"terminal": "b"}, {"terminal": "c"}]}]}))
         .unwrap();
-        let (mut shells, mut edges) = (Vec::new(), Vec::new());
-        divide(&tab, [0., 0., 1., 1.], &mut shells, &mut edges);
-        assert_eq!(shells[0], ("a".into(), [0., 0., 0.25, 1.]));
-        assert_eq!(shells[2], ("c".into(), [0.25, 0.5, 0.75, 0.5]));
-        assert_eq!(edges.iter().map(|edge| edge.split).collect::<Vec<_>>(), [2, 1]);
+        let mut layout = Layout::default();
+        layout.place(&Block::Shell(first_of(&tab).into()).id(), &Spot::Edge(Side::Left));
+        lay_out(&mut layout, &tab);
+        let (placed, _) = layout.places(tive_core::layout::Rect::new(0., 0., 4000., 4000.));
+        let at = |id: &str| {
+            let one = placed.iter().find(|one| one.shown() == format!("terminal:{id}")).unwrap();
+            [one.bounds.x, one.bounds.y, one.bounds.w, one.bounds.h].map(|side| (side / 40.).round())
+        };
+        assert_eq!([at("a"), at("b"), at("c")], [[0., 0., 25., 100.], [25., 0., 75., 50.], [25., 50., 75., 50.]]);
     }
 }

@@ -75,7 +75,9 @@ pub fn placed(at: Rect) -> gpui::Div {
 
 impl Workspace {
     pub fn shows_tool(&self, tool: Tool) -> bool {
-        self.page == Page::Chat && self.blocks.shows(&Block::Tool(tool))
+        // Each terminal is a block of its own; the tool is all of them.
+        let has_shells = tool == Tool::Terminal && !self.shells_in_sight().is_empty();
+        self.page == Page::Chat && (has_shells || self.blocks.shows(&Block::Tool(tool)))
     }
 
     pub fn shows_a_tool(&self) -> bool {
@@ -93,6 +95,13 @@ impl Workspace {
     pub fn show_tool(&mut self, tool: Tool, window: &mut Window, cx: &mut Context<Self>) {
         self.page = Page::Chat;
         let had_terminal = self.shows_tool(Tool::Terminal) && self.has_terminal_focus(window, cx);
+        if tool == Tool::Terminal && self.terminals_back(cx) {
+            return self.tools_shown(window, cx);
+        }
+        if let Some(shell) = self.last_shell().filter(|_| tool == Tool::Terminal) {
+            self.last_tool = tool;
+            return self.choose_block(&Block::Shell(shell).id(), window, cx);
+        }
         let share = cx.global::<Prefs>().changes_width / self.blocks.room().w.max(1.);
         self.blocks.show_tool(tool, self.active, share.clamp(0.2, 0.6));
         // The keyboard must not stay in what is gone.
@@ -118,13 +127,19 @@ impl Workspace {
 
     /// Puts away a tool and those behind its other tabs.
     pub fn hide_tool(&mut self, tool: Tool, window: &mut Window, cx: &mut Context<Self>) {
-        let id = Block::Tool(tool).id();
-        let stack = self.blocks.stack_of(&id);
         let before = self.blocks.kept(self.active);
+        // All terminals of the tab go, wherever they are in it. They go on, and come back together.
+        let stack = match tool {
+            Tool::Terminal => self.shells_here().into_iter().map(|id| Block::Shell(id).id()).collect(),
+            _ => self.blocks.stack_of(&Block::Tool(tool).id()),
+        };
         for block in stack.iter().filter(|block| !matches!(Block::parse(block), Some(Block::Chat(_)))) {
             self.blocks.layout.remove(block);
         }
         self.leave_empty(cx);
+        if tool == Tool::Terminal {
+            self.terminals.put_away = Some((before.clone(), self.blocks.kept(self.active)));
+        }
         self.remember_closed(before, None, cx);
         self.tools_shown(window, cx);
         self.focus_main(window, cx);
@@ -177,13 +192,14 @@ impl Workspace {
     /// Whatever came into sight fetches what it shows: after a start, or when
     /// what was in front of it is somewhere else now.
     pub fn tools_shown(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let has_keyboard = self.terminals.wants_keyboard || self.has_terminal_focus(window, cx);
         for (tool, ..) in TOOLS {
             let is_new = match tool {
                 Tool::Changes => self.changes.is_none(),
                 Tool::Files => self.files.is_none(),
                 Tool::Browser => self.browser.is_none(),
-                Tool::Terminal | Tool::Plugins => true,
+                Tool::Plugins => true,
+                // They fetch what they show once they are drawn.
+                Tool::Terminal => false,
             };
             if is_new && self.shows_tool(tool) {
                 let last = self.last_tool;
@@ -194,8 +210,6 @@ impl Workspace {
         if self.changes.is_none() && self.has_pull_block() {
             self.show_changes(window, cx);
         }
-        // It only came into sight. Nobody meant to type there.
-        self.terminals.wants_keyboard = has_keyboard;
         self.refresh_panel(cx);
     }
 
@@ -301,12 +315,17 @@ impl Workspace {
         let tools = TOOLS.iter().map(|(tool, ..)| *tool);
         // Those that are nowhere are offered in one place, and all kinds under the + of any.
         let offers = has_tools && stack.bounds.w >= ROOMY && self.blocks.offers(&shown);
-        let is_offered =
-            |tool: &Tool| offers && *tool != Tool::Plugins && !everywhere.contains(&Block::Tool(*tool).id());
+        let is_offered = |tool: &Tool| {
+            offers
+                && *tool != Tool::Plugins
+                && !everywhere.contains(&Block::Tool(*tool).id())
+                && !(*tool == Tool::Terminal && !self.shells_here().is_empty())
+        };
         let tools = tools.filter(|tool| stack.blocks.contains(&Block::Tool(*tool).id()) || is_offered(tool));
         ids.extend(tools.map(|tool| Block::Tool(tool).id()));
         let add = self.render_offer(&shown, &theme, cx);
         let named = stack.bounds.w >= NAMED;
+        let shells = self.transcript.read(cx).replica.terminals.clone();
         let slide = self.blocks.slide(&shown);
         let tabs = ids.into_iter().map(|id| {
             let (title, icon) = self.name_of(&id, cx);
@@ -321,11 +340,18 @@ impl Workspace {
                 Some(Block::View(view)) => self.view(&view, cx),
                 _ => None,
             };
+            let shell = match Block::parse(&id) {
+                Some(Block::Shell(id)) => shells.iter().find(|shell| shell.id == id),
+                _ => None,
+            };
+            // It rang, and nobody has looked there yet.
+            let rang = shell.is_some_and(|shell| shell.rang && !chosen);
+            let tip = shell.and_then(|shell| shell.says.as_ref()?.message.clone()).unwrap_or(tip);
             let mark = match view.as_ref().map(|view| &*view.state) {
                 Some("working") => Some(ui::working("view-working", &theme).into_any_element()),
                 Some("waiting") => Some(ui::dot(theme.working).into_any_element()),
                 Some("failed") => Some(ui::dot(theme.removed).into_any_element()),
-                _ => None,
+                _ => rang.then(|| ui::dot(theme.working).into_any_element()),
             };
             div()
                 .id(gpui::ElementId::Name(format!("block {id}").into()))
@@ -395,7 +421,6 @@ impl Workspace {
         // What runs in this terminal can be seen beside it.
         let port = match Block::parse(&closes) {
             Some(Block::Shell(id)) => self.port_of(&id, cx),
-            Some(Block::Tool(Tool::Terminal)) => self.shown_in_tool(cx).and_then(|id| self.port_of(&id, cx)),
             _ => None,
         };
         let offers = match Block::parse(&closes) {
@@ -403,6 +428,10 @@ impl Workspace {
             _ => None,
         };
         let beside = closes.clone();
+        let of_shell = match Block::parse(&closes) {
+            Some(Block::Shell(id)) if is_roomy => self.render_shell_buttons(&id, &theme, cx),
+            _ => Vec::new(),
+        };
         let page = port.map(|port| {
             ui::icon_button("open-port", "globe", &theme).hint(format!("Open localhost:{port}")).on_click(cx.listener(
                 move |this, _, window, cx| {
@@ -427,6 +456,7 @@ impl Workspace {
         ]
         .into_iter()
         .flatten();
+        let buttons = of_shell.into_iter().chain(buttons);
         let buttons = buttons.map(|button| button.on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation()));
         let head = div()
             .flex_none()
@@ -487,7 +517,7 @@ impl Workspace {
             Tool::Changes => self.render_changes(theme, window, cx),
             Tool::Files => self.render_files(width, theme, cx),
             Tool::Browser => self.render_browser(theme, window, cx),
-            Tool::Terminal => self.render_terminal(theme, window, cx),
+            Tool::Terminal => Self::render_terminal_starts(&theme),
             Tool::Plugins => self.render_launcher(&theme, cx),
         }
     }

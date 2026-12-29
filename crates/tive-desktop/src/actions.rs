@@ -272,7 +272,7 @@ impl Workspace {
 
     /// The terminal that is typed in, or else the one in sight.
     fn typed_shell(&self, window: &Window, cx: &Context<Self>) -> Option<String> {
-        self.shell_in_use(window, cx).or_else(|| self.shown_in_tool(cx)).or_else(|| {
+        self.shell_in_use(window, cx).or_else(|| self.last_shell()).or_else(|| {
             let shown = self.blocks.layout.places(self.blocks.room()).0;
             shown.iter().find_map(|stack| match Block::parse(stack.shown()) {
                 Some(Block::Shell(shell)) => Some(shell),

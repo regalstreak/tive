@@ -139,6 +139,9 @@ impl super::State {
         for key in ["block", "anchor", "other"] {
             let Some(word) = command[key].as_str() else { continue };
             if TOOLS.contains(&word) {
+                if let Some(one) = stands_for(&self.layouts.get(folder).layout, word) {
+                    meant[key] = one.into();
+                }
                 continue;
             }
             let start = word.split_once(':').map_or(word, |(_, id)| id);
@@ -160,6 +163,25 @@ impl super::State {
         }
         Ok(meant)
     }
+}
+
+/// Terminals and web pages are blocks of their own. By the name of the kind one means the one in
+/// sight, or else any; an app puts all there are where none is yet.
+fn stands_for(layout: &Layout, tool: &str) -> Option<String> {
+    let start = match tool {
+        "terminal" => "terminal:",
+        "browser" => "page:",
+        _ => return None,
+    };
+    let is_one = |id: &String| id.starts_with(start);
+    if layout.has(tool) {
+        return None;
+    }
+    let (placed, _) = layout.places(Rect::new(0., 0., 1000., 1000.));
+    let shown = placed.iter().map(|stack| stack.shown().to_owned()).find(is_one);
+    shown
+        .or_else(|| layout.tab().blocks().into_iter().find(is_one))
+        .or_else(|| layout.blocks().into_iter().find(is_one))
 }
 
 /// A block, where it is, and what shows.
@@ -328,6 +350,18 @@ mod tests {
         let folder = std::env::temp_dir().join(format!("tive-layouts-{}", uuid::Uuid::new_v4().simple()));
         crate::config::private_folder(&folder).unwrap();
         folder
+    }
+
+    #[test]
+    fn a_kind_means_the_one_in_sight() {
+        let mut layout = Layout::default();
+        assert_eq!(stands_for(&layout, "terminal"), None, "an app puts them there");
+        layout.place("terminal:a", &Spot::Edge(Side::Left));
+        layout.place("terminal:b", &Spot::With("terminal:a".into()));
+        assert_eq!(stands_for(&layout, "terminal").as_deref(), Some("terminal:b"));
+        assert_eq!((stands_for(&layout, "files"), stands_for(&layout, "browser")), (None, None));
+        layout.place("terminal", &Spot::Edge(Side::Right));
+        assert_eq!(stands_for(&layout, "terminal"), None, "it is itself there");
     }
 
     #[test]

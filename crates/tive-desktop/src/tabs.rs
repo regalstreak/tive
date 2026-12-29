@@ -148,6 +148,17 @@ impl Workspace {
         }
     }
 
+    pub fn looks_at_layout_of(&self, folder: &str) -> bool {
+        self.followed.folder == folder
+    }
+
+    /// What is looked at is the layout of the open project, and not yet that of the one before.
+    pub fn has_its_layout(&self, cx: &gpui::App) -> bool {
+        let folder = self.layout_folder(cx);
+        let is_known = folder.as_ref().is_some_and(|folder| self.known_layout(folder, cx).is_some());
+        !is_known || folder.as_ref() == Some(&self.followed.folder)
+    }
+
     /// The bridge told all layouts, as it does for whoever is new.
     pub fn layouts_listed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.followed = Followed::default();
@@ -682,7 +693,6 @@ impl Workspace {
         }
         let in_tool = |tool| self.shows_tool(tool);
         let block = match () {
-            () if self.has_terminal_focus(window, cx) => Block::Tool(Tool::Terminal),
             () if self.is_in_browser(window, cx) => Block::Tool(Tool::Browser),
             () if in_tool(Tool::Files) && self.files.as_ref().is_some_and(|files| files.is_typing(window, cx)) => {
                 Block::Tool(Tool::Files)
@@ -867,13 +877,7 @@ impl Workspace {
                 return;
             }
             Do::ShellBeside => {
-                // The one of the tool gets a place of its own, or a new one does.
-                let Some(shell) = self.shown_in_tool(cx) else {
-                    return self.new_shell(Some(id), Some(Side::Right), cx);
-                };
-                let anchor = Block::Tool(Tool::Terminal).id();
-                self.blocks.show_shell(&shell, Some(&anchor), Side::Right, self.active);
-                self.choose_block(&Block::Shell(shell).id(), window, cx);
+                return self.new_shell(Some(id), Some(Side::Right), cx);
             }
         }
         self.keep_layout(cx);
