@@ -128,12 +128,13 @@ struct OpenSheet: View {
 
 private struct Naming: View {
     @State var name: String
+    var says = "Rename"
     let done: (String) -> Void
 
     var body: some View {
         VStack(spacing: 12) {
             Field(value: $name, hint: "Name").onSubmit { done(name.trimmingCharacters(in: .whitespaces)) }
-            Pill("Rename", primary: true, wide: true) { done(name.trimmingCharacters(in: .whitespaces)) }
+            Pill(says, primary: true, wide: true) { done(name.trimmingCharacters(in: .whitespaces)) }
         }.padding(8)
     }
 }
@@ -213,7 +214,7 @@ struct TabSheet: View {
                 switch step {
                 case "name": Naming(name: tab.name) { act("tab_name", ["at": at, "name": $0]) }
                 // The computer keeps the tab in front.
-                case "save": Naming(name: tab.name) { act("tab_show", ["at": at]); store.command("tab_save", ["name": $0]) }
+                case "save": Naming(name: tab.name, says: "Save") { act("tab_show", ["at": at]); store.command("tab_save", ["name": $0]) }
                 default:
                     if at != store.openNow.active { Option("Show it on your computers", icon: "laptop") { act("tab_show", ["at": at]) } }
                     Option("Rename", icon: "edit") { step = "name" }

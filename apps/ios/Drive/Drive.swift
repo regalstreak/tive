@@ -26,6 +26,8 @@ final class Drive: XCTestCase {
             case "press": spot(n[0], n[1]).press(forDuration: n.count > 2 ? n[2] : 1)
             case "type": app.typeText(rest.replacingOccurrences(of: "\\n", with: "\n"))
             case "swipe": spot(n[0], n[1]).press(forDuration: 0.02, thenDragTo: spot(n[2], n[3]), withVelocity: XCUIGestureVelocity(n.count > 4 ? n[4] : 800), thenHoldForDuration: n.count > 5 ? n[5] : 0)
+            // Two fingers on a drawing, apart by so much: `pinch 2.0 Canvas`.
+            case "pinch": app.otherElements[rest.split(separator: " ").last.map(String.init) ?? ""].firstMatch.pinch(withScale: n.first ?? 2, velocity: (n.first ?? 2) < 1 ? -1 : 1)
             case "wait": Thread.sleep(forTimeInterval: n.first ?? 1)
             case "where": said += "\(rest): \(find(rest).map { "\($0.frame)" } ?? "none")\n"
             case "tree": said += app.debugDescription + "\n"

@@ -163,11 +163,11 @@ private fun Sides(all: List<Triple<String, String, () -> Unit>>) = Row(Modifier.
 }
 
 @Composable
-private fun Naming(start: String, done: (String) -> Unit) {
+private fun Naming(start: String, says: String = "Rename", done: (String) -> Unit) {
     var name by remember { mutableStateOf(start) }
     Column(Modifier.padding(8.dp), Arrangement.spacedBy(12.dp)) {
         Field(name, "Name", onDone = { done(name.trim()) }) { name = it }
-        Pill("Rename", Modifier.fillMaxWidth(), primary = true) { done(name.trim()) }
+        Pill(says, Modifier.fillMaxWidth(), primary = true) { done(name.trim()) }
     }
 }
 
@@ -241,7 +241,7 @@ fun TabSheet(store: Store, at: Int, close: () -> Unit) = Column(Modifier.padding
     when (renaming) {
         true -> return@Column Naming(tab.name) { act("tab_name", "name" to JsonPrimitive(it)) }
         // The computer keeps the tab in front.
-        false -> return@Column Naming(tab.name) {
+        false -> return@Column Naming(tab.name, "Save") {
             act("tab_show")
             store.command("tab_save", "name" to JsonPrimitive(it))
         }

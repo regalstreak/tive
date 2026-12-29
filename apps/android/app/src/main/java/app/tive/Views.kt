@@ -3,7 +3,9 @@ package app.tive
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -48,6 +50,8 @@ private fun One(store: Store, nav: Navigator, id: String) {
         onDispose { store.watch(null, instead = id) }
     }
     val view = store.views.firstOrNull { it.id == id }
+    val rests = store.plugins.firstOrNull { it.id == view?.plugin && (it.state == "new" || it.state == "off") }
+    if (rests != null) return Rests(store, rests)
     Column(Modifier.fillMaxSize()) {
         view?.problem?.let { Problem(store, nav, view, it) }
         val tree = store.trees[id]
@@ -59,6 +63,15 @@ private fun One(store: Store, nav: Navigator, id: String) {
             else if (!store.connected) Offline(store, Modifier.align(Alignment.Center))
             else if (view?.problem == null) Working(Modifier.align(Alignment.Center))
         }
+    }
+}
+
+/** Nothing of it runs: the user has not allowed it, or switched it off. */
+@Composable
+private fun Rests(store: Store, plugin: Plugin) = Box(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(8.dp)) {
+    if (plugin.state == "new") PluginRow(plugin.icon, plugin.name, plugin.question, whole = true) { Pill("Allow", primary = true, height = 38.dp) { store.allow(plugin) } }
+    else PluginRow(plugin.icon, plugin.name, "It is switched off") {
+        Pill("Switch on", height = 38.dp) { store.request("plugin_set", "plugin" to JsonPrimitive(plugin.id), "on" to JsonPrimitive(true)) }
     }
 }
 

@@ -12,7 +12,7 @@ export IPHONEOS_DEPLOYMENT_TARGET=18.0
 if [ "$kind" = device ]; then
     target=aarch64-apple-ios sdk=iphoneos signing=(-allowProvisioningUpdates)
 else
-    target=aarch64-apple-ios-sim sdk=iphonesimulator signing=(CODE_SIGNING_ALLOWED=NO)
+    target=aarch64-apple-ios-sim sdk=iphonesimulator signing=(CODE_SIGN_IDENTITY=- CODE_SIGN_STYLE=Manual DEVELOPMENT_TEAM=)
 fi
 cargo rustc --release -p tive-mobile --lib --target "$target" --crate-type staticlib
 cd apps/ios

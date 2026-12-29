@@ -30,6 +30,26 @@ private struct One: View {
 
     var body: some View {
         VStack(spacing: 0) {
+            if let rests = store.plugins.first(where: { $0.id == view.plugin && ($0.state == "new" || $0.state == "off") }) { resting(rests) } else { works }
+        }
+        // The computer only sends what someone sees.
+        .onChange(of: store.current, initial: true) { store.watch(view.id) }
+        .onDisappear { store.watch(nil, instead: view.id) }
+    }
+
+    /// Nothing of it runs: the user has not allowed it, or switched it off.
+    private func resting(_ plugin: Plugin) -> some View {
+        ScrollView {
+            if plugin.state == "new" {
+                PluginRow(icon: plugin.icon, title: plugin.name, detail: plugin.question, whole: true) { Pill("Allow", primary: true, height: 38) { store.request("plugin_set", plugin.allowed) } }
+            } else {
+                PluginRow(icon: plugin.icon, title: plugin.name, detail: "It is switched off") { Pill("Switch on", height: 38) { store.request("plugin_set", ["plugin": plugin.id, "on": true]) } }
+            }
+        }.padding(8)
+    }
+
+    private var works: some View {
+        VStack(spacing: 0) {
             if let problem = view.problem { broken(problem) }
             // What it offers as a whole.
             if let menu = store.trees[view.id]?.parts("menu"), !menu.isEmpty {
@@ -42,9 +62,6 @@ private struct One: View {
                 Group { if store.connected { Working() } else { Offline() } }.frame(maxWidth: .infinity, maxHeight: .infinity)
             } else { Spacer() }
         }
-        // The computer only sends what someone sees.
-        .onChange(of: store.current, initial: true) { store.watch(view.id) }
-        .onDisappear { store.watch(nil, instead: view.id) }
     }
 
     private func broken(_ why: String) -> some View {
