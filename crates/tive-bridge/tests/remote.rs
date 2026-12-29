@@ -48,6 +48,7 @@ async fn a_phone_pairs_chats_and_is_removed() {
         name: "Pixel".into(),
         code: code.map(str::to_owned),
         from_computer: true,
+        also: Vec::new(),
     };
 
     // Not without the code, nor with a wrong one.

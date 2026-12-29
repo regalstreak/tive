@@ -501,6 +501,11 @@ impl Shells {
         }
         env.insert("PATH".into(), crate::cli::path(&self.state).into());
         env.insert("TIVE_HOME".into(), json!(self.state));
+        // The keys of another computer, as long as it lends them; see `lends.rs`.
+        #[cfg(unix)]
+        if crate::lends::agent_socket(&self.state).exists() {
+            env.insert("SSH_AUTH_SOCK".into(), json!(crate::lends::agent_socket(&self.state)));
+        }
         // By which it is known what a port belongs to.
         env.insert(crate::servers::TERMINAL.into(), id.into());
         self.link.say(json!({"type": "start", "id": id, "program": words[0], "args": words[1..], "env": env,

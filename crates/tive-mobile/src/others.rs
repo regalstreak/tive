@@ -80,6 +80,7 @@ impl App {
                 name: self.name.clone(),
                 code: None,
                 from_computer: false,
+                also: Vec::new(),
             };
             let _inside = self.runtime.enter();
             let (mut client, wake, _) = remote::connect_sharing(bridge, &self.shared);

@@ -218,13 +218,17 @@ pub fn range(asked: Option<&str>, size: u64) -> std::result::Result<Option<(u64,
     if from >= size || from > to { Err(()) } else { Ok(Some((from, to + 1))) }
 }
 
-async fn head<S: AsyncWrite + Unpin>(stream: &mut S, status: &str, lines: &[(&str, String)]) -> std::io::Result<()> {
+pub async fn head<S: AsyncWrite + Unpin>(
+    stream: &mut S,
+    status: &str,
+    lines: &[(&str, String)],
+) -> std::io::Result<()> {
     let lines: String = lines.iter().map(|(name, value)| format!("{name}: {value}\r\n")).collect();
     let head = format!("HTTP/1.1 {status}\r\nconnection: close\r\nx-content-type-options: nosniff\r\n{lines}\r\n");
     stream.write_all(head.as_bytes()).await
 }
 
-async fn say<S: AsyncWrite + Unpin>(stream: &mut S, status: &str, body: &Value) -> std::io::Result<()> {
+pub async fn say<S: AsyncWrite + Unpin>(stream: &mut S, status: &str, body: &Value) -> std::io::Result<()> {
     let body = body.to_string();
     let lines = [("content-type", "application/json".to_owned()), ("content-length", body.len().to_string())];
     head(stream, status, &lines).await?;
@@ -237,6 +241,9 @@ pub async fn answer<S>(stream: &mut S, request: Request, state: PathBuf) -> std:
 where
     S: AsyncRead + AsyncWrite + Unpin,
 {
+    if request.path == "/copy" {
+        return crate::copy::answer(stream, request).await;
+    }
     match &*request.method {
         "GET" | "HEAD" => give(stream, request, state).await,
         "PUT" => take(stream, request, state).await,

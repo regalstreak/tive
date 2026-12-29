@@ -12,14 +12,19 @@ mod bridge;
 mod browser;
 mod commands;
 mod complete;
+mod computer;
 mod events;
+mod far;
 pub mod help;
 mod out;
 mod plugin;
 mod secret;
+mod service;
+mod setup;
 mod terminal;
 mod words;
 
+pub use bridge::{known, state};
 pub use help::INTRO;
 
 use anyhow::Context as _;
@@ -131,7 +136,12 @@ pub async fn run() -> i32 {
     let mut words = Words::given();
     let json = take_json(&mut words);
     let out = Out::new(json);
-    match command(words, &out).await {
+    let taken = far::take(&mut words);
+    let ran = match taken {
+        Ok(()) => command(words, &out).await,
+        Err(why) => Err(why),
+    };
+    match ran {
         Ok(()) => 0,
         Err(why) => {
             let code = crate::failure::code_for(&why);
@@ -175,6 +185,10 @@ async fn command(mut words: Words, out: &Out) -> anyhow::Result<()> {
     if tool == "mcp" {
         return crate::mcp::serve().await;
     }
+    // What `ssh` starts from another computer, and no person.
+    if tool == "reach" {
+        return crate::reach::run().await;
+    }
     let asks = |word: &str| matches!(word, "help" | "--help" | "-h" | "?");
     // Nothing, or a question about all of it.
     if tool.is_empty() {
@@ -209,6 +223,10 @@ async fn command(mut words: Words, out: &Out) -> anyhow::Result<()> {
         }
     }
     match &*tool {
+        "computer" => computer::run(words, out).await,
+        "copy" => computer::copy(words, out).await,
+        "forward" => computer::forward(words, out).await,
+        "service" => service::run(words, out),
         "run" => commands::start(Bridge::connect().await?, words, out).await,
         "agent" => commands::agent(Bridge::connect().await?, words, out).await,
         "show" => commands::show(Bridge::connect().await?, words, out).await,

@@ -174,7 +174,7 @@ Env: `PORT`, `PI_TOKEN` (comma-separated allowlist), `PI_CWD`, `PI_BIN`,
 
 - **Builds** come from `.github/workflows/desktop.yml`, started by hand or by a tag `v…`.
   `packaging/tive.iss` describes the Windows installer, which needs no administrator.
-- **The service** (`service.rs` in the app) is a user unit of systemd on Linux. On Windows
+- **The service** (`service.rs` in the core) is a user unit of systemd on Linux. On Windows
   it is a script in the Startup folder, as only those start a program without a window.
 - **Keys** are written as on a Mac; `keys::here` makes Ctrl of ⌘. In a terminal, Ctrl and a
   letter belong to the program there, and copying takes Shift as well.
@@ -310,6 +310,21 @@ goes to everyone, and content ops go to that session's viewers.
   relay. What needs files or programs of this computer asks `Workspace::is_here` first: the
   editor, the Finder, logos, the folder dialog (`dir_listing` stands in for it), and the
   bridge's own buttons.
+- **By ssh** (`ssh.rs` in the core, `reach.rs` in the bridge). A computer in the list can also be `ssh://user@host`. Then the
+  `ssh` of this computer runs, with the user's keys, agent and settings, and starts `tive reach` there, which joins its pipes with
+  the bridge at `/reach`, and starts one that ends with nobody if none runs. No port or token of that computer leaves it. `mux.rs`
+  (yamux) makes many streams of the pipes; each says first what it is for, as those over iroh do: `{hello, name, kind}`, `{port}`,
+  `{http}`, `{listen}`. So `Tunnels` and all above it are the same for both ways (`Line`). What ssh asks comes to the app by
+  `SSH_ASKPASS`, which is the app's own program (`TIVE_ASKS`), and is shown by `ssh_asks.rs`. A refusal is not tried again by itself.
+  `TIVE_SSH` is another `ssh`, as in the tests, which run an `sshd` of their own (`tests/support/sshd.rs`).
+- **`tive` for other computers** (`cli/far.rs`, `cli/computer.rs`). `--on NAME[:FOLDER]` makes any command one about that computer.
+  The list is the app's (`computers.json`, `computers.rs` in the core). `tive copy` sends one `tar` with a mark at its end (`copy.rs`,
+  `/copy`), so that half of it is never taken for all; `tive forward` makes ports of there ports of here, and with `--back` the other way
+  round (`lends.rs`), also for the ssh agent. An agent is asked about first, once for each chat and computer (`hub/far.rs`).
+  Two connections with one key would push each other off a relay, so commands have keys of their own, made from the first
+  one; the app names them (`also`) to the computers it is paired with, and they go when it is removed there.
+- **`tive computer setup user@host`** (`cli/setup.rs`) puts the bridge there with one ssh and a small shell script, and makes it a service
+  where it can (`tive service`, `service.rs` in the core). For another kind of computer it needs a bridge built for that.
 - **Pages of another computer** load through tunnels on a Mac, whose browser is the app's. Only
   ports someone goes to, and those of the project itself, become ports here. If one is taken
   here, another stands in for it and the app shows the real one (`Forwards::there`). Windows

@@ -9,10 +9,11 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 
 use gpui::{App, Context, Entity, Global, Subscription, Window, div, prelude::*, px};
-use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use tive_core::client::{self, Client};
+use tive_core::computers::{Book, Computer, command_ids};
 use tive_core::remote::{self, Bridge, Shared, Tunnels};
+use tive_core::ssh::{self, Place};
 use tive_proto::link::Link;
 use tokio::sync::mpsc::UnboundedSender;
 use tokio::task::JoinHandle;
@@ -23,31 +24,12 @@ use crate::ui::{self, Reachable as _};
 use crate::welcome::Progress;
 use crate::workspace::{Page, Workspace};
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
-pub struct Computer {
-    pub id: String,
-    pub name: String,
-    #[serde(default)]
-    relay: Option<String>,
-    /// Until it has worked once.
-    #[serde(default)]
-    code: Option<String>,
-}
-
-#[derive(Default, Serialize, Deserialize)]
-#[serde(default)]
-struct Stored {
-    /// Who this app is to the others.
-    key: Option<[u8; 32]>,
-    computers: Vec<Computer>,
-    /// What new windows look at; this computer if none.
-    current: Option<String>,
-}
-
 #[derive(Default)]
 pub struct Computers {
-    stored: Stored,
+    stored: Book,
     shared: Shared,
+    /// One `ssh` for each computer that is reached by it, for all windows and chats.
+    by_ssh: HashMap<String, ssh::Shared>,
     /// What each looked like when it was left, to be there at once.
     kept: HashMap<Option<String>, Value>,
 }
@@ -60,14 +42,19 @@ fn path() -> PathBuf {
 
 impl Computers {
     pub fn load() -> Self {
-        let stored = std::fs::read(path()).unwrap_or_default();
-        Self { stored: serde_json::from_slice(&stored).unwrap_or_default(), ..Self::default() }
+        Self { stored: Book::load(&path()), ..Self::default() }
     }
 
-    fn save(&self) {
-        let body = serde_json::to_vec(&self.stored).unwrap_or_default();
-        if let Err(error) = crate::service::write_private(&path(), &body) {
-            eprintln!("could not save the computers: {error}");
+    /// What `tive computer` changed meanwhile.
+    pub fn look_again(&mut self) {
+        self.stored = Book::load(&path());
+    }
+
+    fn change(&mut self, change: impl Fn(&mut Book)) {
+        change(&mut self.stored);
+        match Book::change(&path(), &change) {
+            Ok((book, ())) => self.stored = book,
+            Err(error) => eprintln!("could not save the computers: {error}"),
         }
     }
 
@@ -106,7 +93,18 @@ pub fn connect(computer: Option<&str>, cx: &mut App) -> Connected {
     let Some(computer) = computers.find(computer).cloned() else {
         return Connected { client: client::connect(crate::endpoint()), wake: None, tunnels: None };
     };
-    let key = *computers.stored.key.get_or_insert_with(remote::new_key);
+    if let Some(place) = computer.ssh() {
+        let shared = computers.by_ssh.entry(computer.id.clone()).or_default().clone();
+        let (client, wake, tunnels) = ssh::connect(place, own_name(), &shared, crate::ssh_asks::asker(cx));
+        return Connected { client, wake: Some(wake), tunnels: Some(tunnels) };
+    }
+    if computers.stored.key.is_none() {
+        let key = remote::new_key();
+        computers.change(|book| {
+            book.key.get_or_insert(key);
+        });
+    }
+    let key = computers.stored.key();
     let bridge = Bridge {
         id: computer.id,
         relay: computer.relay,
@@ -114,16 +112,32 @@ pub fn connect(computer: Option<&str>, cx: &mut App) -> Connected {
         name: own_name(),
         code: computer.code,
         from_computer: true,
+        // `tive` talks to it as well, while the app does.
+        also: command_ids(&key),
     };
     let (client, wake, tunnels) = remote::connect_sharing(bridge, &computers.shared);
     Connected { client, wake: Some(wake), tunnels: Some(tunnels) }
 }
 
+/// Which computer a link or an address leads to, and what to compare or expect.
+fn meant(text: &str) -> Option<(Computer, String)> {
+    if let Some(link) = Link::parse(text) {
+        let key = remote::fingerprint(&link.bridge)?;
+        let said = format!("{} should show {key} beside its code.", link.name);
+        return Some((Computer { id: link.bridge, name: link.name, relay: link.relay, code: Some(link.code) }, said));
+    }
+    // A word that is only begun is no computer yet.
+    let place = Place::parse(text).filter(|_| text.contains(['@', '.', ':']) || text.trim().starts_with("ssh "))?;
+    let computer = Computer::by_ssh(&place, None);
+    let said = format!("Connects with {}, your keys and your settings of ssh.", computer.way());
+    Some((computer, said))
+}
+
 /// Another computer on its way into the list.
 pub struct Adding {
     input: Entity<TextInput>,
-    /// What was pasted, once it is a link, and what its key looks like.
-    link: Option<(Link, String)>,
+    /// What was pasted or typed, once it leads to a computer, and how to know that one.
+    found: Option<(Computer, String)>,
     _typed: Subscription,
 }
 
@@ -185,6 +199,10 @@ impl Workspace {
         self.computer.is_none()
     }
 
+    pub fn is_by_ssh(&self, cx: &App) -> bool {
+        cx.global::<Computers>().find(self.computer.as_deref()).is_some_and(|computer| computer.ssh().is_some())
+    }
+
     /// The bridge is the one this app put in place.
     pub fn is_our_bridge(&self) -> bool {
         self.is_here() && std::env::var_os("TIVE_URL").is_none()
@@ -204,8 +222,7 @@ impl Workspace {
         self.leave_computer(cx);
         self.computer = id.clone();
         cx.update_global(|computers: &mut Computers, _| {
-            computers.stored.current = id;
-            computers.save();
+            computers.change(|book| book.current = id.clone());
         });
         self.connect_anew(window, cx);
     }
@@ -269,10 +286,11 @@ impl Workspace {
         self.refused = refused.cloned();
         let Some(id) = self.computer.clone().filter(|_| refused.is_none()) else { return };
         cx.update_global(|computers: &mut Computers, _| {
-            let known = computers.stored.computers.iter_mut().find(|computer| computer.id == id);
             // The code has done what it is for.
-            if known.is_some_and(|computer| computer.code.take().is_some()) {
-                computers.save();
+            if computers.find(Some(&id)).is_some_and(|computer| computer.code.is_some()) {
+                computers.change(|book| {
+                    book.computers.iter_mut().filter(|computer| computer.id == id).for_each(|one| one.code = None);
+                });
             }
         });
     }
@@ -284,14 +302,18 @@ impl Workspace {
         }
     }
 
+    /// Before the list is shown, as `tive computer` may have changed it.
+    pub fn look_at_computers_again(&self, cx: &mut Context<Self>) {
+        cx.update_global(|computers: &mut Computers, _| computers.look_again());
+    }
+
     fn start_adding(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let input = cx.new(|cx| TextInput::new("Paste its link here", "", cx));
+        let input = cx.new(|cx| TextInput::new("user@host, or the link it shows", "", cx));
         let typed = cx.subscribe_in(&input, window, |this, input, event, window, cx| match event {
             InputEvent::Changed => {
-                let link = Link::parse(input.read(cx).text());
-                let link = link.and_then(|link| remote::fingerprint(&link.bridge).map(|key| (link, key)));
+                let found = meant(input.read(cx).text());
                 if let Some(adding) = &mut this.adding {
-                    adding.link = link;
+                    adding.found = found;
                 }
                 cx.notify();
             }
@@ -304,7 +326,7 @@ impl Workspace {
             _ => {}
         });
         window.focus(&gpui::Focusable::focus_handle(input.read(cx), cx), cx);
-        self.adding = Some(Adding { input, link: None, _typed: typed });
+        self.adding = Some(Adding { input, found: None, _typed: typed });
         cx.notify();
     }
 
@@ -326,16 +348,13 @@ impl Workspace {
     }
 
     fn finish_adding(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some((link, _)) = self.adding.as_mut().and_then(|adding| adding.link.take()) else {
-            return self.show_toast("That is not a link of Tive".into(), cx);
+        let Some((computer, _)) = self.adding.as_mut().and_then(|adding| adding.found.take()) else {
+            return self.show_toast("That is neither a link of Tive nor an address for ssh".into(), cx);
         };
         self.adding = None;
-        let id = link.bridge.clone();
+        let id = computer.id.clone();
         cx.update_global(|computers: &mut Computers, _| {
-            computers.stored.computers.retain(|computer| computer.id != link.bridge);
-            let computer = Computer { id: link.bridge, name: link.name, relay: link.relay, code: Some(link.code) };
-            computers.stored.computers.push(computer);
-            computers.save();
+            computers.change(|book| book.add(computer.clone()));
         });
         // Paired once more, as it no longer let us in.
         if self.computer.as_ref() == Some(&id) {
@@ -350,9 +369,9 @@ impl Workspace {
             self.look_at_computer(None, window, cx);
         }
         cx.update_global(|computers: &mut Computers, _| {
-            computers.stored.computers.retain(|computer| computer.id != id);
+            computers.change(|book| book.computers.retain(|computer| computer.id != id));
             computers.kept.remove(&Some(id.to_owned()));
-            computers.save();
+            computers.by_ssh.remove(id);
         });
         cx.notify();
     }
@@ -450,7 +469,9 @@ impl Workspace {
         let others = computers.into_iter().map(|computer| {
             let is_current = self.computer.as_ref() == Some(&computer.id);
             let detail = match () {
+                () if !is_current && computer.ssh().is_some() => format!("Reached by {}", computer.way()),
                 () if !is_current => "Its chats, agents and terminals, from here".to_owned(),
+                () if computer.ssh().is_some() && self.refused.is_some() => self.refused.clone().unwrap_or_default(),
                 () if self.refused.is_some() => "It does not let this computer in. Connect it again".to_owned(),
                 () if connected => "Connected".to_owned(),
                 () => "Connecting…".to_owned(),
@@ -528,14 +549,14 @@ impl Workspace {
             )
             .into_any_element();
         };
-        let said = match &adding.link {
-            Some((link, key)) => format!("{} should show {key} beside its code.", link.name),
+        let said = match &adding.found {
+            Some((_, how)) => how.clone(),
             None if adding.input.read(cx).text().trim().is_empty() => {
-                "On the other computer, open Settings, Devices, Show code, and copy the link. It works once, for five minutes.".into()
+                "By ssh, with your own keys: user@host. Or open Settings, Devices, Show code there, and copy the link, which works once, for five minutes.".into()
             }
-            None => "That is not a link of Tive.".into(),
+            None => "That is neither an address for ssh nor a link of Tive.".into(),
         };
-        let ready = adding.link.is_some();
+        let ready = adding.found.is_some();
         div()
             .px_4()
             .py(px(12.))
@@ -572,6 +593,13 @@ impl Workspace {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_link_and_an_address_both_lead_to_a_computer() {
+        let (mini, how) = meant("ann@mini.local").unwrap();
+        assert_eq!((&*mini.name, how.contains("ssh ann@mini.local")), ("mini", true));
+        assert!(meant("ssh mini").is_some() && meant("mini").is_none() && meant("tive://pair?x").is_none());
+    }
 
     #[test]
     fn addresses_of_the_other_computer_lead_to_ports_here() {

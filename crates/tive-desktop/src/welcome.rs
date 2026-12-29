@@ -143,6 +143,7 @@ impl Workspace {
         let detail = match &self.progress {
             Progress::Failed(error) => error.clone(),
             Progress::Working => "One moment".into(),
+            _ if self.is_by_ssh(cx) && self.refused.is_some() => self.refused.clone().unwrap_or_default(),
             _ if self.refused.is_some() => "It was removed from the devices that may connect there".into(),
             _ if !self.is_here() => "Is it awake and online?".into(),
             _ => "Chats are safe, but nothing can be sent until it is back".into(),
@@ -151,6 +152,7 @@ impl Workspace {
         let title = match () {
             () if working => "Setting up the bridge".to_owned(),
             () if self.bridge_stopped => "The bridge is stopped".into(),
+            () if self.is_by_ssh(cx) && self.refused.is_some() => format!("Could not get to {there}"),
             () if self.refused.is_some() => format!("{there} does not let this computer in"),
             () if !self.is_here() => format!("{there} does not answer"),
             () => "The bridge does not answer".into(),
@@ -176,13 +178,18 @@ impl Workspace {
                         .child(div().text_color(theme.muted).child(detail)),
                 )
                 .when(!self.is_here(), |d| {
+                    let again = self.is_by_ssh(cx);
                     let label = if self.refused.is_some() { "Connect again" } else { "Other computers" };
-                    d.child(ui::button("lost-computer", label, &theme).on_click(cx.listener(|this, _, window, cx| {
-                        match this.refused.is_some() {
+                    d.child(ui::button("lost-computer", label, &theme).on_click(cx.listener(
+                        move |this, _, window, cx| match this.refused.is_some() {
+                            true if again => {
+                                this.refused = None;
+                                this.connect_anew(window, cx);
+                            }
                             true => this.add_computer(window, cx),
                             false => this.show_palette(crate::palette::Kind::Computers, window, cx),
-                        }
-                    })))
+                        },
+                    )))
                 })
                 .when(ours, |d| {
                     d.child(ui::button("bridge-log", "Log", &theme).on_click(|_, _, cx| {
@@ -199,7 +206,7 @@ impl Workspace {
                             &theme,
                         )
                         .when(!working, |d| {
-                            d.on_click(cx.listener(|this, _, window, cx| {
+                            d.on_click(cx.listener(move |this, _, window, cx| {
                                 // There is nothing to restart if it never got in place.
                                 match this.is_first_start() {
                                     true => this.install_bridge(window, cx),

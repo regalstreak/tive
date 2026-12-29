@@ -2,6 +2,9 @@ use tive_bridge::{cli, config::Config};
 
 #[tokio::main(worker_threads = 2)]
 async fn main() -> anyhow::Result<()> {
+    if tive_core::ssh::is_asking() {
+        std::process::exit(tive_core::ssh::ask());
+    }
     if tive_bridge::opener::is_wanted() {
         std::process::exit(tive_bridge::opener::run().await);
     }

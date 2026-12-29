@@ -102,6 +102,8 @@ pub struct Workspace {
     pub columns_made: u64,
     pub page: Page,
     pub palette: Option<Palette>,
+    /// What `ssh` wants to know, the first one first.
+    pub ssh_asked: crate::ssh_asks::AllAsked,
     pub new_server: Option<crate::kit::NewServer>,
     /// A server that only one agent has, which a click removed almost.
     pub sure_server: Option<String>,
@@ -256,6 +258,7 @@ impl Workspace {
         cx.observe_window_activation(window, |this, window, cx| {
             if window.is_window_active() {
                 this.wake_connections();
+                this.look_at_computers_again(cx);
                 this.mark_seen(cx);
             }
             cx.notify();
@@ -303,6 +306,7 @@ impl Workspace {
             columns_made: 0,
             page: Page::Chat,
             palette: None,
+            ssh_asked: Default::default(),
             issues: None,
             comparing: Vec::new(),
             found_files: Vec::new(),
@@ -1036,6 +1040,7 @@ impl Workspace {
         self.page != Page::Chat
             || searching
             || self.palette.is_some()
+            || !self.ssh_asked.is_empty()
             || self.icon_panel.is_some()
             || self.find.is_some()
             || self.changes.as_ref().is_some_and(|changes| changes.is_typing(window, cx))
@@ -1103,7 +1108,9 @@ impl Workspace {
     }
 
     fn dismiss(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.palette.is_some() {
+        if !self.ssh_asked.is_empty() {
+            self.answer_ssh(false, window, cx);
+        } else if self.palette.is_some() {
             self.close_palette(window, cx);
         } else if self.voice.is_some() && self.page == Page::Chat {
             self.cancel_voice(window, cx);
@@ -1664,7 +1671,7 @@ impl Render for Workspace {
         self.prepare_pages(window, cx);
         // Views of the system are above all of ours, so they make way.
         let covered = self.palette.is_some() || self.row_menu.is_some() || self.icon_panel.is_some() || self.usage_open;
-        let covered = covered || is_held || !is_chat;
+        let covered = covered || is_held || !is_chat || !self.ssh_asked.is_empty();
         let sight = |tool| drawn.iter().find(|one| one.stack.shown() == Block::Tool(tool).id());
         let shows = |tool| !covered && sight(tool).is_some_and(|one| one.rests && !one.covered);
         if let Some(browser) = &self.browser {
@@ -1990,6 +1997,7 @@ impl Render for Workspace {
             .children((shown == 1.).then(|| self.render_edge(sidebar_width, cx)))
             .children(self.render_split_drag(cx))
             .children(self.render_palette(theme, window, cx))
+            .children(self.render_ssh_question(theme, cx))
             .children(self.render_row_menu(theme, window, cx))
             .children(self.render_message_menu(theme, window, cx))
             .children(self.render_icon_panel(theme, window, cx))

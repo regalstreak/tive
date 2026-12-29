@@ -7,7 +7,7 @@ default-run = "tive-bridge"
 
 [dependencies]
 tive-proto.workspace = true
-tive-core.workspace = true
+tive-core = { workspace = true, features = ["ssh"] }
 anyhow.workspace = true
 base64 = "0.22"
 calamine = { version = "0.30", features = ["dates"] }
@@ -49,9 +49,6 @@ libc = "0.2"
 
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_System_Threading"] }
-
-[dev-dependencies]
-tive-core = { workspace = true, features = ["remote"] }
 
 [[bin]]
 name = "tive-bridge"

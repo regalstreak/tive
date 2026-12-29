@@ -149,13 +149,14 @@ async fn serve(mut stream: TcpStream, way: Way, secret: &str) -> std::io::Result
             let Ok((mut receive, mut send)) = tunnels.files().await else {
                 return stream.write_all(away.as_bytes()).await;
             };
-            send.write_all(start.as_bytes()).await.map_err(std::io::Error::other)?;
-            send.write_all(&rest).await.map_err(std::io::Error::other)?;
+            send.write_all(start.as_bytes()).await?;
+            send.write_all(&rest).await?;
             let (mut from, mut to) = stream.split();
             // The player leaving ends it, and so does the end of the answer. What it
             // sends can end long before.
             let asking = async {
                 tokio::io::copy(&mut from, &mut send).await.ok();
+                send.shutdown().await.ok();
                 std::future::pending::<()>().await;
             };
             tokio::select! {

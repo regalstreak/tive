@@ -16,7 +16,7 @@ pictures = ["gpui/test-support", "gpui_platform/test-support"]
 
 [dependencies]
 tive-proto.workspace = true
-tive-core = { workspace = true, features = ["remote"] }
+tive-core = { workspace = true, features = ["ssh"] }
 serde.workspace = true
 serde_json.workspace = true
 base64 = "0.22"

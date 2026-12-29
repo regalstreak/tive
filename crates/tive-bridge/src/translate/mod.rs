@@ -712,6 +712,10 @@ pub fn is_ours(line: &str) -> bool {
         }
     }
     words.push(word);
+    // On another computer, nothing is free.
+    if words.iter().any(|word| word.starts_with("--on")) {
+        return false;
+    }
     let mut words = words.iter().filter(|word| !word.is_empty());
     let free = ["help", "show", "list", "read", "wait", "agent", "tell", "close"];
     quote.is_none()

@@ -295,6 +295,7 @@ impl App {
             name: self.name.clone(),
             code: computer.code,
             from_computer: false,
+            also: Vec::new(),
         };
         let _inside = self.runtime.enter();
         let (mut client, wake, tunnels) = remote::connect_sharing(bridge, &self.shared);
@@ -667,6 +668,7 @@ impl App {
             name: self.name.clone(),
             code: None,
             from_computer: false,
+            also: Vec::new(),
         };
         let (mut client, _wake, _tunnels) = remote::connect_sharing(bridge, &self.shared);
         let answered = async {

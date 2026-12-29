@@ -533,7 +533,10 @@ impl Workspace {
             Kind::Computers => {
                 let own = (None, crate::computers::own_name(), "This computer".to_owned());
                 let others = cx.global::<crate::computers::Computers>().all().iter();
-                let others = others.map(|computer| (Some(computer.id.clone()), computer.name.clone(), String::new()));
+                let others = others.map(|computer| {
+                    let way = if computer.ssh().is_some() { computer.way() } else { String::new() };
+                    (Some(computer.id.clone()), computer.name.clone(), way)
+                });
                 let known = std::iter::once(own).chain(others).map(|(id, label, detail)| Item {
                     label,
                     detail,

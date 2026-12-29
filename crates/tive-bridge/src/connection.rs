@@ -158,6 +158,13 @@ pub async fn listen(config: Arc<Config>, hub: Hub, health: watch::Receiver<Healt
                 if !allowed {
                     return respond(&mut stream, "401 Unauthorized", &json!({"error": "unauthorized"})).await;
                 }
+                if request.path == "/reach" && state.held {
+                    let head = "HTTP/1.1 101 Switching Protocols\r\nupgrade: tive\r\nconnection: upgrade\r\n\r\n";
+                    if stream.write_all(head.as_bytes()).await.is_ok() {
+                        crate::reach::serve(stream, request.rest, hub, &config).await;
+                    }
+                    return;
+                }
                 if upgrading && !state.held {
                     let body = json!({"error": "standby: another bridge holds the lock", "owner": state.owner});
                     return respond(&mut stream, "409 Conflict", &body).await;

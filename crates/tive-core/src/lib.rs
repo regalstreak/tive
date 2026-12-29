@@ -2,6 +2,8 @@
 
 pub mod board;
 pub mod client;
+#[cfg(feature = "ssh")]
+pub mod computers;
 pub mod copy_mode;
 pub mod diff;
 mod find_in_terminal;
@@ -13,10 +15,15 @@ pub mod layout;
 pub mod links;
 pub mod look;
 pub mod markdown;
+pub mod mux;
 pub mod parts;
 #[cfg(feature = "remote")]
 pub mod remote;
 pub mod replica;
+#[cfg(feature = "ssh")]
+pub mod service;
+#[cfg(feature = "ssh")]
+pub mod ssh;
 pub mod stream;
 pub mod terminal;
 pub mod trail;

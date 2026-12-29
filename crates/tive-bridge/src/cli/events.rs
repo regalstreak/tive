@@ -4,9 +4,7 @@
 
 use std::io::Write as _;
 
-use futures_util::StreamExt as _;
 use serde_json::{Value, json};
-use tokio_tungstenite::tungstenite::Message;
 
 use super::bridge::Bridge;
 use super::out::Out;
@@ -51,11 +49,9 @@ pub async fn run(mut bridge: Bridge, mut words: Words, out: &Out) -> anyhow::Res
     loop {
         let next = tokio::select! {
             _ = tokio::signal::ctrl_c() => return Ok(()),
-            frame = bridge.socket.next() => frame,
+            frame = bridge.hear() => frame,
         };
-        let Some(message) = next else { return Ok(()) };
-        let Message::Text(text) = message? else { continue };
-        let Ok(frame) = serde_json::from_str::<Value>(&text) else { continue };
+        let Some(frame) = next? else { return Ok(()) };
         if frame["type"] != "event" {
             continue;
         }

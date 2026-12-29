@@ -7,6 +7,7 @@ mod board;
 mod comments;
 mod compare;
 mod events;
+mod far;
 mod kept;
 mod kinds;
 mod kit;
@@ -350,6 +351,8 @@ struct Session {
     may_use_tools: bool,
     /// What it asked `tive` for, until that is decided.
     tool_asks: Vec<(u64, Value)>,
+    /// The same for other computers, which are more than this one.
+    far: far::Far,
     /// What every client was last told this chat is doing.
     told: (bool, String),
     seq: u64,
@@ -427,6 +430,7 @@ impl Session {
             dialog: Value::Null,
             may_use_tools: false,
             tool_asks: Vec::new(),
+            far: far::Far::default(),
             told: (false, String::new()),
             seq: 0,
             messages: Messages::default(),
@@ -1258,6 +1262,9 @@ impl State {
         hello["protocol"] = 2.into();
         hello["paging"] = true.into();
         hello["can"] = json!(CAN);
+        // It lets in other keys of a computer that was let in.
+        hello["also"] = true.into();
+        hello["home"] = json!(std::env::home_dir());
         hello
     }
 
@@ -1842,6 +1849,10 @@ impl State {
     /// Takes the answer to a question of ours. False if it was one of the agent.
     fn answered(&mut self, sid: &str, command: &Value) -> bool {
         if self.secret_answered(sid, command) {
+            self.show_far(sid);
+            return true;
+        }
+        if self.far_answered(sid, command) {
             return true;
         }
         let Some(session) = self.sessions.get_mut(sid) else { return false };
@@ -1874,6 +1885,7 @@ impl State {
         }
         self.emit_meta(sid);
         self.announce(sid);
+        self.show_far(sid);
         true
     }
 
@@ -2232,6 +2244,7 @@ impl State {
         session.note = None;
         session.dialog = Value::Null;
         session.tool_asks.clear();
+        session.far.forget();
         session.outstanding.clear();
         // With nothing live, the file is the truth again.
         session.loaded = !session.is_pi();
@@ -3481,7 +3494,8 @@ impl State {
         {
             return;
         }
-        if self.holds_tool(conn, &sid, &command)
+        if self.far_asked(conn, &sid, &command)
+            || self.holds_tool(conn, &sid, &command)
             || self.board_command(conn, &command)
             || self.saved_command(conn, &command)
         {

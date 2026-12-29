@@ -10,7 +10,7 @@ use iroh::endpoint::{Connection, RecvStream, SendStream, presets};
 use iroh::{Endpoint, EndpointAddr, EndpointId, SecretKey, TransportAddr};
 use serde_json::{Value, json};
 use tive_proto::link::{self, ALPN};
-use tokio::io::AsyncReadExt as _;
+use tokio::io::{AsyncRead, AsyncReadExt as _, AsyncWrite, AsyncWriteExt as _};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
 use tokio::sync::watch;
@@ -18,6 +18,7 @@ use tokio::task::{JoinHandle, JoinSet};
 use tokio::time::{Instant, timeout};
 
 use crate::client::{Client, Event};
+use crate::mux::{Mux, Pair};
 
 /// An attempt to connect can hang where a new one gets through at once, so the
 /// first is short. Bad networks need the longer ones.
@@ -53,6 +54,8 @@ pub struct Bridge {
     pub code: Option<String>,
     /// It is a computer that asks, and no phone.
     pub from_computer: bool,
+    /// Names of other keys that are of the same computer, to be let in as well.
+    pub also: Vec<String>,
 }
 
 /// The way to the network, for all connections of an app that has several. Each
@@ -75,6 +78,11 @@ pub fn fingerprint(id: &str) -> Option<String> {
 /// A new key for this phone. It is its name to every bridge, so it is kept.
 pub fn new_key() -> [u8; 32] {
     SecretKey::generate().to_bytes()
+}
+
+/// The name that a key has for others.
+pub fn public(key: &[u8; 32]) -> String {
+    SecretKey::from_bytes(key).public().to_string()
 }
 
 enum Ended {
@@ -219,7 +227,7 @@ async fn session(
     outgoing: &mut UnboundedReceiver<Value>,
     woken: &mut UnboundedReceiver<()>,
     events: &UnboundedSender<Event>,
-    current: &watch::Sender<Option<Connection>>,
+    current: &watch::Sender<Option<Line>>,
 ) -> Ended {
     // Unlike `Instant`, this goes on while the phone sleeps.
     let started = SystemTime::now();
@@ -249,12 +257,16 @@ async fn session(
         }
     };
     bridge.code = None;
-    current.send_replace(Some(connection.clone()));
+    current.send_replace(Some(Line::Direct(connection.clone())));
+    let knows_also = first["also"] == true;
     if events.send(Event::Connected).is_err() || events.send(Event::Frame(first)).is_err() {
         return Ended::Finished;
     }
     let (answered, mut answers) = watch::channel(());
     let (ask, mut asked) = unbounded_channel();
+    if !bridge.also.is_empty() && knows_also {
+        ask.send(json!({"type": "also", "keys": bridge.also})).ok();
+    }
     // Reading must not be cut short by something to write, or the next message
     // would start in the middle of this one.
     let events = events.clone();
@@ -381,39 +393,75 @@ async fn answers_in_time(answers: &mut watch::Receiver<()>, quiet: Duration, arr
     }
 }
 
+/// What carries the streams to another computer.
+#[derive(Clone)]
+pub enum Line {
+    /// Between two keys, wherever they are.
+    Direct(Connection),
+    /// Over the pipes of a program that got there, such as `ssh`.
+    Through(Mux),
+}
+
+impl Line {
+    /// A stream that starts with what it is for.
+    pub async fn open(&self, what: &Value) -> std::io::Result<Pair> {
+        let (receive, mut send): Pair = match self {
+            Line::Direct(connection) => {
+                let (send, receive) = connection.open_bi().await.map_err(std::io::Error::other)?;
+                (Box::new(receive), Box::new(send))
+            }
+            Line::Through(mux) => mux.open().await?,
+        };
+        write(&mut send, what).await?;
+        Ok((receive, send))
+    }
+}
+
 /// Ways to the servers on the machine of the bridge.
 #[derive(Clone, Default)]
-pub struct Tunnels(watch::Sender<Option<Connection>>);
+pub struct Tunnels(pub(crate) watch::Sender<Option<Line>>);
 
 impl Tunnels {
     /// Whether it leads straight there, and not by way of a relay. None without a connection.
     pub fn is_direct(&self) -> Option<bool> {
-        let connection = self.0.borrow().clone()?;
+        let Line::Direct(connection) = self.0.borrow().clone()? else { return Some(true) };
         let paths = connection.paths();
         Some(paths.iter().any(|path| path.is_selected() && matches!(path.remote_addr(), TransportAddr::Ip(_))))
     }
 
+    /// How long something takes there and back. None if nobody measured it.
+    pub fn round_trip(&self) -> Option<Duration> {
+        let Line::Direct(connection) = self.0.borrow().clone()? else { return None };
+        Some(round_trip(&connection)).filter(|time| !time.is_zero())
+    }
+
+    /// Until there is a connection.
+    pub async fn ready(&self) {
+        self.0.subscribe().wait_for(Option::is_some).await.ok();
+    }
+
+    /// A stream that starts with what it is for.
+    pub async fn stream(&self, what: &Value) -> std::io::Result<Pair> {
+        let line = self.0.borrow().clone();
+        line.ok_or_else(|| std::io::Error::other("not connected"))?.open(what).await
+    }
+
     /// A stream on which the bridge answers one request about a file.
-    pub async fn files(&self) -> std::io::Result<(RecvStream, SendStream)> {
-        let connection = self.0.borrow().clone();
-        let connection = connection.ok_or_else(|| std::io::Error::other("not connected"))?;
-        let (mut send, receive) = connection.open_bi().await.map_err(std::io::Error::other)?;
-        write(&mut send, &json!({"http": true})).await?;
-        Ok((receive, send))
+    pub async fn files(&self) -> std::io::Result<Pair> {
+        self.stream(&json!({"http": true})).await
     }
 
     /// Makes a port of that machine a port of this one: the same if it is free,
     /// as pages link to themselves with it. Closed when the task is aborted.
     /// Whoever finds the port can use it; see [`Tunnels::open_for`].
     pub async fn open(&self, port: u16) -> std::io::Result<(u16, JoinHandle<()>)> {
-        self.open_for(port, |mut stream, way| async move {
-            let (mut receive, mut send) = way.open().await?;
-            let mut remote = tokio::io::join(&mut receive, &mut send);
-            tokio::io::copy_bidirectional(&mut remote, &mut stream).await?;
-            send.finish().ok();
-            Ok(())
-        })
-        .await
+        self.open_as(port, port).await
+    }
+
+    /// The same, on another port of this one if that is free.
+    pub async fn open_as(&self, port: u16, here: u16) -> std::io::Result<(u16, JoinHandle<()>)> {
+        let serve = |stream, way: Way| async move { crate::mux::join(way.open().await?, stream).await };
+        self.listen(port, here, serve).await
     }
 
     /// The same, but `serve` decides what becomes of each connection.
@@ -425,12 +473,24 @@ impl Tunnels {
     where
         F: Future<Output = std::io::Result<()>> + Send + 'static,
     {
-        let listener = match TcpListener::bind((Ipv4Addr::LOCALHOST, port)).await {
+        self.listen(port, port, serve).await
+    }
+
+    async fn listen<F>(
+        &self,
+        port: u16,
+        here: u16,
+        serve: impl Fn(TcpStream, Way) -> F + Send + 'static,
+    ) -> std::io::Result<(u16, JoinHandle<()>)>
+    where
+        F: Future<Output = std::io::Result<()>> + Send + 'static,
+    {
+        let listener = match TcpListener::bind((Ipv4Addr::LOCALHOST, here)).await {
             Ok(listener) => listener,
             Err(_) => TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await?,
         };
         let here = listener.local_addr()?.port();
-        let way = Way { connection: self.0.clone(), port };
+        let way = Way { tunnels: self.clone(), port };
         let serving = tokio::spawn(async move {
             // With it, all that goes through ends.
             let mut open = JoinSet::new();
@@ -451,29 +511,26 @@ impl Tunnels {
 /// The way to one port of the machine of the bridge.
 #[derive(Clone)]
 pub struct Way {
-    connection: watch::Sender<Option<Connection>>,
+    tunnels: Tunnels,
     pub port: u16,
 }
 
 impl Way {
-    pub async fn open(&self) -> std::io::Result<(RecvStream, SendStream)> {
-        let connection = self.connection.borrow().clone();
-        let connection = connection.ok_or_else(|| std::io::Error::other("not connected"))?;
-        let (mut send, receive) = connection.open_bi().await.map_err(std::io::Error::other)?;
-        write(&mut send, &json!({"port": self.port})).await?;
-        Ok((receive, send))
+    pub async fn open(&self) -> std::io::Result<Pair> {
+        self.tunnels.stream(&json!({"port": self.port})).await
     }
 }
 
-async fn read(stream: &mut RecvStream) -> std::io::Result<Value> {
+pub async fn read(stream: &mut (impl AsyncRead + Unpin)) -> std::io::Result<Value> {
     let header = stream.read_u32().await?;
     let mut body = vec![0; link::length(header)?];
-    stream.read_exact(&mut body).await.map_err(std::io::Error::other)?;
+    stream.read_exact(&mut body).await?;
     serde_json::from_slice(&link::unpack(header, body)?).map_err(std::io::Error::other)
 }
 
-async fn write(stream: &mut SendStream, message: &Value) -> std::io::Result<()> {
-    stream.write_all(&link::pack(message.to_string().as_bytes())?).await.map_err(std::io::Error::other)
+pub async fn write(stream: &mut (impl AsyncWrite + Unpin), message: &Value) -> std::io::Result<()> {
+    stream.write_all(&link::pack(message.to_string().as_bytes())?).await?;
+    stream.flush().await
 }
 
 #[cfg(test)]
@@ -513,7 +570,15 @@ mod tests {
         let address = EndpointAddr::new(computer.id()).with_ip_addr((Ipv4Addr::LOCALHOST, port).into());
         let phone = here().address_lookup(MemoryLookup::from_endpoint_info([address])).bind().await.unwrap();
         let id = computer.id().to_string();
-        let bridge = Bridge { id, relay: None, key: new_key(), name: "Pixel".into(), code: None, from_computer: false };
+        let bridge = Bridge {
+            id,
+            relay: None,
+            key: new_key(),
+            name: "Pixel".into(),
+            code: None,
+            from_computer: false,
+            also: Vec::new(),
+        };
         let (client, wake, _) = connect_from(bridge, Some(phone), None);
         (computer, client, wake)
     }

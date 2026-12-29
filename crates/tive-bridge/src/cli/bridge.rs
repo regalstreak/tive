@@ -16,24 +16,49 @@ use crate::failure::{Code, Failure};
 /// How long a command waits for an answer that needs no one else.
 const PATIENCE: Duration = Duration::from_secs(45);
 
+/// Where the bridge of this user keeps its things.
+pub fn state() -> PathBuf {
+    let home = std::env::home_dir().unwrap_or_default();
+    std::env::var_os("TIVE_HOME").map_or_else(|| home.join(".tivecode"), PathBuf::from)
+}
+
+/// The port of the bridge, and its token as it goes into an address.
+pub fn known(state: &std::path::Path) -> anyhow::Result<(u16, String)> {
+    let said = Failure::new(Code::Away, "Tive is not set up on this computer");
+    let config = std::fs::read(state.join("config.json")).map_err(|_| anyhow::Error::from(said))?;
+    let config: Value = serde_json::from_slice(&config)?;
+    let token = config["token"].as_str().unwrap_or_default();
+    let token = percent_encoding::utf8_percent_encode(token, percent_encoding::NON_ALPHANUMERIC);
+    Ok((config["port"].as_u64().and_then(|port| u16::try_from(port).ok()).unwrap_or(8787), token.to_string()))
+}
+
+/// The bridge of this computer, or that of another.
+enum Way {
+    Here(WebSocketStream<TcpStream>),
+    There(Box<super::far::Far>),
+}
+
 pub struct Bridge {
-    pub socket: WebSocketStream<TcpStream>,
+    way: Way,
     /// What every request says about where it comes from.
     pub project: Value,
     asked: u64,
 }
 
 impl Bridge {
+    /// The one that the command is about.
     pub async fn connect() -> anyhow::Result<Self> {
-        let home = std::env::home_dir().unwrap_or_default();
-        let state = std::env::var_os("TIVE_HOME").map_or_else(|| home.join(".tivecode"), PathBuf::from);
-        let said = crate::failure::Failure::new(Code::Away, "Tive is not set up on this computer");
-        let config = std::fs::read(state.join("config.json")).map_err(|_| anyhow::Error::from(said))?;
-        let config: Value = serde_json::from_slice(&config)?;
-        let port = config["port"].as_u64().unwrap_or(8787);
-        let token = config["token"].as_str().unwrap_or_default();
-        let token = percent_encoding::utf8_percent_encode(token, percent_encoding::NON_ALPHANUMERIC);
-        let stream = TcpStream::connect(("127.0.0.1", port as u16)).await.map_err(|_| {
+        let Some((name, folder)) = super::far::wanted() else { return Self::here().await };
+        let what = format!("tive {}", std::env::args().skip(1).collect::<Vec<_>>().join(" "));
+        let mut far = super::far::Far::to(name, &what).await?;
+        let cwd = far.folder(folder.as_deref()).await?;
+        // The chats of here mean nothing there.
+        Ok(Self { way: Way::There(Box::new(far)), project: json!({"sid": "", "cwd": cwd}), asked: 0 })
+    }
+
+    pub async fn here() -> anyhow::Result<Self> {
+        let (port, token) = known(&state())?;
+        let stream = TcpStream::connect(("127.0.0.1", port)).await.map_err(|_| {
             Failure::new(Code::Away, "cannot reach Tive; is it running? (a sandbox may also forbid it)")
         })?;
         let url = format!("ws://127.0.0.1:{port}/?token={token}");
@@ -46,7 +71,28 @@ impl Bridge {
             project["sid"] = "".into();
             project["native"] = std::env::var("OPENCODE_SESSION_ID").unwrap_or_default().into();
         }
-        Ok(Self { socket, project, asked: 0 })
+        Ok(Self { way: Way::Here(socket), project, asked: 0 })
+    }
+
+    async fn say(&mut self, command: Value) -> anyhow::Result<()> {
+        match &mut self.way {
+            Way::Here(socket) => Ok(socket.send(Message::text(command.to_string())).await?),
+            Way::There(far) => far.say(command),
+        }
+    }
+
+    /// The next frame, or none if the bridge went away.
+    pub async fn hear(&mut self) -> anyhow::Result<Option<Value>> {
+        let socket = match &mut self.way {
+            Way::Here(socket) => socket,
+            Way::There(far) => return far.hear().await,
+        };
+        while let Some(message) = socket.next().await {
+            if let Message::Text(text) = message? {
+                return Ok(Some(serde_json::from_str(&text)?));
+            }
+        }
+        Ok(None)
     }
 
     /// Sends a command and waits for its answer, which may be an error frame.
@@ -58,17 +104,16 @@ impl Bridge {
             command[key] = value.clone();
         }
         (command["type"], command["id"]) = (kind.into(), id.clone().into());
-        self.socket.send(Message::text(command.to_string())).await?;
+        self.say(command).await?;
         // The user may be asked first.
         let patience = match kind {
             "terminal_type" | "terminal_new" | "browser" | "block_tell" | "plugin_call" | "view_open"
-            | "start_beside" | "tab_use" | "secret_request" | "block_open" | "block_call" => Duration::from_secs(300),
+            | "start_beside" | "tab_use" | "secret_request" | "block_open" | "block_call"
+            | "computer_ask" => Duration::from_secs(300),
             _ => PATIENCE,
         };
         let answered = async {
-            while let Some(message) = self.socket.next().await {
-                let Message::Text(text) = message? else { continue };
-                let frame: Value = serde_json::from_str(&text)?;
+            while let Some(frame) = self.hear().await? {
                 // The list of terminals has no id.
                 if frame["id"] == *id || (kind == "terminals" && frame["type"] == "terminals") {
                     return Ok(frame);

@@ -11,13 +11,14 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use anyhow::Context as _;
-use iroh::endpoint::{Connection, RecvStream, SendStream, presets};
+use iroh::endpoint::{Connection, presets};
 use iroh::{Endpoint, RelayConfig, RelayMode, RelayUrl, SecretKey};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
+use tive_core::mux::Pair;
 use tive_proto::link::{self, ALPN, Link};
 use tive_proto::seal;
-use tokio::io::AsyncReadExt as _;
+use tokio::io::{AsyncRead, AsyncReadExt as _, AsyncWrite, AsyncWriteExt as _};
 use tokio::net::TcpStream;
 use tokio::sync::mpsc;
 
@@ -34,6 +35,8 @@ const HELLO_TIMEOUT: Duration = Duration::from_secs(15);
 const HELLO_LARGEST: usize = 4096;
 /// Connections that have not said who they are.
 const MOST_UNKNOWN: usize = 32;
+/// Of one computer, besides its own.
+const MOST_KEYS: usize = 16;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -47,6 +50,9 @@ pub struct Device {
     /// `computer`, or nothing for a phone.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub kind: Option<String>,
+    /// Other keys of the same computer, for its commands.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub also: Vec<String>,
     /// How to wake it, if it wants that.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub push: Option<Push>,
@@ -135,7 +141,7 @@ impl Remote {
         let devices = state.devices.iter().map(|device| {
             let mut wire = json!(device);
             wire["online"] = online(device).into();
-            wire.as_object_mut().map(|wire| wire.remove("push"));
+            wire.as_object_mut().map(|wire| (wire.remove("push"), wire.remove("also")));
             wire
         });
         json!({"type": "devices", "devices": devices.collect::<Vec<_>>()})
@@ -176,6 +182,23 @@ impl Remote {
         let Some(device) = state.devices.iter_mut().find(|device| device.id == id) else { return };
         if device.push != push {
             device.push = push;
+            self.save(&state.devices);
+        }
+    }
+
+    /// What a computer calls itself when it runs commands. Only it can say so, over
+    /// its own connection, and they go when it is removed.
+    fn also(&self, id: &str, command: &Value) {
+        let keys = command["keys"].as_array().into_iter().flatten().filter_map(Value::as_str);
+        let keys = keys.filter(|key| key.parse::<iroh::EndpointId>().is_ok()).take(MOST_KEYS).map(str::to_owned);
+        let keys: Vec<_> = keys.collect();
+        let mut state = self.lock();
+        // Never one that is a device of its own, which could then not be removed.
+        let is_known = |key: &String| state.devices.iter().any(|device| device.id == *key);
+        let keys: Vec<_> = keys.into_iter().filter(|key| !is_known(key)).collect();
+        let Some(device) = state.devices.iter_mut().find(|device| device.id == id) else { return };
+        if device.also != keys {
+            device.also = keys;
             self.save(&state.devices);
         }
     }
@@ -259,14 +282,17 @@ impl Remote {
         Ok(key)
     }
 
-    /// Lets a known phone in, or one with the code on screen.
-    fn admit(&self, id: &str, hello: &Value) -> Result<(), &'static str> {
+    /// Lets a known phone in, or one with the code on screen. Returns the device it is.
+    fn admit(&self, id: &str, hello: &Value) -> Result<String, &'static str> {
         let mut state = self.lock();
         let name: String = hello["name"].as_str().unwrap_or("Phone").chars().take(40).collect();
-        if let Some(device) = state.devices.iter_mut().find(|device| device.id == id) {
+        if let Some(device) =
+            state.devices.iter_mut().find(|device| device.id == id || device.also.iter().any(|key| key == id))
+        {
             device.seen_at = now_ms();
+            let id = device.id.clone();
             self.save(&state.devices);
-            return Ok(());
+            return Ok(id);
         }
         let Some(code) = hello["code"].as_str() else { return Err("this device is not paired with it") };
         let offer = state.offer.as_mut().filter(|offer| offer.until > Instant::now());
@@ -281,18 +307,26 @@ impl Remote {
         state.offer = None;
         let kind = hello["kind"].as_str().filter(|kind| *kind == "computer").map(str::to_owned);
         let now = now_ms();
-        state.devices.push(Device { id: id.to_owned(), name, paired_at: now, seen_at: now, kind, push: None });
+        state.devices.push(Device {
+            id: id.to_owned(),
+            name,
+            paired_at: now,
+            seen_at: now,
+            kind,
+            also: Vec::new(),
+            push: None,
+        });
         self.save(&state.devices);
-        Ok(())
+        Ok(id.to_owned())
     }
 
     async fn serve(&self, connection: Connection, place: tokio::sync::OwnedSemaphorePermit) -> anyhow::Result<()> {
-        static NEXT: AtomicU64 = AtomicU64::new(1 << 40);
         let device = connection.remote_id().to_string();
         let (mut send, mut receive) = tokio::time::timeout(HELLO_TIMEOUT, connection.accept_bi()).await??;
         let hello = tokio::time::timeout(HELLO_TIMEOUT, read_first(&mut receive)).await??;
         let hello: Value = serde_json::from_slice(&hello)?;
-        if let Err(why) = self.admit(&device, &hello) {
+        let who = self.admit(&device, &hello);
+        if let Err(why) = who {
             write(&mut send, json!({"type": "refused", "message": why}).to_string().as_bytes()).await?;
             send.finish()?;
             // Closing at once would cut the message off.
@@ -300,7 +334,9 @@ impl Remote {
             anyhow::bail!("{} refused: {why}", short(&device));
         }
         drop(place);
-        let id = NEXT.fetch_add(1, Ordering::Relaxed);
+        // For a command, the computer it is run on.
+        let (is_command, device) = who.map_or((false, device.clone()), |who| (who != device, who));
+        let id = next_connection();
         self.lock().open.push((device.clone(), connection.clone()));
         self.hub.send(Msg::Devices);
         let (sender, frames) = mpsc::unbounded_channel::<Frame>();
@@ -311,52 +347,62 @@ impl Remote {
         let (own_port, state) = (self.own_port, self.folder.clone());
         let tunnels = tokio::spawn(async move {
             while let Ok((send, receive)) = tunnels.accept_bi().await {
-                tokio::spawn(tunnel(send, receive, own_port, state.clone()));
+                let (streams, state) = ((Box::new(receive) as _, Box::new(send) as _), state.clone());
+                tokio::spawn(async move { tunnel(streams, own_port, state).await });
             }
         });
-        let ended = self.exchange(id, &device, send, receive, frames).await;
+        let register = |command: &Value| match command["type"].as_str() {
+            _ if is_command => {}
+            Some("also") => self.also(&device, command),
+            _ => self.register(&device, command),
+        };
+        exchange(&self.hub, id, (Box::new(receive), Box::new(send)), frames, register).await;
         tunnels.abort();
         self.hub.send(Msg::Disconnected { conn: id });
         self.lock().open.retain(|(_, other)| other.stable_id() != connection.stable_id());
         self.hub.send(Msg::Devices);
         connection.close(0u32.into(), b"");
-        ended
-    }
-
-    async fn exchange(
-        &self,
-        id: u64,
-        device: &str,
-        mut send: SendStream,
-        mut receive: RecvStream,
-        mut frames: mpsc::UnboundedReceiver<Frame>,
-    ) -> anyhow::Result<()> {
-        let hub = self.hub.clone();
-        let reading = async move {
-            while let Ok(message) = read(&mut receive).await {
-                if let Ok(command) = serde_json::from_slice::<Value>(&message) {
-                    if command["type"] == "register_push" {
-                        self.register(device, &command);
-                        continue;
-                    }
-                    hub.send(Msg::Command { conn: id, command });
-                }
-            }
-        };
-        let writing = async move {
-            while let Some(frame) = frames.recv().await {
-                if write(&mut send, frame.as_bytes()).await.is_err() {
-                    break;
-                }
-            }
-        };
-        // Either end means the phone is gone.
-        tokio::select! {
-            () = reading => {}
-            () = writing => {}
-        }
         Ok(())
     }
+}
+
+/// A number that no connection of this computer itself gets.
+pub fn next_connection() -> u64 {
+    static NEXT: AtomicU64 = AtomicU64::new(1 << 40);
+    NEXT.fetch_add(1, Ordering::Relaxed)
+}
+
+/// Passes on what both say until one of them is gone.
+pub async fn exchange(
+    hub: &Hub,
+    id: u64,
+    (mut receive, mut send): Pair,
+    mut frames: mpsc::UnboundedReceiver<Frame>,
+    register: impl Fn(&Value),
+) {
+    let reading = async {
+        while let Ok(message) = read(&mut receive).await {
+            if let Ok(command) = serde_json::from_slice::<Value>(&message) {
+                if ["register_push", "also"].iter().any(|kind| command["type"] == **kind) {
+                    register(&command);
+                    continue;
+                }
+                hub.send(Msg::Command { conn: id, command });
+            }
+        }
+    };
+    let writing = async {
+        while let Some(frame) = frames.recv().await {
+            if write(&mut send, frame.as_bytes()).await.is_err() {
+                break;
+            }
+        }
+    };
+    tokio::select! {
+        () = reading => {}
+        () = writing => {}
+    }
+    send.shutdown().await.ok();
 }
 
 /// The nearest of these becomes the place to be met. If ours is gone, the others
@@ -372,32 +418,43 @@ fn relay_mode(ours: &str) -> RelayMode {
     RelayMode::Custom(ours.chain(public).collect())
 }
 
-/// Joins a stream with the port it names first, or answers what it asks about files.
-async fn tunnel(mut send: SendStream, mut receive: RecvStream, own_port: u16, state: PathBuf) -> anyhow::Result<()> {
-    let wanted = tokio::time::timeout(HELLO_TIMEOUT, read_first(&mut receive)).await??;
-    let wanted: Value = serde_json::from_slice(&wanted)?;
+/// Does what a further stream asks for with its first message.
+async fn tunnel(mut streams: Pair, own_port: u16, state: PathBuf) -> anyhow::Result<()> {
+    let wanted = first(&mut streams.0).await?;
+    serve_stream(&wanted, streams, own_port, state).await
+}
+
+/// The first message of a stream, which says what it is for.
+pub async fn first(stream: &mut (impl AsyncRead + Unpin)) -> anyhow::Result<Value> {
+    let first = tokio::time::timeout(HELLO_TIMEOUT, read_first(stream)).await??;
+    Ok(serde_json::from_slice(&first)?)
+}
+
+/// Joins a stream with the port it names, or answers what it asks about files.
+pub async fn serve_stream(wanted: &Value, streams: Pair, own_port: u16, state: PathBuf) -> anyhow::Result<()> {
+    if !wanted["listen"].is_null() || wanted["take"].is_string() {
+        return crate::lends::serve(wanted, streams, own_port, &state).await;
+    }
     if wanted["http"] == true {
-        let mut stream = tokio::io::join(&mut receive, &mut send);
+        let mut stream = tokio::io::join(streams.0, streams.1);
         let request = crate::connection::read_request(&mut stream).await?;
         crate::media::answer(&mut stream, request, state).await?;
-        send.finish()?;
+        stream.shutdown().await?;
         return Ok(());
     }
     let port = wanted["port"].as_u64().and_then(|port| u16::try_from(port).ok()).context("no port")?;
     anyhow::ensure!(port != own_port, "that is the bridge itself");
     // Many development servers listen on only one of the two.
-    let mut server = match TcpStream::connect((Ipv4Addr::LOCALHOST, port)).await {
+    let server = match TcpStream::connect((Ipv4Addr::LOCALHOST, port)).await {
         Ok(server) => server,
         Err(_) => TcpStream::connect((Ipv6Addr::LOCALHOST, port)).await?,
     };
-    let mut phone = tokio::io::join(&mut receive, &mut send);
-    tokio::io::copy_bidirectional(&mut phone, &mut server).await?;
-    send.finish()?;
+    tive_core::mux::join(streams, server).await?;
     Ok(())
 }
 
 /// Something short, as it is, before anything large is taken.
-async fn read_first(stream: &mut RecvStream) -> anyhow::Result<Vec<u8>> {
+async fn read_first(stream: &mut (impl AsyncRead + Unpin)) -> anyhow::Result<Vec<u8>> {
     let length = stream.read_u32().await? as usize;
     anyhow::ensure!(length <= HELLO_LARGEST, "too large");
     let mut body = vec![0; length];
@@ -405,14 +462,15 @@ async fn read_first(stream: &mut RecvStream) -> anyhow::Result<Vec<u8>> {
     Ok(body)
 }
 
-async fn read(stream: &mut RecvStream) -> anyhow::Result<Vec<u8>> {
+async fn read(stream: &mut (impl AsyncRead + Unpin)) -> anyhow::Result<Vec<u8>> {
     let header = stream.read_u32().await?;
     let mut body = vec![0; link::length(header)?];
     stream.read_exact(&mut body).await?;
     Ok(link::unpack(header, body)?)
 }
 
-async fn write(stream: &mut SendStream, message: &[u8]) -> anyhow::Result<()> {
+async fn write(stream: &mut (impl AsyncWrite + Unpin), message: &[u8]) -> anyhow::Result<()> {
     stream.write_all(&link::pack(message)?).await?;
+    stream.flush().await?;
     Ok(())
 }

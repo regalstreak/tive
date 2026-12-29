@@ -36,10 +36,11 @@ mod projects;
 mod pulls;
 mod quick;
 mod schedules;
-mod service;
+use tive_core::service;
 mod settings;
 mod sidebar;
 mod sound;
+mod ssh_asks;
 mod tabs;
 mod terminal;
 mod theme;
@@ -200,6 +201,10 @@ pub fn open_window_as(
 }
 
 fn main() {
+    // `ssh` starts this program to ask for a passphrase, and the app that runs asks it.
+    if tive_core::ssh::is_asking() {
+        std::process::exit(tive_core::ssh::ask());
+    }
     gpui_platform::application().with_assets(ui::Icons).run(|cx: &mut App| {
         // Linux has no font that is always there.
         #[cfg(target_os = "linux")]
@@ -214,6 +219,7 @@ fn main() {
         let computers = computers::Computers::load();
         let computer = computers.current();
         cx.set_global(computers);
+        ssh_asks::listen(cx);
         key_file::follow(cx);
         if let Err(why) = quick::listen(cx) {
             eprintln!("no key for the quick window: {why}");

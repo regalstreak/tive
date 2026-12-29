@@ -24,6 +24,7 @@ async fn speed() {
         name: "x".into(),
         code: Some(link.code.clone()),
         from_computer: true,
+        also: Vec::new(),
     };
     let (mut phone, _wake, tunnels) = remote::connect(place);
     while !matches!(phone.events.recv().await, Some(Event::Connected)) {}

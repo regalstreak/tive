@@ -14,6 +14,8 @@ pub struct Service {
     port: u16,
 }
 
+const LABEL: &str = "com.tivecode.bridge";
+
 type Outcome<T> = Result<T, String>;
 
 impl Service {
@@ -22,7 +24,7 @@ impl Service {
         // To try the first start on a Mac that has Tive already, with another `HOME`.
         match std::env::var("TIVE_SERVICE") {
             Ok(label) => Self { home, label, port: 18_787 },
-            Err(_) => Self { home, label: "com.tivecode.bridge".into(), port: 8787 },
+            Err(_) => Self { home, label: LABEL.into(), port: 8787 },
         }
     }
 
@@ -66,6 +68,25 @@ impl Service {
         self.state().join("bridge.log")
     }
 
+    /// The system knows the service by its name alone. So with another home, as in
+    /// tests, it would be the one of the user that is stopped and replaced.
+    fn is_ours(&self) -> Outcome<()> {
+        if self.label != LABEL || std::env::home_dir().is_none_or(|home| home == self.home && is_real_home(&home)) {
+            return Ok(());
+        }
+        Err("HOME is not the home of this user, so its service is left alone".into())
+    }
+
+    /// Takes the service away, but nothing that it keeps.
+    pub fn remove(&self) -> Outcome<()> {
+        self.stop()?;
+        std::fs::remove_file(self.unit()).map_err(|error| error.to_string())
+    }
+
+    pub fn is_installed(&self) -> bool {
+        self.unit().exists()
+    }
+
     pub fn is_set_up(&self) -> bool {
         self.config().exists()
     }
@@ -78,6 +99,7 @@ impl Service {
 
     /// Installs the bridge that came with the app and starts it.
     pub fn install(&self, bundled: &Path) -> Outcome<()> {
+        self.is_ours()?;
         let say = |what: &str, error: std::io::Error| format!("Could not {what}: {error}");
         private_folder(&self.state()).map_err(|error| say("create ~/.tivecode", error))?;
         let config = self.write_config().map_err(|error| say("save the settings", error))?;
@@ -88,8 +110,11 @@ impl Service {
         self.stop().ok();
         // Replaced, not overwritten: macOS kills a signed program that changes
         // in place.
-        std::fs::remove_file(self.program()).ok();
-        std::fs::copy(bundled, self.program()).map_err(|error| say("copy the bridge", error))?;
+        let same = bundled.canonicalize().ok().zip(self.program().canonicalize().ok()).is_some_and(|(a, b)| a == b);
+        if !same {
+            std::fs::remove_file(self.program()).ok();
+            std::fs::copy(bundled, self.program()).map_err(|error| say("copy the bridge", error))?;
+        }
         self.extend_pi();
         let plist = self.unit();
         std::fs::create_dir_all(plist.parent().unwrap_or(&self.home)).map_err(|error| say("create a folder", error))?;
@@ -175,6 +200,7 @@ impl Service {
     #[cfg(target_os = "macos")]
     /// Stops the service until it is started again, or the user logs in.
     pub fn stop(&self) -> Outcome<()> {
+        self.is_ours()?;
         let (_, service) = self.address()?;
         let launchctl = |args: &[&str]| Command::new("launchctl").args(args).output();
         launchctl(&["bootout", &service]).map_err(|error| error.to_string())?;
@@ -203,6 +229,7 @@ impl Service {
     #[cfg(target_os = "macos")]
     /// Starts the service, or starts it again.
     pub fn restart(&self) -> Outcome<()> {
+        self.is_ours()?;
         let (domain, _) = self.address()?;
         self.stop()?;
         let plist = self.unit();
@@ -248,11 +275,13 @@ impl Service {
 
     #[cfg(all(unix, not(target_os = "macos")))]
     pub fn stop(&self) -> Outcome<()> {
+        self.is_ours()?;
         systemctl(&["stop", &self.name()])
     }
 
     #[cfg(all(unix, not(target_os = "macos")))]
     pub fn restart(&self) -> Outcome<()> {
+        self.is_ours()?;
         if !self.unit().exists() {
             return Err("the bridge is not installed as a service".into());
         }
@@ -277,6 +306,7 @@ impl Service {
 
     #[cfg(windows)]
     pub fn stop(&self) -> Outcome<()> {
+        self.is_ours()?;
         let lock = std::fs::read(self.state().join("bridge.lock")).unwrap_or_default();
         let lock: Value = serde_json::from_slice(&lock).unwrap_or_default();
         let Some(pid) = lock["pid"].as_u64() else { return Ok(()) };
@@ -290,12 +320,31 @@ impl Service {
 
     #[cfg(windows)]
     pub fn restart(&self) -> Outcome<()> {
+        self.is_ours()?;
         if !self.unit().exists() {
             return Err("the bridge is not installed as a service".into());
         }
         self.stop()?;
         hidden("wscript").arg("//B").arg(self.unit()).spawn().map(drop).map_err(|error| error.to_string())
     }
+}
+
+#[cfg(unix)]
+fn is_real_home(home: &Path) -> bool {
+    use std::os::unix::ffi::OsStrExt as _;
+    // What the system says, whatever `HOME` does.
+    let entry = unsafe { libc::getpwuid(libc::getuid()) };
+    if entry.is_null() {
+        return true;
+    }
+    let known = unsafe { std::ffi::CStr::from_ptr((*entry).pw_dir) };
+    let known = Path::new(std::ffi::OsStr::from_bytes(known.to_bytes()));
+    known == home || known.canonicalize().ok().is_some_and(|known| home.canonicalize().is_ok_and(|home| home == known))
+}
+
+#[cfg(windows)]
+fn is_real_home(_: &Path) -> bool {
+    true
 }
 
 #[cfg(windows)]
@@ -379,12 +428,12 @@ fn set_mode(path: &Path, mode: u32) -> std::io::Result<()> {
 /// The `PATH` of a terminal, which has the agents and what they need. An app
 /// and its services start with next to nothing in it.
 #[cfg(windows)]
-fn login_path() -> String {
+pub fn login_path() -> String {
     std::env::var("PATH").unwrap_or_default()
 }
 
 #[cfg(unix)]
-fn login_path() -> String {
+pub fn login_path() -> String {
     let usual = "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin";
     let shell = std::env::var("SHELL").unwrap_or_else(|_| "/bin/sh".into());
     // Marked, as startup files print things too.
@@ -433,7 +482,7 @@ mod tests {
     }
 
     /// Installs a real service under a name of its own, and removes it.
-    /// `cargo test -p tive-desktop -- --ignored` with `TIVE_BRIDGE` set to one.
+    /// `cargo test -p tive-core --features ssh -- --ignored` with `TIVE_BRIDGE` set to one.
     #[test]
     #[ignore = "starts a service on this Mac"]
     fn installs_and_answers() {
