@@ -24,7 +24,7 @@ fn own(block: &Block) -> &'static [&'static str] {
         }
         Block::Page(_) | Block::Tool(Tool::Browser) => &["new-tab", "own-logins"],
         Block::Chat(_) => &["find", "composer", "stop", "model", "rename", "compact"],
-        Block::Tool(Tool::Files) => &["insert-path", "anywhere"],
+        Block::Tool(Tool::Files) => &["open-with", "insert-path", "anywhere"],
         Block::Tool(Tool::Changes) => &["issues"],
         _ => &[],
     }

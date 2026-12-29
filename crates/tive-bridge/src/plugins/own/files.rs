@@ -155,6 +155,7 @@ impl Files {
         ];
         if !entry.is_dir {
             menu.insert(0, json!({"title": "Look inside", "icon": "eye", "do": {"inside": entry.name}}));
+            menu.insert(1, json!({"title": "Open with…", "icon": "laptop", "do": {"with": entry.name}}));
             menu.push(json!({"title": "Duplicate", "icon": "clip", "do": {"double": entry.name}}));
         }
         menu.push(json!({"title": "Move to the trash", "icon": "trash", "danger": true, "do": {"trash": entry.name}}));
@@ -500,6 +501,7 @@ impl Shown for Files {
             "go" => self.go(&path),
             "add" => self.out.ask("compose", json!({"text": format!("@{} ", path.display())})),
             "copy" => self.out.ask("copy", json!({"text": path})),
+            "with" => self.out.ask("open_file", json!({"path": path, "with": "choose"})),
             "inside" => self.out.ask("open_file", json!({"path": path, "with": "viewer"})),
             "rename" => (self.renaming, self.is_naming) = (Some(text(what).to_owned()), false),
             "double" => {

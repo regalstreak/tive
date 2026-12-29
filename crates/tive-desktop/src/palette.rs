@@ -70,6 +70,8 @@ pub enum Choice {
     /// None is the usual one.
     Font(Option<String>),
     Path(String),
+    /// A file and what is to show it, now or from now on.
+    OpenWith(String, String, bool),
     /// For the page in this tab.
     Screen(usize, Option<crate::browser::Screen>),
     Chat(String),
@@ -148,6 +150,8 @@ pub enum Kind {
     ReturnsAdd,
     /// The size of a page, by its tab.
     Screens(usize),
+    /// A file, and what can show it: ids and names.
+    OpenWith(String, Vec<(String, String)>),
     /// A path to put where one types.
     Paths,
 }
@@ -246,6 +250,7 @@ impl Workspace {
             Kind::Issues => ("Search issues", String::new()),
             Kind::Compare => ("Which agents do it?", String::new()),
             Kind::Fonts => ("Search fonts", String::new()),
+            Kind::OpenWith(..) => ("Open with", String::new()),
             Kind::SavedTabs => ("Open a saved layout", String::new()),
             Kind::SaveTab => {
                 ("Name this layout, to use it in any project", self.tab_name(self.blocks.layout.active(), cx))
@@ -707,6 +712,7 @@ impl Workspace {
                 });
                 all.collect()
             }
+            Kind::OpenWith(path, ways) => self.ways_to_open(path, ways, cx),
             Kind::Paths => {
                 let recent = self.recent_paths(cx);
                 let found = self.found_files.iter().filter(|path| !recent.contains(path));
@@ -1090,6 +1096,7 @@ impl Workspace {
             Choice::File(path) => self.open_path(&path, window, cx),
             Choice::SavedTab(name) => self.about_saved("tab_use", &name, cx),
             Choice::Path(path) => self.path_chosen(path, window, cx),
+            Choice::OpenWith(path, with, always) => self.opened_with(&path, &with, always, cx),
             Choice::Screen(id, screen) => self.set_screen(id, screen, cx),
             Choice::Font(name) => Prefs::change(cx, |prefs| prefs.terminal_font = name.unwrap_or_default()),
             Choice::Computer(id) => self.look_at_computer(id, window, cx),

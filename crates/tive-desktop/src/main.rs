@@ -39,6 +39,7 @@ mod mac;
 mod mic;
 mod motion;
 mod offer;
+mod open_with;
 mod outside;
 mod overview;
 mod palette;

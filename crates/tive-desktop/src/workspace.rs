@@ -1801,6 +1801,7 @@ impl Workspace {
             }))
             .on_action(cx.listener(|this, _: &SplitRight, window, cx| this.split_terminal(false, window, cx)))
             .on_action(cx.listener(|this, _: &keys::InsertPath, window, cx| this.insert_path(window, cx)))
+            .on_action(cx.listener(|this, _: &keys::OpenWith, window, cx| this.open_with(window, cx)))
             .on_action(cx.listener(|this, _: &keys::QuickLook, window, cx| this.quick_look(window, cx)))
             .on_action(cx.listener(|this, _: &keys::ReplaceInFile, _, cx| {
                 if !this.find_in_file(true) {

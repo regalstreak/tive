@@ -2,6 +2,16 @@
 //! color, and how its text is colored. The same table draws all apps;
 //! `scripts/share-icons.py` copies it to those for phones.
 
+/// Whether a computer runs a file of this name when it is opened, instead of showing it.
+pub fn is_run(name: &str) -> bool {
+    const RUN: &str = "app command tool terminal workflow action scpt scptd applescript pkg mpkg dmg jar sh bash zsh \
+        fish exe com bat cmd ps1 psm1 msi msix msu scr pif cpl vbs vbe js jse wsf wsh hta reg lnk url inf chm desktop \
+        appimage deb rpm run py pyw pyz rb pl php fileloc inetloc webloc mobileconfig prefpane";
+    let ending = name.rsplit_once('.').map(|(_, ending)| ending.to_lowercase());
+    // Without an ending, the system looks at what may be run.
+    ending.is_none_or(|ending| RUN.split_whitespace().any(|run| run == ending))
+}
+
 /// Names or endings, in lower case; the icon; its color, as in [`TINTS`].
 #[rustfmt::skip]
 pub const KINDS: &[(&str, &str, &str)] = &[

@@ -861,6 +861,10 @@ atomically. Every change has a number (`rev`) that goes up with it.
   `tab_use` opens it as a new tab and starts them. An agent without full access has to ask first, and the question says what
   would start. Apps send `folder`, `tive block save|use|forget|saved` the chat it is run in; one that is not there is refused.
 
+- **Who shows a file** (`open_file`, `open_with.rs`): Tive, a plugin, `browser` (a page of the project) or `system` (the
+  computer's own program). The user picks it for one file or for an ending (`opener_set`). `system` only follows a click of
+  the user in the app or in our Files, never an agent, and never for what would be run instead of shown (`kind::is_run`).
+
 ## 5l. Blocks (`hub/blocks.rs`, `Block` in the core)
 
 Whatever runs is one kind of thing: a `Block` has an id, a kind (chat, terminal, page or the

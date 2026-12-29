@@ -264,6 +264,7 @@ pub const GROUPS: [(&str, &[&str]); 5] = [
             "files",
             "insert-path",
             "quick-look",
+            "open-with",
             "replace",
             "browser",
             "own-logins",

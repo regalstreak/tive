@@ -70,6 +70,7 @@ actions!(
         OwnLogins,
         InsertPath,
         QuickLook,
+        OpenWith,
         ReplaceInFile,
         GoAnywhere,
         SaveLayout,
@@ -210,6 +211,7 @@ shortcuts! {
     "panel", "Show or hide the side panel", "cmd-b", None, TogglePanel;
     "insert-path", "Insert a path", "cmd-shift-o", Some("path"), InsertPath;
     "quick-look", "Quick look at a file", "cmd-y", None, QuickLook;
+    "open-with", "Open a file with…", "", None, OpenWith;
     "replace", "Replace in the file", "", None, ReplaceInFile;
     "files", "Show files", "cmd-shift-e", Some("files"), ShowFiles;
     "browser", "Show browser", "cmd-shift-l", Some("browser"), ShowBrowser;

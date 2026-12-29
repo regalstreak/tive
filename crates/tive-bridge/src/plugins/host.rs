@@ -27,6 +27,8 @@ use crate::log;
 use manifest::Manifest;
 
 /// The number under which plugins talk to the hub, as if they were an app.
+/// Who shows a file, if it is neither Tive nor a plugin: a web page, or the program of the computer.
+const ELSEWHERE: [&str; 2] = ["browser", "system"];
 const SELF: u64 = u64::MAX - 7;
 /// Between two pictures of a view, as nobody sees more.
 const FRAME: Duration = Duration::from_millis(33);
@@ -339,7 +341,9 @@ impl State {
         for (kind, chosen) in &self.settings.openers {
             if chosen == "tive" {
                 openers.remove(kind);
-            } else if self.plugins.get(chosen).is_some_and(|plugin| self.standing(chosen, plugin) == "on") {
+            } else if ELSEWHERE.contains(&&**chosen)
+                || self.plugins.get(chosen).is_some_and(|plugin| self.standing(chosen, plugin) == "on")
+            {
                 openers.insert(kind.clone(), chosen.clone());
             }
         }
@@ -1744,11 +1748,16 @@ impl Plugins {
         // Asked for with nothing that would do, the viewer still says what is in a file.
         let with = match wanted(asked, "with") {
             Some("tive") => None,
+            Some(with @ ("choose" | "browser" | "system")) => Some(with.to_owned()),
             Some(with) => Some(self.lock().find(with, folder)?),
             None => chosen.filter(|id| Some(&**id) != except || is_folder),
         };
+        // Another program is started by the user alone: in the app, or by a click in our own Files.
+        let is_told = asked["show"] == true || except.is_some_and(|plugin| plugin != "files");
+        let may = !is_told && !is_folder && !tive_core::kind::is_run(&name);
+        let with = with.filter(|with| with != "system" || may);
         let mut frame = json!({"path": place, "with": with.as_deref().unwrap_or("tive"), "choices": others});
-        if let Some(with) = with {
+        if let Some(with) = with.filter(|with| with != "choose" && !ELSEWHERE.contains(&&**with)) {
             let name = {
                 let state = self.lock();
                 let manifest = state.plugins.get(&with).and_then(|plugin| plugin.manifest.as_ref().ok());
@@ -1897,6 +1906,9 @@ impl Plugins {
             }
             "opener_set" => {
                 let (kind, with) = (of("ext").trim_start_matches('.').to_lowercase(), of("plugin"));
+                if with == "system" && tive_core::kind::is_run(&format!("a.{kind}")) {
+                    return Err(format!("a .{kind} is run when it is opened, so it is never done by itself"));
+                }
                 if with.is_empty() {
                     self.lock().settings.openers.remove(&kind);
                 } else {

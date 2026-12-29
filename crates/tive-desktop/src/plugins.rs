@@ -246,7 +246,7 @@ impl Workspace {
             "view_opened" => self.show_view(&text("view"), window, cx),
             "file_opened" => match frame["view"].as_str() {
                 Some(view) => self.show_view(view, window, cx),
-                None => self.show_file(&text("path"), window, cx),
+                None => self.show_file_elsewhere(frame, window, cx),
             },
             "view_says" => match &*text("do") {
                 "toast" => self.show_toast(text("text"), cx),

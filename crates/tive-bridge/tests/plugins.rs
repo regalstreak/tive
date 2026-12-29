@@ -131,6 +131,25 @@ fn files_and_the_viewer_are_plugins_like_any() {
     app.wait(from, "the choice", |frame| frame["type"] == "plugins" && frame["openers"]["csv"].is_null());
     app.send(json!({"type": "open_file", "id": 9, "sid": sid, "path": "cities.csv"}));
     assert_eq!(text(&app.wait(from, "the file", |frame| frame["id"] == 9), "with"), "tive");
+
+    // The user is told what there is, and may want a web page or a program of the computer.
+    let mut open = |id: u64, more: Value| {
+        let from = app.mark();
+        let mut asked = json!({"type": "open_file", "id": id, "sid": sid, "path": "cities.csv"});
+        more.as_object().unwrap().iter().for_each(|(key, value)| asked[key] = value.clone());
+        app.send(asked);
+        app.wait(from, "the file", |frame| frame["id"] == id)
+    };
+    let choices = open(10, json!({"with": "choose"}));
+    assert_eq!((text(&choices, "with"), &choices["choices"][0]["id"]), ("choose", &json!("viewer")));
+    assert_eq!(text(&open(11, json!({"with": "system"})), "with"), "system");
+    // But nobody starts one for the user.
+    assert_eq!(text(&open(12, json!({"with": "system", "show": true})), "with"), "tive");
+    let from = app.mark();
+    app.send(json!({"type": "opener_set", "id": 13, "ext": "command", "plugin": "system"}));
+    assert_eq!(app.wait(from, "a no", |frame| frame["id"] == 13)["type"], "error");
+    app.send(json!({"type": "opener_set", "ext": "csv", "plugin": "system"}));
+    app.wait(from, "the choice", |frame| frame["type"] == "plugins" && frame["openers"]["csv"] == "system");
 }
 
 const COUNTER: &str = r#"import { serve, ui } from "tive";

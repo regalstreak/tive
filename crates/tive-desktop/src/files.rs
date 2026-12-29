@@ -162,6 +162,16 @@ pub fn weight(bytes: u64) -> String {
 }
 
 impl Files {
+    /// The file that is looked at, whole.
+    pub fn shown_path(&self) -> Option<String> {
+        let path = &self.shown.as_ref()?.path;
+        let is_whole = path.starts_with(['/', '~']) || path.get(1..2) == Some(":");
+        Some(match &self.folder {
+            Some(folder) if !is_whole => join(folder, path),
+            _ => path.clone(),
+        })
+    }
+
     fn rebuild(&mut self) {
         fn add(files: &Files, folder: &str, depth: usize, rows: &mut Vec<Row>) {
             for entry in files.entries.get(folder).into_iter().flatten() {

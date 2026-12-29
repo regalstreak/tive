@@ -106,6 +106,7 @@ Agents ask first, and can only do those marked so.
 | `files` | Show files | `cmd-shift-e` | yes |
 | `insert-path` | Insert a path | `cmd-shift-o` |  |
 | `quick-look` | Quick look at a file | `cmd-y` |  |
+| `open-with` | Open a file with… |  |  |
 | `replace` | Replace in the file |  |  |
 | `browser` | Show browser | `cmd-shift-l` | yes |
 | `own-logins` | Sign-ins of its own for this project's pages, or the shared ones |  |  |
