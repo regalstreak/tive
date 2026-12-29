@@ -75,10 +75,15 @@ pub fn all(home: &Path) -> BTreeMap<String, Cost> {
     all
 }
 
-/// The environment of other programs is not to be had there.
 #[cfg(windows)]
-pub fn all(_: &Path) -> BTreeMap<String, Cost> {
-    BTreeMap::new()
+pub fn all(home: &Path) -> BTreeMap<String, Cost> {
+    let mut all = BTreeMap::new();
+    for (environment, memory) in crate::windows::programs() {
+        if let Some(id) = owner(environment.iter().map(String::as_str), &home.to_string_lossy()) {
+            add(&mut all, id, memory);
+        }
+    }
+    all
 }
 
 /// `1.4 GB`, or `230 MB`.

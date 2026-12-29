@@ -133,7 +133,10 @@ fn ports_and_folders() -> (BTreeMap<u16, (String, String)>, HashMap<String, Stri
         let is_system = port < 1024 && port != 80 && port != 443 || port >= 49152;
         (!is_system).then_some((port, (pid, name)))
     });
-    (ports.collect(), HashMap::new())
+    let ports: BTreeMap<_, _> = ports.collect();
+    let folder = |(pid, _): &(String, String)| Some((pid.clone(), crate::windows::folder(pid.parse().ok()?)?));
+    let folders = ports.values().filter_map(folder).collect();
+    (ports, folders)
 }
 
 /// What every program in a terminal of ours has in its environment: which one that is.
@@ -174,10 +177,14 @@ pub fn marks(pids: &[&str]) -> HashMap<String, String> {
     pids.iter().filter_map(mark).collect()
 }
 
-/// The environment of other processes is not to be had there.
 #[cfg(windows)]
-pub fn marks(_: &[&str]) -> HashMap<String, String> {
-    HashMap::new()
+pub fn marks(pids: &[&str]) -> HashMap<String, String> {
+    let mark = |pid: &&str| {
+        let environment = crate::windows::environment(pid.parse().ok()?)?;
+        let id = environment.iter().find_map(|one| one.strip_prefix(TERMINAL)?.strip_prefix('='))?;
+        Some(((*pid).to_owned(), id.to_owned()))
+    };
+    pids.iter().filter_map(mark).collect()
 }
 
 /// The ports that programs in our terminals listen on, by terminal.
@@ -231,7 +238,7 @@ mod tests {
     }
 
     #[test]
-    #[cfg_attr(windows, ignore = "folders of processes are not known there")]
+    #[cfg_attr(windows, ignore = "not tried there yet")]
     fn a_server_in_the_folder_is_found() {
         let text = "p12\ncnode\nf20\nn*:3000\nn[::1]:3001\np13\ncpython\nn127.0.0.1:8000\n";
         let ports: Vec<_> = listening(text).into_iter().map(|(port, (_, name))| (port, name)).collect();

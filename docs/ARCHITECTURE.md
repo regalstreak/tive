@@ -495,7 +495,8 @@ with the bridge, and are the same on every device. The bridge keeps the last
   beside it begins there. A folder of another computer, over ssh, is not taken for one here.
 - **Ports of a terminal** (`servers::by_terminal`). Every program in a terminal has `TIVE_TERMINAL` in its environment, by which what
   listens is told apart. It is only looked for once a terminal prints something like “localhost” or “port”, and then every
-  10 s until all are gone. Not on Windows, and not for programs of the system on a Mac, which hide their environment.
+  10 s until all are gone. On Windows the environment is read out of the memory of each program (`windows.rs`). Not for programs
+  of the system on a Mac, which hide theirs.
 - **Notices of the desktop** carry the answers of a question as buttons. A `status` that starts a question has `asks` (its id and up to
   three answers); a button sends `notice_answer`, as on phones, which the bridge takes only while that question is open. Sounds are
   made in `sound.rs`.

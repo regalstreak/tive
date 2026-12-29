@@ -56,6 +56,8 @@ mod term_text;
 pub mod transcript;
 pub mod translate;
 mod trust;
+#[cfg(windows)]
+mod windows;
 mod worktrees;
 
 pub use ears::run as hear;
