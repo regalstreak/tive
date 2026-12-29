@@ -92,6 +92,9 @@ class Store(val context: Context) {
 
     /** How often a notification led to a chat, which is then what should be on screen. */
     var called by mutableIntStateOf(0)
+
+    /** The widget was tapped, which opens all agents. */
+    var wantsAgents by mutableStateOf(false)
     var toast by mutableStateOf<String?>(null)
 
     /** Text of another app, for the message of the chat that was chosen for it. */
@@ -262,12 +265,14 @@ class Store(val context: Context) {
                 knowsComputers = true
                 computers = list
                 current = update.text("current")
+                countSoon()
             }
         }
         "others" -> {
             val list = update.read<List<OtherComputer>>("computers").orEmpty();
             {
                 others = list
+                countSoon()
                 prefs.giveColors(list.flatMap { it.sessions }.map { it.folder })
             }
         }
@@ -315,6 +320,7 @@ class Store(val context: Context) {
                 openFirst()
                 answeredWhileAway(list)
                 followWork()
+                countSoon()
                 list.filter { it.blocked }.forEach(::waited)
             }
         }
@@ -704,6 +710,40 @@ class Store(val context: Context) {
         notices.finished(row.sid, row.title, row.activity.ifBlank { "Needs you" }, prefs.lock, null, row.dialog)
     }
 
+    // --- the widget ---
+
+    private val tellCount = Runnable { count() }
+
+    private fun countSoon() {
+        main.removeCallbacks(tellCount)
+        main.postDelayed(tellCount, 700)
+    }
+
+    /** Hands the widget what is known here, of the computers that are connected. */
+    fun count() {
+        if (!knowsComputers || !Widget.isThere(context)) return
+        val now = System.currentTimeMillis()
+        fun of(roster: List<List<String>>) = Count(roster.getOrNull(0).orEmpty().size, roster.getOrNull(1).orEmpty().size, now)
+        // Off screen the others are not followed, so what is known of them is old.
+        val known = others.filter { visible && it.connected && it.roster != null }.associate { it.id to of(it.roster.orEmpty()) }.toMutableMap()
+        current?.takeIf { connected && !behind }?.let { known[it] = of(roster) }
+        Widget.keep(context, known, computers)
+    }
+
+    /** What was found by asking all computers, without opening anything. */
+    fun counted(known: Map<String, Count>) {
+        if (knowsComputers) Widget.keep(context, known, computers)
+    }
+
+    /** Asks all computers. Takes a while, so not on the main thread. */
+    fun glance(): Map<String, Count>? = runCatching {
+        val now = System.currentTimeMillis()
+        json.parseToJsonElement(Native.call(call("glance"))).jsonArray.associate {
+            val one = it.jsonObject
+            one.text("id").orEmpty() to Count(one.number("needs"), one.number("works"), now)
+        }
+    }.getOrNull()
+
     /** Since when each chat works, as far as this phone knows. */
     private val workingSince = mutableMapOf<String, Long>()
 
@@ -770,6 +810,7 @@ class Store(val context: Context) {
     fun pushed(sealed: String) {
         val notice = json.parseToJsonElement(Native.call(call("open_seal", "sealed" to text(sealed)))) as? JsonObject ?: return
         val sid = notice.text("sid") ?: return
+        Refresh.soon(context)
         if (visible || !prefs.stay) return
         unseen[sid] = true
         val said = notice.text("text").orEmpty()
@@ -805,7 +846,9 @@ class Store(val context: Context) {
     }
 
     /** At the start, the chat of last time, or the latest one. */
-    private fun openFirst() {
+    fun openFirst() {
+        // Opening it is reading it, on all devices, and the app also starts to refresh the widget or for a push.
+        if (!visible) return
         if (open != null || loading || messages.isNotEmpty()) return
         val wanted = prefs.lastChat
         val listed = sessions.filter { !it.isDraft && !it.archived }

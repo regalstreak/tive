@@ -15,7 +15,7 @@ targets:
     type: application
     platform: iOS
     sources: [Sources, Common, Assets.xcassets]
-    dependencies: [{ target: Share }]
+    dependencies: [{ target: Share }, { target: Widget }]
     entitlements:
       path: Tive.entitlements
       properties: { com.apple.security.application-groups: ["group.${TIVE_BUNDLE}"] }
@@ -50,6 +50,9 @@ targets:
         NSPhotoLibraryUsageDescription: To show your latest pictures and screenshots beside the message. They stay on this phone until you tap one.
         NSCameraUsageDescription: To scan the code your computer shows, and to add photos to a message.
         NSFaceIDUsageDescription: To make sure that it is you before Tive opens.
+        # For the widget, now and then while the app is closed.
+        UIBackgroundModes: [fetch]
+        BGTaskSchedulerPermittedIdentifiers: [app.tive.counts]
         # Files saved from the computer show up in the Files app.
         UIFileSharingEnabled: true
         LSSupportsOpeningDocumentsInPlace: true
@@ -83,6 +86,28 @@ targets:
               NSExtensionActivationSupportsImageWithMaxCount: 10
               NSExtensionActivationSupportsFileWithMaxCount: 10
               NSExtensionActivationSupportsMovieWithMaxCount: 3
+  # On the home screen: who needs the user and who works.
+  Widget:
+    type: app-extension
+    platform: iOS
+    sources: [Widget, Common]
+    dependencies: [{ sdk: WidgetKit.framework }, { sdk: SwiftUI.framework }]
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: ${TIVE_BUNDLE}.Widget
+        DEVELOPMENT_TEAM: ${TIVE_TEAM}
+        CODE_SIGN_STYLE: Automatic
+        "EXCLUDED_ARCHS[sdk=iphonesimulator*]": x86_64
+    entitlements:
+      path: Widget.entitlements
+      properties: { com.apple.security.application-groups: ["group.${TIVE_BUNDLE}"] }
+    info:
+      path: Widget/Info.plist
+      properties:
+        CFBundleDisplayName: Tive
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        NSExtension: { NSExtensionPointIdentifier: com.apple.widgetkit-extension }
   # Hands for whoever works on the app: see `Drive/Drive.swift`.
   Drive:
     type: bundle.ui-testing

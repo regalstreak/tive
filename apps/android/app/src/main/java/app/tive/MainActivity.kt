@@ -101,6 +101,7 @@ class MainActivity : ComponentActivity() {
             // From any website or app, and so only a question.
             Intent.ACTION_VIEW -> intent.dataString?.let { link -> store.askToPair(link)?.let { store.toast = it } }
             Intent.ACTION_SEND, Intent.ACTION_SEND_MULTIPLE -> shared = intent
+            "app.tive.AGENTS" -> store.wantsAgents = true
             else -> intent.getStringExtra("sid")?.let {
                 store.open(it, intent.getStringExtra("computer"))
                 store.called++
@@ -138,6 +139,7 @@ class MainActivity : ComponentActivity() {
         if (left > 0 && away > 60_000 && store.prefs.lock && canLock(this)) locked = true
         store.visible = true
         store.wake()
+        store.openFirst()
         store.open?.let { sid ->
             store.unseen.remove(sid)
             if (store.sessions.any { it.sid == sid && it.unread }) {
@@ -149,6 +151,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onStop() {
         super.onStop()
+        store.count()
         store.visible = false
         store.voice.leave()
         left = SystemClock.elapsedRealtime()

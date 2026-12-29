@@ -134,6 +134,12 @@ struct Main: View {
         .modifier(Pickers())
         .fullScreenCover(item: Binding { store.viewing } set: { store.viewing = $0 }) { Viewer($0) }
         .onChange(of: still, initial: true) { nav.still = still }
+        .onChange(of: store.wantsAgents, initial: true) {
+            if !store.wantsAgents { return }
+            store.wantsAgents = false
+            nav.sheet = nil
+            nav.place = .agents
+        }
         .onChange(of: store.called) {
             nav.sheet = nil
             nav.leave()

@@ -428,6 +428,12 @@ goes to everyone, and content ops go to that session's viewers.
 - **From other apps.** Android takes any files (`Share.kt`), and offers the last chats in the system's share sheet unless Tive
   is locked. On an iPhone an extension (`Share/`) keeps them in the folder of the app group until Tive opens. What an
   agent cannot be shown is put on the computer, and the message names where.
+- **The widget** on the home screen of both phones: how many need the user and work, on all computers, and when that was so.
+  A tap opens all agents, whose list it counts. The app hands it what it knows while it is open. Closed, it asks with
+  `glance`: a short connection to each computer that takes the list of chats and opens nothing, as opening a chat is reading it on
+  all devices. For the same reason a connection made off screen opens the last chat only once somebody looks (`owes_open`).
+  Android does that about every half hour, when the system finds it cheap (`Refresh`), and after a push. iOS does it when it likes
+  (`BGAppRefreshTask`). A computer that was not reached keeps its numbers, and the widget names it.
 - **What works, on the lock screen** (Android, off by default). One quiet notification for as long as something works, with Stop;
   the connection stays for that long. On an iPhone it would need a push from Apple.
 - **Notifications** ("Tell me when an agent is done") reach a phone whose app is

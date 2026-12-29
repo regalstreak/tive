@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The colours are those of `Theme.kt`, which a widget cannot use. -->
+<resources>
+    <dimen name="widget">20dp</dimen>
+    <color name="widget">#FFFFFF</color>
+    <color name="widget_soft">#48484D</color>
+    <color name="widget_faint">#6E6E73</color>
+    <color name="widget_needs">#B86E2C</color>
+    <color name="widget_works">#0A6CFF</color>
+    <string name="widget_says">How many agents need you, and how many work</string>
+    <style name="WidgetCount">
+        <item name="android:layout_width">0dp</item>
+        <item name="android:layout_weight">1</item>
+        <item name="android:layout_height">wrap_content</item>
+        <item name="android:orientation">vertical</item>
+    </style>
+    <style name="WidgetNumber">
+        <item name="android:layout_width">wrap_content</item>
+        <item name="android:layout_height">wrap_content</item>
+        <item name="android:includeFontPadding">false</item>
+        <item name="android:textSize">32sp</item>
+        <item name="android:fontFamily">sans-serif-medium</item>
+    </style>
+    <style name="WidgetWord">
+        <item name="android:layout_width">wrap_content</item>
+        <item name="android:layout_height">wrap_content</item>
+        <item name="android:maxLines">1</item>
+        <item name="android:textSize">13sp</item>
+        <item name="android:textColor">@color/widget_soft</item>
+    </style>
+</resources>

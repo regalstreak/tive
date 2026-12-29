@@ -97,6 +97,8 @@ struct State {
     talk: Option<tive_core::talk::Talk>,
     /// The app is on screen.
     is_seen: bool,
+    /// The open chat is to be opened again once somebody looks: opening it is reading it, on all devices.
+    owes_open: bool,
     /// When the computer last heard that the user does something here.
     used: Option<std::time::Instant>,
     /// Answers that were tapped on a notification, by what they were asked as.
@@ -390,6 +392,9 @@ impl App {
                     }
                     paired |= state.register_push();
                     let changes = state.replica.set_connected(true);
+                    if !state.is_seen {
+                        state.owes_open |= state.replica.put_off_open();
+                    }
                     state.view_again();
                     changes
                 }
@@ -549,6 +554,8 @@ impl App {
             // An answer tapped or typed on a notification, before the app is open
             // at all. It waits, as nobody would see what came of it otherwise.
             "answer" => return self.answer(&call).to_string(),
+            // How many agents need the user and work, for what shows it while the app is not open.
+            "glance" => return self.glance().to_string(),
             "calm" => self.is_calm.store(call["on"] == true, std::sync::atomic::Ordering::Relaxed),
             // The app came to the front, or the network changed.
             "wake" => {
@@ -556,6 +563,10 @@ impl App {
                 let asked = state.wake.as_ref().is_some_and(|wake| wake.send(()).is_ok());
                 state.checking = asked && state.replica.connected;
                 state.is_seen = call["seen"] != false;
+                if state.is_seen && std::mem::take(&mut state.owes_open) {
+                    state.replica.open_again();
+                    Self::flush(&mut state);
+                }
                 state.wake_others();
                 let mut updates = Vec::new();
                 state.tell_behind(&mut updates);
@@ -639,6 +650,9 @@ impl App {
     const REACH: std::time::Duration = std::time::Duration::from_secs(25);
     const ANSWERED: std::time::Duration = std::time::Duration::from_secs(15);
 
+    /// A phone gives an app that is not open half a minute at most.
+    const GLANCED: std::time::Duration = std::time::Duration::from_secs(15);
+
     /// An answer on a notification. The app may not be open at all, in which
     /// case this is the first it hears of the computer.
     fn answer(&self, call: &Value) -> Value {
@@ -694,6 +708,42 @@ impl App {
 
     /// Tells a computer that is not looked at, over a connection only for that.
     async fn answer_there(&self, computer: Computer, command: Value) -> Option<Value> {
+        let id = command["id"].clone();
+        let is_it = |frame: Value| (frame["type"] == "answered" && frame["id"] == id).then_some(frame);
+        self.visit(computer, Some(command), Self::REACH + Self::ANSWERED, is_it).await
+    }
+
+    /// Asks every computer who needs the user and who works, over connections only for that. No chat
+    /// is opened and nobody counts as looking, so nothing is read by it. Those that cannot be reached are left out.
+    fn glance(self: &Arc<Self>) -> Value {
+        let computers = self.lock().stored.computers.clone();
+        // One that never let us in needs its code, which works once.
+        let asked = computers.into_iter().filter(|computer| computer.code.is_none()).map(|computer| {
+            let (app, id) = (self.clone(), computer.id.clone());
+            self.runtime.spawn(async move {
+                let count = |frame: Value| {
+                    let is_list = frame["type"] == "sessions";
+                    let mut replica = Replica::default();
+                    replica.apply(frame);
+                    let [needs, works, ..] = tive_core::replica::roster(&replica.sessions).map(|rows| rows.len());
+                    is_list.then(|| json!({"id": id, "needs": needs, "works": works}))
+                };
+                app.visit(computer, None, Self::GLANCED, count).await
+            })
+        });
+        let asked: Vec<_> = asked.collect();
+        let told = asked.into_iter().filter_map(|one| self.runtime.block_on(one).ok().flatten());
+        told.collect()
+    }
+
+    /// A connection to a computer of its own, until `pick` has what it came for.
+    async fn visit<T>(
+        &self,
+        computer: Computer,
+        command: Option<Value>,
+        most: std::time::Duration,
+        pick: impl Fn(Value) -> Option<T>,
+    ) -> Option<T> {
         let bridge = Bridge {
             id: computer.id,
             relay: computer.relay,
@@ -704,20 +754,26 @@ impl App {
             also: Vec::new(),
         };
         let (mut client, _wake, _tunnels) = remote::connect_sharing(bridge, &self.shared);
-        let answered = async {
+        let picked = async {
             while let Some(event) = client.events.recv().await {
                 match event {
-                    Event::Connected => client.commands.send(command.clone()).ok()?,
-                    Event::Frame(frame) if frame["type"] == "answered" && frame["id"] == command["id"] => {
-                        return Some(frame);
+                    Event::Connected => {
+                        if let Some(command) = &command {
+                            client.commands.send(command.clone()).ok()?;
+                        }
+                    }
+                    Event::Frame(frame) => {
+                        if let Some(it) = pick(frame) {
+                            return Some(it);
+                        }
                     }
                     Event::Refused(_) => return None,
-                    _ => {}
+                    Event::Disconnected(_) => {}
                 }
             }
             None
         };
-        tokio::time::timeout(Self::REACH + Self::ANSWERED, answered).await.ok().flatten()
+        tokio::time::timeout(most, picked).await.ok().flatten()
     }
 
     /// Something about chats.
@@ -938,6 +994,24 @@ mod tests {
         assert_eq!(behind(), Some(true));
         hear(Event::Refused("no".into()));
         assert_eq!(behind(), Some(false));
+        std::fs::remove_dir_all(folder).unwrap();
+    }
+
+    #[test]
+    fn a_chat_is_not_read_by_a_connection_that_nobody_looks_at() {
+        let (app, _, folder) = app();
+        app.call(r#"{"do": "pair", "link": "tive://pair?bridge=zz&code=1&name=Mac"}"#);
+        app.lock().round += 1;
+        let round = app.lock().round;
+        app.act(&json!({"do": "open", "sid": "s"}));
+        app.received(round, vec![Event::Connected]);
+        assert!(app.lock().owes_open);
+        app.call(r#"{"do": "wake", "seen": false}"#);
+        assert!(app.lock().owes_open);
+        app.call(r#"{"do": "wake"}"#);
+        assert!(!app.lock().owes_open, "now somebody looks");
+        app.received(round, vec![Event::Disconnected("gone".into()), Event::Connected]);
+        assert!(!app.lock().owes_open, "it was opened at once");
         std::fs::remove_dir_all(folder).unwrap();
     }
 

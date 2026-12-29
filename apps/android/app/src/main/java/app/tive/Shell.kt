@@ -159,6 +159,12 @@ fun Shell(store: Store, shared: Intent?, onShared: () -> Unit, askToNotify: () -
         LaunchedEffect(store.filesCalled) { if (store.filesCalled > 0) nav.show(Tool.Files) }
         LaunchedEffect(store.pagesCalled) { if (store.pagesCalled > 0) nav.show(Tool.Browser) }
         LaunchedEffect(store.composeCalled) { if (store.composeCalled > 0) nav.place = null }
+        LaunchedEffect(store.wantsAgents) {
+            if (!store.wantsAgents) return@LaunchedEffect
+            store.wantsAgents = false
+            nav.sheet = null
+            nav.place = Place.Agents
+        }
         LaunchedEffect(store.called) {
             if (store.called == 0) return@LaunchedEffect
             nav.place = null

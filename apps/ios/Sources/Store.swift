@@ -1,5 +1,6 @@
 import SwiftUI
 import UIKit
+import WidgetKit
 
 /// Text for the message of a chat, which may not be open yet: that one, or any but the one that was.
 struct Handed: Equatable {
@@ -82,6 +83,8 @@ enum Mark: Int { case blocked, working, unseen }
 
     /// How often a notification led to a chat, which is then what should be on screen.
     private(set) var called = 0
+    /// The widget was tapped, which opens all agents.
+    var wantsAgents = false
     var toast: String?
     /// Text of another app, for the message of the chat that was chosen for it.
     var handed: Handed?
@@ -202,11 +205,13 @@ enum Mark: Int { case blocked, working, unseen }
                 knowsComputers = true
                 computers = list
                 current = next
+                countSoon()
             }
         case "others":
             let list = u["computers"].list.map(OtherComputer.init)
             return { [self] in
                 if list != others { others = list }
+                countSoon()
                 prefs.giveColors(list.flatMap(\.sessions).map(\.folder))
             }
         case "status":
@@ -231,6 +236,7 @@ enum Mark: Int { case blocked, working, unseen }
             let order = u["roster"].list.map { $0.list.map(\.str) }
             return { [self] in
                 if order != roster { roster = order }
+                countSoon()
                 if running != blocks { blocks = running }
                 if agents != started { started = agents }
                 // Read on another device.
@@ -543,8 +549,54 @@ enum Mark: Int { case blocked, working, unseen }
         }
     }
 
+    // MARK: The widget
+
+    @ObservationIgnored private var counting: DispatchWorkItem?
+    @ObservationIgnored private var drawn = [String: [Int]]()
+
+    private func countSoon() {
+        counting?.cancel()
+        let next = DispatchWorkItem { [weak self] in self?.count() }
+        counting = next
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.7, execute: next)
+    }
+
+    /// Hands the widget what is known here, of the computers that are connected.
+    func count(leaving: Bool = false) {
+        if leaving { drawn = [:] }
+        var known = [String: [[String]]]()
+        // Off screen the others are not followed, so what is known of them is old.
+        for other in others where visible && other.connected && !other.roster.isEmpty { known[other.id] = other.roster }
+        if let current, connected, !behind { known[current] = roster }
+        counted(known.mapValues { ($0.first?.count ?? 0, $0.dropFirst().first?.count ?? 0) })
+    }
+
+    private func counted(_ known: [String: (Int, Int)]) {
+        if !knowsComputers { return }
+        let before = AgentCounts.read()
+        var next = AgentCounts()
+        for computer in computers {
+            if let (needs, works) = known[computer.id] { next.all[computer.id] = AgentCount(name: computer.name, needs: needs, works: works, at: .now) }
+            else if let kept = before.all[computer.id] { next.all[computer.id] = kept }
+        }
+        next.write()
+        // The system lets an app do this only so often: not for the time alone, but when the app is left.
+        let numbers = next.all.mapValues { [$0.needs, $0.works] }
+        if visible && numbers == drawn { return }
+        drawn = numbers
+        WidgetCenter.shared.reloadAllTimelines()
+    }
+
+    /// Asks all computers, without opening anything.
+    func refreshCounts() async {
+        let found = await Task.detached { Core.call("glance").list.map { ($0["id"].str, ($0["needs"].int, $0["works"].int)) } }.value
+        await MainActor.run { counted(Dictionary(found) { $1 }) }
+    }
+
     /// At the start, the chat of last time, or the latest one.
-    private func openFirst() {
+    func openFirst() {
+        // Opening it is reading it, on all devices, and the app also starts to refresh the widget.
+        if !visible { return }
         if open != nil || loading || !messages.isEmpty { return }
         let listed = sessions.filter { !$0.isDraft && !$0.archived }
         if let first = listed.first(where: { $0.sid == prefs.lastChat }) ?? listed.first { open(first.sid) }

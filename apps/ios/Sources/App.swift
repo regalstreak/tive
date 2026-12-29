@@ -1,3 +1,4 @@
+import BackgroundTasks
 import LocalAuthentication
 import Network
 import SwiftUI
@@ -13,10 +14,27 @@ struct TiveApp: App {
             Root().environment(delegate.store).environment(delegate.nav)
                 .preferredColorScheme(delegate.store.prefs.scheme)
                 // From any website or app, and so only a question.
-                .onOpenURL { url in if let problem = delegate.store.askToPair(url.absoluteString) { delegate.store.toast = problem } }
+                .onOpenURL { url in
+                    // From the widget.
+                    if url.host() == "agents" { return delegate.store.wantsAgents = true }
+                    if let problem = delegate.store.askToPair(url.absoluteString) { delegate.store.toast = problem }
+                }
         }
         .onChange(of: phase) { _, phase in delegate.changed(phase) }
+        .backgroundTask(.appRefresh(countTask)) {
+            await askForCounts()
+            await delegate.store.refreshCounts()
+        }
     }
+}
+
+private let countTask = "app.tive.counts"
+
+/// The system decides when, and whether at all.
+@Sendable private func askForCounts() async {
+    let next = BGAppRefreshTaskRequest(identifier: countTask)
+    next.earliestBeginDate = .now.addingTimeInterval(30 * 60)
+    try? BGTaskScheduler.shared.submit(next)
 }
 
 final class Delegate: NSObject, UIApplicationDelegate, UNUserNotificationCenterDelegate {
@@ -50,6 +68,7 @@ final class Delegate: NSObject, UIApplicationDelegate, UNUserNotificationCenterD
             if let left, left.timeIntervalSinceNow < -60, store.prefs.lock, canLock() { nav.locked = true }
             release()
             store.wake()
+            store.openFirst()
             if let open = store.open {
                 store.unseen.remove(open)
                 if store.sessions.contains(where: { $0.sid == open && $0.unread }) { store.request("mark", ["sid": open, "unread": false]) }
@@ -58,6 +77,9 @@ final class Delegate: NSObject, UIApplicationDelegate, UNUserNotificationCenterD
             // The picture that the system takes for its list of apps says as little as the lock does.
             nav.covered = store.prefs.lock
         case .background:
+            // Drawn anew in any case, as it says when this was so.
+            store.count(leaving: true)
+            Task { await askForCounts() }
             store.visible = false
             store.voice.leave()
             left = .now

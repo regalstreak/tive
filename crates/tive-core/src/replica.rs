@@ -1908,6 +1908,20 @@ impl Replica {
         vec![Change::Status]
     }
 
+    /// Leaves the open chat closed after connecting, and says whether there was one to open.
+    pub fn put_off_open(&mut self) -> bool {
+        let before = self.outbox.len();
+        self.outbox.retain(|c| c["type"] != "open");
+        self.outbox.len() < before
+    }
+
+    /// What was put off.
+    pub fn open_again(&mut self) {
+        if self.connected && self.open.is_some() {
+            self.request_open();
+        }
+    }
+
     /// Whatever comes from the connection.
     pub fn hear(&mut self, event: Event) -> Vec<Change> {
         match event {

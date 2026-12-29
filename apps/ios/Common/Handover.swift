@@ -5,7 +5,7 @@ struct Shared: Identifiable, Equatable {
     let folder: URL, text: String, files: [URL]
     var id: String { folder.lastPathComponent }
 
-    static let group = "group." + (Bundle.main.bundleIdentifier ?? "").replacingOccurrences(of: ".Share", with: "")
+    static let group = "group." + (Bundle.main.bundleIdentifier ?? "").replacing(/\.(Share|Widget)$/, with: "")
     private static let words = "said.txt"
 
     private static var home: URL? { FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: group)?.appending(path: "Shared") }

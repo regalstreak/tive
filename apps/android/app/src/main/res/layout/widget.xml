@@ -1,0 +1,37 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/widget"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="@drawable/widget"
+    android:clipToOutline="true"
+    android:gravity="center_vertical"
+    android:orientation="vertical"
+    android:paddingHorizontal="16dp"
+    android:paddingVertical="10dp">
+    <LinearLayout
+        android:id="@+id/counts"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:baselineAligned="false"
+        android:orientation="horizontal"
+        android:visibility="gone">
+        <LinearLayout style="@style/WidgetCount">
+            <TextView android:id="@+id/needs" style="@style/WidgetNumber" />
+            <TextView android:id="@+id/needs_word" style="@style/WidgetWord" />
+        </LinearLayout>
+        <LinearLayout style="@style/WidgetCount">
+            <TextView android:id="@+id/works" style="@style/WidgetNumber" />
+            <TextView style="@style/WidgetWord" android:text="working" />
+        </LinearLayout>
+    </LinearLayout>
+    <TextView
+        android:id="@+id/at"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="4dp"
+        android:ellipsize="end"
+        android:maxLines="3"
+        android:textColor="@color/widget_soft"
+        android:textSize="12sp" />
+</LinearLayout>
