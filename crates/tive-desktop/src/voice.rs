@@ -30,7 +30,7 @@ const LONGEST: Duration = Duration::from_secs(10 * 60);
 /// Of one bar of the wave, and from one to the next.
 const BAR: (f32, f32) = (3., 5.5);
 /// The dictation of the system, which types by itself.
-const OF_SYSTEM: &str = "system";
+pub const OF_SYSTEM: &str = "system";
 
 pub struct Voice {
     /// The chat it is for, and whether it is sent without being looked at.
@@ -53,6 +53,24 @@ enum Stage {
 pub struct KeyField {
     input: Entity<TextInput>,
     _events: gpui::Subscription,
+}
+
+impl Voice {
+    /// How loud it was for so long, if it listens, and whether it is being written down.
+    pub fn hears(&self, lately: Duration) -> (Option<f32>, bool) {
+        match &self.stage {
+            Stage::Listening(mic) => {
+                let beats = (lately.as_millis() / crate::mic::BEAT.as_millis()) as usize;
+                (Some(mic.levels(beats).0.into_iter().fold(0., f32::max)), false)
+            }
+            Stage::Writing { .. } => (None, true),
+            Stage::Failed { .. } => (None, false),
+        }
+    }
+
+    pub fn has_failed(&self) -> bool {
+        matches!(self.stage, Stage::Failed { .. })
+    }
 }
 
 fn clock(time: Duration) -> String {
@@ -131,7 +149,12 @@ impl Workspace {
         cx.notify();
     }
 
-    fn finish_voice(&mut self, sends: bool, cx: &mut Context<Self>) {
+    pub fn finish_voice(&mut self, sends: bool, cx: &mut Context<Self>) {
+        // What goes into the message box is for the hands, which ends talking.
+        match &mut self.talking {
+            Some(talking) if sends => talking.talk.sent(),
+            _ => self.talking = None,
+        }
         let Some(mut voice) = self.voice.take() else { return };
         let Stage::Listening(mic) = voice.stage else {
             // It is known by then whether it is to be sent.
@@ -156,6 +179,9 @@ impl Workspace {
 
     pub fn cancel_voice(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.voice = None;
+        if self.talking.take().is_some() {
+            self.voice_aloud = None;
+        }
         self.focus_main(window, cx);
         cx.notify();
     }
@@ -184,7 +210,7 @@ impl Workspace {
         let Some(composer) = &self.composer else { return };
         let text = joined(&composer.text(), said);
         composer.set_text(if voice.sends { "" } else { &text });
-        if voice.sends {
+        if voice.sends && !text.is_empty() {
             self.send(&text, window, cx);
         }
         self.focus_main(window, cx);
@@ -229,8 +255,15 @@ impl Workspace {
         }
     }
 
+    /// Whether that is there in the place of the message box.
+    pub fn has_voice_bar(&self) -> bool {
+        self.voice.is_some() || self.talking.is_some()
+    }
+
     pub fn render_voice(&self, theme: Theme, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let voice = self.voice.as_ref().filter(|_| self.page == Page::Chat)?;
+        if self.page != Page::Chat || !self.has_voice_bar() {
+            return None;
+        }
         let at = self.composer_at;
         let round = |id: &'static str, icon: &'static str, tip: &'static str| {
             ui::icon_button(id, icon, &theme).size(px(32.)).rounded_full().hint(tip)
@@ -256,8 +289,26 @@ impl Workspace {
             .child(gpui::img(ui::bead()).absolute().inset_0().size_full())
             .child(ui::icon("arrow-up", &theme).relative().text_color(gpui::white()));
         let note = |text: String| div().flex_none().text_size(ui::words(12.5)).text_color(theme.muted).child(text);
-        let content = match &voice.stage {
-            Stage::Listening(mic) => {
+        let doing = self.talking.as_ref().map(|talking| talking.talk.doing());
+        let content = match self.voice.as_ref().map(|voice| (voice, &voice.stage)) {
+            // The agent has the word.
+            None => {
+                let now = round("talk-now", "mic", "Say something now")
+                    .glass(Glass::Quiet, 16., &theme)
+                    .on_click(cx.listener(|this, _, window, cx| this.talk_now(window, cx)));
+                vec![
+                    cancel.into_any_element(),
+                    ui::working("talk-works", &theme).into_any_element(),
+                    div()
+                        .flex_1()
+                        .text_size(ui::words(13.))
+                        .text_color(theme.muted)
+                        .child(doing.unwrap_or_default())
+                        .into_any_element(),
+                    now.into_any_element(),
+                ]
+            }
+            Some((_, Stage::Listening(mic))) => {
                 window.request_animation_frame();
                 let (levels, along) = mic.levels(400);
                 let stop = round("voice-stop", "stop", "Stop, and put it in the message (Space)")
@@ -272,7 +323,7 @@ impl Workspace {
                     send.into_any_element(),
                 ]
             }
-            Stage::Writing { since, .. } => {
+            Some((voice, Stage::Writing { since, .. })) => {
                 window.request_animation_frame();
                 let doing = if voice.sends { "Sending…" } else { "Writing…" };
                 vec![
@@ -281,7 +332,7 @@ impl Workspace {
                     note(doing.into()).pr(px(8.)).into_any_element(),
                 ]
             }
-            Stage::Failed { why, .. } => {
+            Some((_, Stage::Failed { why, .. })) => {
                 let again = ui::button("voice-again", "Try again", &theme).on_click(cx.listener(|this, _, _, cx| {
                     let Some(voice) = &mut this.voice else { return };
                     if let Stage::Failed { audio, .. } = &mut voice.stage {

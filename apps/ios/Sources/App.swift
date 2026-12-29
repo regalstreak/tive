@@ -56,8 +56,7 @@ final class Delegate: NSObject, UIApplicationDelegate, UNUserNotificationCenterD
             nav.covered = store.prefs.lock
         case .background:
             store.visible = false
-            // Nobody is listened to out of sight.
-            store.voice.finish(false)
+            store.voice.leave()
             left = .now
             store.keep()
             // What waits for an answer there is worth a notification.

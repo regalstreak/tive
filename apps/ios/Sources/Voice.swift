@@ -24,6 +24,9 @@ struct SpeechModel: Identifiable, Equatable {
 private let beat = 0.05
 /// Someone who forgot about it should not fill the phone.
 private let longest = 600.0
+/// How often it is asked what comes next in talking, as in `tive_core::talk`.
+private let talkBeat = 0.2
+private let talk = "talk"
 
 /// Dictation: while someone speaks, a wave takes the place of the message box, and then what they said is in it.
 /// The computer writes it down, so that every app does it equally well.
@@ -41,6 +44,12 @@ private let longest = 600.0
     private(set) var problem = ""
     /// The microphone was pressed before it was known what listens.
     @ObservationIgnored var isWanted = false
+    /// The user wants to talk back and forth, and the microphone is not on yet.
+    var wantsTalk = false
+    /// What goes on while they do: it listens, the agent works, or the answer is read out.
+    private(set) var talks: String?
+    @ObservationIgnored private var talking: Timer?
+    @ObservationIgnored private var talkChat: String?
 
     @ObservationIgnored private unowned let store: Store
     @ObservationIgnored private var id = ""
@@ -61,7 +70,9 @@ private let longest = 600.0
     }
 
     func start(_ nav: Navigator) {
-        guard stage == nil else { return }
+        guard stage == nil, talks == nil else { return }
+        // It takes something that can listen.
+        if !store.connected || store.speech.map({ $0.model == nil }) == true { wantsTalk = false }
         if !store.connected { store.toast = "Your computer writes down what you say, and cannot be reached"; return }
         // It says so in a moment, and then this goes on.
         guard let speech = store.speech else { isWanted = true; store.request("speech"); return }
@@ -74,7 +85,7 @@ private let longest = 600.0
         if played != nil { return listen() }
         AVAudioApplication.requestRecordPermission { given in
             DispatchQueue.main.async { [self] in
-                if given { listen() } else { store.toast = "Allow the microphone for Tive in your phone's settings" }
+                if given { listen() } else { wantsTalk = false; store.toast = "Allow the microphone for Tive in your phone's settings" }
             }
         }
     }
@@ -101,7 +112,61 @@ private let longest = 600.0
         UIApplication.shared.isIdleTimerDisabled = true
         store.feel(.step)
         store.request("speech_warm")
+        if wantsTalk { talkOn() }
         beats = Timer.scheduledTimer(withTimeInterval: beat, repeats: true) { [weak self] _ in self?.hear() }
+    }
+
+    /// Sends what was said once it is quiet, reads the answer out, and listens again.
+    private func talkOn() {
+        (wantsTalk, talkChat) = (false, store.open)
+        talks = Core.call("talk", ["step": "start"])["doing"].str
+        talking?.invalidate()
+        talking = Timer.scheduledTimer(withTimeInterval: talkBeat, repeats: true) { [weak self] _ in self?.talkNext() }
+    }
+
+    private func talkNext() {
+        // A new chat gets its name with what is said first.
+        talkChat = talkChat ?? store.open
+        if talkChat != store.open { return cancel() }
+        // It says why, and can be tried again.
+        if stage == .failed { return endTalk() }
+        let level = stage == .listening ? levels.suffix(Int(talkBeat / beat)).max() ?? 0 : nil
+        let next = Core.call("talk", ["step": "next", "level": level, "writes": stage == .writing, "speaks": store.aloud.reads == talk])
+        let doing = next["doing"].str
+        if talks != doing { talks = doing }
+        switch next["next"].str {
+        case "listen": listen()
+        case "send": finish(true)
+        case "say": store.aloud.say(next["text"].str, of: talk)
+        case "end":
+            cancel()
+            if let why = next["text"].text { store.toast = why }
+        default: break
+        }
+    }
+
+    /// The user wants to say something now, rather than hear the rest.
+    func talkNow() {
+        store.aloud.stop()
+        talks = Core.call("talk", ["step": "now"])["doing"].str
+        listen()
+    }
+
+    private func endTalk() {
+        wantsTalk = false
+        guard talks != nil else { return }
+        talks = nil
+        _ = Core.call("talk", ["step": "end"])
+        if store.aloud.reads == talk { store.aloud.stop() }
+        talking?.invalidate()
+        talking = nil
+    }
+
+    /// Nobody is listened to out of sight.
+    func leave() {
+        finish(false)
+        endTalk()
+        store.aloud.stop()
     }
 
     private func hear() {
@@ -131,6 +196,8 @@ private let longest = 600.0
         if stage == .writing { self.sends = self.sends || sends }
         guard stage == .listening else { return }
         letGo()
+        // What goes into the message box is for the hands.
+        if sends && talks != nil { _ = Core.call("talk", ["step": "sent"]) } else { endTalk() }
         self.sends = sends
         store.feel(.step)
         writeDown()
@@ -143,6 +210,11 @@ private let longest = 600.0
     }
 
     func cancel() {
+        endTalk()
+        clear()
+    }
+
+    private func clear() {
         letGo()
         (id, stage) = ("", nil)
         try? FileManager.default.removeItem(at: file)
@@ -156,7 +228,7 @@ private let longest = 600.0
             return store.feel(.no)
         }
         let goes = sends && sid == store.open, elsewhere = sid == store.open ? nil : sid
-        cancel()
+        clear()
         if let elsewhere {
             // Another chat has the message box now.
             store.prefs.keepDraft(elsewhere, joined(store.prefs.draft(elsewhere), text))
@@ -205,7 +277,11 @@ struct VoiceBar: View {
                 Text(voice.problem).type(14).lineLimit(2).frame(maxWidth: .infinity, alignment: .leading)
                 RoundButton("settings", "Dictation settings", size: 40, glyph: 18) { nav.sheet = .dictation }
                 Pill("Try again", height: 38, onTap: voice.writeDown)
-            case nil: EmptyView()
+            // The agent has the word.
+            case nil:
+                Working()
+                Text(voice.talks ?? "").type(14, .muted).frame(maxWidth: .infinity, alignment: .leading)
+                RoundButton("mic", "Say something now", size: 40, glyph: 19, onTap: voice.talkNow)
             }
         }.padding(.horizontal, 7).frame(height: 56)
     }

@@ -451,6 +451,8 @@ private struct Said: View, Equatable {
                 if !message.streaming {
                     HStack(spacing: 0) {
                         RoundButton("copy", "Copy", size: 36, glyph: 16, color: .faint) { store.copy(message.text) }
+                        let reads = store.aloud.reads == message.id
+                        RoundButton(reads ? "stop" : "volume", reads ? "Stop reading" : "Read aloud", size: 36, glyph: 16, color: .faint) { store.readAloud(message.id) }
                         RoundButton("fork", "Branch from here", size: 36, glyph: 16, color: .faint) {
                             store.branch(message.id, edit: false)
                             store.toast = "A branch: the original chat stays as it is"

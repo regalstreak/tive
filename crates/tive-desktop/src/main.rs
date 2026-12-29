@@ -66,6 +66,7 @@ mod sidebar;
 mod sound;
 mod ssh_asks;
 mod tabs;
+mod talk;
 mod terminal;
 mod theme;
 mod transcript;

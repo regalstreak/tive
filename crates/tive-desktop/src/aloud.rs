@@ -4,8 +4,6 @@ use std::io::Write as _;
 use std::process::{Child, Command, Stdio};
 
 use gpui::Context;
-use tive_core::markdown;
-use tive_proto::Role;
 
 use crate::workspace::Workspace;
 
@@ -21,6 +19,10 @@ impl Drop for Voice {
 
 /// What speaks here, which takes the text as its input: words of others never go into a command.
 fn speaker() -> Command {
+    // For tests, which must not wake whoever is there.
+    if let Some(other) = std::env::var_os("TIVE_VOICE") {
+        return Command::new(other);
+    }
     #[cfg(target_os = "macos")]
     let speaker = {
         let mut say = Command::new("/usr/bin/say");
@@ -45,7 +47,13 @@ fn speaker() -> Command {
     speaker
 }
 
-fn speak(text: String) -> std::io::Result<Voice> {
+impl Voice {
+    pub fn is_speaking(&mut self) -> bool {
+        matches!(self.0.try_wait(), Ok(None))
+    }
+}
+
+pub fn speak(text: String) -> std::io::Result<Voice> {
     let mut child = speaker().stdin(Stdio::piped()).stdout(Stdio::null()).stderr(Stdio::null()).spawn()?;
     if let Some(mut input) = child.stdin.take() {
         // Long ones are taken bit by bit.
@@ -57,13 +65,11 @@ fn speak(text: String) -> std::io::Result<Voice> {
 impl Workspace {
     /// Reads the last answer of the chat, or stops doing so.
     pub fn read_aloud(&mut self, cx: &mut Context<Self>) {
-        let speaks = self.voice_aloud.take().is_some_and(|mut voice| matches!(voice.0.try_wait(), Ok(None)));
+        let speaks = self.voice_aloud.take().is_some_and(|mut voice| voice.is_speaking());
         if speaks {
             return cx.notify();
         }
-        let messages = &self.transcript.read(cx).replica.messages;
-        let last = messages.iter().rfind(|one| one.role == Role::Assistant && !one.text.trim().is_empty());
-        let text = last.map(|one| markdown::spoken(&one.text)).unwrap_or_default();
+        let text = self.last_answer(cx).map(|(_, text)| text).unwrap_or_default();
         if text.is_empty() {
             return self.show_toast("There is no answer to read yet".into(), cx);
         }

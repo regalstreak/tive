@@ -7,6 +7,7 @@
 mod android;
 #[cfg(target_os = "ios")]
 mod apple;
+mod aloud;
 mod blocks;
 mod draw;
 mod guard;
@@ -90,6 +91,8 @@ struct State {
     /// Computers that are not looked at, and what was told of them last.
     others: Vec<others::Other>,
     others_last: Value,
+    /// The user talks with the agent, without hands.
+    talk: Option<tive_core::talk::Talk>,
     /// The app is on screen.
     is_seen: bool,
     /// When the computer last heard that the user does something here.
@@ -595,6 +598,12 @@ impl App {
                 let screen = state.screen();
                 drop(state);
                 self.tell(screen.into_iter().collect());
+            }
+            "talk" => return aloud::talk(&mut self.lock(), &call).to_string(),
+            "spoken" => {
+                let state = self.lock();
+                let message = state.replica.messages.iter().find(|message| message.id == text("message"));
+                return Value::from(message.map(|one| tive_core::markdown::spoken(&one.text))).to_string();
             }
             "terminal_text" => return Value::from(self.terminal_text()).to_string(),
             "forward" => {

@@ -24,6 +24,7 @@ Agents ask first, and can only do those marked so.
 | `previous` | Previous chat | `ctrl-shift-tab` | yes |
 | `rename` | Rename chat | `cmd-shift-r` |  |
 | `compact` | Compact conversation |  |  |
+| `talk` | Talk back and forth, or stop |  |  |
 | `aloud` | Read the last answer aloud, or stop |  |  |
 | `chat-menu` | What can be done to this chat | `shift-f10` | yes |
 

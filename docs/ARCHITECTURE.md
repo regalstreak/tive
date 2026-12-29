@@ -983,6 +983,10 @@ bridge writes it down, so there is one choice of model for all devices, and one 
   16 kHz that models want.
 - `TIVE_MIC=/file.wav` speaks for the microphone in the app for computers. A debug build on Android
   takes `files/mic.m4a`, the iPhone's simulator `Documents/mic.m4a`.
+- **Talking back and forth** (`talk.rs` in the core, action `talk`, "Talk" on phones). `Talk::next` is asked every 200 ms with how loud it
+  is, whether the agent works and what it last said, and answers with what comes next: send what was said after 1.7 s of quiet, read
+  the answer (`markdown::spoken`, at most 1,500 bytes of it) or the agent's question, listen again, or end when nobody speaks for 25 s. The
+  apps only have the ears and the voice, which is that of the system. It ends when the chat changes or a phone's app is left.
 
 ## 5o. Plugins (`plugins/` in the bridge)
 

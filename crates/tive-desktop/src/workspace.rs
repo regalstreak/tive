@@ -270,6 +270,7 @@ pub struct Workspace {
     pub speech_key: Option<crate::voice::KeyField>,
     /// Reads an answer, until it is done or this is gone.
     pub voice_aloud: Option<crate::aloud::Voice>,
+    pub talking: Option<crate::talk::Talking>,
     /// The folder of another computer being looked into.
     pub browsing: Option<Value>,
     /// The chat to start with.
@@ -463,6 +464,7 @@ impl Workspace {
             wants_voice: false,
             speech_key: None,
             voice_aloud: None,
+            talking: None,
             browsing: None,
             wanted,
             is_first: cx.windows().len() <= 1,
@@ -1303,7 +1305,7 @@ impl Workspace {
         } else if self.palette.is_some() {
             self.close_palette(window, cx);
         } else if self.close_large(cx) || self.end_quick_look(window, cx) {
-        } else if self.voice.is_some() && self.page == Page::Chat {
+        } else if self.has_voice_bar() && self.page == Page::Chat {
             self.cancel_voice(window, cx);
         } else if self.find.is_some() {
             self.close_find(window, cx);
@@ -1827,6 +1829,7 @@ impl Workspace {
             }))
             .on_action(cx.listener(|this, _: &NextWaiting, window, cx| this.next_waiting(window, cx)))
             .on_action(cx.listener(|this, _: &Dictate, window, cx| this.toggle_voice(window, cx)))
+            .on_action(cx.listener(|this, _: &crate::keys::TalkWithAgent, window, cx| this.toggle_talk(window, cx)))
             .on_action(cx.listener(|this, _: &ToggleChanges, window, cx| this.toggle_tool(Tool::Changes, window, cx)))
             .on_action(cx.listener(|this, _: &ShowFiles, window, cx| this.toggle_tool(Tool::Files, window, cx)))
             .on_action(cx.listener(|this, _: &ShowBrowser, window, cx| this.toggle_tool(Tool::Browser, window, cx)))
@@ -2066,11 +2069,11 @@ impl Render for Workspace {
             // It is always on top, so it makes room for a list in the middle.
             let covered =
                 welcome && self.palette.as_ref().is_some_and(|p| matches!(p.kind, Kind::Commands | Kind::Rename(_)));
-            composer.set_visible(has_composer && !covered && self.voice.is_none());
+            composer.set_visible(has_composer && !covered && !self.has_voice_bar());
             regains = composer.lost_keyboard();
             composer.set_return_sends(return_sends);
             composer.set_labels(&model, &thinking, access);
-            composer_height = if self.voice.is_some() { crate::voice::HEIGHT } else { composer.height(width) };
+            composer_height = if self.has_voice_bar() { crate::voice::HEIGHT } else { composer.height(width) };
             let middle = (place.h * 0.54 - composer_height / 2.).max(MARGIN);
             below = between(MARGIN, middle, welcoming);
             let top = bottom - (composer_height + below + GAP + 1.);

@@ -436,6 +436,10 @@ private fun Said(store: Store, nav: Navigator, message: Message) {
                 RoundButton("copy", "Copy", size = 36.dp, glyph = 16.dp, color = colors.faint) {
                     scope.launch { clipboard.setClipEntry(ClipEntry(ClipData.newPlainText("Tive", message.text))) }
                 }
+                val reads = store.aloud.reads == message.id
+                RoundButton(if (reads) "stop" else "volume", if (reads) "Stop reading" else "Read aloud", size = 36.dp, glyph = 16.dp, color = colors.faint) {
+                    store.readAloud(message.id)
+                }
                 RoundButton("fork", "Branch from here", size = 36.dp, glyph = 16.dp, color = colors.faint) {
                     store.branch(message.id, false)
                     store.toast = "A branch: the original chat stays as it is"

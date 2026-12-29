@@ -31,7 +31,7 @@ struct Sheets: ViewModifier {
                 case .issues: IssuesSheet().presentationDetents([.medium, .large])
                 case .prompts(let fresh): PromptsSheet(fresh: fresh).presentationDetents([.medium, .large])
                 case .folders: Folders().presentationDetents([.fraction(0.7), .large])
-                case .add: Add().presentationDetents(store.agent?.commands.isEmpty == false ? [.fraction(0.8), .large] : [.height(460)])
+                case .add: Add().presentationDetents(store.agent?.commands.isEmpty == false ? [.fraction(0.8), .large] : [.height(516)])
                 case .usage: UsageSheet().modifier(Fitted())
                 case .dictation: DictationSheet().modifier(Fitted())
                 case .chat(let session): ChatMenu(session: session).modifier(Fitted())
@@ -297,6 +297,7 @@ private struct Add: View {
                 draft.put(typed.isEmpty ? "@" : typed + " @")
                 dismiss()
             }
+            Option("Talk", "Speak, and hear the answers, without hands", icon: "volume") { store.voice.wantsTalk = true; dismiss() }
             Option("Saved prompts", icon: "star") { nav.sheet = .prompts(nil) }
             Option("Work on an issue", "From the project on GitHub", icon: "target") { nav.sheet = .issues }
             Option("Work in another folder", icon: "folder") { nav.sheet = .folders }

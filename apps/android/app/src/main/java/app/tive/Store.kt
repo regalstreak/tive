@@ -103,6 +103,7 @@ class Store(val context: Context) {
     /** Null until the computer was asked. */
     var speech by mutableStateOf<Speech?>(null)
     val voice = Voice(context, this)
+    val aloud = Aloud(context) { toast = "This phone has no voice to read with. You can choose one in its settings" }
 
     /** What the message box does with what is in it. */
     var sendDraft: () -> Unit = {}
@@ -900,6 +901,20 @@ class Store(val context: Context) {
     fun branch(message: String, edit: Boolean) = tell("branch", "message" to text(message), "edit" to JsonPrimitive(edit))
 
     /** Asks what going back to before a message would do. */
+    /** Reads an answer out, or stops doing so. */
+    fun readAloud(message: String) {
+        if (aloud.reads == message) return aloud.stop()
+        val said = json.parseToJsonElement(Native.call(call("spoken", "message" to text(message)))) as? JsonPrimitive
+        said?.contentOrNull?.let { aloud.say(it, message) }
+    }
+
+    /** What comes next while the user talks with the agent: that, a text for it, and what goes on. */
+    fun talk(step: String, level: Float? = null, writes: Boolean = false, speaks: Boolean = false): Triple<String, String?, String> {
+        val asked = call("talk", "step" to text(step), "level" to level?.let { JsonPrimitive(it) }, "writes" to JsonPrimitive(writes), "speaks" to JsonPrimitive(speaks))
+        val next = json.parseToJsonElement(Native.call(asked)) as? JsonObject ?: return Triple("end", null, "")
+        return Triple(next.text("next").orEmpty(), next.text("text"), next.text("doing").orEmpty())
+    }
+
     fun askBack(message: String) = tell("ask_back", "message" to text(message))
 
     fun goBack(message: String, chat: Boolean, files: Boolean) =

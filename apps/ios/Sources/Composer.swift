@@ -72,7 +72,7 @@ struct Composer: View {
                             .padding(EdgeInsets(top: 14, leading: 14, bottom: 0, trailing: 14))
                     }
                 }
-                if store.voice.stage != nil { VoiceBar().transition(.opacity) } else {
+                if store.voice.stage != nil || store.voice.talks != nil { VoiceBar().transition(.opacity) } else {
                 Box(tall: focused || !draft.files.isEmpty || !draft.text.isEmpty ? 1 : 0) {
                     MessageField(draft: draft, focused: $focused, corrects: store.prefs.corrects) { pictures in
                         for picture in pictures { add { outgoing("Pasted image", picture) } }
@@ -102,6 +102,7 @@ struct Composer: View {
         .animation(.glide, value: store.voice.stage)
         .onAppear { store.sendDraft = send; store.sendDraftAs = { send(whenDone: $0) } }
         .onChange(of: store.speech) { if store.speech != nil && store.voice.isWanted { store.voice.isWanted = false; store.voice.start(nav) } }
+        .onChange(of: store.voice.wantsTalk) { if store.voice.wantsTalk { store.voice.start(nav) } }
         .animation(.glide, value: focused).animation(.glide, value: draft.text.isEmpty).animation(.glide, value: draft.files.count)
         .animation(.glide, value: nav.editing?.id).animation(.glide, value: meta.queue).animation(.glide, value: store.blocks)
         // Every chat keeps what was typed in it.

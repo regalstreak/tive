@@ -236,7 +236,7 @@ fun Composer(store: Store, nav: Navigator) {
                     draft.files.toList().forEach { file -> Chip(file) { draft.files.remove(file) } }
                 }
             }
-            if (store.voice.stage != null) return@Column VoiceBar(store, nav)
+            if (store.voice.stage != null || store.voice.talks != null) return@Column VoiceBar(store, nav)
             Capsule(
                 tall, { room = it },
                 text = {

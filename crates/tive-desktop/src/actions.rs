@@ -323,7 +323,7 @@ mod tests {
         all.dedup();
         assert_eq!(all.len(), count);
         let own =
-            ["access", "voice", "type", "run", "say", "stop", "compact", "parallel", "layout", "computer", "compare"];
+            ["access", "voice", "talk", "type", "run", "say", "stop", "compact", "parallel", "layout", "computer", "compare"];
         assert!(own.iter().all(|id| !FOR_AGENTS.contains(id)));
     }
 

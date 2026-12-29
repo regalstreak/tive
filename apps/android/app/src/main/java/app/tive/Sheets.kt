@@ -240,6 +240,7 @@ private fun Add(store: Store, nav: Navigator, pickers: Pickers, close: () -> Uni
             draft.put(if (typed.isEmpty()) "@" else "$typed @")
             close()
         }
+        Option("Talk", "Speak, and hear the answers, without hands", "volume") { store.voice.wantsTalk = true; close() }
         Option("Saved prompts", if (store.prompts.isEmpty()) "To say again what you often say" else "", "star") { nav.sheet = Sheet.Prompts() }
         Option("Work on an issue", "From the project on GitHub", "target") { nav.sheet = Sheet.Issues }
         Option("Work in another folder", icon = "folder") { nav.sheet = Sheet.Folders }

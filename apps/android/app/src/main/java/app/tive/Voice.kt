@@ -92,6 +92,9 @@ data class SpeechModel(
 private const val BEAT = 50L
 /** Someone who forgot about it should not fill the phone. */
 private const val LONGEST = 10 * 60_000L
+/** How often it is asked what comes next in talking, as in `tive_core::talk`. */
+private const val TALKS = 200L
+private const val TALK = "talk"
 
 /**
  * Dictation: while someone speaks, a wave takes the place of the message box, and then what they said is in it.
@@ -114,6 +117,12 @@ class Voice(private val context: Context, private val store: Store) {
 
     /** The microphone was pressed before it was known what listens. */
     var isWanted by mutableStateOf(false)
+    /** The user wants to talk back and forth, and the microphone is not on yet. */
+    var wantsTalk by mutableStateOf(false)
+    /** What goes on while they do: it listens, the agent works, or the answer is read out. */
+    var talks by mutableStateOf<String?>(null)
+        private set
+    private var talking: Job? = null
 
     private var id = ""
     private var sid: String? = null
@@ -154,6 +163,7 @@ class Voice(private val context: Context, private val store: Store) {
         stage = Stage.Listening
         store.feel(Feel.Step)
         store.request("speech_warm")
+        if (wantsTalk) talkOn()
         beats = scope.launch {
             while (isActive) {
                 delay(BEAT)
@@ -162,6 +172,57 @@ class Voice(private val context: Context, private val store: Store) {
                 if (SystemClock.elapsedRealtime() - since > LONGEST) finish(false)
             }
         }
+    }
+
+    /** Sends what was said once it is quiet, reads the answer out, and listens again. */
+    private fun talkOn() {
+        wantsTalk = false
+        talks = store.talk("start").third
+        var chat = store.open
+        talking?.cancel()
+        talking = scope.launch {
+            while (isActive) {
+                delay(TALKS)
+                // A new chat gets its name with what is said first.
+                chat = chat ?: store.open
+                if (chat != store.open) return@launch cancel()
+                // It says why, and can be tried again.
+                if (stage == Stage.Failed) return@launch endTalk()
+                val level = if (stage == Stage.Listening) levels.takeLast((TALKS / BEAT).toInt()).maxOrNull() ?: 0f else null
+                val (next, text, doing) = store.talk("next", level, stage == Stage.Writing, store.aloud.reads == TALK)
+                talks = doing
+                when (next) {
+                    "listen" -> listen()
+                    "send" -> finish(true)
+                    "say" -> store.aloud.say(text.orEmpty(), TALK)
+                    "end" -> { cancel(); text?.let { store.toast = it }; return@launch }
+                }
+            }
+        }
+    }
+
+    /** The user wants to say something now, rather than hear the rest. */
+    fun talkNow() {
+        store.aloud.stop()
+        talks = store.talk("now").third
+        listen()
+    }
+
+    private fun endTalk() {
+        wantsTalk = false
+        if (talks == null) return
+        talks = null
+        store.talk("end")
+        if (store.aloud.reads == TALK) store.aloud.stop()
+        talking?.cancel()
+        talking = null
+    }
+
+    /** Nobody is listened to out of sight. */
+    fun leave() {
+        finish(false)
+        endTalk()
+        store.aloud.stop()
     }
 
     private fun letGo() {
@@ -177,6 +238,8 @@ class Voice(private val context: Context, private val store: Store) {
         if (stage == Stage.Writing) this.sends = this.sends || sends
         if (stage != Stage.Listening) return
         letGo()
+        // What goes into the message box is for the hands.
+        if (sends && talks != null) store.talk("sent") else endTalk()
         this.sends = sends
         store.feel(Feel.Step)
         writeDown()
@@ -197,6 +260,11 @@ class Voice(private val context: Context, private val store: Store) {
     }
 
     fun cancel() {
+        endTalk()
+        clear()
+    }
+
+    private fun clear() {
         letGo()
         id = ""
         stage = null
@@ -214,7 +282,7 @@ class Voice(private val context: Context, private val store: Store) {
         }
         val goes = sends && sid == store.open
         val elsewhere = sid.takeIf { it != store.open }
-        cancel()
+        clear()
         if (elsewhere != null) {
             // Another chat has the message box now.
             store.prefs.keepDraft(elsewhere, joined(store.prefs.draft(elsewhere), text))
@@ -252,6 +320,7 @@ fun rememberDictation(store: Store, nav: Navigator): () -> Unit {
         heard?.let { draft.put(joined(draft.text, it)) }
     }
     val asking = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { given ->
+        if (!given) store.voice.wantsTalk = false
         if (given) store.voice.listen() else store.toast = "Allow the microphone for Tive in your phone's settings"
     }
     val start = remember(store, nav) {
@@ -265,8 +334,13 @@ fun rememberDictation(store: Store, nav: Navigator): () -> Unit {
         }
         {
             val speech = store.speech
+            // Only what the computer writes down can be had without hands.
+            if (store.voice.wantsTalk && (store.prefs.ownDictation || !store.connected || speech != null && speech.model == null)) {
+                store.voice.wantsTalk = false
+                if (store.prefs.ownDictation) store.toast = "Dictation by your phone cannot do that. Choose another one in Settings"
+            }
             when {
-                store.voice.stage != null -> {}
+                store.voice.stage != null || store.voice.talks != null -> {}
                 store.prefs.ownDictation -> byPhone()
                 !store.connected -> store.toast = "Your computer writes down what you say, and cannot be reached"
                 // It says so in a moment, and then this goes on.
@@ -297,6 +371,7 @@ fun rememberDictation(store: Store, nav: Navigator): () -> Unit {
             start()
         }
     }
+    LaunchedEffect(store.voice.wantsTalk) { if (store.voice.wantsTalk) start() }
     return start
 }
 
@@ -338,7 +413,12 @@ fun VoiceBar(store: Store, nav: Navigator) {
                 RoundButton("settings", "Dictation settings", size = 40.dp, glyph = 18.dp) { nav.sheet = Sheet.Dictation }
                 Pill("Try again", height = 38.dp) { voice.writeDown() }
             }
-            null -> {}
+            // The agent has the word.
+            null -> {
+                Working()
+                Txt(voice.talks.orEmpty(), Modifier.weight(1f).semantics { liveRegion = LiveRegionMode.Polite }, size = 14.sp, color = colors.muted)
+                RoundButton("mic", "Say something now", size = 40.dp, glyph = 19.dp) { voice.talkNow() }
+            }
         }
     }
 }

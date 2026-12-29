@@ -150,8 +150,7 @@ class MainActivity : ComponentActivity() {
     override fun onStop() {
         super.onStop()
         store.visible = false
-        // Nobody is listened to out of sight.
-        store.voice.finish(false)
+        store.voice.leave()
         left = SystemClock.elapsedRealtime()
         store.keep()
         // What waits for an answer there is worth a notification.

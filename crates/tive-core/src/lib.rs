@@ -31,6 +31,7 @@ mod shaped;
 #[cfg(feature = "ssh")]
 pub mod ssh;
 pub mod stream;
+pub mod talk;
 pub mod terminal;
 mod terminal_input;
 pub mod trail;

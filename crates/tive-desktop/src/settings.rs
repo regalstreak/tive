@@ -202,6 +202,7 @@ pub const GROUPS: [(&str, &[&str]); 5] = [
             "previous",
             "rename",
             "compact",
+            "talk",
             "aloud",
             "chat-menu",
         ],

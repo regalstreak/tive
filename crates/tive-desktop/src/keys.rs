@@ -87,6 +87,7 @@ actions!(
         RenameChat,
         CompactChat,
         ReadAloud,
+        TalkWithAgent,
         AttachFiles,
         Stop,
         FocusComposer,
@@ -259,6 +260,7 @@ shortcuts! {
     "swap-down", "Swap this block with the one below", "", None, OnBlock(BlockAction::SwapDown);
     "voice", "Dictate", "cmd-shift-v", None, Dictate;
     "stop", "Stop the agent", "cmd-.", Some("stop"), Stop;
+    "talk", "Talk back and forth, or stop", "", Some("talk"), TalkWithAgent;
     "aloud", "Read the last answer aloud, or stop", "", Some("aloud"), ReadAloud;
     "compact", "Compact conversation", "", Some("compact"), CompactChat;
     "rename", "Rename chat", "cmd-shift-r", Some("name"), RenameChat;
@@ -383,7 +385,7 @@ impl Shortcut {
             "access" => "shield",
             "find" | "anywhere" => "search",
             "waiting" => "question",
-            "voice" => "mic",
+            "voice" | "talk" => "mic",
             "changes" => "changes",
             "panel" => "panel",
             "files" | "insert-path" => "folder",

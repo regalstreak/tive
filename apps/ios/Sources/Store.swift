@@ -87,6 +87,7 @@ enum Mark: Int { case blocked, working, unseen }
     /// Nil until the computer was asked.
     private(set) var speech: Speech?
     @ObservationIgnored private(set) lazy var voice = Voice(self)
+    let aloud = Aloud()
     /// What the message box does with what is in it.
     @ObservationIgnored var sendDraft: () -> Void = {}
     /// The same, but when the agent is done, or at once.
@@ -822,6 +823,12 @@ enum Mark: Int { case blocked, working, unseen }
     func compose(_ text: String) {
         let before = draft.text
         draft.put((before.isEmpty || before.last?.isWhitespace == true ? before : before + "\n") + text)
+    }
+
+    /// Reads an answer out, or stops doing so.
+    func readAloud(_ message: String) {
+        if aloud.reads == message { return aloud.stop() }
+        if let said = Core.call("spoken", ["message": message]).text { aloud.say(said, of: message) }
     }
 
     /// Something was opened on the computer, or by its command, for whoever is at this phone.
