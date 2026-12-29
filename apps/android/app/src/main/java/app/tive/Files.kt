@@ -207,7 +207,7 @@ private fun FilePage(store: Store, nav: Navigator, file: Opened) {
                     RoundButton(icon, label) { act() }
                 }
                 if (text != null && text.length < EDITABLE) {
-                    Pill("Edit", height = 36.dp) {
+                    RoundButton("edit", "Edit") {
                         before = file
                         writing = text
                     }

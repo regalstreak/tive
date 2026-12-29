@@ -914,7 +914,6 @@ class Store(val context: Context) {
 
     fun branch(message: String, edit: Boolean) = tell("branch", "message" to text(message), "edit" to JsonPrimitive(edit))
 
-    /** Asks what going back to before a message would do. */
     /** Reads an answer out, or stops doing so. */
     fun readAloud(message: String) {
         if (aloud.reads == message) return aloud.stop()
@@ -929,6 +928,7 @@ class Store(val context: Context) {
         return Triple(next.text("next").orEmpty(), next.text("text"), next.text("doing").orEmpty())
     }
 
+    /** Asks what going back to before a message would do. */
     fun askBack(message: String) = tell("ask_back", "message" to text(message))
 
     fun goBack(message: String, chat: Boolean, files: Boolean) =

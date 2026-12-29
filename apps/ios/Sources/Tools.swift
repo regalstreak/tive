@@ -65,7 +65,11 @@ struct TabStrip<Tab: Identifiable>: View {
                 tabs(room)
                 ScrollViewReader { reader in
                     ScrollView(.horizontal, showsIndicators: false) { tabs(scrolled) }
-                        .onChange(of: chosen, initial: true) { if let chosen { withAnimation(.glide) { reader.scrollTo(chosen) } } }
+                        .task(id: chosen) {
+                            // One that is new has no place yet when it is chosen.
+                            try? await Task.sleep(for: .milliseconds(60))
+                            if let chosen, !Task.isCancelled { withAnimation(.glide) { reader.scrollTo(chosen, anchor: .center) } }
+                        }
                 }
             }.animation(.glide, value: all.map(\.id)).animation(.glide, value: chosen)
             if let onNew { Icon("plus", 16, .soft).frame(width: 44, height: 40).tap("New tab", shrink: 0.9, onTap: onNew) }

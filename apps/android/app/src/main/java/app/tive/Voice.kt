@@ -95,6 +95,8 @@ private const val LONGEST = 10 * 60_000L
 /** How often it is asked what comes next in talking, as in `tive_core::talk`. */
 private const val TALKS = 200L
 private const val TALK = "talk"
+/** How long the recording that stands in for a microphone is taken to be. */
+private const val SPOKEN = 3_000L
 
 /**
  * Dictation: while someone speaks, a wave takes the place of the message box, and then what they said is in it.
@@ -167,7 +169,10 @@ class Voice(private val context: Context, private val store: Store) {
         beats = scope.launch {
             while (isActive) {
                 delay(BEAT)
-                val loudest = if (played != null) (0..9000).random() * (levels.size % 14).coerceAtMost(7) / 7 else runCatching { recorder?.maxAmplitude }.getOrNull() ?: 0
+                val loudest = if (played != null) {
+                    // Quiet when it is over, as whoever talks is.
+                    if (SystemClock.elapsedRealtime() - since < SPOKEN) (0..9000).random() * (levels.size % 14).coerceAtMost(7) / 7 else 0
+                } else runCatching { recorder?.maxAmplitude }.getOrNull() ?: 0
                 levels += shown(loudest / 32768f)
                 if (SystemClock.elapsedRealtime() - since > LONGEST) finish(false)
             }
@@ -335,11 +340,13 @@ fun rememberDictation(store: Store, nav: Navigator): () -> Unit {
         {
             val speech = store.speech
             // Only what the computer writes down can be had without hands.
-            if (store.voice.wantsTalk && (store.prefs.ownDictation || !store.connected || speech != null && (store.prefs.ownModel ?: speech.model) == null)) {
-                store.voice.wantsTalk = false
-                if (store.prefs.ownDictation) store.toast = "Dictation by your phone cannot do that. Choose another one in Settings"
-            }
+            val cannotTalk = store.voice.wantsTalk && (store.prefs.ownDictation || speech != null && (store.prefs.ownModel ?: speech.model) == null)
+            if (cannotTalk || !store.connected) store.voice.wantsTalk = false
             when {
+                cannotTalk && store.connected -> {
+                    store.toast = "Talking takes something on your computer that listens. Choose it here"
+                    nav.sheet = Sheet.Dictation
+                }
                 store.voice.stage != null || store.voice.talks != null -> {}
                 store.prefs.ownDictation -> byPhone()
                 !store.connected -> store.toast = "Your computer writes down what you say, and cannot be reached"

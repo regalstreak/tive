@@ -173,7 +173,7 @@ private struct FilePage: View {
                     let (icon, label) = save == nil ? ("download", "Save to Files") : save?.saved == nil ? ("close", "Stop saving") : ("open", "Open")
                     RoundButton(icon, label, onTap: act)
                 }
-                if let text = file.text, text.utf8.count < editable { Pill("Edit", height: 36) { before = file.modified; writing = text } }
+                if let text = file.text, text.utf8.count < editable { RoundButton("edit", "Edit") { before = file.modified; writing = text } }
                 Pill("Add", height: 36, onTap: add)
             }
         }.padding(.leading, 6).padding(.trailing, 12)

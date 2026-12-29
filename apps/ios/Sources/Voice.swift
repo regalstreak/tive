@@ -175,7 +175,8 @@ private let talk = "talk"
             // A whisper can still be seen.
             levels.append(min(max((recorder.peakPower(forChannel: 0) + 48) / 42, 0), 1))
         } else {
-            levels.append(levels.count % 14 < 2 ? 0 : .random(in: 0.2...0.95))
+            // Quiet when the recording is over, as whoever talks is.
+            levels.append(levels.count % 14 < 2 || Date.now.timeIntervalSince(since) > 3 ? 0 : .random(in: 0.2...0.95))
         }
         last = .now
         if Date.now.timeIntervalSince(since) > longest { finish(false) }
