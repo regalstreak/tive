@@ -122,11 +122,21 @@ pub fn write_private(path: &Path, body: &[u8]) -> std::io::Result<()> {
     std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
     let written = options.open(&temporary).and_then(|mut file| file.write_all(body));
     let result = written.and_then(|()| std::fs::rename(&temporary, path));
-    if result.is_err() {
+    if let Err(error) = &result {
         std::fs::remove_file(&temporary).ok();
+        if error.kind() == std::io::ErrorKind::StorageFull {
+            FULL.store(true, std::sync::atomic::Ordering::Relaxed);
+        }
     }
     result
 }
+
+/// Something could not be written since this was last asked, as there is no room for it.
+pub fn was_full() -> bool {
+    FULL.swap(false, std::sync::atomic::Ordering::Relaxed)
+}
+
+static FULL: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 #[cfg(all(test, unix))]
 mod tests {

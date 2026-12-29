@@ -64,7 +64,10 @@ fn read(path: &Path) -> Option<Value> {
 }
 
 fn is_live(lock: &Value) -> bool {
-    lock["pid"].as_i64().is_some_and(process_exists) && now_ms() - lock["heartbeatAt"].as_i64().unwrap_or(0) <= STALE_MS
+    let age = now_ms() - lock["heartbeatAt"].as_i64().unwrap_or(0);
+    // One of the future is from before the clock was put back. Its number may be
+    // that of another program by now, which would then be waited for for ever.
+    lock["pid"].as_i64().is_some_and(process_exists) && age.abs() <= STALE_MS
 }
 
 #[cfg(unix)]
@@ -92,5 +95,17 @@ pub fn process_exists(pid: i64) -> bool {
         let is_known = GetExitCodeProcess(process, &mut code) != 0;
         CloseHandle(process);
         !is_known || code == STILL_ACTIVE as u32
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_lock_by_a_wrong_clock_keeps_nobody_out() {
+        let lock = |at: i64| json!({"pid": std::process::id(), "instanceId": "x", "heartbeatAt": now_ms() + at});
+        assert!(is_live(&lock(0)) && is_live(&lock(-10_000)) && is_live(&lock(1000)));
+        assert!(!is_live(&lock(-60_000)) && !is_live(&lock(86_400_000)));
     }
 }

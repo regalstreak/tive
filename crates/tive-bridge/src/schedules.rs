@@ -97,6 +97,8 @@ pub enum Reason {
 pub struct Schedules {
     path: PathBuf,
     list: Vec<Schedule>,
+    /// When it was last looked, to notice a clock that was put back.
+    seen: DateTime<Utc>,
 }
 
 impl Schedule {
@@ -197,10 +199,12 @@ impl Schedules {
         for schedule in &mut list {
             // Never earlier than what already ran.
             let ran = schedule.last_run_at.and_then(DateTime::from_timestamp_millis).unwrap_or(caught_up);
+            // Or, by a clock that was wrong, not yet.
+            let ran = if ran > Utc::now() { caught_up } else { ran };
             schedule.due_at = schedule.next_after(caught_up.max(ran));
         }
         list.sort_by_key(|s| s.created_at);
-        Self { path, list }
+        Self { path, list, seen: Utc::now() }
     }
 
     fn save(&self) {
@@ -273,7 +277,15 @@ impl Schedules {
 
     /// Ids that should run now.
     pub fn take_due(&mut self) -> Vec<String> {
-        let now = Utc::now();
+        self.due_at(Utc::now())
+    }
+
+    fn due_at(&mut self, now: DateTime<Utc>) -> Vec<String> {
+        // The clock was put back, as after a wrong start. What was planned by the
+        // wrong one could be years away.
+        if std::mem::replace(&mut self.seen, now) - now > chrono::Duration::minutes(2) {
+            self.list.iter_mut().for_each(|schedule| schedule.due_at = None);
+        }
         let mut due = Vec::new();
         for schedule in self.list.iter_mut().filter(|s| s.enabled) {
             let Some(at) = schedule.due_at.filter(|at| *at <= now.timestamp_millis()) else {
@@ -301,7 +313,7 @@ impl Schedules {
         }
         // What happens elsewhere can happen as often as it likes.
         if reason != Reason::Due {
-            let recent = schedule.last_run_at.is_some_and(|at| now_ms() - at < MANUAL_COOLDOWN_MS);
+            let recent = schedule.last_run_at.is_some_and(|at| (0..MANUAL_COOLDOWN_MS).contains(&(now_ms() - at)));
             if recent || reason == Reason::Manual {
                 return recent.then_some("just ran, try again in a moment");
             }
@@ -349,4 +361,31 @@ fn wire(schedule: &Schedule) -> Value {
     };
     wire["nextRunAt"] = schedule.enabled.then(|| schedule.next_after(Utc::now())).flatten().into();
     wire
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_clock_that_was_wrong_does_not_stop_schedules() {
+        let path = std::env::temp_dir().join(format!("tive-schedules-{}.json", new_id()));
+        let mut schedules = Schedules::load(path.clone());
+        schedules.put(&json!({"name": "a", "prompt": "x", "cadence": "5m", "tz": "UTC"})).unwrap();
+        let now = Utc::now();
+        let later = |minutes: i64| now + chrono::Duration::minutes(minutes);
+        assert_eq!(schedules.due_at(later(6)).len(), 1);
+        // The clock says it is years later, and is then put right.
+        schedules.due_at(later(5 * 365 * 24 * 60));
+        assert!(schedules.due_at(later(7)).is_empty());
+        assert_eq!(schedules.due_at(later(13)).len(), 1, "it goes on as before");
+        // The same when it ran by the wrong clock before a restart.
+        let id = schedules.list[0].id.clone();
+        schedules.list[0].last_run_at = Some(later(5 * 365 * 24 * 60).timestamp_millis());
+        schedules.save();
+        let mut again = Schedules::load(path.clone());
+        assert!(again.refusal(&id, Reason::Manual, |_| false).is_none());
+        assert_eq!(again.due_at(now).len(), 1);
+        std::fs::remove_file(path).unwrap();
+    }
 }

@@ -84,11 +84,20 @@ const BLOCKED_MODELS: [&str; 1] = ["fable"];
 
 /// A handle for sending messages to the hub.
 #[derive(Clone)]
-pub struct Hub(mpsc::UnboundedSender<Msg>);
+pub struct Hub {
+    messages: mpsc::UnboundedSender<Msg>,
+    /// What terminals print can wait: twenty that never stop must not hold up a prompt.
+    printed: mpsc::UnboundedSender<Msg>,
+}
 
 impl Hub {
     pub fn send(&self, message: Msg) {
-        self.0.send(message).ok();
+        // The end of the holder stays behind the last that came from it.
+        let way = match message {
+            Msg::Held(_) | Msg::Holding(..) => &self.printed,
+            _ => &self.messages,
+        };
+        way.send(message).ok();
     }
 
     fn after(&self, delay: Duration, message: Msg) {
@@ -678,6 +687,8 @@ struct State {
     config: Arc<Config>,
     hub: Hub,
     instance: String,
+    /// When the user last heard that the disk is full.
+    told_full: Option<Instant>,
     lock: Lock,
     health: watch::Sender<Health>,
     sessions: HashMap<String, Session>,
@@ -805,7 +816,8 @@ pub async fn run(config: Config) -> anyhow::Result<()> {
     crate::config::private_folder(&config.state_dir)?;
     let config = Arc::new(config);
     let (sender, mut messages) = mpsc::unbounded_channel();
-    let hub = Hub(sender);
+    let (printed, mut prints) = mpsc::unbounded_channel();
+    let hub = Hub { messages: sender, printed };
     let instance = format!("{}-{}", std::process::id(), now_ms());
     let lock = Lock::acquire(&config, &instance);
     if lock.held {
@@ -861,6 +873,7 @@ pub async fn run(config: Config) -> anyhow::Result<()> {
         config: config.clone(),
         hub: hub.clone(),
         instance,
+        told_full: None,
         lock,
         health,
         sessions: HashMap::new(),
@@ -922,13 +935,14 @@ pub async fn run(config: Config) -> anyhow::Result<()> {
     let stop = stop_signal();
     tokio::pin!(stop);
     loop {
-        tokio::select! {
-            Some(message) = messages.recv() => {
-                if state.handle(message).is_break() {
-                    break;
-                }
-            }
+        let message = tokio::select! {
+            biased;
             () = &mut stop => break,
+            Some(message) = messages.recv() => message,
+            Some(message) = prints.recv() => message,
+        };
+        if state.handle(message).is_break() {
+            break;
         }
     }
     // Agents and terminals go on in the holder. But if this is the computer
@@ -936,7 +950,8 @@ pub async fn run(config: Config) -> anyhow::Result<()> {
     let busy = state.sessions.values().filter(|session| session.busy);
     busy.filter_map(|session| session.process.as_ref()).for_each(|process| process.agent.mark());
     let last = tokio::time::Instant::now() + Duration::from_millis(200);
-    while let Ok(Some(message)) = tokio::time::timeout_at(last, messages.recv()).await {
+    let mut next = async || tokio::select! { message = messages.recv() => message, message = prints.recv() => message };
+    while let Ok(Some(message)) = tokio::time::timeout_at(last, next()).await {
         if state.handle(message).is_break() {
             break;
         }
@@ -1271,6 +1286,7 @@ impl State {
                 }
                 self.publish_health();
                 self.show_secret_asks();
+                self.tell_if_full();
             }
             Msg::ScheduleTick => {
                 if self.lock.held {
@@ -1837,6 +1853,21 @@ impl State {
         }
         // A copy is as good as what it was made from.
         self.trust.has(self.worktrees.get(folder).map_or(folder, |tree| &tree.project))
+    }
+
+    /// What is not written down is gone after a restart, so the user has to know.
+    fn tell_if_full(&mut self) {
+        let is_new = self.told_full.is_none_or(|told| told.elapsed() > Duration::from_secs(10 * 60));
+        if !is_new || !crate::config::was_full() {
+            return;
+        }
+        self.told_full = Some(Instant::now());
+        let text = format!(
+            "The disk of {} is full, so nothing new is kept. Make room, or what happens now is lost after a restart.",
+            crate::config::hostname()
+        );
+        log!("{text}");
+        self.broadcast(&json!({"type": "toast", "text": text}));
     }
 
     /// Whether anything of the project may run for this chat.

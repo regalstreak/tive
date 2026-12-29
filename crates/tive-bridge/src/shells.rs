@@ -30,7 +30,7 @@ const PIECE: usize = 64 * 1024;
 /// Pieces an app may have before it says that it got them. More output waits
 /// here, where it is bounded, and not on the way to a slow phone.
 const AHEAD: u32 = 6;
-const MOST: usize = 24;
+const MOST: usize = 120;
 /// How long one that was closed goes on, for who did not mean to.
 static UNDO: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(60);
 

@@ -1023,6 +1023,11 @@ the object it was given.
 
 A failing bridge test prints that bridge's log.
 
+`tests/broken.rs` breaks things on purpose: a disk without room (on a Mac, one of its own), and files cut in half. A full disk is
+told to all apps once in ten minutes (`tell_if_full`). `scripts/numbers.sh` measures what must stay fast, with 100 chats and 50
+terminals, and fails if it is not. What terminals print has a queue of its own in the hub, behind everything else, so that
+twenty that never stop do not hold up a prompt.
+
 ## 9. Removed on 2026-12-23
 
 Not in this repository: the Node bridge with

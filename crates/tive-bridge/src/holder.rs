@@ -28,8 +28,9 @@ const PIECE: usize = 64 * 1024;
 const TERMINAL: usize = 1024 * 1024;
 /// An agent that said this much to nobody has to wait.
 const AGENT: usize = 64 * 1024 * 1024;
-/// Output of a terminal that the bridge may have and not have worked through.
-const AHEAD: u64 = 256 * 1024;
+/// Output of a terminal that the bridge may have and not have worked through. Little,
+/// as a letter typed in one waits behind that of all others.
+const AHEAD: u64 = 32 * 1024;
 /// Output may arrive this long after its program ended.
 const DRAIN: std::time::Duration = std::time::Duration::from_millis(200);
 
