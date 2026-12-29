@@ -643,6 +643,8 @@ impl Workspace {
         let tabs: Vec<_> = tabs.collect();
         let is_full = self.blocks.layout.is_zoomed();
         let is_roomy = stack.bounds.w >= 300.;
+        // The names of all tools come first; floating is in the menu of a tab as well.
+        let is_tight = is_panel && stack.bounds.w < NAMED;
         let row = group_of(&shown).filter(|_| is_panel);
         let row = row.map(|tool| self.render_within(tool, &stack.blocks, &shown, &theme, cx));
         let (zooms, floats, closes) = (shown.clone(), shown.clone(), shown);
@@ -702,7 +704,7 @@ impl Workspace {
             offers,
             page,
             small,
-            (!is_full && (is_roomy || layer.is_some())).then_some(float),
+            (!is_full && (is_roomy && !is_tight || layer.is_some())).then_some(float),
             Some(grow),
             Some(close),
         ]
