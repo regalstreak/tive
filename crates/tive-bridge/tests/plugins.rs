@@ -656,8 +656,13 @@ fn a_plugin_can_do_what_was_agreed_to_and_no_more() {
         let all = app.wait(mark, "all", |frame| frame["type"] == "plugins" && frame["id"] == "about");
         all["plugins"].as_array().unwrap().iter().find(|one| one["id"] == "held").unwrap().clone()
     };
+    // What is asked next may be answered before this is done, unless one waits for it.
     let allow = |app: &mut Client, may: Value| {
-        app.send(json!({"type": "plugin_set", "sid": sid, "plugin": "held", "allowed": true, "may": may}));
+        let mark = app.mark();
+        app.send(
+            json!({"type": "plugin_set", "id": "allow", "sid": sid, "plugin": "held", "allowed": true, "may": may}),
+        );
+        app.wait(mark, "it is set", |frame| frame["id"] == "allow");
     };
     let mut asked = 10;
     let mut call = |app: &mut Client, sid: &str, method: &str, params: Value| {

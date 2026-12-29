@@ -122,15 +122,21 @@ impl State {
         }));
         let chats = self.marks.children.iter().filter(|(_, child)| !child.closed);
         let chats = chats.filter_map(|(id, child)| Some((id, child, self.sessions.get(id)?)));
-        all.extend(chats.filter(|(_, child, _)| child.by == sid).map(|(id, child, session)| {
+        // The list of chats leaves out those that a chat started, but they are in the project as well.
+        let is_here = |session: &Session| sid.is_empty() && session.cwd.to_str().is_some_and(|cwd| Some(cwd) == here);
+        let chats = chats.filter(|(_, child, session)| child.by == sid || is_here(session));
+        all.extend(chats.map(|(id, child, session)| {
             json!({"id": id, "kind": "chat", "title": session.title().unwrap_or("New chat"), "agent": session.kind.id,
                     "state": session.state(), "by": child.by, "folder": session.cwd, "activity": session.doing().1})
         }));
         // Asked from no chat, as by a plugin or the user: those of the project, the newest first.
         if let Some(here) = here.filter(|_| sid.is_empty()) {
             let rows = self.session_list()["sessions"].take();
+            let known: std::collections::HashSet<_> = all.iter().map(|one| text_of(one, "id").to_owned()).collect();
             let rows = rows.as_array().into_iter().flatten().filter(|row| {
-                row["archived"] != true && [text_of(row, "cwd"), text_of(row, "project")].contains(&here)
+                row["archived"] != true
+                    && !known.contains(text_of(row, "sid"))
+                    && [text_of(row, "cwd"), text_of(row, "project")].contains(&here)
             });
             all.extend(rows.take(MOST_CHATS).map(|row| {
                 let id = text_of(row, "sid");
