@@ -143,6 +143,17 @@ fn pids() -> Vec<u32> {
     all
 }
 
+/// What we start from now on does not get our own pipes. Whoever reads from them would otherwise wait
+/// until that ends as well, and not only we.
+pub fn keep_pipes() {
+    use windows_sys::Win32::Foundation::{HANDLE_FLAG_INHERIT, SetHandleInformation};
+    use windows_sys::Win32::System::Console::{GetStdHandle, STD_ERROR_HANDLE, STD_INPUT_HANDLE, STD_OUTPUT_HANDLE};
+    for which in [STD_INPUT_HANDLE, STD_OUTPUT_HANDLE, STD_ERROR_HANDLE] {
+        // SAFETY: both take any handle, also none, and only change whether it is passed on.
+        unsafe { SetHandleInformation(GetStdHandle(which), HANDLE_FLAG_INHERIT, 0) };
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

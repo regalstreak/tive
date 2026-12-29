@@ -150,7 +150,10 @@ fn start(state: &Path) -> anyhow::Result<()> {
         });
     }
     #[cfg(windows)]
-    std::os::windows::process::CommandExt::creation_flags(&mut command, 0x0000_0008 | 0x0000_0200);
+    {
+        crate::windows::keep_pipes();
+        std::os::windows::process::CommandExt::creation_flags(&mut command, 0x0000_0008 | 0x0000_0200);
+    }
     command.spawn().map(drop).context("Tive does not start")
 }
 
