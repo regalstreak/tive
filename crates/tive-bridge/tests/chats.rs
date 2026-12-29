@@ -98,6 +98,11 @@ fn whoever_takes_it_gets_only_what_changed_in_the_list() {
         app.wait(from.0, "the chat", |f| has(&f["sessions"], &sid) || has(&f["rows"], &sid));
         made.push(sid);
     }
+    // What the other chats still have to tell would come along with it, however slow this computer is.
+    let mut heard = usize::MAX;
+    while std::mem::replace(&mut heard, app.mark()) != heard {
+        app.listen(Duration::from_secs(1));
+    }
     let from = app.mark();
     app.send(json!({"type": "mark", "sid": made[0], "pinned": true}));
     let told = app.wait(from, "the row", |f| f["type"] == "rows" && has(&f["rows"], &made[0]));
