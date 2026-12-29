@@ -26,8 +26,12 @@ methods agents can call. There they are drawn like a terminal, and only on a Mac
 - **Agents use a plugin by its methods** (`tive block call board add '{..}'`), with data in and
   data out; never by looking at a picture of it.
 - **Rows of long lists are asked for when they come into sight**, so 150,000 are as quick as ten.
-- **Trust.** A plugin can do what its user can. One that was not there before says who made it and
-  what runs, and waits until the user allows it. Those of a project (`.tive/plugins`) can only be
+- **Trust.** A plugin says what it may do (`may`), or can do what its user can. One that was not there before says
+  who made it and what it may do, and waits until the user allows it; so does one that wants more than before (`Settings::granted`).
+  Tive refuses the rest of its wishes (`may::refuses`; what is not in that list needs a plugin that may do everything), and the
+  system refuses its program files and network: `sandbox-exec` with `may.sb` on a Mac, `bwrap` on Linux. Where neither works,
+  as on Windows, the user is told that it cannot be held. A program cannot be given more while it runs, so one that may
+  reach the files of its projects starts again when it is opened in another. Those of a project (`.tive/plugins`) can only be
   allowed in a trusted folder, and agents with limits have to ask before they change one (`RUNS`).
 
 ## Blocks on the desktop
@@ -120,7 +124,7 @@ written down nor undone. What is about one screen only (`screen` and `when` of p
 `parts.rs` says what is wrong with a tree: unknown parts and colours, things to press without a name, words too small or in the
 colour of what they lie on, too many shapes. `health.rs` measures how long it takes until something is drawn after a click, how large
 a view is, how often it draws, and its memory; a program over 1.5 GB is ended. `tive block check` opens all views unseen and fails
-if anything is wrong. This is not a wall: a plugin still can do what its user can, which is why it is asked for first.
+if anything is wrong. What it may do is held by `may.rs`.
 
 ## Drawings, and blocks that lie in others
 

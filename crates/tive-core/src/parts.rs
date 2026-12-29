@@ -50,8 +50,24 @@ pub struct Plugin {
     pub views: Vec<PluginView>,
     pub opens: Vec<String>,
     pub commands: Vec<PluginCommand>,
+    /// What it wants to do, by name, which goes back to the bridge with the user's yes.
+    pub may: Option<Vec<String>>,
+    /// The same in words.
+    pub asks: String,
     /// It is in the folder of the user already. Only of those one can get.
     pub there: bool,
+}
+
+impl Plugin {
+    /// The user's yes, to what they were shown.
+    pub fn allowed(&self) -> Value {
+        json!({"type": "plugin_set", "plugin": self.id, "allowed": true, "may": self.may})
+    }
+
+    /// What it may do, for the user to read. A bridge from before does not say.
+    pub fn asks(&self) -> &str {
+        if self.asks.is_empty() { "It can do all that you can." } else { &self.asks }
+    }
 }
 
 /// A view of a plugin that is open, whether someone looks at it or not.

@@ -13,6 +13,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonPrimitive
 
 /** Views of plugins, and what there is to open. */
@@ -81,7 +82,7 @@ fun PluginRow(icon: String, title: String, detail: String, modifier: Modifier = 
     Box(Modifier.size(42.dp).lit(Lit.Button, RoundedCornerShape(13.dp)), Alignment.Center) { Icon(icon.ifEmpty { "puzzle" }, size = 20.dp, color = colors.text) }
     Column(Modifier.weight(1f)) {
         Txt(title, size = 16.sp, weight = FontWeight.Medium, lines = 1)
-        if (detail.isNotEmpty()) Txt(detail, size = 13.5.sp, color = colors.muted, lines = 3)
+        if (detail.isNotEmpty()) Txt(detail, size = 13.5.sp, color = colors.muted, lines = 6)
     }
     end()
 }
@@ -104,8 +105,8 @@ private fun Launcher(store: Store, nav: Navigator) {
         items(asking, { "asks ${it.id}" }) { plugin ->
             if (plugin.state == "new") {
                 val by = if (plugin.by.isEmpty()) "" else " By ${plugin.by}."
-                PluginRow(plugin.icon, plugin.name, "${plugin.description.trimEnd('.')}.$by It can do all that you can on your computer.") {
-                    Pill("Allow", primary = true, height = 38.dp) { store.request("plugin_set", "plugin" to JsonPrimitive(plugin.id), "allowed" to JsonPrimitive(true)) }
+                PluginRow(plugin.icon, plugin.name, "${plugin.asks}$by ${plugin.description}") {
+                    Pill("Allow", primary = true, height = 38.dp) { store.request("plugin_set", "plugin" to JsonPrimitive(plugin.id), "allowed" to JsonPrimitive(true), "may" to (plugin.may ?: JsonNull)) }
                 }
             } else PluginRow(plugin.icon, plugin.name, plugin.problem.orEmpty()) {
                 Pill("Fix", height = 38.dp) {

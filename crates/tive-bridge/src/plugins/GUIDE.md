@@ -29,7 +29,7 @@ it is on screen right now: narrow while a phone or a narrow panel has it open, a
 `plugin.json`
 
     {"name": "Todo", "description": "What is left to do in this project", "icon": "check-circle",
-     "by": "Ada", "run": "main.ts",
+     "by": "Ada", "run": "main.ts", "may": ["agents"],
      "methods": [
        {"name": "add", "description": "Adds something to do", "params": {"title": "what it is"}},
        {"name": "list", "description": "All there is to do", "reads": true}]}
@@ -86,10 +86,30 @@ leave out arguments they do not need.
 | `opens` | `["csv", "tsv"]`: files it can show. A view `file`, or else the first, is opened with `params.path` |
 | `methods` | `[{"name", "description", "params": {"name": "what it is"}, "reads": true}]`. Only those named here can be called, by agents and by other plugins. `params` is for them to read, and is not checked. With `reads`, agents need not ask before |
 | `commands` | `[{"method": "refresh", "title": "Refresh the board", "icon"}]`: for the search of the app |
+| `may` | What it may do, as the next part says. `[]` for one that only shows things |
 | `background` | `true` if it has to go on while nobody looks. Otherwise it ends a minute and a half after |
 
 Its folder is its name: small letters, digits and `-`. In `~/.tivecode/plugins` it is there for every
 project, in `.tive/plugins` of a project for whoever works on that.
+
+## What it may do
+
+The user reads it before they agree, so ask for little: a plugin that wants nothing is allowed without a thought.
+
+| `"may": [..]` | |
+|---|---|
+| `project` | Read and change the files of the projects it is opened in |
+| `files` | The same with all files of the user |
+| `network` | Use the internet and the network, `view.openLink` |
+| `terminals` | `view.run`, and typing into terminals: whoever may do that may do everything |
+| `agents` | `view.agent`, and telling chats something |
+| `blocks` | `view.blocks`, `view.follow` and what `view.tive` can do with blocks: see, open, name and close them |
+| `others` | `view.call` and views of other plugins |
+
+It is held to that, with whatever it starts: the rest is refused, by Tive and on a Mac and most Linux computers by the system
+(`EPERM`, or a file that is not there). It always reads its own folder and the system, and has `tive.data` and `os.tmpdir()` to write to;
+its environment has no keys of the user. **Without `may` it can do all that the user can**, and that is what they are told. Some things
+need that: programs with sign-ins of their own such as `gh`, Docker, the clipboard, other apps. If it wants more than before, the user is asked again.
 
 ## A view
 

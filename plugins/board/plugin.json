@@ -4,6 +4,7 @@
   "icon": "board",
   "by": "Tive",
   "version": "1.0",
+  "may": ["project", "agents"],
   "run": "main.ts",
   "views": [{ "name": "main", "title": "Board", "icon": "board", "single": true }],
   "methods": [

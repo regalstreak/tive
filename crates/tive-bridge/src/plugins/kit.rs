@@ -134,7 +134,7 @@ pub fn new(folder: &Path, name: &str, python: bool, kit: &Path) -> Result<PathBu
     let place = folder.join(&id);
     ensure!(!place.exists(), "{} is there already", place.display());
     let file = if python { "main.py" } else { "main.ts" };
-    let manifest = json!({"name": name.trim(), "description": "", "icon": "puzzle", "version": "0.1", "run": file,
+    let manifest = json!({"name": name.trim(), "description": "", "icon": "puzzle", "version": "0.1", "run": file, "may": [],
         "methods": [{"name": "count", "description": "How often it was pressed", "reads": true}]});
     let manifest = serde_json::to_string_pretty(&manifest)?;
     let main =

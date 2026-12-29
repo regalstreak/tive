@@ -6,6 +6,7 @@ use std::time::{Duration, Instant};
 use gpui::{Context, Div, Stateful, Window, prelude::*};
 use serde_json::json;
 use tive_core::layout::{Side, Spot};
+use tive_core::parts::Plugin;
 
 use crate::blocks::Block;
 use crate::palette::{Choice, Item, Kind};
@@ -115,7 +116,7 @@ impl Workspace {
             match &*kind.state {
                 "new" => {
                     let by = if kind.by.is_empty() { String::new() } else { format!(" By {}.", kind.by) };
-                    let detail = format!("New.{by} It can do all that you can. {}", kind.description);
+                    let detail = format!("New. {}{by} {}", kind.asks(), kind.description);
                     all.push(item(format!("Allow {}", kind.name), detail, icon, Offer::Allow(kind.id.clone())));
                 }
                 "broken" => {
@@ -175,7 +176,9 @@ impl Workspace {
             },
             Offer::Allow(kind) => {
                 self.offered.awaited = Some((kind.clone(), Instant::now()));
-                self.request(json!({"type": "plugin_set", "plugin": kind, "allowed": true}), cx);
+                let replica = &self.transcript.read(cx).replica;
+                let yes = replica.plugins.iter().find(|one| one.id == kind).map(Plugin::allowed);
+                yes.into_iter().for_each(|yes| self.request(yes, cx));
             }
             Offer::Get(kind) => {
                 self.offered.awaited = Some((kind.clone(), Instant::now()));

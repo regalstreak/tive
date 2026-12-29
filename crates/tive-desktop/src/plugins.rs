@@ -390,7 +390,7 @@ impl Workspace {
             .child(div().truncate().font_weight(FontWeight::MEDIUM).text_color(theme.text).child(title))
             .child(
                 div()
-                    .line_clamp(2)
+                    .line_clamp(4)
                     .text_size(ui::words(12.))
                     .line_height(ui::words(16.))
                     .text_color(theme.muted)
@@ -482,9 +482,11 @@ impl Workspace {
         let (detail, button) = if plugin.state == "new" {
             let by = if plugin.by.is_empty() { String::new() } else { format!(" By {}.", plugin.by) };
             let place = plugin.folder.as_deref().map(crate::palette::short_path).unwrap_or_default();
+            let yes = plugin.allowed();
             let allow = ui::primary(SharedString::from(format!("allow {id}")), "Allow", theme)
-                .on_click(cx.listener(move |this, _, _, cx| this.set_plugin(&id, json!({"allowed": true}), cx)));
-            (format!("{}.{by} It can do all that you can. In {place}", plugin.description.trim_end_matches('.')), allow)
+                .on_click(cx.listener(move |this, _, _, cx| this.request(yes.clone(), cx)));
+            // What it may do comes first, whatever it says of itself.
+            (format!("{}{by} {}. In {place}", plugin.asks(), plugin.description.trim_end_matches('.')), allow)
         } else {
             let why = plugin.problem.clone().unwrap_or_default();
             let asked = format!("Fix the Tive block “{id}”: {why}");
@@ -518,14 +520,12 @@ impl Workspace {
         let small = |what: &str, label: &'static str| {
             ui::button(named(what), label, &theme).h(ui::row(24.)).text_size(ui::words(12.))
         };
-        let is_on = plugin.state == "on";
+        let (is_on, yes) = (plugin.state == "on", plugin.allowed());
         let toggled = id.clone();
         let control = match &*plugin.state {
             "new" => {
                 let allow = small("allow", "Allow");
-                allow.on_click(
-                    cx.listener(move |this, _, _, cx| this.set_plugin(&toggled, json!({"allowed": true}), cx)),
-                )
+                allow.on_click(cx.listener(move |this, _, _, cx| this.request(yes.clone(), cx)))
             }
             _ => ui::toggle(named("on"), is_on, &theme)
                 .aria_label(format!("{} is on", plugin.name))
@@ -569,6 +569,7 @@ impl Workspace {
             div().flex().items_center().gap(px(10.)).child(words).child(toggle)
         });
         let problem = plugin.problem.clone().map(|why| div().line_clamp(5).text_color(theme.removed).child(why));
+        let asks = plugin.folder.is_some().then(|| div().child(plugin.asks().to_owned()));
         let has_more = remove.is_some() || place.is_some() || files.is_some() || problem.is_some();
         let where_from = match &*plugin.place {
             "project" => {
@@ -588,6 +589,7 @@ impl Workspace {
             .gap(px(8.))
             .text_size(ui::words(12.))
             .text_color(theme.muted)
+            .children(asks)
             .children(problem)
             .children(files)
             .child(div().flex().gap(px(6.)).children(place).children(remove));

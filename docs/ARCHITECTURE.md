@@ -985,6 +985,9 @@ author needs. What matters elsewhere:
   (`tive-bridge plugin files`), which speak the same protocol.
 - **The first run is asked for**, by the folder it is in, and agents with limits have to ask before
   they change a plugin (`RUNS`).
+- **What it may do** it says in `plugin.json` (`may`), and is held to by `may.rs`: `wish` refuses the rest, and the
+  system keeps its program from files and the network (`sandbox-exec`, `bwrap`; not on Windows, which the user is told).
+  A new wish of a plugin (`wish`) or method of the API needs a line there, or only those that may do everything have it.
 
 ## 5e. An answer as it is written (`stream.rs` in `tive-core`)
 

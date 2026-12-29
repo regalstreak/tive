@@ -209,8 +209,12 @@ fn seatbelt(start: Start, may: &[String], places: &Places) -> Start {
             (allow network-outbound (remote ip) (literal \"/private/var/run/mDNSResponder\"))\n";
     }
     if has("files") {
-        rules +=
-            "(allow file-read* file-write* (subpath \"/Users\") (subpath \"/Volumes\") (subpath \"/private/tmp\"))\n";
+        rules += "(allow file-read* file-write* (subpath \"/Users\") (subpath \"/Volumes\") (subpath \"/private/tmp\") \
+            (subpath \"/private/var/folders\"))\n";
+    }
+    if has("files") || has("project") {
+        // To hear when a file changes. Of other folders it tells names, so nobody else gets it.
+        rules += "(allow mach-lookup (global-name \"com.apple.FSEvents\"))\n";
     }
     if has("project") {
         let projects = below(&mut places.projects.iter().map(|project| real(project)));
@@ -253,7 +257,11 @@ fn bubble(start: Start, may: &[String], places: &Places) -> Start {
         add("--tmpfs", empty);
     }
     if has("files") {
-        add("--bind", &user);
+        for all in
+            [Path::new("/home"), Path::new("/mnt"), Path::new("/media"), &user].into_iter().filter(|path| path.is_dir())
+        {
+            add("--bind", all);
+        }
     } else {
         for homes in [Path::new("/home"), Path::new("/root"), &user].into_iter().filter(|path| path.is_dir()) {
             add("--tmpfs", homes);
@@ -265,7 +273,8 @@ fn bubble(start: Start, may: &[String], places: &Places) -> Start {
     for name in [".gitconfig", ".config/git"] {
         add("--ro-bind-try", &user.join(name));
     }
-    if has("project") {
+    // `/tmp` stays empty, as sockets of other programs lie there, but not for a project in it.
+    if has("project") || has("files") {
         for project in places.projects.iter().map(|project| real(project)) {
             add("--bind", &project);
             for name in [".tive/plugins", ".git/hooks", ".git/config"] {

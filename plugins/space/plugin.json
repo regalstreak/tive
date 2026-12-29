@@ -4,6 +4,7 @@
   "icon": "pie",
   "by": "Tive",
   "version": "1.0",
+  "may": ["files"],
   "run": "main.py",
   "views": [{ "name": "main", "title": "Space", "icon": "pie", "single": true }],
   "methods": [

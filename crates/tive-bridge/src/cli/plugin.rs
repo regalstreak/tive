@@ -42,7 +42,7 @@ pub async fn run(mut bridge: Bridge, mut words: Words, out: &Out) -> anyhow::Res
                 let id = text("id");
                 let state = match &*text("state") {
                     "on" => String::new(),
-                    "new" => " (the user has not allowed it yet)".into(),
+                    "new" => format!(" (the user has not allowed it yet. {})", text("asks")),
                     "broken" => format!(" (does not work: {})", text("problem")),
                     state => format!(" ({state})"),
                 };

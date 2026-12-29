@@ -4,6 +4,7 @@
   "icon": "file-database",
   "by": "Tive",
   "version": "1.0",
+  "may": ["files"],
   "run": "main.ts",
   "views": [{ "name": "file", "title": "Database", "icon": "file-database", "hidden": true }],
   "opens": ["sqlite", "sqlite3", "db", "db3"],

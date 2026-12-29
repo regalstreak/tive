@@ -427,6 +427,8 @@ data class Plugin(
     /** `on`, `off`, `new` until the user allows it, or `broken`. */
     val state: String = "",
     val folder: String? = null, val project: String? = null, val problem: String? = null, val views: List<PluginKind> = emptyList(),
+    /** What it may do: in words, and as it goes back with the user's yes. */
+    val asks: String = "It can do all that you can.", val may: JsonElement? = null,
 )
 
 /** What such a page looks like now, and the size it has for itself. */

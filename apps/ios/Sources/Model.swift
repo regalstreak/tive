@@ -430,11 +430,21 @@ struct Plugin: Identifiable {
     struct Kind { let name: String, title: String, icon: String, hidden: Bool }
     /// `state`: `on`, `off`, `new` until the user allows it, or `broken`.
     let id: String, name: String, description: String, icon: String, by: String, state: String, folder: String?, project: String?, problem: String?, views: [Kind]
+    /// What it may do: in words, and as it goes back with the user's yes.
+    let asks: String, may: [String]?
 
     init(_ j: J) {
         id = j["id"].str; name = j["name"].str; description = j["description"].str; icon = j["icon"].str; by = j["by"].str; state = j["state"].str
         folder = j["folder"].text; project = j["project"].text; problem = j["problem"].text
         views = j["views"].list.map { Kind(name: $0["name"].str, title: $0["title"].str, icon: $0["icon"].str, hidden: $0["hidden"].flag) }
+        asks = j["asks"].text ?? "It can do all that you can."
+        may = (j["may"].any as? [Any])?.compactMap { $0 as? String }
+    }
+
+    var allowed: [String: Any] {
+        var yes: [String: Any] = ["plugin": id, "allowed": true]
+        if let may { yes["may"] = may }
+        return yes
     }
 }
 
