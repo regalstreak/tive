@@ -804,6 +804,15 @@ pub struct Device {
     pub rights: String,
 }
 
+/// Something that macOS allows the bridge, and what runs in it, or not.
+#[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq)]
+#[serde(default)]
+pub struct Permit {
+    pub what: String,
+    /// Nothing if nobody asked yet.
+    pub allowed: Option<bool>,
+}
+
 /// How the bridge writes down what is said.
 #[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq)]
 #[serde(rename_all = "camelCase", default)]
@@ -1306,6 +1315,7 @@ pub struct Replica {
     /// None until it was asked for.
     pub speech: Option<Speech>,
     pub devices: Vec<Device>,
+    pub permits: Vec<Permit>,
     /// What a phone has to scan, while one is being paired.
     pub pairing: Option<String>,
     pub schedules: Vec<Schedule>,
@@ -1939,6 +1949,10 @@ impl Replica {
             "kit" => {
                 self.kit = Some(parse(&frame));
                 vec![Change::Kit]
+            }
+            "permits" => {
+                self.permits = parse(&frame["permits"]);
+                vec![Change::Status]
             }
             "report" => vec![Change::Report(parse(&frame["text"]))],
             "saved_tabs" => {

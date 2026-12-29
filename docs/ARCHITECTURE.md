@@ -1059,6 +1059,10 @@ looked at. Columns under 300 points make way for a while.
   `tive device let`. It is then held to a list of commands like an app of others, gets no ports, and it is cut off and comes
   back when that changes. Whoever may only look, or only chat, sees files of projects alone (`is_of_a_project`): the bridge's own key is
   a file as well.
+- **What macOS allows** (`permits.rs`) is asked about in the name of the bridge, for all that runs in it. `build.rs` puts an `Info.plist` with
+  the reasons into the program: without one, macOS ends whatever wants the microphone or the calendar. Settings > Bridge shows how
+  each stands. macOS keeps an answer over an update only for a program signed with a certificate (`packaging/mac.entitlements`); one
+  built here is asked about again.
 - **What an agent may do** is decided for every command: `tests/cli.rs` has the lists (looks, asks, refused), and fails for a
   command that is in none of them. `SECURITY.md` says what Tive holds against, and what not.
 - **Later computers.** iroh agrees on keys with X25519 and ML-KEM-768 at once (`tls-ring-ml-kem`), so that what someone writes down

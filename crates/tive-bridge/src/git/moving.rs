@@ -135,7 +135,8 @@ mod tests {
         let copy = root.join("copy");
         known.add_worktree(&copy, "tive/copy").unwrap();
         Repo::find(&copy).unwrap().settle().unwrap();
-        assert_eq!(std::fs::read_to_string(copy.join("a.txt")).unwrap(), "changed\n");
+        // Git on Windows ends lines the way of Windows, unless told not to.
+        assert_eq!(std::fs::read_to_string(copy.join("a.txt")).unwrap().replace("\r\n", "\n"), "changed\n");
         assert_eq!(git(&copy, &["status", "--short"]), status);
         assert_eq!(std::fs::read_to_string(there.join("a.txt")).unwrap(), "someone works here\n");
         assert!(Repo::find(&made("other")).unwrap().takes(&bundle).unwrap_err().contains("another project"));

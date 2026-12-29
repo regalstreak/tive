@@ -52,7 +52,6 @@ cat > "$app/Contents/Info.plist" <<PLIST
   <key>NSSupportsAutomaticGraphicsSwitching</key><true/>
   <!-- The browser shows pages being made, which rarely have a certificate. -->
   <key>NSCameraUsageDescription</key><string>A page in the browser asks for the camera.</string>
-  <key>NSCameraUsageDescription</key><string>A page in the browser asks for the camera.</string>
   <key>NSMicrophoneUsageDescription</key><string>A page in the browser, or dictation, asks for the microphone.</string>
   <key>NSAppTransportSecurity</key><dict>
     <key>NSAllowsLocalNetworking</key><true/>
@@ -64,8 +63,8 @@ PLIST
 identity="${TIVE_SIGN_IDENTITY:--}"
 options=()
 # Notarization wants both; a signature for this machine only can have neither.
-[ "$identity" = "-" ] || options=(--options runtime --timestamp)
-codesign --force ${options[@]+"${options[@]}"} --sign "$identity" "$app/Contents/MacOS/tive-bridge"
+[ "$identity" = "-" ] || options=(--options runtime --timestamp --entitlements packaging/mac.entitlements)
+codesign --force ${options[@]+"${options[@]}"} --identifier com.tivecode.bridge --sign "$identity" "$app/Contents/MacOS/tive-bridge"
 codesign --force ${options[@]+"${options[@]}"} --sign "$identity" "$app"
 
 if [ "${1:-}" = "--release" ]; then

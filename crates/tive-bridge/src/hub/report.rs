@@ -73,6 +73,10 @@ impl State {
             )
             .ok();
         }
+        for (what, allowed) in crate::permits::all().into_iter().skip(1) {
+            let may = allowed.map_or("not asked yet", |allowed| if allowed { "allowed" } else { "not allowed" });
+            writeln!(said, "macOS, {what}: {may}").ok();
+        }
         said.push_str("\nAgents\n");
         for kind in translate::KINDS {
             let how = match (self.programs.get(kind.id), self.catalogs.get(kind.id).and_then(|c| c.problem.as_ref())) {

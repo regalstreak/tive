@@ -333,6 +333,9 @@ impl Workspace {
                     if tab == SettingsTab::Terminal {
                         this.request(serde_json::json!({"type": "returns"}), cx);
                     }
+                    if tab == SettingsTab::Bridge {
+                        this.request(serde_json::json!({"type": "permits"}), cx);
+                    }
                     if tab == SettingsTab::Devices {
                         this.request(serde_json::json!({"type": "devices"}), cx);
                         this.request(serde_json::json!({"type": "guests"}), cx);
@@ -1471,26 +1474,68 @@ impl Workspace {
             )
             .into_any_element(),
         ];
-        // It is the bridge that macOS asks about, as all agents and terminals are its own.
-        let protected = (cfg!(target_os = "macos") && self.is_our_bridge()).then(|| {
-            ui::setting(
-                "Files that macOS protects",
-                Some("It asks about Desktop, Documents, Downloads and other disks one by one. To be asked no more, add tive-bridge, which this shows, to the list that opens".into()),
-                ui::button("full-disk", "Open", &theme).on_click(|_, _, cx| {
-                    let program = crate::service::Service::of_this_mac().program();
-                    std::process::Command::new("open").arg("-R").arg(program).spawn().ok();
-                    cx.open_url("x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles");
-                }),
-                &theme,
-            )
-            .into_any_element()
-        });
-        let rows = rows.into_iter().chain(protected);
         ui::page("Bridge", &theme)
             .child(div().mt(px(-8.)).mb(px(14.)).text_color(theme.muted).child(tr(
                 "The helper that runs your agents, also while this window is closed. It starts with your computer.",
             )))
             .child(ui::card(rows, &theme))
+            .children(self.render_permits(theme, cx))
+    }
+
+    /// What macOS lets the bridge do, as all agents and terminals are its own.
+    fn render_permits(&self, theme: Theme, cx: &Context<Self>) -> Option<gpui::Div> {
+        let permits = &self.transcript.read(cx).replica.permits;
+        if permits.is_empty() || !self.is_here() {
+            return None;
+        }
+        let rows = permits.iter().filter_map(|permit| {
+            let (name, about, pane) = match &*permit.what {
+                "files" => (
+                    "All files",
+                    "Without it, macOS asks about Desktop, Documents, Downloads and other disks one by one",
+                    "AllFiles",
+                ),
+                "accessibility" => (
+                    "Control of this Mac",
+                    "For what clicks and types in other apps, such as tools that test one",
+                    "Accessibility",
+                ),
+                "screen" => {
+                    ("Pictures of the screen", "For agents and programs that look at other apps", "ScreenCapture")
+                }
+                "microphone" => {
+                    ("Microphone", "For programs in a terminal; dictation is asked for by itself", "Microphone")
+                }
+                "camera" => ("Camera", "For programs in a terminal", "Camera"),
+                _ => return None,
+            };
+            let state = match permit.allowed {
+                Some(true) => "Allowed",
+                Some(false) => "Not allowed",
+                None => "Asks when needed",
+            };
+            // The user drags the program in, or turns it on where it is listed already.
+            let shows_program = permit.allowed == Some(false) && !matches!(&*permit.what, "microphone" | "camera");
+            let open = ui::button(gpui::ElementId::Name(format!("permit {pane}").into()), "Open", &theme).on_click(
+                move |_, _, cx| {
+                    if shows_program {
+                        let program = crate::service::Service::of_this_mac().program();
+                        std::process::Command::new("open").arg("-R").arg(program).spawn().ok();
+                    }
+                    cx.open_url(&format!("x-apple.systempreferences:com.apple.preference.security?Privacy_{pane}"));
+                },
+            );
+            let color = if permit.allowed == Some(true) { theme.added } else { theme.muted };
+            let control =
+                div().flex().items_center().gap(px(10.)).child(div().text_color(color).child(tr(state))).child(open);
+            Some(ui::setting(name, Some(about.into()), control, &theme).into_any_element())
+        });
+        let rows: Vec<_> = rows.collect();
+        Some(div().child(ui::section("What macOS allows agents and terminals", &theme)).child(ui::card(rows, &theme)).child(
+            div().mt(px(8.)).text_size(ui::words(12.)).text_color(theme.muted).child(tr(
+                "To allow something, turn on tive-bridge in the list that opens, or drag it there from the folder that opens beside it.",
+            )),
+        ))
     }
 
     fn choose_accent(accent: usize, cx: &mut Context<Self>) {
