@@ -401,7 +401,11 @@ impl Shells {
         }
         let id = uuid::Uuid::new_v4().to_string();
         let Some(line) = command["run"].as_str().filter(|line| !line.trim().is_empty()) else {
-            return self.run(&id, &shell(), folder, command);
+            self.run(&id, &shell(), folder, command)?;
+            if let Some(name) = command["name"].as_str() {
+                self.rename(&id, name);
+            }
+            return Ok(id);
         };
         if self.all.len() >= MOST {
             // One that is over makes room.
@@ -738,6 +742,11 @@ impl Shells {
 
     pub fn has_ports(&self) -> bool {
         self.all.values().any(|shell| !shell.ports.is_empty())
+    }
+
+    /// The project one belongs to, also if it was closed a moment ago.
+    pub fn project_of(&self, id: &str) -> Option<PathBuf> {
+        self.all.get(id).map(|shell| shell.folder.clone())
     }
 
     /// Where the shell of one is now.

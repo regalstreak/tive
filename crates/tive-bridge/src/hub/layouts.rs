@@ -4,7 +4,7 @@
 //! that goes up with it: an app sends the number it last saw, and a change built
 //! on an old one is answered with the current layout instead of being applied.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
@@ -44,6 +44,11 @@ impl Layouts {
 
     pub fn get(&self, folder: &str) -> Kept {
         self.all.get(folder).cloned().unwrap_or_default()
+    }
+
+    /// All blocks that are in a layout, by project.
+    pub fn placed(&self) -> BTreeMap<String, BTreeSet<String>> {
+        self.all.iter().map(|(folder, kept)| (folder.clone(), kept.layout.blocks().into_iter().collect())).collect()
     }
 
     pub fn frame(folder: &str, kept: &Kept) -> Value {
@@ -92,13 +97,13 @@ impl super::State {
     /// What a layout calls the terminals and views of a project, and their names.
     pub(super) fn block_names(&self, folder: &str) -> Value {
         let all = self.blocks_of(Path::new(folder)).into_iter().filter_map(|block| {
-            let kind = block["kind"].as_str().filter(|kind| matches!(*kind, "terminal" | "view"))?;
-            Some((format!("{kind}:{}", block["id"].as_str()?), block["title"].clone()))
+            let kind = block["kind"].as_str().filter(|kind| *kind != "chat")?;
+            Some((super::kinds::place(kind, block["id"].as_str()?), block["title"].clone()))
         });
-        // Web pages that stand on their own are known to the apps; here only where they are.
+        // Older apps only say where a web page is, and not what.
         let pages = self.layouts.get(folder).layout.blocks().into_iter().filter(|id| id.starts_with("page:"));
         let pages = pages.map(|id| (id, "Web page".into()));
-        Value::Object(all.chain(pages).chain([("chat:0".to_owned(), "Chat".into())]).collect())
+        Value::Object(pages.chain(all).chain([("chat:0".to_owned(), "Chat".into())]).collect())
     }
 
     /// A command with the blocks it names, by the start of an id or by a name, as a layout calls them.

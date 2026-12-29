@@ -89,6 +89,74 @@ Answers: blocks: id, kind, title, state, by, code, folder, activity, agent.
 tive api blocks '{}'
 ```
 
+## `board`
+
+Every block of this project, of every kind: what runs, in sight or not, and its tools.
+
+Takes nothing.
+
+Answers: blocks: id, place (as a layout calls it), kind, title, state, project, by, agent, address, shown.
+
+```bash
+tive api board '{}'
+```
+
+## `kinds`
+
+The kinds of blocks, with what each can do and what is told of it.
+
+Takes nothing.
+
+Answers: kinds: kind, about, icon, tool, methods [{name, about, params}], events.
+
+```bash
+tive api kinds '{}'
+```
+
+## `block_open`
+
+Opens a block of any kind, and answers its id.
+
+| What | Which |
+|---|---|
+| `kind` | terminal, page, chat, view, files, changes, browser or plugins |
+| `name` | what the user sees |
+| `run` | for a terminal: a command, instead of a shell |
+| `address` | for a page |
+| `text` | for a chat: what it has to do |
+| `plugin` | for a view: whose, with `view` for which of its views and `params` |
+| `at` | beside, with, edge or float |
+| `anchor` | the block it goes beside or with |
+| `side` | left, right, top or bottom |
+| `hidden` | it runs without being shown |
+| `key` | asking twice with the same key makes one |
+
+Answers: block: its id; place: as a layout calls it. A view answers `view_opened` with `view`.
+
+```bash
+tive api block_open '{"kind": "page", "address": "localhost:3000", "side": "right"}'
+```
+
+May ask the user first: it acts for them.
+
+## `block_call`
+
+Has a block do one of the things that `kinds` lists, or a method of the plugin of a view.
+
+| What | Which |
+|---|---|
+| `block` | its id |
+| `method` | which |
+| `params` | what the method takes, as an object |
+
+Answers: what that method answers.
+
+```bash
+tive api block_call '{"block": "1a2b3c4d", "method": "read", "params": {"lines": 20}}'
+```
+
+May ask the user first: it acts for them.
+
 ## `block_text`
 
 The last words of an agent, or the end of what a terminal shows.
@@ -449,7 +517,7 @@ tive api block_close '{"block": "1a2b3c4d"}'
 
 ## `rename`
 
-Gives a chat or a terminal a name that the user sees.
+Gives a chat, a terminal or a page a name that the user sees.
 
 | What | Which |
 |---|---|

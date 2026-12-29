@@ -110,6 +110,18 @@ pub const COMMANDS: &[Command] = &[
         actions: &[],
     },
     Command {
+        tool: "call",
+        group: "What was started here",
+        about: "Has a block do something: every kind has methods of its own.",
+        usage: &["call ID", "call ID METHOD [JSON]"],
+        example: "tive call 1a2b read '{\"lines\": 20}'",
+        more: &[
+            "Without a method it lists what the block can do and what each takes.",
+            "ID is a block, or files, changes, browser or plugins.",
+        ],
+        actions: &[],
+    },
+    Command {
         tool: "close",
         group: "What was started here",
         about: "Stops what works, or puts away what does not.",

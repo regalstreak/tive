@@ -225,6 +225,61 @@ pub async fn block(mut bridge: Bridge, action: &str, mut words: Words, out: &Out
     Ok(())
 }
 
+/// `tive call ID METHOD JSON`: whatever a block of that kind can do, or without a method the list of it.
+pub async fn call(mut bridge: Bridge, mut words: Words, out: &Out) -> anyhow::Result<()> {
+    let wanted = words.next("which block")?;
+    let board = bridge.ask("board", json!({})).await?["blocks"].as_array().cloned().unwrap_or_default();
+    // A tool is called by its kind, whatever else has such a name.
+    let tool = board.iter().find(|one| one["id"] == *wanted && one["kind"] == *wanted);
+    let block = match tool {
+        Some(tool) => tool.clone(),
+        None => super::bridge::pick(&board, &wanted, "block")?.clone(),
+    };
+    if words.0.is_empty() {
+        let kinds = bridge.ask("kinds", json!({})).await?["kinds"].take();
+        let kind = kinds.as_array().into_iter().flatten().find(|kind| kind["kind"] == block["kind"]).cloned();
+        let mut methods = kind.map(|mut kind| kind["methods"].take()).unwrap_or_default();
+        if block["kind"] == "view" {
+            let plugins = bridge.ask("plugins", json!({})).await?["plugins"].take();
+            let plugin = plugins.as_array().into_iter().flatten().find(|plugin| plugin["id"] == block["agent"]);
+            let more = plugin.and_then(|plugin| plugin["methods"].as_array()).cloned().unwrap_or_default();
+            methods.as_array_mut().into_iter().for_each(|all| all.extend(more.clone()));
+        }
+        out.value(&json!({"block": block, "methods": methods}));
+        let rows: Vec<Vec<Cell>> = methods
+            .as_array()
+            .into_iter()
+            .flatten()
+            .map(|method| {
+                let about = method["about"].as_str().or(method["description"].as_str()).unwrap_or_default();
+                let takes = method["params"].as_object().into_iter().flatten().map(|(name, _)| name.as_str());
+                vec![
+                    Cell::new(method["name"].as_str().unwrap_or_default()),
+                    Cell::new(about),
+                    Cell::dim(takes.collect::<Vec<_>>().join(", ")),
+                ]
+            })
+            .collect();
+        out.table(&rows, 1);
+        return Ok(());
+    }
+    let method = words.next("which method")?;
+    let params = super::json_of(words.0.first().cloned())?;
+    let mut answer =
+        bridge.ask("block_call", json!({"block": block["id"], "method": method, "params": params})).await?;
+    if out.json {
+        ["id", "sid"].iter().for_each(|key| drop(answer.as_object_mut().and_then(|all| all.remove(*key))));
+        out.value(&answer);
+        return Ok(());
+    }
+    match answer["text"].as_str() {
+        Some(text) => out.line(text),
+        None if !answer["result"].is_null() => out.line(serde_json::to_string_pretty(&answer["result"])?),
+        None => out.line("done"),
+    }
+    Ok(())
+}
+
 /// Until the block is done, or until what was asked for is true.
 async fn wait_for(
     bridge: &mut Bridge,

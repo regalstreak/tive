@@ -1,5 +1,6 @@
 //! Client logic shared by every UI: what to draw, never how to draw it.
 
+pub mod board;
 pub mod client;
 pub mod copy_mode;
 pub mod diff;

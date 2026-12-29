@@ -18,7 +18,7 @@ use super::{State, string, text_of};
 const KEEP: Duration = Duration::from_secs(10 * 60);
 
 /// The frames that may be asked for twice without making two of anything.
-const KEYED: [&str; 3] = ["terminal_new", "start_beside", "view_open"];
+const KEYED: [&str; 4] = ["terminal_new", "start_beside", "view_open", "block_open"];
 
 /// Who asked for what: a key means something only in its project, for one kind of thing.
 type Ask = (Option<PathBuf>, String, String);
@@ -169,6 +169,10 @@ impl State {
         if self.shells.text(&block, 0).is_some() {
             self.shells.rename(&block, &name);
             self.terminals_changed();
+            return json!({"type": "renamed", "id": id, "block": block, "name": name});
+        }
+        if self.board.has(&block) {
+            self.board.rename(&block, &name);
             return json!({"type": "renamed", "id": id, "block": block, "name": name});
         }
         refusal(&id, "rename", Code::NotFound, "there is no such chat or terminal to name")

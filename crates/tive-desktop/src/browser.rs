@@ -97,6 +97,8 @@ pub struct Browser {
     fields: HashMap<usize, (Entity<TextInput>, Subscription)>,
     /// Closed a moment ago, by folder.
     parked: Vec<(Instant, String, Tab)>,
+    /// How often each was sent elsewhere by someone else, as far as this window went along.
+    led: HashMap<String, u64>,
     /// Closed by themselves; their blocks go as well.
     gone: Vec<String>,
     _typed: Subscription,
@@ -303,6 +305,7 @@ impl Workspace {
                 out: HashSet::new(),
                 fields: HashMap::new(),
                 parked: Vec::new(),
+                led: HashMap::new(),
                 gone: Vec::new(),
                 _typed: typed,
             });
@@ -346,6 +349,38 @@ impl Workspace {
             _ => {}
         });
         (input, typed)
+    }
+
+    /// Where a page is, for the next start and for all other devices.
+    fn keep_page(&mut self, key: String, address: String, title: &str, cx: &mut Context<Self>) {
+        let knows = self.columns.iter().find(|column| column.id == self.home);
+        if knows.is_some_and(|home| home.transcript.read(cx).replica.can("board")) {
+            let folder = self.transcript.read(cx).replica.meta.cwd.clone();
+            let mut keep = json!({"type": "page_keep", "page": key, "folder": folder, "address": address});
+            if !title.is_empty() {
+                keep["title"] = title.into();
+            }
+            self.request_home(keep);
+        }
+        remember_address(key, address, cx);
+    }
+
+    /// Pages that someone else sent elsewhere go there here as well.
+    pub fn board_told(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(home) = self.columns.iter().find(|column| column.id == self.home) else { return };
+        let Some(browser) = &mut self.browser else { return };
+        let mut goes = Vec::new();
+        for tab in browser.tabs.values().flat_map(|tabs| &tabs.all).filter(|tab| browser.out.contains(&tab.key)) {
+            let Some(card) = home.transcript.read(cx).replica.board.by_id(&tab.key).cloned() else { continue };
+            let before = browser.led.insert(tab.key.clone(), card.led);
+            // One that this window has nothing of yet, as another device opened it.
+            let is_empty = !tab.has_page();
+            let is_led = before.is_some_and(|before| before != card.led) || is_empty;
+            goes.extend(card.address.filter(|address| is_led && !address.is_empty()).map(|address| (tab.id, address)));
+        }
+        for (id, address) in goes {
+            self.visit_in(id, &address, window, cx);
+        }
     }
 
     /// Every project has its own tabs.
@@ -404,8 +439,11 @@ impl Workspace {
             if visit != tab.visit {
                 changed = true;
                 moved |= ix == tabs.chosen && visit.address != tab.visit.address;
-                if browser.out.contains(&tab.key) && !visit.address.is_empty() && visit.address != tab.visit.address {
-                    went.push((tab.id, tab.key.clone(), browser.forwards.there(&visit.address)));
+                let is_elsewhere = visit.address != tab.visit.address;
+                let is_named = !visit.loading && (visit.title != tab.visit.title || tab.visit.loading);
+                if browser.out.contains(&tab.key) && !visit.address.is_empty() && (is_elsewhere || is_named) {
+                    let address = browser.forwards.there(&visit.address);
+                    went.push((tab.id, tab.key.clone(), address, visit.title.clone(), is_elsewhere));
                 }
                 if visit.loading {
                     tab.problem = None;
@@ -419,11 +457,13 @@ impl Workspace {
                 browser.write_address(cx);
             }
         }
-        for (id, key, address) in went {
-            if let Some((field, _)) = browser.fields.get(&id) {
-                field.update(cx, |input, cx| input.set_text(&address, cx));
+        for (id, _, address, ..) in went.iter().filter(|(.., is_elsewhere)| *is_elsewhere) {
+            if let Some((field, _)) = browser.fields.get(id) {
+                field.update(cx, |input, cx| input.set_text(address, cx));
             }
-            remember_address(key, address, cx);
+        }
+        for (_, key, address, title, _) in went {
+            self.keep_page(key, address, &title, cx);
         }
         if changed {
             cx.notify();
@@ -732,6 +772,10 @@ impl Workspace {
         if self.browser.as_ref().is_some_and(|browser| browser.folder != folder) {
             self.refresh_browser(cx);
         }
+        let home = self.columns.iter().find(|column| column.id == self.home);
+        let board = home.map(|home| &home.transcript.read(cx).replica.board);
+        let card = |key: &String| Some((key.clone(), board?.by_id(key)?.address.clone()?));
+        let known: HashMap<_, _> = out.iter().filter_map(card).filter(|(_, address)| !address.is_empty()).collect();
         let Some(browser) = &mut self.browser else { return };
         browser.out = out;
         let missing: Vec<_> = browser.out.iter().filter(|key| browser.by_key(key).is_none()).cloned().collect();
@@ -740,7 +784,9 @@ impl Workspace {
             if browser.unpark(&key) {
                 continue;
             }
-            let address = cx.global::<Prefs>().pages.get(&key).cloned();
+            // What the bridge has is what was last seen on any device.
+            let known = known.get(&key).cloned();
+            let address = known.or_else(|| cx.global::<Prefs>().pages.get(&key).cloned());
             // The bridge may have kept it open meanwhile.
             let forwards = &browser.forwards;
             let same = browser.tabs.get_mut(&folder).into_iter().flat_map(|tabs| &mut tabs.all).find(|tab| {
@@ -766,7 +812,7 @@ impl Workspace {
             let field = Self::address_field(Some(id), window, cx);
             field.0.update(cx, |input, cx| input.set_text(&address, cx));
             if !address.is_empty() {
-                remember_address(key, address, cx);
+                self.keep_page(key, address, "", cx);
             }
             if let Some(browser) = &mut self.browser {
                 browser.fields.insert(id, field);

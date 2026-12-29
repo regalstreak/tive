@@ -3,10 +3,12 @@
 mod api;
 mod back;
 mod blocks;
+mod board;
 mod comments;
 mod compare;
 mod events;
 mod kept;
+mod kinds;
 mod kit;
 mod layouts;
 mod looks;
@@ -65,6 +67,8 @@ const TRANSCRIPT_TTL: Duration = Duration::from_secs(30 * 60);
 /// Chats nobody has open that stay in memory, so switching back is instant.
 const MAX_RESTING: usize = 4;
 const MAX_LISTED: usize = 300;
+/// What this bridge knows that older ones do not, for apps to ask before they use it.
+const CAN: [&str; 3] = ["layouts", "board", "block_call"];
 /// How long what an agent said about its plan is good for.
 const PLAN_AGE: Duration = Duration::from_secs(60);
 
@@ -233,6 +237,8 @@ pub enum Msg {
     Sweep,
     /// Look at what is followed, while someone follows it.
     EventsTick,
+    /// Blocks may be different from what was last told.
+    BoardTick,
 }
 
 struct Connection {
@@ -659,6 +665,7 @@ struct State {
     pages: crate::pages::Pages,
     /// The tabs and blocks of every project, which every device follows.
     layouts: layouts::Layouts,
+    board: board::Board,
     prompts: prompts::Prompts,
     comments: comments::Comments,
     saved_tabs: saved::SavedTabs,
@@ -787,6 +794,7 @@ pub async fn run(config: Config) -> anyhow::Result<()> {
         schedules: Schedules::load(config.schedules.clone()),
         shells: crate::shells::Shells::restore(link.clone(), &config.state_dir, &held),
         layouts: layouts::Layouts::load(&config.state_dir),
+        board: board::Board::load(config.state_dir.join("blocks.json")),
         prompts: prompts::Prompts::load(config.state_dir.join("prompts.json")),
         comments: comments::Comments::load(config.state_dir.join("comments.json")),
         saved_tabs: saved::SavedTabs::load(config.state_dir.join("saved-tabs.json")),
@@ -935,6 +943,9 @@ fn frame(value: &Value) -> Frame {
 
 impl State {
     fn handle(&mut self, message: Msg) -> std::ops::ControlFlow<()> {
+        if !matches!(message, Msg::Heartbeat | Msg::ScheduleTick | Msg::Sweep | Msg::EventsTick | Msg::BoardTick) {
+            self.board_later();
+        }
         match message {
             Msg::Connected { id, sender, local } => {
                 self.connections
@@ -960,6 +971,7 @@ impl State {
                 self.pages.disconnected(conn);
                 self.plugins.disconnected(conn);
                 self.events.forget(conn);
+                self.board.forget(conn);
                 self.keys.forget(conn);
                 self.secrets_left(conn);
             }
@@ -1190,9 +1202,11 @@ impl State {
             }
             Msg::Sweep => {
                 self.sweep();
+                self.board_sweep();
                 self.shells.save_output();
             }
             Msg::EventsTick => self.events_poll(),
+            Msg::BoardTick => self.board_poll(),
         }
         std::ops::ControlFlow::Continue(())
     }
@@ -1243,6 +1257,7 @@ impl State {
         hello["defaultCwd"] = json!(self.config.cwd);
         hello["protocol"] = 2.into();
         hello["paging"] = true.into();
+        hello["can"] = json!(CAN);
         hello
     }
 
@@ -1436,8 +1451,10 @@ impl State {
                 self.send(conn, &frame);
             }
             "layout_op" => {
+                let before = self.layouts.get(&folder).layout;
                 match self.meant_blocks(&folder, command).and_then(|command| self.layouts.change(&folder, &command)) {
                     Ok(kept) => {
+                        self.board.placed(&before, &kept.layout);
                         let mut frame = layouts::Layouts::frame(&folder, &kept);
                         frame["id"] = id.clone();
                         frame["names"] = self.block_names(&folder);
@@ -1453,7 +1470,9 @@ impl State {
                 let layout = serde_json::from_value::<tive_core::layout::Layout>(command["layout"].clone())
                     .unwrap_or_default()
                     .mended(|_| true);
+                let before = self.layouts.get(&folder).layout;
                 let kept = self.layouts.set(&folder, rev, layout);
+                self.board.placed(&before, &kept.layout);
                 let mut frame = layouts::Layouts::frame(&folder, &kept);
                 frame["id"] = id.clone();
                 self.broadcast(&frame);
@@ -1782,7 +1801,7 @@ impl State {
         let acts = match text_of(command, "type") {
             "terminal_type" => true,
             "block_tell" => !self.sessions.contains_key(text_of(command, "block")),
-            "terminal_new" => command["run"].is_string(),
+            "terminal_new" | "block_open" => command["run"].is_string(),
             "tab_use" => !self.saved_tabs.starts(text_of(command, "name")).is_empty(),
             "browser" => matches!(text_of(command, "action"), "eval" | "click" | "type" | "key"),
             "plugin_call" => {
@@ -2396,12 +2415,25 @@ impl State {
         });
     }
 
+    /// The folder of a chat, or the project that a command names without one, and
+    /// whether it is trusted.
+    fn place_of(&mut self, sid: &str, command: &Value) -> Option<(PathBuf, bool)> {
+        let folder = self.project_of(sid, command)?;
+        let trusted = if sid.is_empty() { self.is_trusted(&folder) } else { self.trusts(sid) };
+        Some((folder, trusted))
+    }
+
     /// Work with git, outside the hub. Whatever changes something is answered
     /// with how things are afterwards.
     fn git_command(&mut self, conn: u64, sid: &str, command: Value) {
-        if !self.trusts(sid) {
+        let kind = text_of(&command, "type");
+        let Some((cwd, trusted)) = self.place_of(sid, &command) else {
+            let frame = json!({"type": "error", "cmd": kind, "id": command["id"], "sid": sid,
+                "message": "no such session"});
+            return self.send(conn, &frame);
+        };
+        if !trusted {
             self.ask_trust(sid);
-            let kind = text_of(&command, "type");
             let frame = match kind {
                 "changes" => json!({"type": "changes", "id": command["id"], "sid": sid, "scope": command["scope"],
                     "files": [], "isRepo": false}),
@@ -2410,8 +2442,7 @@ impl State {
             };
             return self.send(conn, &frame);
         }
-        let Some(session) = self.sessions.get(sid) else { return };
-        let (hub, sid, cwd) = (self.hub.clone(), sid.to_owned(), session.cwd.clone());
+        let (hub, sid) = (self.hub.clone(), sid.to_owned());
         tokio::task::spawn_blocking(move || {
             let kind = text_of(&command, "type").to_owned();
             let id = command["id"].clone();
@@ -3413,6 +3444,10 @@ impl State {
             };
             command["sid"] = sid.into();
         }
+        // One id, also for whoever calls a block what a layout does.
+        if !text_of(&command, "type").starts_with("layout") && command["block"].is_string() {
+            command["block"] = kinds::bare(text_of(&command, "block")).into();
+        }
         let kind = text_of(&command, "type");
         let id = command["id"].clone();
         let sid = text_of(&command, "sid").to_owned();
@@ -3422,7 +3457,12 @@ impl State {
         }
         // What is about a chat that another asks for needs that one.
         let about = text_of(&command, "block").to_owned();
-        let about = if !about.is_empty() && self.shells.text(&about, 0).is_none() { about } else { sid.clone() };
+        let is_other = self.shells.text(&about, 0).is_some()
+            || self.board.has(&about)
+            || self.pages.has(&about)
+            || self.plugins.has(&about)
+            || kind == "block_call";
+        let about = if !about.is_empty() && !is_other { about } else { sid.clone() };
         let error = |message: &str| {
             json!({"type": "error", "cmd": kind, "id": id, "sid": command["sid"],
                 "localId": command["localId"], "message": message})
@@ -3441,7 +3481,10 @@ impl State {
         {
             return;
         }
-        if self.holds_tool(conn, &sid, &command) || self.saved_command(conn, &command) {
+        if self.holds_tool(conn, &sid, &command)
+            || self.board_command(conn, &command)
+            || self.saved_command(conn, &command)
+        {
             return;
         }
         let needs_session = matches!(
@@ -3458,20 +3501,13 @@ impl State {
                 | "blob"
                 | "hand_over"
                 | "start_beside"
-                | "changes"
                 | "unqueue"
                 | "send_queued"
                 | "branch"
-                | "files"
-                | "list_files"
-                | "read_file"
-                | "fetch_file"
-                | "write_file"
                 | "find"
                 | "merge"
                 | "remove_worktree"
                 | "set_worktree"
-                | "diff"
                 | "discard"
                 | "undo_turn"
                 | "going_back"
@@ -3482,7 +3518,6 @@ impl State {
                 | "push"
                 | "pull_request"
                 | "pull"
-                | "issues"
                 | "pull_merge"
                 | "pull_task"
                 | "conflict_task"
@@ -3812,9 +3847,10 @@ impl State {
                 }
             }
             "files" => {
-                let Some(session) = self.sessions.get(&sid) else { return };
-                let (hub, cwd, query) = (self.hub.clone(), session.cwd.clone(), text_of(&command, "query").to_owned());
-                let trusted = self.trusts(&sid);
+                let Some((cwd, trusted)) = self.place_of(&sid, &command) else {
+                    return self.send(conn, &error("no such session"));
+                };
+                let (hub, query) = (self.hub.clone(), text_of(&command, "query").to_owned());
                 tokio::task::spawn_blocking(move || {
                     let files = crate::files::find(&cwd, &query, trusted);
                     let frame = json!({"type": "files", "id": id, "sid": sid, "query": query, "files": files});
@@ -3822,9 +3858,10 @@ impl State {
                 });
             }
             "list_files" | "read_file" | "fetch_file" | "write_file" => {
-                let Some(session) = self.sessions.get(&sid) else { return };
-                let (hub, cwd) = (self.hub.clone(), session.cwd.clone());
-                let trusted = self.trusts(&sid);
+                let Some((cwd, trusted)) = self.place_of(&sid, &command) else {
+                    return self.send(conn, &error("no such session"));
+                };
+                let hub = self.hub.clone();
                 let kind = kind.to_owned();
                 tokio::task::spawn_blocking(move || {
                     let path = text_of(&command, "path");

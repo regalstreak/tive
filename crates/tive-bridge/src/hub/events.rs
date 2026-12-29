@@ -167,50 +167,51 @@ impl State {
     }
 
     /// The folders that have anything in them.
-    fn folders(&self) -> Vec<PathBuf> {
+    pub(super) fn folders(&self) -> Vec<PathBuf> {
         let chats = self.sessions.values().map(|session| session.cwd.clone());
         let terminals = self.shells.folders().map(Path::to_owned);
-        let mut all: Vec<PathBuf> = chats.chain(terminals).collect();
+        let pages = self.board.folders();
+        let mut all: Vec<PathBuf> = chats.chain(terminals).chain(pages).collect();
         all.sort();
         all.dedup();
         all
     }
 
-    /// Everything of one project, as `tive list` shows it.
-    pub(super) fn blocks_of(&self, folder: &Path) -> Vec<Value> {
+    /// Every block there is, of every kind that runs or is kept, as the same short shape.
+    pub(super) fn every_block(&self) -> Vec<Value> {
         let mut all: Vec<Value> = Vec::new();
-        let sessions = self.sessions.iter().filter(|(_, session)| session.cwd.starts_with(folder));
-        for (sid, session) in sessions {
+        for (sid, session) in &self.sessions {
             let by = self.marks.children.get(sid).map(|child| child.by.clone());
             all.push(json!({"id": sid, "kind": "chat", "agent": session.kind.id, "state": session.state(),
-                "title": session.title().unwrap_or("New chat"), "by": by}));
+                "title": session.title().unwrap_or("New chat"), "by": by, "folder": session.cwd}));
         }
-        let here = folder.to_string_lossy();
         let shells = self.shells.wire()["terminals"].take();
         for shell in shells.as_array().into_iter().flatten() {
-            if text_of(shell, "folder") != here {
-                continue;
-            }
             all.push(json!({"id": shell["id"], "kind": "terminal", "title": shell_name(shell),
                 "state": shell_state(shell), "by": shell["job"]["by"], "folder": shell["folder"]}));
         }
         let pages = self.pages.wire()["pages"].take();
         for page in pages.as_array().into_iter().flatten() {
-            if text_of(page, "folder") != here {
-                continue;
-            }
             all.push(json!({"id": page["id"], "kind": "page", "title": page["title"],
                 "state": if page["problem"].is_null() { "open" } else { "failed" }, "by": page["by"],
-                "folder": page["folder"]}));
+                "folder": page["folder"], "address": page["address"]}));
         }
+        all.extend(self.board.cards());
         let views = self.plugins.views()["views"].take();
         for view in views.as_array().into_iter().flatten() {
-            if text_of(view, "folder") != here {
-                continue;
-            }
             all.push(json!({"id": view["id"], "kind": "view", "title": view["title"], "state": view["state"],
                 "by": view["by"], "agent": view["plugin"], "folder": view["folder"]}));
         }
+        all
+    }
+
+    /// Everything of one project. Chats may be further down in it.
+    pub(super) fn blocks_of(&self, folder: &Path) -> Vec<Value> {
+        let mut all = self.every_block();
+        all.retain(|one| match text_of(one, "kind") {
+            "chat" => Path::new(text_of(one, "folder")).starts_with(folder),
+            _ => Path::new(text_of(one, "folder")) == folder,
+        });
         all
     }
 
@@ -236,16 +237,20 @@ impl State {
         in_folder(self.shells.wire(), "terminals")
             .or_else(|| in_folder(self.pages.wire(), "pages"))
             .or_else(|| in_folder(self.plugins.views(), "views"))
+            .or_else(|| self.board.project_of(id))
+            // Closed a moment ago, and still running.
+            .or_else(|| self.shells.project_of(id))
     }
 }
 
 /// What a terminal of the bridge is called, as the apps show it.
-fn shell_name(shell: &Value) -> String {
-    string(shell, "name").map(str::to_owned).unwrap_or_else(|| format!("Terminal {}", shell["number"]))
+pub(super) fn shell_name(shell: &Value) -> String {
+    let name = string(shell, "name").or(string(&shell["job"], "command"));
+    name.map_or_else(|| format!("Terminal {}", shell["number"]), str::to_owned)
 }
 
 /// How a terminal stands: open, working, done or failed.
-fn shell_state(shell: &Value) -> &'static str {
+pub(super) fn shell_state(shell: &Value) -> &'static str {
     let job = &shell["job"];
     match (job.is_object(), job["has_ended"] == true) {
         (false, _) => "open",

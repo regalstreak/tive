@@ -696,8 +696,8 @@ atomically. Every change has a number (`rev`) that goes up with it.
   the command line, with `--json`. The change is made in the bridge, so it works whether
   or not an app is open; an agent arranges only the project it works in.
 - **Web pages** are tabs of the browser, or blocks of their own: `page:KEY` in the layout (`browser.rs`). The
-  desktop app keeps the page itself, and its address in `desktop.json`, so it comes back after a restart; another
-  computer shows the block with an empty address. A closed page stays loaded and quiet for a minute (`parked`),
+  desktop app keeps the page itself; its address is with the bridge (§5l), so it comes back after a restart and on
+  other devices. With an older bridge it is in `desktop.json`. A closed page stays loaded and quiet for a minute (`parked`),
   so undo brings it back as it was, with what was typed in it.
 - **Tabs to use again** (`hub/saved.rs`). `tab_save {name}` keeps the tab in front with what its terminals run, for all projects;
   `tab_use` opens it as a new tab and starts them. An agent without full access has to ask first, and the question says what
@@ -718,6 +718,25 @@ the last stops what works and puts away the card of what does not.
   the same folder or in a copy (5h). `message` takes one that waits in the queue.
 - There is no limit on how many work at once, but agents that start agents end three deep.
 - In lists it stands below its parent (`nested`), and what it does moves the parent up.
+
+### The board (`hub/board.rs`, `hub/kinds.rs`, `board.rs` in the core)
+
+Every block of every project, in sight or not, with one id, kind, title, state and project, the same
+on all devices. Chats, terminals, views and the bridge's own pages stay with whoever runs them and
+are gathered; web pages that apps show are kept here, in `blocks.json`, with their address and title.
+
+- `board {folder?}` lists them. `board_follow` does as well, and then tells `board_changed {blocks,
+  gone}`, of a moment together. `place` is what a layout calls a block (`terminal:ID`); commands take
+  either. The tools of a project (`files`, `changes`, `browser`, `plugins`) have their kind as id.
+- `page_keep {page, address, title}` is how an app says where a page of the layout is. `led` goes up
+  when someone else sends it elsewhere (method `go`), and only then do the apps that show it follow.
+  A page taken out of the layout is off the board, but is kept for a day so that undo finds it.
+- `kinds` is one table of what each kind can do. `block_call {block, method, params}` turns a method
+  into the frame that does it anyway, and goes through the same questions to the user; what a view
+  does not know goes to its plugin. `block_open {kind, ..}` opens any kind, `hidden` without showing it.
+  An agent reaches what is in its project or what it started. `tive call ID` says what one can do.
+- `hello` has `can`, a list of what this bridge knows and older ones do not. An app asks
+  `Replica::can` before it uses such a thing, and does as before without it.
 
 ## 5m. The bridge's own browser (`pages.rs`)
 

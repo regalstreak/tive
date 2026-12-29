@@ -42,6 +42,8 @@ pub enum Change {
     Layouts,
     /// One project's layout, changed here or on another device.
     Layout(Value),
+    /// Blocks came, went or are different, for an app that follows the board.
+    Board,
     /// Chats in which `query` was said; more may come unless `complete`.
     Found {
         query: String,
@@ -1155,6 +1157,11 @@ pub struct Replica {
     pub layouts: Vec<Value>,
     /// The bridge keeps layouts, so the app follows it instead of its own settings.
     pub layouts_known: bool,
+    /// Every block there is, once `follows_board` was set before connecting.
+    pub board: crate::board::Board,
+    follows_board: bool,
+    /// What the bridge says it knows, as an older one does not.
+    can: Vec<String>,
     pub pages: Vec<Page>,
     pub plugins: Vec<Plugin>,
     /// Those of ours that are not there yet.
@@ -1186,6 +1193,16 @@ pub struct Replica {
 }
 
 impl Replica {
+    /// One that wants to know of every block, also of those that are not in sight.
+    pub fn following() -> Self {
+        Self { follows_board: true, ..Self::default() }
+    }
+
+    /// Whether the bridge knows something that older ones do not.
+    pub fn can(&self, what: &str) -> bool {
+        self.can.iter().any(|one| one == what)
+    }
+
     /// Commands to put on the wire. Only taken while connected.
     pub fn take_outbox(&mut self) -> Vec<Value> {
         if self.connected { std::mem::take(&mut self.outbox) } else { Vec::new() }
@@ -1640,6 +1657,10 @@ impl Replica {
                 self.agents = parse(&frame["agents"]);
                 self.missing = parse(&frame["missing"]);
                 if kind == "hello" {
+                    self.can = parse(&frame["can"]);
+                    if self.follows_board && self.can("board") {
+                        self.outbox.push(json!({"type": "board_follow"}));
+                    }
                     self.default_cwd = parse(&frame["defaultCwd"]);
                 }
                 vec![Change::Status]
@@ -1718,6 +1739,10 @@ impl Replica {
                 self.terminals = parse(&frame["terminals"]);
                 self.terminal_tabs = parse(&frame["tabs"]);
                 vec![Change::Terminals]
+            }
+            "board" | "board_changed" => {
+                self.board.hear(&frame);
+                vec![Change::Board]
             }
             "layouts" => {
                 self.layouts = parse(&frame["layouts"]);

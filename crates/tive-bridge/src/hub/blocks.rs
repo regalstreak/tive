@@ -93,15 +93,8 @@ impl State {
                 || shell["job"]["by"] == *sid
         });
         let shells = shells.map(|shell| {
-            let job = &shell["job"];
-            let state = match (job.is_object(), job["has_ended"] == true) {
-                (false, _) => "open",
-                (true, false) => "working",
-                (true, true) if job["code"] == 0 => "done",
-                _ => "failed",
-            };
-            let title = string(shell, "name").or(string(job, "command"));
-            let title = title.map_or_else(|| format!("Terminal {}", shell["number"]), str::to_owned);
+            let (job, state) = (&shell["job"], super::events::shell_state(shell));
+            let title = super::events::shell_name(shell);
             json!({"id": shell["id"], "kind": "terminal", "title": title, "state": state, "by": job["by"],
                 "code": job["code"], "folder": shell["folder"]})
         });
@@ -112,6 +105,10 @@ impl State {
         all.extend(pages.map(|page| {
             json!({"id": page["id"], "kind": "page", "title": page["title"], "state": "open", "by": page["by"],
                 "folder": page["folder"], "activity": page["address"]})
+        }));
+        all.extend(self.board.cards().filter(|page| Some(text_of(page, "folder")) == here).map(|mut page| {
+            page["activity"] = page["address"].take();
+            page
         }));
         let views = self.plugins.views()["views"].take();
         let views = views.as_array().into_iter().flatten().filter(|view| Some(text_of(view, "folder")) == here);
@@ -433,6 +430,10 @@ impl State {
     fn close_block(&mut self, conn: u64, block: &str) {
         if self.pages.has(block) {
             return self.command(conn, json!({"type": "page_close", "page": block}), false);
+        }
+        if self.board.has(block) {
+            // It goes from wherever it is, which every device hears.
+            return self.close_page(block);
         }
         if self.plugins.has(block) {
             return self.command(conn, json!({"type": "view_close", "view": block}), false);

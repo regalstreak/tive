@@ -487,6 +487,7 @@ impl Workspace {
                 Change::Pages if self.active == self.home => self.pages_listed(cx),
                 Change::Layouts if self.active == self.home => self.layouts_listed(window, cx),
                 Change::Layout(frame) if self.active == self.home => self.layout_said(&frame, window, cx),
+                Change::Board if self.active == self.home => self.board_told(window, cx),
                 Change::Page(frame) if self.active == self.home => self.page_said(&frame, window, cx),
                 Change::BrowserAsk(frame) if self.active == self.home => self.browser_asked(frame, window, cx),
                 Change::Terminals => self.terminals_listed(window, cx),

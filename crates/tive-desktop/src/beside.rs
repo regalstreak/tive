@@ -152,6 +152,7 @@ impl Workspace {
                 Change::Pages if id == self.home => self.pages_listed(cx),
                 Change::Layouts if id == self.home => self.layouts_listed(window, cx),
                 Change::Layout(frame) if id == self.home => self.layout_said(&frame, window, cx),
+                Change::Board if id == self.home => self.board_told(window, cx),
                 Change::Page(frame) if id == self.home => self.page_said(&frame, window, cx),
                 Change::BrowserAsk(frame) if id == self.home => self.browser_asked(frame, window, cx),
                 Change::Toast(text) => self.show_toast(text, cx),

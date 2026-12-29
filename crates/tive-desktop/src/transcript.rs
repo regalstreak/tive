@@ -110,7 +110,7 @@ impl Transcript {
         let list = ListState::new(0, ListAlignment::Bottom, px(600.));
         list.set_follow_mode(FollowMode::Tail);
         Self {
-            replica: Replica::default(),
+            replica: Replica::following(),
             blocks: HashMap::new(),
             live: None,
             rises: Rc::default(),
