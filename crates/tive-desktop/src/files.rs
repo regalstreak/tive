@@ -734,8 +734,12 @@ impl Workspace {
         let mut shown = Vec::new();
         for (row, y, _) in files.left.iter().filter(|(_, y, at)| in_sight(*y) && at.elapsed() < FADE) {
             let id = ElementId::Name(format!("left {}", row.path).into());
-            let row =
-                div().absolute().left_0().w_full().top(px(*y)).child(self.render_entry(row, false, None, &there, &theme, cx));
+            let row = div()
+                .absolute()
+                .left_0()
+                .w_full()
+                .top(px(*y))
+                .child(self.render_entry(row, false, None, &there, &theme, cx));
             shown.push(row.with_animation(id, motion::fade(), |d, t| d.opacity(1. - t)).into_any_element());
         }
         for (ix, row) in files.rows.iter().enumerate().filter(|(ix, _)| in_sight(*ix as f32 * ROW)) {
