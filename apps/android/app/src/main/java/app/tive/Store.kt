@@ -47,6 +47,11 @@ class Outgoing(val name: String, val mime: String, val data: String, val isText:
 
 class Offer(val text: String)
 
+/** Text for the message of a chat, which may not be open yet: that one, or any but the one that was. */
+class Handed(val text: String, private val to: String?, private val before: String?) {
+    fun isFor(open: String?) = open != null && if (to != null) open == to else open != before
+}
+
 /** Everything on screen, kept by what the core tells. Only touched on the main thread. */
 class Store(val context: Context) {
     var computers by mutableStateOf(emptyList<Computer>())
@@ -88,7 +93,7 @@ class Store(val context: Context) {
     var toast by mutableStateOf<String?>(null)
 
     /** Text of another app, for the message of the chat that was chosen for it. */
-    var handed by mutableStateOf<String?>(null)
+    var handed by mutableStateOf<Handed?>(null)
 
     /** What can be undone, for as long as `toast` still says it. */
     var undo by mutableStateOf<Undo?>(null)
@@ -673,12 +678,17 @@ class Store(val context: Context) {
         if (!prefs.progress) null else notices.working(works(), { workingSince[it.sid] ?: System.currentTimeMillis() }, prefs.lock)
 
     private var workTold = 0L
-    private val tellWork = Runnable {
+    private var idleSince = 0L
+    private val tellWork: Runnable = Runnable {
         workTold = SystemClock.elapsedRealtime()
         if (visible || !Keep.runs) return@Runnable
         val notice = workingNotice()
         // It only stayed connected to say what works.
-        if (notice == null && (!prefs.stay || prefs.pushes)) return@Runnable Keep.stop(context)
+        if (notice == null && (!prefs.stay || prefs.pushes)) {
+            // Not at once: what waits in a queue comes next, and from here nothing can start again.
+            if (idleSince > 0 && SystemClock.elapsedRealtime() - idleSince > 5_000) Keep.stop(context) else tellSoon(3_000)
+            return@Runnable
+        }
         notices.keeps(notice)
     }
 
@@ -688,9 +698,13 @@ class Store(val context: Context) {
         val busy = works().map { it.sid }.toSet()
         workingSince.keys.retainAll(busy)
         busy.forEach { workingSince.getOrPut(it) { now } }
-        if (visible || !Keep.runs) return
+        idleSince = if (busy.isNotEmpty()) 0L else if (idleSince > 0) idleSince else SystemClock.elapsedRealtime()
+        if (!visible && Keep.runs) tellSoon((1_000 - (SystemClock.elapsedRealtime() - workTold)).coerceAtLeast(0))
+    }
+
+    private fun tellSoon(wait: Long) {
         main.removeCallbacks(tellWork)
-        main.postDelayed(tellWork, (1_000 - (SystemClock.elapsedRealtime() - workTold)).coerceAtLeast(0))
+        main.postDelayed(tellWork, wait)
     }
 
     /** Whether the connection is to stay once the app leaves the screen. */

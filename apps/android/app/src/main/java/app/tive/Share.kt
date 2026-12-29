@@ -37,11 +37,12 @@ import kotlinx.coroutines.withContext
 
 /** Puts what another app shared into the message of a chat; null is a new one. */
 fun Store.share(intent: Intent, sid: String?, folder: String? = null) {
+    val before = open
     if (sid == null) newChat(folder) else open(sid)
     // Many apps give the name of a page as the subject of its address.
     val said = intent.getStringExtra(Intent.EXTRA_TEXT).orEmpty()
     val about = intent.getStringExtra(Intent.EXTRA_SUBJECT)?.takeIf { it.isNotBlank() && it !in said && said.startsWith("http") }
-    handed = listOfNotNull(about, said).joinToString("\n")
+    handed = Handed(listOfNotNull(about, said).joinToString("\n"), sid, before)
     val store = this
     picking.launch { for (uri in intent.files()) add(context, store, uri) }
 }

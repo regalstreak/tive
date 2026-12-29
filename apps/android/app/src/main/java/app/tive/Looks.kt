@@ -86,7 +86,7 @@ fun TerminalTextSheet(store: Store) {
                 }
             }
         }
-        Option("Bring a font", "A .ttf or .otf file, best one whose letters are all as wide", "plus") { bring.launch(arrayOf("font/*", "application/x-font-ttf", "application/octet-stream")) }
+        Option("Bring a font", "A .ttf or .otf file, best one whose letters are all as wide", "plus") { bring.launch(arrayOf("*/*")) }
     }
 }
 

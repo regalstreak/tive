@@ -105,6 +105,8 @@ class Notices(private val context: Context) {
             .setCategory(Notification.CATEGORY_PROGRESS)
             .setVisibility(if (locked) Notification.VISIBILITY_PRIVATE else Notification.VISIBILITY_PUBLIC)
         if (!alone && !locked) builder.setStyle(Notification.InboxStyle().also { style -> all.take(6).forEach { style.addLine("${it.title}: ${it.activity.lineSequence().firstOrNull().orEmpty().ifBlank { "working" }}") } })
+        // The system would wait for ten seconds otherwise.
+        if (Build.VERSION.SDK_INT >= 31) builder.setForegroundServiceBehavior(Notification.FOREGROUND_SERVICE_IMMEDIATE)
         // Newer phones show such a one in the status bar and on the lock screen while it goes on.
         if (Build.VERSION.SDK_INT >= 36) {
             builder.style = Notification.ProgressStyle().setProgressIndeterminate(true).takeIf { alone } ?: builder.style

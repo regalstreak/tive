@@ -4,8 +4,9 @@ import SwiftUI
 extension Store {
     /// Puts what another app shared into the message of a chat; nil is a new one.
     func take(_ shared: Shared, into sid: String?) {
+        let before = open
         if let sid { open(sid) } else { newChat() }
-        handed = shared.text
+        handed = Handed(text: shared.text, to: sid, before: before)
         var left = shared.files.count
         if left == 0 { return shared.forget() }
         for file in shared.files { attach(file) { left -= 1; if left == 0 { shared.forget() } } }

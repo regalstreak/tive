@@ -112,9 +112,9 @@ fun Composer(store: Store, nav: Navigator) {
     }
     // From another app, once the chat it is for is the one on screen.
     LaunchedEffect(sid, store.open, store.handed) {
-        val text = store.handed ?: return@LaunchedEffect
-        if (store.open == null || sid != store.open) return@LaunchedEffect
+        val handed = store.handed?.takeIf { sid == store.open && it.isFor(sid) } ?: return@LaunchedEffect
         store.handed = null
+        val text = handed.text
         if (text.isNotEmpty()) draft.put((draft.text + "\n" + text).trim())
     }
     val dictate = rememberDictation(store, nav)

@@ -1,6 +1,12 @@
 import SwiftUI
 import UIKit
 
+/// Text for the message of a chat, which may not be open yet: that one, or any but the one that was.
+struct Handed: Equatable {
+    let text: String, to: String?, before: String?
+    func isFor(_ open: String) -> Bool { to.map { $0 == open } ?? (open != before) }
+}
+
 struct Offer: Equatable { let id = UUID(), text: String }
 
 /// What a chat has to say for itself, most urgent first.
@@ -67,7 +73,7 @@ enum Mark: Int { case blocked, working, unseen }
     private(set) var called = 0
     var toast: String?
     /// Text of another app, for the message of the chat that was chosen for it.
-    var handed: String?
+    var handed: Handed?
     /// What can be undone, for as long as `toast` still says it.
     var undo: (text: String, act: () -> Void)?
     /// Nil until the computer was asked.
