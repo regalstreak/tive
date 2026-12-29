@@ -6,6 +6,8 @@
 mod actions;
 mod agents;
 mod aloud;
+#[cfg(mac)]
+mod asleep;
 mod bead;
 mod beside;
 mod block_menu;

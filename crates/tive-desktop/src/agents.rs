@@ -64,8 +64,15 @@ async fn answer(this: &WeakEntity<Workspace>, ask: &Value, cx: &mut AsyncWindowC
         cx.background_executor().timer(STEP * 2).await;
         return settled(this, &folder, id, cx).await;
     }
-    let found = this.update(cx, |this, _| this.page_of(&folder, tab)).map_err(|_| CLOSED)?;
+    let slept = this.update(cx, |this, _| this.page_sleeps(&folder, tab)).unwrap_or(false);
+    let found = this.update_in(cx, |this, window, cx| this.page_of(&folder, tab, window, cx));
+    let found = found.map_err(|_| CLOSED)?;
     let (id, web) = found.ok_or("there is no such page; open one with: tive browser open <address>")?;
+    if slept {
+        // It loads again, and has nothing in it yet.
+        cx.background_executor().timer(STEP * 2).await;
+        settled(this, &folder, id, cx).await?;
+    }
     match action {
         "read" => {
             let page = run(&web, &format!("read({})", json!(text("find"))), true).await?;
@@ -140,7 +147,7 @@ async fn run(web: &Rc<Web>, script: &str, apart: bool) -> Result<String, String>
 /// Where a page got to, once it has loaded.
 async fn settled(this: &WeakEntity<Workspace>, folder: &str, id: usize, cx: &mut AsyncWindowContext) -> Answer {
     for _ in 0..PATIENCE {
-        let page = this.update(cx, |this, _| this.page_of(folder, Some(id))).ok().flatten();
+        let page = this.update_in(cx, |this, window, cx| this.page_of(folder, Some(id), window, cx)).ok().flatten();
         let Some((_, web)) = page else { return Ok(json!({"closed": true})) };
         if let Some(why) = this.update(cx, |this, _| this.problem_of(folder, id)).ok().flatten() {
             return Err(format!("the page did not load: {why}"));

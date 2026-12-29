@@ -27,10 +27,10 @@ use objc2_foundation::{
 };
 use objc2_pdf_kit::{PDFDocument, PDFView};
 use objc2_web_kit::{
-    WKContentWorld, WKDownload, WKDownloadDelegate, WKFrameInfo, WKNavigation, WKNavigationAction,
-    WKNavigationActionPolicy, WKNavigationDelegate, WKNavigationResponse, WKNavigationResponsePolicy, WKNavigationType,
-    WKOpenPanelParameters, WKUIDelegate, WKUserScript, WKUserScriptInjectionTime, WKWebView, WKWebViewConfiguration,
-    WKWebsiteDataStore, WKWindowFeatures,
+    WKContentWorld, WKDownload, WKDownloadDelegate, WKFrameInfo, WKMediaCaptureState, WKMediaPlaybackState,
+    WKNavigation, WKNavigationAction, WKNavigationActionPolicy, WKNavigationDelegate, WKNavigationResponse,
+    WKNavigationResponsePolicy, WKNavigationType, WKOpenPanelParameters, WKUIDelegate, WKUserScript,
+    WKUserScriptInjectionTime, WKWebView, WKWebViewConfiguration, WKWebsiteDataStore, WKWindowFeatures,
 };
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 
@@ -849,6 +849,55 @@ impl Web {
                 self.page.evaluateJavaScript_completionHandler(&script, Some(&done));
             }
         };
+    }
+
+    /// Whether it plays, listens or looks, or `script` says something.
+    pub async fn is_busy(&self, script: &str) -> bool {
+        // SAFETY: On the main thread.
+        let hears = unsafe {
+            self.page.cameraCaptureState() != WKMediaCaptureState::None
+                || self.page.microphoneCaptureState() != WKMediaCaptureState::None
+        };
+        let (send, plays) = futures::channel::oneshot::channel();
+        let send = Cell::new(Some(send));
+        let done = RcBlock::new(move |state: WKMediaPlaybackState| {
+            drop(send.take().map(|send| send.send(state == WKMediaPlaybackState::Playing)));
+        });
+        // SAFETY: As above.
+        unsafe { self.page.requestMediaPlaybackStateWithCompletionHandler(&done) };
+        let (send, said) = futures::channel::oneshot::channel();
+        let send = Cell::new(Some(send));
+        self.ask(script, true, move |answer| drop(send.take().map(|send| send.send(answer))));
+        // One that does not answer is not touched.
+        hears || plays.await.unwrap_or(true) || !matches!(said.await, Ok(Ok(said)) if said.is_empty())
+    }
+
+    /// What it looks like now.
+    pub async fn taken(&self) -> Option<Arc<gpui::RenderImage>> {
+        let (send, taken) = futures::channel::oneshot::channel();
+        let send = Cell::new(Some(send));
+        let taken_now = RcBlock::new(move |image: *mut NSImage, _: *mut NSError| {
+            // SAFETY: WebKit passes an image or null.
+            let png = unsafe { image.as_ref() }.and_then(png);
+            drop(send.take().map(|send| send.send(png)));
+        });
+        // SAFETY: As above.
+        unsafe { self.page.takeSnapshotWithConfiguration_completionHandler(None, &taken_now) };
+        crate::transcript::picture_of(&taken.await.ok()??, (1200., 1200.))
+    }
+
+    /// Where it is, how it came there and how far down, to be given to another page.
+    pub fn state(&self) -> Option<Retained<AnyObject>> {
+        // SAFETY: As above.
+        unsafe { self.page.interactionState() }
+    }
+
+    pub fn set_state(&self, state: &AnyObject) -> bool {
+        // SAFETY: It came from `state` of another page, and is what WebKit made there.
+        unsafe {
+            self.page.setInteractionState(Some(state));
+            self.page.URL().is_some()
+        }
     }
 
     /// Pointing at a thing: `pick`, `picked` or `unpick`.

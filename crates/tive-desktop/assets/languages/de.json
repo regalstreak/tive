@@ -1,5 +1,10 @@
 {
  "10 minutes": "10 Minuten",
+ "2 hours": "2 Stunden",
+ "Never": "Nie",
+ "Half an hour": "Eine halbe Stunde",
+ "Web pages nobody looks at give their memory back after": "Webseiten, die niemand ansieht, geben ihren Speicher frei nach",
+ "They are back where they were once you look. What plays, or where you typed, stays": "Sie sind wieder da, wo sie waren, sobald man sie ansieht. Was spielt oder wo etwas getippt wurde, bleibt",
  "A block is chosen when you point at it, without a click": "Ein Block ist gewählt, sobald die Maus darauf zeigt, ohne Klick",
  "A branch: the original chat stays as it is": "Ein Zweig: Der ursprüngliche Chat bleibt, wie er ist",
  "A command, such as npm run dev": "Ein Befehl, etwa npm run dev",

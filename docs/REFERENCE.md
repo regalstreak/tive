@@ -84,6 +84,7 @@ Agents ask first, and can only do those marked so.
 | `swap-up` | Swap this block with the one above |  | yes |
 | `swap-down` | Swap this block with the one below |  | yes |
 | `to-new-tab` | Move this block to a new tab |  | yes |
+| `to-window` | Move this block to another window |  | yes |
 | `terminal-block` | Terminal as a block of its own |  |  |
 | `save-layout` | Save this tab as a layout |  |  |
 | `use-layout` | Open a saved layout |  |  |

@@ -1,6 +1,6 @@
 //! A web page beside the chat: mostly the one that is being made.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
@@ -37,30 +37,64 @@ pub struct Server {
     ours: bool,
 }
 
-struct Tab {
-    id: usize,
+pub struct Tab {
+    pub id: usize,
     /// What a layout calls it, also after a restart.
     key: String,
     /// There once it has been somewhere.
-    web: Option<Rc<Web>>,
-    visit: Visit,
+    pub web: Option<Rc<Web>>,
+    pub visit: Visit,
     /// The tab with the link that led here, to return to.
     opener: Option<usize>,
     /// Where it could not go, and why.
     problem: Option<(String, String)>,
     /// The screen it is shown at, if not all of its room.
-    screen: Option<Screen>,
+    pub screen: Option<Screen>,
+    /// In sight as of the last time it was drawn, and when it last was or an agent used it.
+    pub is_seen: Cell<bool>,
+    pub used: Instant,
+    /// Nobody looked at it for long. It has no `web` then.
+    #[cfg(mac)]
+    pub asleep: Option<crate::asleep::Asleep>,
 }
 
 impl Tab {
     fn new(id: usize, web: Option<Rc<Web>>) -> Self {
         let key = uuid::Uuid::new_v4().simple().to_string();
-        Self { id, key, web, visit: Visit::default(), opener: None, problem: None, screen: None }
+        Self {
+            id,
+            key,
+            web,
+            visit: Visit::default(),
+            opener: None,
+            problem: None,
+            screen: None,
+            is_seen: Cell::new(false),
+            used: Instant::now(),
+            #[cfg(mac)]
+            asleep: None,
+        }
+    }
+
+    #[cfg(mac)]
+    fn sleeps(&self) -> bool {
+        self.asleep.is_some()
+    }
+
+    /// Pages elsewhere are the bridge's, which looks after them.
+    #[cfg(not(mac))]
+    fn sleeps(&self) -> bool {
+        false
+    }
+
+    /// It went somewhere, and is there or sleeps.
+    fn is_open(&self) -> bool {
+        self.web.is_some() || self.sleeps()
     }
 
     /// Without one, it shows what runs here.
-    fn has_page(&self) -> bool {
-        self.web.is_some() && self.problem.is_none() && (self.visit.loading || !self.visit.address.is_empty())
+    pub fn has_page(&self) -> bool {
+        self.is_open() && self.problem.is_none() && (self.visit.loading || !self.visit.address.is_empty())
     }
 
     #[cfg(not(mac))]
@@ -115,14 +149,14 @@ pub fn within(room: Bounds<Pixels>, screen: Option<(f32, f32)>) -> (Bounds<Pixel
 }
 
 /// The tabs of a project. There is always one.
-struct Tabs {
-    all: Vec<Tab>,
+pub struct Tabs {
+    pub all: Vec<Tab>,
     chosen: usize,
 }
 
 pub struct Browser {
     /// By folder. They stay as they are while another project is open.
-    tabs: HashMap<String, Tabs>,
+    pub tabs: HashMap<String, Tabs>,
     folder: String,
     next_id: usize,
     address: Entity<TextInput>,
@@ -130,7 +164,7 @@ pub struct Browser {
     strip: ui::Strip,
     /// Where the servers of another computer are here.
     pub forwards: Forwards,
-    wishes: UnboundedSender<Wish>,
+    pub wishes: UnboundedSender<Wish>,
     turn: RefCell<Turn>,
     /// Pages that are blocks of their own, by what the layout calls them.
     out: HashSet<String>,
@@ -143,7 +177,7 @@ pub struct Browser {
     /// Closed by themselves; their blocks go as well.
     gone: Vec<String>,
     /// The page on which someone points at a thing.
-    pointing: Option<usize>,
+    pub pointing: Option<usize>,
     _typed: Subscription,
 }
 
@@ -196,8 +230,9 @@ impl Browser {
     pub fn show(&self, tool: bool, pages: &[String], covered: bool) {
         let chosen = self.tab().filter(|_| tool).map(|tab| tab.id);
         for tab in self.all() {
+            let is_seen = tab.has_page() && (Some(tab.id) == chosen || pages.contains(&tab.key));
+            tab.is_seen.set(is_seen);
             if let Some(web) = &tab.web {
-                let is_seen = tab.has_page() && (Some(tab.id) == chosen || pages.contains(&tab.key));
                 web.set_covered(is_seen && covered);
                 web.set_visible(is_seen);
             }
@@ -206,6 +241,14 @@ impl Browser {
 
     fn all(&self) -> impl Iterator<Item = &Tab> {
         self.tabs.values().flat_map(|tabs| &tabs.all)
+    }
+
+    fn in_folder(&self, folder: &str, tab: Option<usize>) -> Option<&Tab> {
+        let tabs = self.tabs.get(folder)?;
+        match tab {
+            Some(id) => tabs.all.iter().find(|tab| tab.id == id),
+            None => tabs.all.get(tabs.chosen),
+        }
     }
 
     fn by_id(&self, id: usize) -> Option<&Tab> {
@@ -254,6 +297,8 @@ impl Browser {
             if let Some(web) = &tab.web {
                 web.set_visible(false);
                 web.run("document.querySelectorAll('video,audio').forEach(one => one.pause())");
+            }
+            if tab.is_open() {
                 self.parked.push((Instant::now(), folder.clone(), tab));
             }
             break;
@@ -320,6 +365,15 @@ impl Browser {
         let address = self.tab().map(|tab| self.forwards.there(&tab.visit.address)).unwrap_or_default();
         self.address.update(cx, |input, cx| input.set_text(&address, cx));
     }
+}
+
+/// What it looks like, or looked like when it fell asleep.
+fn glance(tab: &Tab) -> Option<std::sync::Arc<gpui::RenderImage>> {
+    #[cfg(mac)]
+    if let Some(asleep) = &tab.asleep {
+        return asleep.picture.clone();
+    }
+    tab.web.as_ref()?.glance()
 }
 
 /// Which tab is chosen once the one at `closed` is gone and `left` remain.
@@ -459,7 +513,7 @@ impl Workspace {
     }
 
     /// Loads an address in a tab, once there is a way to it.
-    fn load(&mut self, id: usize, address: &str, window: &mut Window, cx: &mut Context<Self>) {
+    pub fn load(&mut self, id: usize, address: &str, window: &mut Window, cx: &mut Context<Self>) {
         let later = address.to_owned();
         let again =
             move |this: &mut Self, window: &mut Window, cx: &mut Context<Self>| this.load(id, &later, window, cx);
@@ -475,6 +529,9 @@ impl Workspace {
         let time = self.undo_time(cx);
         let Some(browser) = &mut self.browser else { return };
         browser.forget_parked(time);
+        #[cfg(mac)]
+        self.rest_pages(window, cx);
+        let Some(browser) = &mut self.browser else { return };
         if !is_in_tool && browser.out.is_empty() {
             return;
         }
@@ -555,6 +612,8 @@ impl Workspace {
         let Some(tab) = browser.tabs.values_mut().flat_map(|tabs| &mut tabs.all).find(|tab| tab.id == id) else {
             return;
         };
+        #[cfg(mac)]
+        drop(tab.asleep.take());
         if tab.web.is_none() {
             tab.web = Web::new(wishes, own.as_deref(), window).map(Rc::new);
         }
@@ -778,7 +837,7 @@ impl Workspace {
     /// The same of the page that the tool shows.
     pub fn still_of_browser(&self) -> Option<std::sync::Arc<gpui::RenderImage>> {
         let tab = self.browser.as_ref()?.tab().filter(|tab| tab.has_page())?;
-        tab.web.as_ref()?.glance()
+        glance(tab)
     }
 
     pub fn stop_glancing(&self) {
@@ -788,7 +847,7 @@ impl Workspace {
 
     /// What a page looked like last, which is asked for if nobody has yet.
     pub fn still_of(&self, key: &str) -> Option<std::sync::Arc<gpui::RenderImage>> {
-        self.browser.as_ref()?.by_key(key)?.web.as_ref()?.glance()
+        glance(self.browser.as_ref()?.by_key(key)?)
     }
 
     pub fn page_name(&self, key: &str) -> String {
@@ -872,7 +931,7 @@ impl Workspace {
             // The bridge may have kept it open meanwhile.
             let forwards = &browser.forwards;
             let same = browser.tabs.get_mut(&folder).into_iter().flat_map(|tabs| &mut tabs.all).find(|tab| {
-                tab.web.is_some()
+                tab.is_open()
                     && !browser.out.contains(&tab.key)
                     && address.as_ref().is_some_and(|address| forwards.there(&tab.visit.address) == *address)
             });
@@ -975,7 +1034,7 @@ impl Workspace {
             None => address.to_owned(),
         };
         let pages = tabs.into_iter().flat_map(|tabs| {
-            tabs.all.iter().enumerate().filter(|(_, tab)| tab.web.is_some()).map(|(ix, tab)| {
+            tabs.all.iter().enumerate().filter(|(_, tab)| tab.is_open()).map(|(ix, tab)| {
                 let visit = &tab.visit;
                 json!({"tab": tab.id, "address": there(&visit.address), "title": visit.title, "chosen": ix == tabs.chosen})
             })
@@ -983,13 +1042,26 @@ impl Workspace {
         Value::Array(pages.collect())
     }
 
+    pub fn page_sleeps(&self, folder: &str, tab: Option<usize>) -> bool {
+        self.browser.as_ref().and_then(|browser| browser.in_folder(folder, tab)).is_some_and(Tab::sleeps)
+    }
+
     /// The page in a tab of a project, or in the chosen one.
-    pub fn page_of(&self, folder: &str, tab: Option<usize>) -> Option<(usize, Rc<Web>)> {
-        let tabs = self.browser.as_ref()?.tabs.get(folder)?;
-        let tab = match tab {
-            Some(id) => tabs.all.iter().find(|tab| tab.id == id)?,
-            None => tabs.all.get(tabs.chosen)?,
-        };
+    pub fn page_of(
+        &mut self,
+        folder: &str,
+        tab: Option<usize>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<(usize, Rc<Web>)> {
+        let id = self.browser.as_ref()?.in_folder(folder, tab)?.id;
+        #[cfg(mac)]
+        self.wake_page(id, window, cx);
+        let _ = (window, cx);
+        let tabs = self.browser.as_mut()?.tabs.get_mut(folder)?;
+        let tab = tabs.all.iter_mut().find(|tab| tab.id == id)?;
+        // One that an agent works with does not fall asleep under it.
+        tab.used = Instant::now();
         Some((tab.id, tab.web.clone()?))
     }
 
@@ -1010,7 +1082,7 @@ impl Workspace {
         self.start_browser(window, cx);
         let browser = self.browser.as_mut()?;
         // An empty one will do.
-        let spare = |tab: &Tab| tab.web.is_none();
+        let spare = |tab: &Tab| !tab.is_open();
         let known = browser.tabs.get(folder).and_then(|tabs| match tab {
             Some(id) => tabs.all.iter().position(|tab| tab.id == id),
             None => tabs.all.iter().position(spare),
@@ -1029,6 +1101,8 @@ impl Workspace {
         let tabs = browser.tabs.get_mut(folder)?;
         tabs.chosen = at;
         let tab = tabs.all.get_mut(at)?;
+        #[cfg(mac)]
+        drop(tab.asleep.take());
         if tab.web.is_none() {
             let own = Some(folder).filter(|folder| cx.global::<Prefs>().own_logins.contains(*folder));
             tab.web = Web::new(wishes, own, window).map(Rc::new);
@@ -1051,7 +1125,7 @@ impl Workspace {
     pub fn close_page(&mut self, id: usize, cx: &mut Context<Self>) {
         let Some(browser) = &mut self.browser else { return };
         let Some(tab) = browser.by_id(id) else { return };
-        let (key, had_page) = (tab.key.clone(), tab.web.is_some());
+        let (key, had_page) = (tab.key.clone(), tab.is_open());
         browser.park(id);
         browser.write_address(cx);
         let block = Block::Page(key.clone()).id();

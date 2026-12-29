@@ -127,6 +127,8 @@ pub struct Prefs {
     pub keeps_tabs: bool,
     /// A line at the foot of each block says which keys work in it.
     pub shows_keys: bool,
+    /// Web pages that nobody looks at give their memory back after so many minutes. 0 is never.
+    pub pages_sleep: u64,
     pub sidebar_width: f32,
     pub changes_width: f32,
     pub terminal_height: f32,
@@ -209,6 +211,7 @@ impl Default for Prefs {
             keeps_even: false,
             keeps_tabs: false,
             shows_keys: false,
+            pages_sleep: 30,
             sidebar_width: crate::sidebar::WIDTH,
             changes_width: crate::panel::WIDTH,
             terminal_height: 260.,

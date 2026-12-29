@@ -853,6 +853,10 @@ atomically. Every change has a number (`rev`) that goes up with it.
   desktop app keeps the page itself; its address is with the bridge (§5l), so it comes back after a restart and on
   other devices. With an older bridge it is in `desktop.json`. A closed page stays loaded and quiet for a minute (`parked`),
   so undo brings it back as it was, with what was typed in it.
+- **Pages that nobody looks at** give their memory back after half an hour (`asleep.rs`, a setting, Mac only: elsewhere
+  pages are the bridge's). What WebKit calls their interaction state stays, so they come back where they were, for a person
+  or an agent. One that plays or listens, or in which something was typed, stays loaded.
+- `to-window` moves a block to what another window of the project looks at, or to a tab and a window of its own (`send_away`).
 - **Tabs to use again** (`hub/saved.rs`). `tab_save {name}` keeps the tab in front with what its terminals run, for all projects;
   `tab_use` opens it as a new tab and starts them. An agent without full access has to ask first, and the question says what
   would start. Apps send `folder`, `tive block save|use|forget|saved` the chat it is run in; one that is not there is refused.

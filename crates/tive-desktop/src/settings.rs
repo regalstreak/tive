@@ -429,6 +429,19 @@ impl Workspace {
         div().flex_none().p(px(2.)).flex().glass(Glass::Card, 10., &theme).children(times)
     }
 
+    /// And this.
+    #[cfg(mac)]
+    fn sleep_choice(theme: Theme, cx: &gpui::App) -> gpui::Div {
+        let now = cx.global::<Prefs>().pages_sleep;
+        let times = [("10 minutes", 10), ("Half an hour", 30), ("2 hours", 120), ("Never", 0)];
+        let times = times.into_iter().map(|(label, minutes)| {
+            ui::tab(("pages-sleep", minutes as usize), tr(label), minutes == now, &theme)
+                .when(minutes == now, |d| d.glass(Glass::Chosen, 8., &theme))
+                .on_click(move |_, _, cx| Prefs::change(cx, |prefs| prefs.pages_sleep = minutes))
+        });
+        div().flex_none().p(px(2.)).flex().glass(Glass::Card, 10., &theme).children(times)
+    }
+
     fn render_terminal_settings(&self, theme: Theme, cx: &Context<Self>) -> gpui::Div {
         let prefs = cx.global::<Prefs>();
         let replica = &self.transcript.read(cx).replica;
@@ -697,6 +710,14 @@ impl Workspace {
                 "What was closed can come back for",
                 Some("It goes on running that long, out of sight".into()),
                 self.undo_choice(theme, cx),
+                &theme,
+            )
+            .into_any_element(),
+            #[cfg(mac)]
+            ui::setting(
+                "Web pages nobody looks at give their memory back after",
+                Some("They are back where they were once you look. What plays, or where you typed, stays".into()),
+                Self::sleep_choice(theme, cx),
                 &theme,
             )
             .into_any_element(),
