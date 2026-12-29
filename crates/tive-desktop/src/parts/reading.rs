@@ -41,6 +41,10 @@ pub struct Shots {
 const MOST_SHOTS: usize = 400;
 
 impl Shots {
+    pub fn are_loading(&self) -> bool {
+        self.all.values().any(|(shot, _)| matches!(shot, Shot::Loading))
+    }
+
     pub fn forget(&mut self, window: &mut Window, cx: &mut App) {
         self.turn += 1;
         if self.all.len() <= MOST_SHOTS {

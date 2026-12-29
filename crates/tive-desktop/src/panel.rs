@@ -379,6 +379,10 @@ impl Workspace {
             Some(Block::Tool(Tool::Terminal)) => self.shown_in_tool(cx).and_then(|id| self.port_of(&id, cx)),
             _ => None,
         };
+        let offers = match Block::parse(&closes) {
+            Some(Block::View(view)) => self.view_menu(&view, &theme, cx),
+            _ => None,
+        };
         let beside = closes.clone();
         let page = port.map(|port| {
             ui::icon_button("open-port", "globe", &theme)
@@ -394,10 +398,16 @@ impl Workspace {
                     _ => this.close_block(&closes, window, cx),
                 }
             }));
-        let buttons =
-            [page, small, (!is_full && (is_roomy || layer.is_some())).then_some(float), Some(grow), Some(close)]
-                .into_iter()
-                .flatten();
+        let buttons = [
+            offers,
+            page,
+            small,
+            (!is_full && (is_roomy || layer.is_some())).then_some(float),
+            Some(grow),
+            Some(close),
+        ]
+        .into_iter()
+        .flatten();
         let buttons = buttons.map(|button| button.on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation()));
         let head = div()
             .flex_none()

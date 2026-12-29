@@ -9,10 +9,10 @@ name = "tivecode"
 path = "src/main.rs"
 
 [features]
-# Lets `TIVE_KEYS` take pictures of the window, even while the screen is locked.
 # On a Mac: what the app is on Windows and Linux, to look at it.
 elsewhere = []
-pictures = ["gpui/test-support", "gpui_platform/test-support"]
+# Lets `TIVE_KEYS` take pictures of the window, even while the screen is locked.
+pictures = []
 
 [dependencies]
 tive-proto.workspace = true
@@ -28,8 +28,9 @@ tokio.workspace = true
 futures = "0.3"
 cpal = "0.18"
 gethostname = "1"
-gpui = "0.3"
-gpui_platform = { version = "0.3", features = ["font-kit", "runtime_shaders", "wayland", "x11"] }
+# `test-support` is what lets a window be drawn into a picture (`poses.rs`). It changes nothing else.
+gpui = { version = "0.3", features = ["test-support"] }
+gpui_platform = { version = "0.3", features = ["test-support", "font-kit", "runtime_shaders", "wayland", "x11"] }
 qrcode = { version = "0.15.0", default-features = false }
 alacritty_terminal = "0.26.0"
 

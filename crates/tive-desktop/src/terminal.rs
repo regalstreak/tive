@@ -1785,7 +1785,7 @@ impl Workspace {
     }
 
     /// It is drawn, and so the bridge is asked for what is in it.
-    fn know_terminal(&mut self, id: &str, window: &Window, cx: &mut Context<Self>) {
+    pub fn know_terminal(&mut self, id: &str, window: &Window, cx: &mut Context<Self>) {
         if self.terminals.all.contains_key(id) {
             return;
         }

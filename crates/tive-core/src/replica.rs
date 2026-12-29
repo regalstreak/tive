@@ -19,6 +19,8 @@ pub const PAGE: usize = 80;
 
 /// Messages of the open chat that are kept for the next start.
 const KEPT: usize = 30;
+/// How the ids of views begin that are there only for a picture of them.
+pub const POSES: &str = "pose-";
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Change {
@@ -1975,7 +1977,8 @@ impl Replica {
             }
             "views" => {
                 self.views = parse(&frame["views"]);
-                self.seen.retain(|id, _| self.views.iter().any(|view| view.id == *id));
+                // One that is only there for a picture is in no list.
+                self.seen.retain(|id, _| id.starts_with(POSES) || self.views.iter().any(|view| view.id == *id));
                 vec![Change::Views]
             }
             "view_shown" | "view_changed" => {
@@ -2270,6 +2273,14 @@ mod tests {
         ];
         let names = roster(&rows).map(|rows| rows.iter().map(|row| &*row.sid).collect::<Vec<_>>());
         assert_eq!(names, [vec!["broke", "asks"], vec!["began", "works"], vec!["done"], vec!["later"]]);
+    }
+
+    #[test]
+    fn what_poses_for_a_picture_is_in_no_list() {
+        let mut replica = Replica::default();
+        replica.look_at_all([("pose-1".to_owned(), true), ("v-1".to_owned(), true)].into());
+        replica.apply(json!({"type": "views", "views": []}));
+        assert_eq!(replica.seen.keys().collect::<Vec<_>>(), ["pose-1"]);
     }
 
     #[test]

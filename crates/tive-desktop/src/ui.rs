@@ -18,6 +18,7 @@ pub struct Icons;
 
 const ICONS: &[(&str, &str)] = &[
     ("plus", "M12 5v14M5 12h14"),
+    ("minus", "M5 12h14"),
     (
         "float",
         "M4 8a2 2 0 0 1 2-2h7a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2zM18 10a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-7a2 2 0 0 1-2-2",

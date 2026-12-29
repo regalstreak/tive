@@ -27,6 +27,10 @@ pub struct Views {
     shown: HashMap<String, Shown>,
     /// What the bridge was told we look at, and over which connection.
     looked: Option<(HashMap<String, bool>, EntityId)>,
+    /// Those in sight on the page.
+    on_page: HashMap<String, bool>,
+    /// Those a picture is being made of, and whether a wide one.
+    pub posing: HashMap<String, bool>,
     /// Ours that one could get were asked for.
     has_asked: bool,
     /// The plugin whose Remove was clicked once.
@@ -101,14 +105,32 @@ impl Workspace {
 
     /// Before each frame: the bridge only sends what someone sees.
     pub fn prepare_views(&mut self, seen: HashMap<String, bool>, window: &mut Window, cx: &mut Context<Self>) {
+        self.views.on_page = seen;
+        self.look_at_views(window, cx);
+    }
+
+    /// Also those that lie in others, and those a picture is made of, which has to work while the screen
+    /// is locked and nothing is drawn.
+    pub fn look_at_views(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let mut seen = self.views.on_page.clone();
+        seen.extend(self.views.posing.clone());
+        let held = self.held.views(seen.keys());
+        self.held.forget(|view| seen.contains_key(view) || held.contains(view));
+        // Those are in a small room, mostly.
+        for view in &held {
+            seen.entry(view.clone()).or_insert(false);
+        }
         // Keys must not go to what is gone.
         if self.typed_view(window, cx).is_some_and(|id| !seen.contains_key(&id)) {
             window.focus(&self.focus, cx);
         }
-        for id in seen.keys() {
+        let page = cx.entity().downgrade();
+        // One that poses is drawn elsewhere.
+        for id in seen.keys().filter(|id| !self.views.posing.contains_key(*id)).cloned().collect::<Vec<_>>() {
+            let id = &id;
             if !self.views.shown.contains_key(id) {
                 let (transcript, gate, view) = (self.transcript.clone(), self.gate(), id.clone());
-                let parts = cx.new(|cx| Parts::new(id.clone(), transcript, gate, cx));
+                let parts = cx.new(|cx| Parts::new(id.clone(), transcript, gate, page.clone(), cx));
                 let events = cx.subscribe_in(&parts, window, move |this, _, event: &PartsEvent, window, cx| {
                     this.part_used(&view, event, window, cx);
                 });
@@ -117,7 +139,7 @@ impl Workspace {
         }
         // One that is behind another tab stays as it is until it is closed.
         let layout = &self.blocks.layout;
-        self.views.shown.retain(|id, _| layout.has(&Block::View(id.clone()).id()));
+        self.views.shown.retain(|id, _| held.contains(id) || layout.has(&Block::View(id.clone()).id()));
         let looks = Some((seen, self.transcript.entity_id()));
         if self.views.looked == looks {
             return;
@@ -146,6 +168,9 @@ impl Workspace {
     fn part_used(&mut self, view: &str, event: &PartsEvent, window: &mut Window, cx: &mut Context<Self>) {
         match event {
             PartsEvent::Act { action, value } => self.view_event(view, action, value.clone(), cx),
+            PartsEvent::Undo { again } => {
+                self.request(json!({"type": "view_undo", "view": view, "redo": again}), cx);
+            }
             PartsEvent::Flush => self.flush_column(self.active, cx),
             PartsEvent::Look { path, entry, is_picture } => {
                 self.look_at_file(path, entry.as_deref(), *is_picture, window, cx);
@@ -271,6 +296,16 @@ impl Workspace {
 
     pub fn is_typing_in_view(&self, window: &Window, cx: &gpui::App) -> bool {
         self.views.shown.values().any(|shown| shown.parts.read(cx).is_typing(window, cx))
+    }
+
+    /// A button for what a view offers as a whole, if it does.
+    pub fn view_menu(&self, id: &str, theme: &Theme, cx: &gpui::App) -> Option<gpui::Stateful<Div>> {
+        let parts = self.views.shown.get(id)?.parts.clone();
+        parts.read(cx).has_menu().then(|| {
+            ui::icon_button("view-menu", "more", theme).on_click(move |event, _, cx| {
+                parts.update(cx, |parts, cx| parts.show_menu(event.position(), cx));
+            })
+        })
     }
 
     pub fn close_this_view(&mut self, window: &mut Window, cx: &mut Context<Self>) {

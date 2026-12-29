@@ -114,6 +114,8 @@ struct View {
     used: Instant,
     /// Only made for a picture of it, and in no list.
     is_posing: bool,
+    /// The one that poses with it, for which it was opened.
+    poses_for: Option<String>,
 }
 
 /// A view as it is remembered over a restart.
@@ -217,6 +219,7 @@ impl View {
             lookers: HashMap::new(),
             used: Instant::now(),
             is_posing: false,
+            poses_for: None,
         }
     }
 
@@ -1157,6 +1160,10 @@ impl Plugins {
             }
             "open_view" => {
                 let plugin = wanted(&params, "plugin").unwrap_or(id);
+                if self.lock().views.get(&view).is_some_and(|view| view.is_posing) {
+                    let made = self.pose_for(&view, plugin, wanted(&params, "name"), params["params"].clone())?;
+                    return Ok(json!({"view": made}));
+                }
                 let made =
                     self.open(plugin, wanted(&params, "name"), params["params"].clone(), &folder, by.as_deref())?;
                 // One that is to lie in another is not shown by itself.
@@ -1392,10 +1399,34 @@ impl Plugins {
         id
     }
 
+    /// What one that poses opens is not there for anyone else either, and goes with it.
+    fn pose_for(&self, id: &str, plugin: &str, name: Option<&str>, params: Value) -> Result<String, String> {
+        let (plugin, name, folder, wide, first) = {
+            let state = self.lock();
+            let by = state.views.get(id).ok_or("it was closed")?;
+            let first = by.poses_for.clone().unwrap_or_else(|| id.to_owned());
+            if state.views.values().filter(|view| view.poses_for.as_ref() == Some(&first)).count() >= 20 {
+                return Err("that are too many views at once".into());
+            }
+            let plugin = state.find(plugin, Some(&by.folder))?;
+            let manifest = state.plugins[&plugin].manifest.clone()?;
+            let kind = manifest.view(name).ok_or("it has no such view")?;
+            (plugin, kind.name.clone(), by.folder.clone(), by.seen().1, first)
+        };
+        let params = if params.is_null() { json!({}) } else { params };
+        let made = self.pose(&plugin, &name, params, &folder, wide);
+        self.lock().views.get_mut(&made).into_iter().for_each(|view| view.poses_for = Some(first.clone()));
+        self.wake(&made);
+        Ok(made)
+    }
+
     fn unpose(&self, id: &str) {
         let mut state = self.lock();
-        if let Some(view) = state.views.remove(id) {
-            state.say(&view.plugin, &json!({"jsonrpc": "2.0", "method": "close", "params": {"view": id}}));
+        let with =
+            |(one, view): (&String, &View)| (one == id || view.poses_for.as_deref() == Some(id)).then(|| one.clone());
+        for one in state.views.iter().filter_map(with).collect::<Vec<_>>() {
+            let Some(view) = state.views.remove(&one) else { continue };
+            state.say(&view.plugin, &json!({"jsonrpc": "2.0", "method": "close", "params": {"view": one}}));
         }
     }
 

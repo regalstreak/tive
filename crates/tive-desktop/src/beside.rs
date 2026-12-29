@@ -157,6 +157,7 @@ impl Workspace {
                 Change::Page(frame) if id == self.home => self.page_said(&frame, window, cx),
                 Change::AppAsk(frame) if id == self.home => self.action_asked(&frame, window, cx),
                 Change::BrowserAsk(frame) if id == self.home => self.browser_asked(frame, window, cx),
+                Change::PictureAsk(frame) if id == self.home => self.picture_asked(frame, window, cx),
                 Change::Toast(text) => self.show_toast(text, cx),
                 Change::TerminalClosed(id, name) => self.show_closed(id, &name, cx),
                 _ => {}
@@ -415,7 +416,7 @@ impl Workspace {
         // Elsewhere, pages open in a browser that is not ours.
         let allowed = cx.global::<crate::prefs::Prefs>().agents_browse;
         let on = crate::panes::ARE_OURS && allowed;
-        self.request_home(json!({"type": "browser_host", "on": on, "allowed": allowed}));
+        self.request_home(json!({"type": "browser_host", "on": on, "allowed": allowed, "draws": true}));
         self.offer_actions();
     }
 

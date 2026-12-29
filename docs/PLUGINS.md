@@ -118,6 +118,16 @@ colour of what they lie on, too many shapes. `health.rs` measures how long it ta
 a view is, how often it draws, and its memory; a program over 1.5 GB is ended. `tive plugin check` opens all views unseen and fails
 if anything is wrong. This is not a wall: a plugin still can do what its user can, which is why it is asked for first.
 
+## Drawings, and blocks that lie in others
+
+- `drawing.rs` in the core knows what lies where, what is hit, and where one looks from; the apps only paint. The camera belongs to
+  the screen: the plugin never hears of moving and zooming. A shape with an `id` glides to where it is next.
+- On the desktop, `parts/drawing.rs` paints and `held.rs` puts living blocks on the ground: `Window::with_zoom` of our copy of gpui
+  (`vendor/gpui/TIVE.md`) draws them larger or smaller, sharp, with the mouse and the keys in the right place. What is open beside it, or
+  would lie in itself, gets a stand-in, and so do chats and web pages, which open when pressed.
+- `poses.rs` makes the pictures for agents: the bridge opens a view that is in no list (`pose-..`), and so is whatever it opens; the
+  app draws it in a window that nobody sees, once nothing changes any more. Terminals are left out there, as they would take that size.
+
 ## Files on other devices (`media.rs` in the bridge, `gate.rs` in the core)
 
 The bridge serves files over HTTP (`GET /file?path=`, with ranges, `thumb`, `entry` for one in an

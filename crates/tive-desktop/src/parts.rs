@@ -2,6 +2,7 @@
 //! move is decided here, so that all of them are at home in the app.
 
 mod controls;
+mod drawing;
 mod lists;
 mod reading;
 
@@ -14,7 +15,8 @@ use std::time::Instant;
 
 use gpui::{
     AnimationExt as _, AnyElement, Context, ElementId, Entity, EventEmitter, FocusHandle, Focusable, FontWeight, Hsla,
-    KeyDownEvent, Pixels, Point, Render, ScrollHandle, UniformListScrollHandle, Window, canvas, div, prelude::*, px,
+    KeyDownEvent, Keystroke, Pixels, Point, Render, ScrollHandle, UniformListScrollHandle, WeakEntity, Window, canvas,
+    div, prelude::*, px,
 };
 use serde_json::Value;
 use tive_core::gate::Gate;
@@ -24,6 +26,7 @@ use crate::glass::{Glass, Material as _};
 use crate::theme::Theme;
 use crate::transcript::Transcript;
 use crate::ui::{self, Reachable as _};
+use crate::workspace::Workspace;
 
 pub use lists::DraggedFile;
 
@@ -37,6 +40,8 @@ pub enum PartsEvent {
     Dropped { action: Value, paths: Vec<PathBuf> },
     /// Rows are wanted: the connection has something to send.
     Flush,
+    /// The last thing that was shared, or what was undone again.
+    Undo { again: bool },
     /// Something to look at on all of the panel: a film, or a file of an archive.
     Look { path: String, entry: Option<String>, is_picture: bool },
 }
@@ -52,6 +57,8 @@ pub struct Parts {
     view: String,
     transcript: Entity<Transcript>,
     gate: Option<Arc<Gate>>,
+    /// Draws the blocks that lie in this one.
+    page: WeakEntity<Workspace>,
     tree: Rc<Value>,
     /// Of the room it has.
     pub width: f32,
@@ -68,6 +75,7 @@ pub struct Parts {
     written: HashMap<String, reading::Written>,
     shots: reading::Shots,
     folded: HashMap<String, bool>,
+    drawings: HashMap<String, drawing::Drawing>,
     menu: Option<Menu>,
     /// The button that asked whether it is meant.
     confirming: Option<(String, Instant)>,
@@ -140,7 +148,7 @@ fn grows(part: &Value) -> bool {
             "column" => children(child).any(|(_, child)| grows(child)),
             _ => grows(child),
         }),
-        "list" | "table" | "code" | "diff" | "picture" => part["grow"] == true,
+        "list" | "table" | "code" | "diff" | "picture" | "drawing" | "block" => part["grow"] == true,
         _ => false,
     }
 }
@@ -176,11 +184,18 @@ pub fn tone(name: &str, theme: &Theme) -> Option<Hsla> {
 }
 
 impl Parts {
-    pub fn new(view: String, transcript: Entity<Transcript>, gate: Option<Arc<Gate>>, cx: &mut Context<Self>) -> Self {
+    pub fn new(
+        view: String,
+        transcript: Entity<Transcript>,
+        gate: Option<Arc<Gate>>,
+        page: WeakEntity<Workspace>,
+        cx: &mut Context<Self>,
+    ) -> Self {
         let mut parts = Self {
             view,
             transcript,
             gate,
+            page,
             tree: Rc::new(Value::Null),
             width: 440.,
             fields: HashMap::new(),
@@ -193,6 +208,7 @@ impl Parts {
             written: HashMap::new(),
             shots: Default::default(),
             folded: HashMap::new(),
+            drawings: HashMap::new(),
             menu: None,
             confirming: None,
             cursor: None,
@@ -204,6 +220,10 @@ impl Parts {
         parts
     }
 
+    pub fn waits_for_pictures(&self) -> bool {
+        self.shots.are_loading()
+    }
+
     /// The same view, over the connection of another chat.
     pub fn look_through(&mut self, transcript: Entity<Transcript>) {
         self.transcript = transcript;
@@ -211,12 +231,13 @@ impl Parts {
 
     /// Takes over what the bridge said last.
     pub fn refresh(&mut self, cx: &mut Context<Self>) {
-        if let Some(seen) = self.transcript.read(cx).replica.seen.get(&self.view)
-            // What was there stays until there is something else.
-            && !seen.tree.is_null()
-            && *self.tree != seen.tree
-        {
-            self.tree = Rc::new(seen.tree.clone());
+        let seen = self.transcript.read(cx).replica.seen.get(&self.view);
+        // What was there stays until there is something else.
+        if let Some(seen) = seen.filter(|seen| !seen.tree.is_null()) {
+            let shown = seen.shown();
+            if *self.tree != *shown {
+                self.tree = Rc::new(shown.into_owned());
+            }
         }
         cx.notify();
     }
@@ -224,7 +245,15 @@ impl Parts {
     fn act(&mut self, action: &Value, value: Value, cx: &mut Context<Self>) {
         self.menu = None;
         if !action.is_null() {
-            cx.emit(PartsEvent::Act { action: action.clone(), value });
+            let view = self.view.clone();
+            let left = self.transcript.update(cx, |transcript, _| match transcript.replica.seen.get_mut(&view) {
+                Some(seen) => seen.act(action, value),
+                None => Some((action.clone(), value)),
+            });
+            self.refresh(cx);
+            if let Some((action, value)) = left {
+                cx.emit(PartsEvent::Act { action, value });
+            }
         }
         cx.notify();
     }
@@ -281,6 +310,8 @@ impl Parts {
             "list" => self.list(part, &key, theme, cx),
             "table" => self.table(part, &key, theme, cx),
             "board" => self.board(part, &key, theme, cx),
+            "block" => self.block(part, &key, theme, window, cx),
+            "drawing" => self.drawing(part, &key, theme, window, cx),
             // From a newer kit, or a mistake that is in the log.
             _ => div().into_any_element(),
         }
@@ -542,7 +573,81 @@ impl Parts {
             .into_any_element()
     }
 
+    /// Another block, alive, as a part of this one.
+    fn block(
+        &mut self,
+        part: &Value,
+        key: &str,
+        theme: &Theme,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let id = text(part, "block").to_owned();
+        let size = gpui::size(px(self.width), px(part["height"].as_f64().unwrap_or(260.) as f32));
+        let inner = self.held(&id, size, theme, window, cx);
+        let title = some(part, "title").map(|title| {
+            let title = div().truncate().text_size(px(12.)).text_color(theme.muted).child(title.to_owned());
+            title.flex_none().px(px(11.)).pt(px(8.)).pb(px(2.))
+        });
+        let room = div().id(element("block", key)).w_full().flex().flex_col().overflow_hidden();
+        let room = room.glass(Glass::Card, 11., theme).children(title);
+        let room = room.child(div().flex_1().min_h_0().w_full().child(inner));
+        if part["grow"] == true { room.flex_1().min_h_0().h_full() } else { room.h(size.height) }.into_any_element()
+    }
+
+    /// What is in another block. The page knows how to draw all kinds of them.
+    fn held(
+        &mut self,
+        id: &str,
+        size: gpui::Size<Pixels>,
+        theme: &Theme,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let by = self.view.clone();
+        let drawn = self.page.update(cx, |page, cx| page.render_held(&by, id, size, theme, window, cx));
+        drawn.unwrap_or_else(|_| div().into_any_element())
+    }
+
+    /// What the plugin does with this key, of what it says in `keys`.
+    fn own_key(&mut self, event: &KeyDownEvent, window: &Window, cx: &mut Context<Self>) -> bool {
+        let held = event.keystroke.modifiers;
+        // Letters are for whoever types.
+        if self.is_typing(window, cx) && !held.platform && !held.control {
+            return false;
+        }
+        let tree = self.tree.clone();
+        let is_it = |key: &Value| {
+            let named = Keystroke::parse_with_os(text(key, "key"), crate::keys::HERE);
+            named.is_ok_and(|named| named.key == event.keystroke.key && named.modifiers == held)
+        };
+        let keys = tree["keys"].as_array().map(Vec::as_slice).unwrap_or_default();
+        if let Some(key) = keys.iter().find(|key| is_it(key)) {
+            self.act(&key["do"], key["value"].clone(), cx);
+            return true;
+        }
+        // What is shared can be undone, whether or not the plugin thought of it.
+        let undoes = held.secondary(cx) && !held.alt && event.keystroke.key == "z" && !self.is_typing(window, cx);
+        if undoes {
+            cx.emit(PartsEvent::Undo { again: held.shift });
+        }
+        undoes
+    }
+
+    /// What the plugin offers for all of the view, below a button in its head.
+    pub fn has_menu(&self) -> bool {
+        self.tree["menu"].as_array().is_some_and(|menu| !menu.is_empty())
+    }
+
+    pub fn show_menu(&mut self, at: Point<Pixels>, cx: &mut Context<Self>) {
+        self.open_menu(list(&self.tree.clone(), "menu"), at, cx);
+    }
+
     fn key_down(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        if self.own_key(event, window, cx) {
+            cx.stop_propagation();
+            return;
+        }
         let held = event.keystroke.modifiers;
         if held.platform || held.control || held.alt || !self.focus.is_focused(window) {
             return;
@@ -631,6 +736,8 @@ impl Render for Parts {
         let tree = self.tree.clone();
         let fills = grows(&tree);
         self.shots.forget(window, cx);
+        let view = self.view.clone();
+        self.page.update(cx, |page, _| page.held.begin(&view)).ok();
         let made = (!tree.is_null()).then(|| self.part(&tree, "", false, &theme, window, cx));
         self.forget_fields(window, cx);
         let scroll = self.scrolls.entry(String::new()).or_default().clone();

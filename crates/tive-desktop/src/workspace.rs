@@ -179,6 +179,8 @@ pub struct Workspace {
     pub browser: Option<Browser>,
     /// Of plugins.
     pub views: crate::plugins::Views,
+    /// Blocks that lie in those.
+    pub held: crate::held::HeldBlocks,
     pub gate: Option<Arc<tive_core::gate::Gate>>,
     /// Chat, totals and whether it was busy when they were last asked for.
     changes_seen: (Option<String>, Option<Totals>, bool),
@@ -387,6 +389,7 @@ impl Workspace {
             files: None,
             browser: None,
             views: Default::default(),
+            held: Default::default(),
             gate: None,
             changes_seen: Default::default(),
             icon_panel: None,
@@ -554,6 +557,7 @@ impl Workspace {
                 Change::Page(frame) if self.active == self.home => self.page_said(&frame, window, cx),
                 Change::BrowserAsk(frame) if self.active == self.home => self.browser_asked(frame, window, cx),
                 Change::AppAsk(frame) if self.active == self.home => self.action_asked(&frame, window, cx),
+                Change::PictureAsk(frame) if self.active == self.home => self.picture_asked(frame, window, cx),
                 Change::Terminals => self.terminals_listed(window, cx),
                 // One just started answers whoever asked for it.
                 Change::Comments => self.comments_told(cx),
