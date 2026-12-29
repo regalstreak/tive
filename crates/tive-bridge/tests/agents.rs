@@ -762,7 +762,14 @@ fn going_back_undoes_the_agents_files_but_not_the_users_and_can_be_taken_back() 
     std::fs::write(project.join("mine.txt"), "changed by hand\n").unwrap();
 
     let message = id_of(&app, &sid, "WRITE it");
-    let would = back(&mut app, json!({"type": "going_back", "sid": sid, "message": message}), "going_back");
+    let asks = json!({"type": "going_back", "sid": sid, "message": message});
+    let mut would = back(&mut app, asks.clone(), "going_back");
+    // What a turn changed is written down beside the bridge, which takes a moment on a busy computer.
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
+    while would["files"] == json!([]) && std::time::Instant::now() < deadline {
+        app.listen(std::time::Duration::from_millis(100));
+        would = back(&mut app, asks.clone(), "going_back");
+    }
     assert_eq!((&would["files"], &would["left"], &would["messages"]), (&json!(["wrote.txt"]), &json!([]), &json!(2)));
     assert!(wrote.exists(), "asking changes nothing");
 

@@ -217,7 +217,10 @@ impl Bridge {
 
     /// Who holds the agents and terminals, in a process of its own.
     pub fn holder(&self) -> Option<u32> {
-        let card = std::fs::read(self.dir.join("state/holder.json")).ok()?;
+        // Where a test keeps the state elsewhere, it is there, and would never end otherwise.
+        let elsewhere = self.env.iter().find(|(name, _)| name == "TIVECODE_STATE_DIR").map(|(_, at)| PathBuf::from(at));
+        let state = elsewhere.unwrap_or_else(|| self.dir.join("state"));
+        let card = std::fs::read(state.join("holder.json")).ok()?;
         serde_json::from_slice::<Value>(&card).ok()?["pid"].as_u64().map(|pid| pid as u32)
     }
 
