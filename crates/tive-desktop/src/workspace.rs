@@ -604,6 +604,7 @@ impl Workspace {
         }
         self.sync_layout(window, cx);
         self.count_on_icon(cx);
+        self.tell_outside(cx);
         self.flush(cx);
     }
 
@@ -633,6 +634,14 @@ impl Workspace {
     /// At launch, the latest chat, or the one this window was opened for.
     fn open_first(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let replica = &self.transcript.read(cx).replica;
+        // One that was chosen on another computer goes before what was open there.
+        let is_wanted = |sid: &String| replica.sessions.iter().any(|row| row.sid == *sid);
+        if replica.open.is_some() && self.wanted.as_ref().is_some_and(is_wanted) {
+            if let Some(sid) = self.wanted.take() {
+                self.open(&sid, window, cx);
+            }
+            return;
+        }
         if replica.open.is_some() || replica.is_loading() || replica.is_creating() || !replica.messages.is_empty() {
             return;
         }
@@ -644,6 +653,11 @@ impl Workspace {
             self.tools_shown(window, cx);
             self.page = page;
         }
+    }
+
+    /// The chat to open once it is known which there are.
+    pub fn want(&mut self, sid: String) {
+        self.wanted = Some(sid);
     }
 
     fn is_looked_at(&self, sid: &str, window: &Window, cx: &Context<Self>) -> bool {
@@ -728,6 +742,10 @@ impl Workspace {
         if self.is_first && std::mem::replace(&mut self.on_icon, waits) != waits {
             crate::mac::badge(waits);
         }
+    }
+
+    pub fn is_first(&self) -> bool {
+        self.is_first
     }
 
     pub fn mark_seen(&mut self, cx: &mut Context<Self>) {
@@ -1756,6 +1774,7 @@ impl Workspace {
             .on_action(cx.listener(|this, _: &UseLayout, window, cx| this.show_palette(Kind::SavedTabs, window, cx)))
             .on_action(cx.listener(|this, _: &GoAnywhere, window, cx| {
                 this.found_files.clear();
+                this.ask_everywhere(cx);
                 this.show_palette(Kind::Anywhere, window, cx);
             }))
             .on_action(cx.listener(|this, _: &CompareAgents, window, cx| this.choose_compared(window, cx)))

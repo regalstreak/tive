@@ -42,6 +42,10 @@ pub struct Prefs {
     pub sound_done: String,
     /// Brings the quick window from any app; none if empty.
     pub quick_key: String,
+    /// A mark in the menu bar, with what waits.
+    pub menu_bar: bool,
+    /// The titles of chats can be found with that of the system.
+    pub spotlight: bool,
     /// The icon in the Dock says how many chats wait for the user.
     pub counts_on_icon: bool,
     /// Return inserts a line and command-return sends.
@@ -147,6 +151,8 @@ impl Default for Prefs {
             sound_needs: String::new(),
             sound_done: String::new(),
             quick_key: String::new(),
+            menu_bar: false,
+            spotlight: false,
             counts_on_icon: true,
             send_with_command: false,
             sidebar_hidden: false,

@@ -12,6 +12,7 @@ mod browser;
 mod changes;
 mod computers;
 mod drive;
+mod everywhere;
 mod files;
 mod find;
 mod follow;
@@ -29,6 +30,7 @@ mod looks;
 mod mac;
 mod mic;
 mod motion;
+mod outside;
 mod overview;
 mod palette;
 mod panel;
@@ -220,7 +222,9 @@ fn main() {
     if tive_core::ssh::is_asking() {
         std::process::exit(tive_core::ssh::ask());
     }
-    gpui_platform::application().with_assets(ui::Icons).run(|cx: &mut App| {
+    let app = gpui_platform::application().with_assets(ui::Icons);
+    let asked = outside::hear_links(&app);
+    app.run(|cx: &mut App| {
         // Linux has no font that is always there.
         #[cfg(target_os = "linux")]
         if let Err(error) = cx.text_system().add_fonts(vec![include_bytes!("../assets/fonts/InterVariable.ttf").into()])
@@ -235,6 +239,7 @@ fn main() {
         cx.set_global(computers);
         ssh_asks::listen(cx);
         key_file::follow(cx);
+        outside::follow(asked, cx);
         if let Err(why) = quick::listen(cx) {
             eprintln!("no key for the quick window: {why}");
         }

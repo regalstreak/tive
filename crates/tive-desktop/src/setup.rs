@@ -105,6 +105,7 @@ const SETTINGS: &[Setting] = &[
     ),
     setting("terminals-copy", "terminalsCopy", "programs may change the clipboard", Kind::Switch),
     setting("agents-browse", "agentsBrowse", "agents may use the browser beside the chat", Kind::Switch),
+    setting("menu-bar", "menuBar", "Tive is in the menu bar, with what waits", Kind::Switch),
     setting("notices", "notifications", "on this computer", Kind::Switch),
     setting("count-on-icon", "countsOnIcon", "how many chats wait", Kind::Switch),
     setting("editor", "editor", "the app that opens files; empty for the first there is", Kind::Text),

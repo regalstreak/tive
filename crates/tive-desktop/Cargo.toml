@@ -31,6 +31,7 @@ gethostname = "1"
 # `test-support` is what lets a window be drawn into a picture (`poses.rs`). It changes nothing else.
 gpui = { version = "0.3", features = ["test-support"] }
 gpui_platform = { version = "0.3", features = ["test-support", "font-kit", "runtime_shaders", "wayland", "x11"] }
+percent-encoding = "2"
 qrcode = { version = "0.15.0", default-features = false }
 alacritty_terminal = "0.26.0"
 

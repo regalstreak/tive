@@ -65,6 +65,8 @@ pub enum Choice {
     /// For the page in this tab.
     Screen(usize, Option<crate::browser::Screen>),
     Chat(String),
+    /// One on another computer; none is the one this runs on.
+    ChatThere(Option<String>, String),
     /// One in the layout, in whichever tab.
     Block(String),
     Tab(usize),
@@ -374,6 +376,22 @@ impl Workspace {
                     let detail = detail.collect::<Vec<_>>().join(" · ");
                     item(tidy_title(row.title()), detail, "chat", Choice::Chat(row.sid.clone()))
                 }));
+                if let Some(everywhere) = cx.try_global::<crate::everywhere::Everywhere>() {
+                    let computers = cx.global::<crate::computers::Computers>();
+                    let there = everywhere.others(&self.computer).filter(|(_, row)| {
+                        !row.archived && row.by.is_none() && (row.name.is_some() || row.preview.is_some())
+                    });
+                    all.extend(there.take(600).map(|(computer, row)| {
+                        let at = computers.find(computer.as_deref()).map(|computer| computer.name.clone());
+                        let folder = row.project.as_deref().or(row.cwd.as_deref()).unwrap_or_default();
+                        let how = if row.blocked { "needs you" } else { "" };
+                        let at = at.unwrap_or_else(crate::computers::own_name);
+                        let detail = [&at, folder_name(folder), how].into_iter().filter(|part| !part.is_empty());
+                        let detail = detail.collect::<Vec<_>>().join(" · ");
+                        let choice = Choice::ChatThere(computer.clone(), row.sid.clone());
+                        item(tidy_title(row.title()), detail, "laptop", choice)
+                    }));
+                }
                 all.extend(self.found_files.iter().map(|path| {
                     let (folder, name) = path.rsplit_once('/').unwrap_or(("", path));
                     item(name.to_owned(), folder.to_owned(), "file", Choice::File(path.clone()))
@@ -731,6 +749,19 @@ impl Workspace {
         self.request(json!({"type": kind, "name": name, "folder": folder}), cx);
     }
 
+    /// More is known of what one can go to.
+    pub fn refill_anywhere(&mut self, cx: &mut Context<Self>) {
+        let Some(palette) = self.palette.as_ref().filter(|palette| palette.kind == Kind::Anywhere) else { return };
+        let (query, agent) = (palette.input.read(cx).text().to_owned(), palette.agent.clone());
+        let items = self.palette_items(&Kind::Anywhere, &agent, cx);
+        if let Some(palette) = &mut self.palette {
+            palette.items = items;
+            palette.shown = search(&query, palette.items.iter().map(|i| (i.label.as_str(), i.detail.as_str())));
+            palette.selected = palette.selected.min(palette.shown.len().saturating_sub(1));
+        }
+        cx.notify();
+    }
+
     /// Files are looked up as one types; the answer comes a moment later.
     pub fn files_for_palette(&mut self, query: &str, files: &[String], cx: &mut Context<Self>) {
         let Some(palette) = self.palette.as_ref().filter(|palette| palette.kind == Kind::Anywhere) else { return };
@@ -919,6 +950,10 @@ impl Workspace {
             }
             Choice::ImportLook => self.import_look(window, cx),
             Choice::Chat(sid) => self.open(&sid, window, cx),
+            Choice::ChatThere(computer, sid) => {
+                self.look_at_computer(computer, window, cx);
+                self.want(sid);
+            }
             Choice::Block(id) => {
                 self.page = Page::Chat;
                 self.go_to_block(&id, window, cx);

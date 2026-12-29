@@ -127,6 +127,12 @@ Env: `PORT`, `PI_TOKEN` (comma-separated allowlist), `PI_CWD`, `PI_BIN`,
 - **Keys in a file** (`key_file.rs` on the desktop): `~/.tivecode/keys.conf`, a line for each, several keys in a row, `in terminal`, or
   `none`. Read again when it changes; mistakes are told with their line under Shortcuts. After the first of several keys, what
   can follow is shown. It goes before what is set in the app.
+- **Outside of its windows** (`outside.rs`). Links that begin with `tive://` bring the window, a chat (`chat/ID`), a new chat with text
+  that is not sent (`new?text=`) or the link of another computer (`pair?`), and nothing else, as any page can have one. Shortcuts, and
+  Siri by way of it, use those or run `tive action`. On a Mac there is also a mark in the menu bar with what waits, the start at login
+  (`SMAppService`) and the titles of chats in Spotlight, each off until the user wants it.
+- **Go to anything on all computers** (`everywhere.rs`): when it opens, each other computer is asked once for its chats, over a connection
+  that ends with the answer. Those by ssh are not, as that may ask for a password.
 - **Actions by name** (`actions.rs`; `hub/apps.rs` passes them on). What a key or a menu does has a name, and some take a word more
   (`tab 2`, `run npm test`, `set text-size 15`). The list of commands, `keys.conf` and `tive action NAME` go by the same ones.
   A window says `app_host` when it comes to the front; `action {action?}` reaches the last one as `app_ask`, and `app_answer` comes

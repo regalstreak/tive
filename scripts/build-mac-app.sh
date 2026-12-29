@@ -40,6 +40,11 @@ cat > "$app/Contents/Info.plist" <<PLIST
   <key>CFBundleShortVersionString</key><string>$version</string>
   <key>CFBundleVersion</key><string>$version</string>
   <key>LSMinimumSystemVersion</key><string>13.0</string>
+  <!-- What a link may do is in outside.rs: it only shows things. -->
+  <key>CFBundleURLTypes</key><array><dict>
+    <key>CFBundleURLName</key><string>com.tivecode.desktop</string>
+    <key>CFBundleURLSchemes</key><array><string>tive</string></array>
+  </dict></array>
   <key>NSHighResolutionCapable</key><true/>
   <key>NSSupportsAutomaticGraphicsSwitching</key><true/>
   <!-- The browser shows pages being made, which rarely have a certificate. -->

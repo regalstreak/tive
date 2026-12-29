@@ -775,6 +775,46 @@ impl Workspace {
             )
             .into_any_element(),
         ];
+        // Where the system has such things.
+        let outside = crate::outside::IS_THERE.then(|| {
+            let at_login = crate::outside::starts_at_login();
+            let login =
+                ui::toggle("at-login", at_login == Some(true), &theme).on_click(cx.listener(move |this, _, _, cx| {
+                    if let Err(why) = crate::outside::start_at_login(at_login != Some(true)) {
+                        this.show_toast(why, cx);
+                    }
+                    cx.notify();
+                }));
+            let login = ui::setting(
+                "Open Tive when I log in",
+                Some("Agents and schedules go on without it: the bridge starts by itself".into()),
+                login,
+                &theme,
+            );
+            [
+                ui::setting(
+                    "In the menu bar",
+                    Some("What needs you, from any app".into()),
+                    ui::toggle("menu-bar", prefs.menu_bar, &theme).on_click(cx.listener(|this, _, _, cx| {
+                        Prefs::change(cx, |p| p.menu_bar = !p.menu_bar);
+                        this.tell_outside(cx);
+                    })),
+                    &theme,
+                )
+                .into_any_element(),
+                ui::setting(
+                    "Chats in Spotlight",
+                    Some("Their titles, which then are in the list that Spotlight keeps on this computer".into()),
+                    ui::toggle("spotlight", prefs.spotlight, &theme).on_click(cx.listener(|this, _, _, cx| {
+                        Prefs::change(cx, |p| p.spotlight = !p.spotlight);
+                        this.tell_outside(cx);
+                    })),
+                    &theme,
+                )
+                .into_any_element(),
+                login.into_any_element(),
+            ]
+        });
         let editors = std::iter::once("").chain(crate::changes::installed_editors());
         let editors: Vec<_> = editors
             .map(|name| {
@@ -798,6 +838,7 @@ impl Workspace {
             .child(ui::card(writing, &theme))
             .child(div().h(px(14.)))
             .child(ui::card(notices, &theme))
+            .children(outside.map(|rows| div().pt(px(14.)).child(ui::card(rows, &theme))))
             .child(div().h(px(14.)))
             .child(ui::card(files, &theme))
     }
