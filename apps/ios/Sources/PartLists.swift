@@ -124,7 +124,10 @@ private struct Item: View {
             if let done {
                 Icon(done ? "check-circle" : "circle", 21, done ? .accent : .faint).frame(width: 34, height: 44).tap(done ? "Done" : "Not done", shrink: 0.8) { held.act(item["onDone"], !done) }
             }
-            if item["open"].isThere { Arrow(open: item["open"].flag, size: 13) } else if item["depth"].isThere { Color.clear.frame(width: 13, height: 13) }
+            if item["turn"].isThere {
+                // It unfolds by itself, whatever pressing the row does.
+                Arrow(open: item["open"].flag, size: 13).frame(width: 28, height: 44).tap(item["open"].flag ? "Fold" : "Unfold", shrink: 0.8) { held.act(item["turn"]) }
+            } else if item["open"].isThere { Arrow(open: item["open"].flag, size: 13) } else if item["depth"].isThere { Color.clear.frame(width: 13, height: 13) }
             sign
             VStack(alignment: .leading, spacing: 1) {
                 Text(item.text("title")).type(15.5, item["dim"].flag || done == true ? .faint : .ink).lineLimit(2).strikethrough(done == true, color: .faint)

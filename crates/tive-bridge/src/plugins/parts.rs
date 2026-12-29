@@ -16,6 +16,7 @@ pub const PARTS: &[(&str, &str)] = &[
     ("card", "children title do pad"),
     ("section", "children title detail action folded"),
     ("split", "list detail back ratio"),
+    ("panes", "items column"),
     ("tabs", "options value do screen"),
     ("divider", ""),
     ("space", ""),
@@ -24,11 +25,11 @@ pub const PARTS: &[(&str, &str)] = &[
     ("code", "text language start follow"),
     ("diff", "text path"),
     ("picture", "path entry side alt do round height"),
-    ("media", "path entry"),
+    ("media", "path entry title height loop ended"),
     ("icon", "name tone size"),
     ("badge", "text tone icon"),
     ("progress", "value label tone"),
-    ("chart", "kind series labels height unit"),
+    ("chart", "kind series labels height unit stacked low high marks plain do"),
     ("facts", "items"),
     ("empty", "title detail icon action"),
     ("button", "label icon primary tone do confirm disabled screen value"),
@@ -38,6 +39,7 @@ pub const PARTS: &[(&str, &str)] = &[
     ("choice", "label options value do screen"),
     ("form", "children submit do"),
     ("list", "items count do chosen empty drop version folds large"),
+    ("tree", "items open do chosen empty drop large"),
     ("table", "columns rows count do sort chosen version empty wrap"),
     ("board", "columns do move add"),
     ("block", "block title height"),
@@ -57,6 +59,8 @@ pub const SHAPES: &[(&str, &str)] = &[
 const OF_ALL_SHAPES: [&str; 7] = ["shape", "id", "name", "do", "menu", "drag", "fade"];
 /// More than this is not drawn sixty times a second on a phone.
 const MOST_SHAPES: usize = 5000;
+
+const CHARTS: [&str; 5] = ["line", "area", "bar", "dots", "pie"];
 
 pub const TONES: [&str; 14] = [
     "muted", "accent", "good", "bad", "busy", "blue", "sky", "green", "yellow", "orange", "red", "pink", "purple",
@@ -103,10 +107,42 @@ fn look(part: &Value, depth: usize, found: &mut BTreeSet<String>) {
     let inner = ["children"].iter().filter_map(|name| part.get(*name)?.as_array()).flatten();
     let single = ["list", "detail", "action"].iter().filter(|_| matches!(kind, "split" | "section" | "empty"));
     let single = single.filter_map(|name| part.get(*name)).filter(|value| value.is_object());
+    let panes = part.get("items").filter(|_| kind == "panes").and_then(Value::as_array).into_iter().flatten();
+    for pane in panes {
+        match pane.get("part") {
+            Some(part) => look(part, depth + 1, found),
+            None => {
+                found.insert("each of the “items” of “panes” needs a “part”".into());
+            }
+        }
+    }
+    if kind == "chart" {
+        charted(part, found);
+    }
     inner.chain(single).for_each(|part| look(part, depth + 1, found));
     for list in ["items", "rows", "options", "columns", "series"] {
         if part.get(list).is_some_and(|value| !value.is_array()) {
             found.insert(format!("“{list}” of “{kind}” has to be a list"));
+        }
+    }
+}
+
+/// What a chart cannot show is easily overlooked, as something is drawn nevertheless.
+fn charted(part: &serde_json::Map<String, Value>, found: &mut BTreeSet<String>) {
+    let kind = part.get("kind").and_then(Value::as_str).unwrap_or("line");
+    if !CHARTS.contains(&kind) {
+        found.insert(format!("there is no chart “{kind}”; there are: {}", CHARTS.join(" ")));
+    }
+    let values = part.get("series").and_then(Value::as_array).into_iter().flatten();
+    for value in values.filter_map(|one| one["values"].as_array()).flatten() {
+        let fits = match kind {
+            "dots" => value.as_array().is_some_and(|pair| pair.len() == 2 && pair.iter().all(Value::is_number)),
+            _ => value.is_number() || value.is_null(),
+        };
+        if !fits {
+            let wanted = if kind == "dots" { "pairs of numbers" } else { "numbers" };
+            found.insert(format!("the values of a “{kind}” chart have to be {wanted}, not {}", brief(value)));
+            return;
         }
     }
 }
@@ -184,7 +220,7 @@ fn distance(a: &str, b: &str) -> usize {
 pub fn settle(part: &mut Value, is_inside: bool) {
     let kind = part["type"].as_str().unwrap_or_default();
     let inside = is_inside || matches!(kind, "card" | "section" | "form");
-    if is_inside && matches!(kind, "list" | "table" | "code" | "diff" | "picture" | "drawing" | "block") {
+    if is_inside && matches!(kind, "list" | "tree" | "table" | "code" | "diff" | "picture" | "drawing" | "block") {
         part.as_object_mut().map(|part| part.remove("grow"));
     }
     for child in part.get_mut("children").and_then(Value::as_array_mut).into_iter().flatten() {
@@ -194,6 +230,10 @@ pub fn settle(part: &mut Value, is_inside: bool) {
         if let Some(child) = part.get_mut(name).filter(|child| child.is_object()) {
             settle(child, inside);
         }
+    }
+    if part["type"] == "panes" {
+        let panes = part.get_mut("items").and_then(Value::as_array_mut).into_iter().flatten();
+        panes.filter_map(|pane| pane.get_mut("part")).for_each(|part| settle(part, inside));
     }
 }
 
@@ -234,6 +274,19 @@ fn draw(part: &Value, depth: usize, out: &mut String) {
         "input" | "search" | "toggle" | "choice" | "tabs" => line(format!("[{kind}] {title} = {}", part["value"])),
         "code" | "diff" => line(format!("[{kind}] {} lines", title.lines().count())),
         "block" => line(format!("[{kind}] {} {title}", text("block"))),
+        "chart" => line(format!("[chart] {}", tive_core::chart::spoken(part))),
+        "tree" => {
+            line("[tree]".into());
+            let mut left = 200;
+            return branches(&part["items"], depth, &mut left, out);
+        }
+        "panes" => {
+            for pane in part["items"].as_array().into_iter().flatten() {
+                out.push_str(&format!("{}[pane] {}\n", "  ".repeat(depth), pane["title"].as_str().unwrap_or_default()));
+                draw(&pane["part"], depth + 1, out);
+            }
+            return;
+        }
         "picture" | "media" => line(format!("[{kind}] {}", text("path"))),
         "drawing" => {
             let all = part["items"].as_array().map(Vec::as_slice).unwrap_or_default();
@@ -288,6 +341,21 @@ fn draw(part: &Value, depth: usize, out: &mut String) {
     }
 }
 
+/// All of a tree, folded or not: whoever asks cannot unfold it.
+fn branches(items: &Value, depth: usize, left: &mut usize, out: &mut String) {
+    for item in items.as_array().into_iter().flatten() {
+        if *left == 0 {
+            return;
+        }
+        *left -= 1;
+        let of = |key: &str| item[key].as_str().filter(|text| !text.is_empty());
+        let more = [of("detail"), of("note"), of("badge")].into_iter().flatten().map(|text| format!("  ·  {text}"));
+        let more = more.collect::<String>();
+        out.push_str(&format!("{}- {}{more}\n", "  ".repeat(depth), of("title").unwrap_or_default()));
+        branches(&item["children"], depth + 1, left, out);
+    }
+}
+
 fn cell(value: &Value) -> String {
     match value {
         Value::String(text) => text.clone(),
@@ -331,6 +399,23 @@ mod tests {
         {
             assert!(found.contains(why), "{why}: {found}");
         }
+    }
+
+    #[test]
+    fn charts_trees_and_panes_are_looked_through_and_read() {
+        let chart = |kind: &str, values: Value| json!({"type": "chart", "kind": kind, "series": [{"values": values}]});
+        assert!(problems(&chart("line", json!([1, null, 2.5]))).is_empty());
+        assert!(problems(&chart("dots", json!([[1, 2]]))).is_empty());
+        assert!(problems(&chart("bar", json!(["3"]))).first().unwrap().contains("numbers"));
+        assert!(problems(&chart("donut", json!([1]))).first().unwrap().contains("pie"));
+        let tree = json!({"type": "tree", "items": [{"title": "src", "children": [{"title": "a.rs", "note": "new"}]}]});
+        let panes = json!({"type": "panes", "items": [{"title": "Files", "part": tree}, {"title": "Load", "part": chart("line", json!([1, 4]))}]});
+        assert!(problems(&panes).is_empty());
+        assert_eq!(
+            outline(&panes),
+            "[pane] Files\n  [tree]\n  - src\n    - a.rs  ·  new\n[pane] Load\n  [chart] 4, from 1 to 4\n"
+        );
+        assert!(problems(&json!({"type": "panes", "items": [{"title": "x"}]})).first().unwrap().contains("part"));
     }
 
     #[test]

@@ -193,15 +193,17 @@ one `primary` button over several.
 `ui.section(title, {detail, action, folded}, ..)` · `ui.divider()` · `ui.space()` pushes the rest to the end ·
 `ui.tabs({options: [{id, title, icon, badge}], value, do})` ·
 `ui.split({list, detail, back, ratio})` a list and what was chosen in it: side by side, or on a phone one
-after the other. Without a `detail` only the list shows; `back` has to take the choice away.
+after the other. Without a `detail` only the list shows; `back` has to take the choice away ·
+`ui.panes({column, items: [{title, icon, part, share}]})` parts beside each other, or with `column` below each other: a log beside
+a plan, an editor above its result. `share` is how much room each gets against the others. On a phone they are tabs. The user can move the
+edges of both, and Tive remembers where.
 
 **To read:** `ui.title`, `ui.heading`, `ui.text(text, {size: "small"|"body"|"heading"|"title"|"large", tone, strong, mono, lines, align})`,
 `ui.note` small and quiet · `ui.markdown(text)` · `ui.code(text, "ts", {start, follow})` · `ui.diff(text, {path})` ·
-`ui.picture(path, {height, round, alt, do})` and `ui.media(path)` with files of the computer ·
+`ui.picture(path, {height, round, alt, do})` with a file of the computer ·
+`ui.media(path, {title, height, loop, ended})` plays a film or a sound of the computer; `ended` is called at its end, for the next one ·
 `ui.icon(name, {tone, size})` · `ui.badge(text, tone)` · `ui.progress(0.4, {label})`, without a value it just moves ·
-`ui.chart({kind: "line"|"bar"|"area", series: [{name, values, tone}], labels, unit, height})`: `values` are numbers, as many
-in each series; `labels` stand below them and can be left out; the scale starts at 0 ·
-`ui.facts({Size: "3 MB"})` · `ui.empty(title, detail, {icon, action})` for when there is nothing: say what to do.
+`ui.chart(..)`, see below · `ui.facts({Size: "3 MB"})` · `ui.empty(title, detail, {icon, action})` for when there is nothing: say what to do.
 
 **To use:** `ui.button(label, work, {icon, primary, tone, confirm, disabled})`; `confirm` asks that question first ·
 `ui.input({label, value, hint, lines, secret, do, change})`: `do` with return or when it is left, `change` with every
@@ -212,7 +214,24 @@ letter · `ui.search({value, hint, do})`: `do` a moment after each letter · `ui
 state, done, onDone, dim, depth, open, do, menu: [{title, detail, icon, danger, confirm, do}], drag}`. `do` of the list gets the `id`.
 A `confirm` in a menu is asked first, as with buttons: `{title: "End it", danger: true, confirm: "Really end it?", do}`.
 `file: "a.ts"` gives it the icon of such a file, `drag: "/path"` lets it be dragged into other apps, and `drop` gets the
-paths of files that are dropped on the list. A tree is a list whose items have `depth` and `open`.
+paths of files that are dropped on the list. 
+
+**Trees:** `ui.tree({items: [{id, title, children: [..]}], open, chosen, do})`. Its items are those of a list, with `children`. It
+unfolds by itself, on each screen as one likes, without your program; `open: 1` shows the first level at first, `true` all. If it takes time
+to know what is in an item, leave out its `children` and give it `more: async () => ..`, which is called when it is first unfolded:
+load them, and draw the item with its `children` from then on.
+
+**Charts:** `ui.chart({kind, series: [{name, values, tone}], labels, unit})` with `kind`:
+
+- `line`, `area` and `bar`: `values` are numbers, as many in each series, and `null` leaves a gap. `labels` stand below them.
+  `stacked: true` puts areas or bars on each other. The scale starts at 0.
+- `dots`: `values` are pairs, `[[x, y], ..]`, and `unit` is that of `y`.
+- `pie`: each series is a slice, as large as the sum of its `values`. With more than six, make one of the rest.
+
+`low` and `high` set the ends of the scale (`low: 0, high: 100` for percent), and `marks: [{value, label, tone}]` draws lines across, such as a goal or a limit.
+`plain: true` is a small one without scale and names, for a row or a card, 32 points high unless `height` says so. The app shows
+the exact values where one points; `do` gets which of the values was pressed, from 0. Give all the values there are, even
+thousands: the app leaves out what does not fit, but never a peak. Say what a chart shows in a `heading` above it.
 
 **Tables:** `ui.table({columns: ["Name", {title: "Size", align: "end", mono: true, id: "size", sorted: "up"}], rows,
 do, sort})`. A row is a list of cells, or `{id, cells, do, menu}`; a cell is a text, a number, or `{text, tone, icon, strong}`.

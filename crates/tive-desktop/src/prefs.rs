@@ -152,6 +152,8 @@ pub struct Prefs {
     pub recent_models: Vec<String>,
     /// Projects whose chats are hidden, by name.
     pub folded: Vec<String>,
+    /// How much room parts beside each other have in views, by plugin and part.
+    pub shares: HashMap<String, Vec<f32>>,
     /// How each project looks, by folder.
     pub projects: BTreeMap<String, Look>,
 }
@@ -225,6 +227,7 @@ impl Default for Prefs {
             choices: BTreeMap::new(),
             recent_models: Vec::new(),
             folded: Vec::new(),
+            shares: HashMap::new(),
             projects: BTreeMap::new(),
         }
     }

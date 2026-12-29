@@ -1,6 +1,7 @@
 //! What changed, as JSON that a phone can draw without thinking.
 
 use serde_json::{Value, json};
+use tive_core::chart;
 use tive_core::diff::{self, Kind};
 use tive_core::highlight::{self, Token, highlight};
 use tive_core::kind;
@@ -157,7 +158,7 @@ fn views(replica: &Replica) -> Value {
 
 /// What a plugin shows, once there is something.
 pub fn view(replica: &Replica, id: &str) -> Option<Value> {
-    let tree = replica.seen.get(id)?.shown();
+    let tree = replica.seen.get(id)?.shown(false);
     (!tree.is_null()).then(|| json!({"t": "view", "view": id, "tree": dressed(&tree)}))
 }
 
@@ -176,6 +177,13 @@ fn dressed(part: &Value) -> Value {
             out["lines"] = lines.map(|(line, colors)| json!([line, tokens(&line, colors.into_iter())])).collect();
         }
         "diff" => out["lines"] = diff(text("text"), text("path")),
+        "chart" => {
+            out["plot"] = json!(chart::chart(part));
+            out["spoken"] = chart::spoken(part).into();
+            // It is in the plot.
+            out["series"] = Value::Null;
+            return out;
+        }
         _ => return out,
     }
     // It is in the lines.

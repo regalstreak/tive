@@ -1,4 +1,4 @@
-//! Parts to look at: text, code, pictures, charts.
+//! Parts to look at: text, code, pictures.
 
 use std::collections::HashMap;
 use std::hash::{DefaultHasher, Hash as _, Hasher as _};
@@ -8,8 +8,8 @@ use std::sync::Arc;
 
 use gpui::{
     AnyElement, App, Context, Div, FontStyle, FontWeight, HighlightStyle, InteractiveText,
-    ListHorizontalSizingBehavior, ObjectFit, PathBuilder, RenderImage, ScrollStrategy, SharedString,
-    StrikethroughStyle, StyledText, Window, canvas, div, fill, img, point, prelude::*, px, size, uniform_list,
+    ListHorizontalSizingBehavior, ObjectFit, RenderImage, ScrollStrategy, SharedString, StrikethroughStyle, StyledText,
+    Window, div, img, prelude::*, px, uniform_list,
 };
 use serde_json::Value;
 use tive_core::highlight::{self, Token};
@@ -185,132 +185,6 @@ pub fn progress(part: &Value, theme: &Theme) -> AnyElement {
     let bar = div().h_full().w(gpui::relative(share.clamp(0., 1.) as f32)).rounded_full().bg(color);
     let well = div().w_full().h(px(5.)).rounded_full().bg(theme.active).child(bar);
     div().w_full().flex().flex_col().gap(px(6.)).children(label).child(well).into_any_element()
-}
-
-pub fn chart(part: &Value, theme: &Theme) -> AnyElement {
-    let theme = *theme;
-    const TINTS: [&str; 6] = ["blue", "green", "orange", "purple", "red", "yellow"];
-    let series: Vec<(String, Vec<f64>, gpui::Hsla)> = list(part, "series")
-        .iter()
-        .enumerate()
-        .map(|(ix, one)| {
-            let values = one["values"].as_array().into_iter().flatten().map(|value| value.as_f64().unwrap_or(0.));
-            let own = tone(text(one, "tone"), &theme);
-            let color = own.unwrap_or_else(|| if ix == 0 { theme.accent } else { theme.tint(TINTS[ix % TINTS.len()]) });
-            (text(one, "name").to_owned(), values.collect(), color)
-        })
-        .collect();
-    let all = || series.iter().flat_map(|(_, values, _)| values).copied();
-    let (low, high) = (all().fold(0_f64, f64::min), all().fold(0_f64, f64::max));
-    let high = if high <= low { low + 1. } else { high };
-    let count = series.iter().map(|(_, values, _)| values.len()).max().unwrap_or(0);
-    let unit = text(part, "unit");
-    let short = |value: f64| {
-        let number = match value.abs() {
-            size if size >= 1e9 => format!("{:.1}B", value / 1e9),
-            size if size >= 1e6 => format!("{:.1}M", value / 1e6),
-            size if size >= 1e4 => format!("{:.0}k", value / 1e3),
-            size if size >= 10. || value.fract() == 0. => format!("{value:.0}"),
-            _ => format!("{value:.2}"),
-        };
-        if unit.is_empty() { number } else { format!("{number} {unit}") }
-    };
-    let labels: Vec<String> = list(part, "labels").iter().map(said).collect();
-    let is_bar = text(part, "kind") == "bar";
-    // As many as there is room for: those of bars each below its own.
-    let step = labels.len().div_ceil(if is_bar { 9 } else { 6 }).max(1);
-    let below = labels.iter().enumerate().filter(|(ix, _)| is_bar || ix % step == 0).map(|(ix, label)| {
-        let label = if ix % step == 0 { label.clone() } else { String::new() };
-        div().min_w_0().when(is_bar, |d| d.flex_1().text_center()).truncate().child(label)
-    });
-    let legend = series
-        .iter()
-        .filter(|(name, _, _)| !name.is_empty())
-        .map(|(name, _, color)| div().flex().items_center().gap(px(6.)).child(ui::dot(*color)).child(name.clone()));
-    let legend: Vec<_> = legend.collect();
-    let is_area = text(part, "kind") == "area";
-    let (top, bottom) = (short(high), short(low));
-    let wide = if top.len() > bottom.len() { top.clone() } else { bottom.clone() };
-    let drawn = canvas(
-        |_, _, _| (),
-        move |bounds, (), window, _| {
-            let (width, height) = (f32::from(bounds.size.width), f32::from(bounds.size.height));
-            let y = |value: f64| bounds.origin.y + px(height * (1. - ((value - low) / (high - low)) as f32));
-            for ix in 0..=3 {
-                let at = bounds.origin.y + px((height - 1.) * ix as f32 / 3.);
-                window.paint_quad(fill(
-                    gpui::Bounds::new(point(bounds.origin.x, at), size(px(width), px(1.))),
-                    theme.hairline,
-                ));
-            }
-            for (nth, (_, values, color)) in series.iter().enumerate() {
-                if is_bar {
-                    let room = width / count.max(1) as f32;
-                    let each = (room * 0.72 / series.len() as f32).clamp(1., 44.);
-                    let start = (room - each * series.len() as f32) / 2.;
-                    for (ix, value) in values.iter().enumerate() {
-                        let x = bounds.origin.x + px(room * ix as f32 + start + each * nth as f32);
-                        let (above, under) = (y(value.max(0.)), y(value.min(0.)));
-                        let bar = gpui::Bounds::new(
-                            point(x, above),
-                            size(px((each - 1.).max(1.)), (under - above).max(px(1.))),
-                        );
-                        window.paint_quad(fill(bar, *color).corner_radii(px((each / 4.).min(4.))));
-                    }
-                    continue;
-                }
-                let x = |ix: usize| bounds.origin.x + px(width * ix as f32 / count.saturating_sub(1).max(1) as f32);
-                let points: Vec<_> = values.iter().enumerate().map(|(ix, value)| point(x(ix), y(*value))).collect();
-                let (Some(first), Some(last)) = (points.first(), points.last()) else { continue };
-                if is_area {
-                    let mut path = PathBuilder::fill();
-                    path.move_to(point(first.x, y(low.max(0.))));
-                    points.iter().for_each(|at| path.line_to(*at));
-                    path.line_to(point(last.x, y(low.max(0.))));
-                    path.close();
-                    if let Ok(path) = path.build() {
-                        window.paint_path(path, color.opacity(0.18));
-                    }
-                }
-                let mut path = PathBuilder::stroke(px(1.75));
-                path.move_to(*first);
-                points.iter().skip(1).for_each(|at| path.line_to(*at));
-                if let Ok(path) = path.build() {
-                    window.paint_path(path, *color);
-                }
-            }
-        },
-    );
-    let high_px = part["height"].as_f64().unwrap_or(150.) as f32;
-    let scale =
-        div().flex_none().h(px(high_px)).flex().flex_col().justify_between().text_right().child(top).child(bottom);
-    div()
-        .w_full()
-        .flex()
-        .flex_col()
-        .gap(px(6.))
-        .text_size(ui::words(11.))
-        .line_height(ui::words(14.))
-        .text_color(theme.faint)
-        .when(legend.len() > 1, |d| {
-            d.child(div().flex().flex_wrap().gap(px(12.)).text_color(theme.muted).children(legend))
-        })
-        .child(
-            div()
-                .flex()
-                .gap(px(8.))
-                .child(div().flex_1().min_w_0().h(px(high_px)).child(drawn.size_full()))
-                .child(scale),
-        )
-        .child(
-            div()
-                .flex()
-                .gap(px(8.))
-                .child(div().flex_1().min_w_0().flex().justify_between().gap(px(2.)).children(below))
-                // As wide as the scale above it.
-                .child(div().flex_none().h_0().overflow_hidden().child(wide)),
-        )
-        .into_any_element()
 }
 
 fn rich(rich: &Rich, key: &str, theme: &Theme) -> AnyElement {
@@ -524,41 +398,6 @@ impl Parts {
         let (shot, seen) = self.shots.all.entry(key).or_insert((Shot::Missing, turn));
         *seen = turn;
         shot
-    }
-
-    /// A film or a sound: its first picture, and a way to play it.
-    pub(super) fn media(&mut self, part: &Value, key: &str, theme: &Theme, cx: &mut Context<Self>) -> AnyElement {
-        let (path, entry) = (text(part, "path").to_owned(), some(part, "entry").map(str::to_owned));
-        let picture = match self.shot(&path, entry.as_deref(), 900, cx) {
-            Shot::There(picture) => Some(
-                img(picture.clone()).max_h(px(320.)).max_w_full().object_fit(ObjectFit::ScaleDown).rounded(px(10.)),
-            ),
-            _ => None,
-        };
-        let play = div()
-            .relative()
-            .size(px(46.))
-            .flex()
-            .items_center()
-            .justify_center()
-            .child(img(ui::bead()).absolute().inset_0().size_full())
-            .child(ui::icon("play", theme).relative().size(px(20.)).text_color(gpui::white()));
-        div()
-            .id(element("media", key))
-            .relative()
-            .w_full()
-            .min_h(px(110.))
-            .flex()
-            .items_center()
-            .justify_center()
-            .when(picture.is_none(), |d| d.glass(Glass::Card, 12., theme))
-            .cursor_pointer()
-            .on_click(cx.listener(move |_, _, _, cx| {
-                cx.emit(PartsEvent::Look { path: path.clone(), entry: entry.clone(), is_picture: false })
-            }))
-            .children(picture)
-            .child(div().absolute().inset_0().flex().items_center().justify_center().child(play))
-            .into_any_element()
     }
 
     pub(super) fn facts(&mut self, part: &Value, key: &str, theme: &Theme, cx: &mut Context<Self>) -> AnyElement {

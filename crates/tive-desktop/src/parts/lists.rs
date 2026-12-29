@@ -286,7 +286,26 @@ impl Parts {
             .map(|note| div().flex_none().text_size(ui::words(11.5)).text_color(theme.faint).child(note.to_owned()));
         // Rows of a tree line up, whether they unfold or not.
         let turn = match item["open"].as_bool() {
-            Some(open) => Some(ui::turning_arrow(element("turn", &key), open, &theme)),
+            Some(open) => {
+                let arrow = ui::turning_arrow(element("turn", &key), open, &theme);
+                let turn = item["turn"].clone();
+                Some(match turn.is_null() {
+                    true => arrow,
+                    // It unfolds by itself, whatever pressing the row does.
+                    false => div()
+                        .id(element("fold", &key))
+                        .flex_none()
+                        .mx(px(-4.))
+                        .px(px(4.))
+                        .cursor_pointer()
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            cx.stop_propagation();
+                            this.act(&turn, Value::Null, cx);
+                        }))
+                        .child(arrow)
+                        .into_any_element(),
+                })
+            }
             None => item["depth"].is_number().then(|| div().flex_none().w(px(11.)).into_any_element()),
         };
         let (does, value) = does(item, action, place.ix);
@@ -641,6 +660,21 @@ impl Parts {
         }
         self.cursor = Some((key, next));
         cx.notify();
+    }
+
+    /// Unfolds the row where the arrow keys are, or folds it: then, if it is not open, the one it lies in.
+    pub(super) fn turn_row(&mut self, open: bool, cx: &mut Context<Self>) {
+        let (tree, Some((key, ix))) = (self.tree.clone(), self.cursor.clone()) else { return };
+        let Some(items) = find(&tree, "", &key).and_then(sent) else { return };
+        let Some(row) = items.get(ix) else { return };
+        if row["open"] == !open && row["turn"].is_object() {
+            return self.act(&row["turn"].clone(), Value::Null, cx);
+        }
+        let depth = |row: &Value| row["depth"].as_u64().unwrap_or(0);
+        let above = items[..ix].iter().rposition(|above| depth(above) < depth(row));
+        if let Some(above) = above.filter(|_| !open) {
+            self.step(above as isize - ix as isize, cx);
+        }
     }
 
     /// Return, on the row where the arrow keys are.

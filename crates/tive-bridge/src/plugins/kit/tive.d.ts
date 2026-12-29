@@ -40,6 +40,11 @@ declare module "tive" {
     /** Can be dragged into other apps as this file. */
     drag?: string;
   }
+  interface Branch extends Item {
+    children?: Branch[];
+    /** For what is in it only once it is unfolded: load it here, and give it as `children`. */
+    more?: Do;
+  }
   type Cell = string | number | boolean | null | { text: string; tone?: Tone; icon?: string; strong?: boolean };
   type Row = Cell[] | { id?: string | number; cells: Cell[]; do?: Do; menu?: MenuItem[] };
   interface Column { title: string; /** At least so many letters wide; more if there is more in it. */ width?: number; align?: "end"; mono?: boolean; sorted?: "up" | "down"; id?: string }
@@ -56,6 +61,8 @@ declare module "tive" {
     form(props: Common & { submit?: string; do: Do<Record<string, any>> }, ...children: Child[]): Part;
     /** A list and what is chosen in it: side by side where there is room, and one after the other on a phone. */
     split(props: Common & { list: Part; detail?: Part | null; back?: Do; ratio?: number }): Part;
+    /** Parts beside or below each other, whose edges the user can move. Tabs where there is no room. */
+    panes(props: Common & { items: { title?: string; icon?: string; part: Part; /** Of the room, against the others. Usually 1. */ share?: number }[]; column?: boolean }): Part;
     /** With `screen: "tab"` it is chosen on each screen by itself, and parts with `when: { tab: "log" }` follow, at once. */
     tabs(props: Common & { screen?: string; options: { id: string; title: string; icon?: string; badge?: string | number }[]; value?: string; do?: Do<string> }): Part;
     divider(): Part;
@@ -72,12 +79,27 @@ declare module "tive" {
     /** A file of the computer. Photos of phones, PDFs and films get a picture as well. */
     picture(path: string, props?: Common & { entry?: string; alt?: string; height?: number; round?: boolean; side?: number; do?: Do }): Part;
     /** Plays a film or a sound. */
-    media(path: string, props?: Common & { entry?: string }): Part;
+    media(path: string, props?: Common & { entry?: string; title?: string; height?: number; loop?: boolean; /** When it has come to its end. */ ended?: Do }): Part;
     icon(name: string, props?: Common & { tone?: Tone; size?: number }): Part;
     badge(text: unknown, tone?: Tone, props?: Common & { icon?: string }): Part;
     /** From 0 to 1; without a value, it only moves. */
     progress(value?: number | null, props?: Common & { label?: string; tone?: Tone }): Part;
-    chart(props: Common & { kind?: "line" | "bar" | "area"; series: { name?: string; values: (number | null)[]; tone?: Tone }[]; labels?: string[]; height?: number; unit?: string }): Part;
+/** `dots` take pairs as values, and each series of a `pie` is a slice. */
+    chart(props: Common & {
+      kind?: "line" | "bar" | "area" | "dots" | "pie";
+      series: { name?: string; values: (number | null)[] | [number, number][]; tone?: Tone }[];
+      labels?: string[]; unit?: string; height?: number;
+      /** Bars and areas on each other. */
+      stacked?: boolean;
+      /** Where the scale starts and ends, if not by what is in it. */
+      low?: number; high?: number;
+      /** Lines across, such as a goal. */
+      marks?: { value: number; label?: string; tone?: Tone }[];
+      /** Only what is drawn, small, without scale and names. */
+      plain?: boolean;
+      /** Gets which of the values was pressed, from 0. */
+      do?: Do<number>;
+    }): Part;
     facts(items: Record<string, unknown> | { label: string; value: string; tone?: Tone; mono?: boolean; do?: Do }[]): Part;
     empty(title: string, detail?: string, props?: Common & { icon?: string; action?: Part }): Part;
     button(label: string, action?: Do | null, props?: Common & { /** Sets this to `value` on this screen only. */ screen?: string; value?: unknown; icon?: string; primary?: boolean; tone?: Tone; /** Asks this before it does it. */ confirm?: string; disabled?: boolean }): Part;
@@ -87,6 +109,8 @@ declare module "tive" {
     choice(props: Common & { screen?: string; label?: string; options: (string | { id: string; title: string })[]; value?: string; do?: Do<string> }): Part;
     /** Give it `items`; or a `count` and `rows`, which is asked for those that come into sight. Change `version` when they are others. */
     list(props: Common & { items?: Item[]; count?: number; rows?: (asked: { from: number; count: number; view: View }) => Item[] | Promise<Item[]>; version?: string | number; chosen?: string | number | null; do?: Do<any>; /** Files that are dropped here, by path. */ drop?: Do<string[]>; empty?: string; large?: boolean }): Part;
+    /** Rows that unfold, on each screen by itself. `open`: how many levels are open at first, or `true` for all. */
+    tree(props: Common & { items: Branch[]; open?: boolean | number; chosen?: string | number | null; do?: Do<any>; drop?: Do<string[]>; empty?: string; large?: boolean }): Part;
     table(props: Common & { columns: (string | Column)[]; rows: Row[] | ((asked: { from: number; count: number; view: View }) => Row[] | Promise<Row[]>); count?: number; version?: string | number; chosen?: string | number | null; do?: Do<any>; sort?: Do<string>; empty?: string; wrap?: boolean }): Part;
     /** Another block of the project, alive: `terminal:ID` or `view:ID`. See `view.blocks()`. */
     block(block: string, props?: Common & { title?: string; height?: number }): Part;

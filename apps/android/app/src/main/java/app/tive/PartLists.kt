@@ -158,7 +158,12 @@ private fun Item(part: Part, row: JsonElement?, ix: Int, modifier: Modifier) {
         if (done != null) Box(Modifier.tap(label = if (done) "Done" else "Not done", shrink = 0.8f) { held.act(item["onDone"], JsonPrimitive(!done)) }.size(34.dp, 44.dp), Alignment.Center) {
             Icon(if (done) "check-circle" else "circle", size = 21.dp, color = if (done) colors.accent else colors.faint)
         }
-        (item["open"] as? JsonPrimitive)?.booleanOrNull?.let { Arrow(it, 13.dp) } ?: if (item["depth"] != null) Spacer(Modifier.width(13.dp)) else Unit
+        (item["open"] as? JsonPrimitive)?.booleanOrNull?.let { open ->
+            // It unfolds by itself, whatever pressing the row does.
+            val turn = item["turn"]
+            if (turn == null) Arrow(open, 13.dp)
+            else Box(Modifier.tap(label = if (open) "Fold" else "Unfold", shrink = 0.8f) { held.act(turn) }.size(28.dp, 44.dp), Alignment.Center) { Arrow(open, 13.dp) }
+        } ?: if (item["depth"] != null) Spacer(Modifier.width(13.dp)) else Unit
         val picture = item.some("picture")
         when {
             picture != null -> {

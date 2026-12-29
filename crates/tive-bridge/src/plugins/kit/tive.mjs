@@ -39,6 +39,8 @@ export const ui = {
   section: (title, ...children) => ({ ...holding("section")(...children), title }),
   form: holding("form"),
   split: described("split"),
+  panes: described("panes"),
+  tree: described("tree"),
   tabs: described("tabs"),
   divider: described("divider"),
   space: described("space"),

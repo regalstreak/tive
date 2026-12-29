@@ -991,6 +991,11 @@ author needs. What matters elsewhere:
   open it with the system's program.
 - **Our own have no other way in.** Files and Viewer are processes of the bridge's own program
   (`tive-bridge plugin files`), which speak the same protocol.
+- **What is hard to draw is worked out once.** `chart.rs` in the core turns a chart into lines, bars, slices and places to point at,
+  from 0 to 1; `shaped.rs` makes trees into lists whose rows unfold, and panes into tabs where there is no room. What is unfolded
+  belongs to the screen (`Seen::act`), so the plugin does not hear of it. Edges between panes are kept in the app's settings.
+- **Films play among the parts on a Mac** (`film.rs`): AVPlayer gives pictures, and we paint them, so they scroll and lie below
+  menus. Elsewhere, and on phones, a film opens in the viewer.
 - **The first run is asked for**, by the folder it is in, and agents with limits have to ask before
   they change a plugin (`RUNS`).
 - **What it may do** it says in `plugin.json` (`may`), and is held to by `may.rs`: `wish` refuses the rest, and the

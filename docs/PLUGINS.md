@@ -65,7 +65,8 @@ Not there yet: single web pages and the list of chats as blocks, a canvas, and p
 |---|---|
 | `crates/tive-bridge/src/plugins/` | `host.rs` runs them and owns views, `manifest.rs` reads `plugin.json`, `parts.rs` knows every part (mistakes, `settle`, what a view says in words), `own/` has Files and Viewer, `kit/` the kits, `GUIDE.md` is for authors |
 | `crates/tive-core/src/parts.rs`, `patch.rs` | What a client keeps of a view: its tree, changes to it, rows of long lists |
-| `crates/tive-desktop/src/parts.rs` and `parts/` | Draw it with GPUI: `reading.rs`, `controls.rs`, `lists.rs`. `plugins.rs` is the tool in the panel, the page in the settings, and what plugins may ask of the app |
+| `chart.rs`, `shaped.rs` in the core | Where everything in a chart is; trees and panes made of parts that all apps draw |
+| `crates/tive-desktop/src/parts.rs` and `parts/` | Draw it with GPUI: `reading.rs`, `controls.rs`, `lists.rs`, `charts.rs`, `player.rs` (films and sounds), `beside.rs` (edges one can move). `plugins.rs` is the tool in the panel, the page in the settings, and what plugins may ask of the app |
 | `Parts.kt`, `PartControls.kt`, `PartLists.kt`, `Views.kt` | The same for Android; `Parts.swift` and so on for the iPhone |
 | `crates/tive-mobile/src/draw.rs` | `dressed`: trees for phones with their text parsed and coloured |
 | `plugins/` | Others of ours, written with the kits: board, pull requests, database, space. They are in the program (`kit.rs`), for the user to get |

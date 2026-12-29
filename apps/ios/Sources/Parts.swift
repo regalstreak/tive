@@ -491,78 +491,10 @@ private struct Film: View {
                 if let image { Image(uiImage: image).resizable().scaledToFit().frame(maxHeight: 380).clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous)) }
                 else { Color.clear.frame(height: 130).lit(.card, 16) }
                 Icon("play", 24, .white).frame(width: 58, height: 58).bead()
-            }.frame(maxWidth: .infinity).tap("Play", shrink: 0.985) { held.store.viewing = Viewing(all: [Thing(path: path, entry: entry)], at: 0) }
+            }.frame(maxWidth: .infinity).overlay(alignment: .bottomLeading) {
+                if let title = part.some("title") { Text(title).type(14, image == nil ? .ink : .white).lineLimit(1).padding(14) }
+            }.tap("Play", shrink: 0.985) { held.store.viewing = Viewing(all: [Thing(path: path, entry: entry)], at: 0) }
         }
     }
 }
 
-private struct Chart: View {
-    let part: Part
-
-    private static let hues = ["blue", "green", "orange", "purple", "red", "yellow"]
-
-    private func short(_ value: Double) -> String {
-        let size = abs(value), unit = part.text("unit")
-        let number = size >= 1e9 ? String(format: "%.1fB", value / 1e9) : size >= 1e6 ? String(format: "%.1fM", value / 1e6) : size >= 1e4 ? String(format: "%.0fk", value / 1e3)
-            : size >= 10 || value == value.rounded() ? String(format: "%.0f", value) : String(format: "%.2f", value)
-        return unit.isEmpty ? number : "\(number) \(unit)"
-    }
-
-    var body: some View {
-        let series = part.parts("series").enumerated().map { ix, one in
-            (name: one.text("name"), values: one["values"].list.map { $0.number ?? 0 }, color: tone(one.text("tone")) ?? (ix == 0 ? .accent : tone(Self.hues[ix % Self.hues.count]) ?? .accent))
-        }
-        let all = series.flatMap(\.values), low = min(0, all.min() ?? 0), top = max(0, all.max() ?? 0), high = top <= low ? low + 1 : top
-        let count = series.map(\.values.count).max() ?? 0, kind = part.text("kind"), labels = part["labels"].list.map(said)
-        VStack(alignment: .leading, spacing: 7) {
-            if series.filter({ !$0.name.isEmpty }).count > 1 {
-                Flow(gap: 14) { ForEach(series.indices, id: \.self) { ix in HStack(spacing: 6) { Dot(series[ix].color); Text(series[ix].name).type(12.5, .muted) } } }
-            }
-            HStack(spacing: 9) {
-                VStack(spacing: 7) {
-                    Canvas { context, size in
-                        func y(_ value: Double) -> CGFloat { size.height * (1 - (value - low) / (high - low)) }
-                        for ix in 0...3 { context.fill(Path(CGRect(x: 0, y: (size.height - 1) * CGFloat(ix) / 3, width: size.width, height: 1)), with: .color(.hairline)) }
-                        for (nth, one) in series.enumerated() {
-                            if kind == "bar" {
-                                let room = size.width / CGFloat(max(count, 1)), each = min(max(room * 0.72 / CGFloat(series.count), 1), 52), start = (room - each * CGFloat(series.count)) / 2
-                                for (ix, value) in one.values.enumerated() {
-                                    let above = y(max(value, 0)), below = y(min(value, 0))
-                                    let bar = CGRect(x: room * CGFloat(ix) + start + each * CGFloat(nth), y: above, width: max(each - 1, 1), height: max(below - above, 1))
-                                    context.fill(Path(roundedRect: bar, cornerRadius: min(each / 4, 5)), with: .color(one.color))
-                                }
-                                continue
-                            }
-                            var path = Path()
-                            func x(_ ix: Int) -> CGFloat { size.width * CGFloat(ix) / CGFloat(max(count - 1, 1)) }
-                            for (ix, value) in one.values.enumerated() { let at = CGPoint(x: x(ix), y: y(value)); if ix == 0 { path.move(to: at) } else { path.addLine(to: at) } }
-                            if kind == "area" && !one.values.isEmpty {
-                                var under = path
-                                under.addLine(to: CGPoint(x: x(one.values.count - 1), y: y(max(low, 0)))); under.addLine(to: CGPoint(x: 0, y: y(max(low, 0)))); under.closeSubpath()
-                                context.fill(under, with: .linearGradient(Gradient(colors: [one.color.opacity(0.34), one.color.opacity(0.04)]), startPoint: .zero, endPoint: CGPoint(x: 0, y: size.height)))
-                            }
-                            context.stroke(path, with: .color(one.color), style: StrokeStyle(lineWidth: 2, lineCap: .round, lineJoin: .round))
-                        }
-                    }.frame(height: part["height"].number.map { CGFloat($0) } ?? 160)
-                    if !labels.isEmpty { below(labels, isBar: kind == "bar") }
-                }
-                VStack(alignment: .trailing) {
-                    Text(short(high)).type(11.5, .faint)
-                    Spacer()
-                    Text(short(low)).type(11.5, .faint)
-                }.padding(.bottom, labels.isEmpty ? 0 : 22).fixedSize(horizontal: true, vertical: false)
-            }.fixedSize(horizontal: false, vertical: true)
-        }.accessibilityElement(children: .combine)
-    }
-
-    /// Those of bars each below its own.
-    private func below(_ labels: [String], isBar: Bool) -> some View {
-        let step = max((labels.count + (isBar ? 6 : 4)) / (isBar ? 7 : 5), 1)
-        return HStack(spacing: 0) {
-            ForEach(labels.indices.filter { isBar || $0 % step == 0 }, id: \.self) { ix in
-                if !isBar && ix > 0 { Spacer(minLength: 4) }
-                Text(ix % step == 0 ? labels[ix] : "").type(11.5, .faint).lineLimit(1).frame(maxWidth: isBar ? .infinity : nil)
-            }
-        }.frame(height: 15)
-    }
-}

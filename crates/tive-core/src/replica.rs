@@ -1777,7 +1777,8 @@ impl Replica {
         self.wide = views;
     }
 
-    fn is_wide(&self, view: &str) -> bool {
+    /// Whether there is much room for this view.
+    pub fn is_wide(&self, view: &str) -> bool {
         self.wide.get(view).copied().unwrap_or(false)
     }
 

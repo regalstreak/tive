@@ -1,9 +1,12 @@
 //! Draws what a plugin shows. A plugin only says which parts there are; how they look and
 //! move is decided here, so that all of them are at home in the app.
 
+mod beside;
+mod charts;
 mod controls;
 mod drawing;
 mod lists;
+mod player;
 mod reading;
 
 use std::cell::Cell;
@@ -76,6 +79,12 @@ pub struct Parts {
     shots: reading::Shots,
     folded: HashMap<String, bool>,
     drawings: HashMap<String, drawing::Drawing>,
+    /// How much room parts beside each other have, once someone moved what is between them.
+    shares: HashMap<String, Vec<f32>>,
+    pulled: Option<beside::Pulled>,
+    players: HashMap<String, player::Player>,
+    /// Where one points at in which chart.
+    pointed: Option<(String, usize)>,
     menu: Option<Menu>,
     /// The button that asked whether it is meant.
     confirming: Option<(String, Instant)>,
@@ -126,7 +135,10 @@ fn children(part: &Value) -> impl Iterator<Item = (usize, &Value)> {
 fn inside<'a>(part: &'a Value, key: &str) -> Vec<(&'a Value, String)> {
     let own = children(part).map(|(ix, child)| (child, format!("{key}/{ix}")));
     let named = ["list", "detail"].into_iter().filter(|name| part[*name].is_object());
-    own.chain(named.map(|name| (&part[name], format!("{key}/{name}")))).collect()
+    let named = named.map(|name| (&part[name], format!("{key}/{name}")));
+    let panes = part["items"].as_array().filter(|_| part["type"] == "panes").into_iter().flatten().enumerate();
+    let panes = panes.map(|(ix, item)| (&item["part"], format!("{key}/{ix}")));
+    own.chain(named).chain(panes).collect()
 }
 
 /// The part with this key.
@@ -141,7 +153,7 @@ fn find<'a>(part: &'a Value, at: &str, key: &str) -> Option<&'a Value> {
 /// Whether something in it takes the height that is left, which has to be known above it.
 fn grows(part: &Value) -> bool {
     match text(part, "type") {
-        "board" | "split" => true,
+        "board" | "split" | "panes" => true,
         "column" => part["grow"] == true || children(part).any(|(_, child)| grows(child)),
         // In a row, a column that grows does so sideways.
         "row" => children(part).any(|(_, child)| match text(child, "type") {
@@ -209,6 +221,10 @@ impl Parts {
             shots: Default::default(),
             folded: HashMap::new(),
             drawings: HashMap::new(),
+            shares: HashMap::new(),
+            pulled: None,
+            players: HashMap::new(),
+            pointed: None,
             menu: None,
             confirming: None,
             cursor: None,
@@ -231,10 +247,11 @@ impl Parts {
 
     /// Takes over what the bridge said last.
     pub fn refresh(&mut self, cx: &mut Context<Self>) {
-        let seen = self.transcript.read(cx).replica.seen.get(&self.view);
+        let replica = &self.transcript.read(cx).replica;
+        let seen = replica.seen.get(&self.view);
         // What was there stays until there is something else.
         if let Some(seen) = seen.filter(|seen| !seen.tree.is_null()) {
-            let shown = seen.shown();
+            let shown = seen.shown(replica.is_wide(&self.view));
             if *self.tree != *shown {
                 self.tree = Rc::new(shown.into_owned());
             }
@@ -283,6 +300,7 @@ impl Parts {
             "section" => self.section(part, &key, form, theme, window, cx),
             "form" => self.form(part, &key, theme, window, cx),
             "split" => self.split(part, &key, theme, window, cx),
+            "panes" => self.panes(part, &key, theme, window, cx),
             "tabs" => self.tabs(part, &key, theme, window, cx),
             "empty" => self.empty(part, &key, theme, window, cx),
             "divider" => div().h(px(1.)).w_full().bg(theme.hairline).into_any_element(),
@@ -291,7 +309,7 @@ impl Parts {
             "markdown" => reading::markdown(part, &key, theme),
             "code" | "diff" => self.written(part, &key, theme, cx),
             "picture" => self.picture(part, &key, theme, cx),
-            "media" => self.media(part, &key, theme, cx),
+            "media" => self.media(part, &key, theme, window, cx),
             "icon" => {
                 let wide = part["size"].as_f64().unwrap_or(16.) as f32;
                 let color = tone(text(part, "tone"), theme).unwrap_or(theme.soft);
@@ -301,7 +319,7 @@ impl Parts {
                 reading::badge(text(part, "text"), text(part, "tone"), text(part, "icon"), theme).into_any_element()
             }
             "progress" => reading::progress(part, theme),
-            "chart" => reading::chart(part, theme),
+            "chart" => self.chart(part, &key, theme, cx),
             "facts" => self.facts(part, &key, theme, cx),
             "button" => self.button(part, &key, theme, cx),
             "input" | "search" => self.input(part, &key, form, theme, window, cx),
@@ -497,16 +515,12 @@ impl Parts {
         let ratio = part["ratio"].as_f64().unwrap_or(0.5).clamp(0.2, 0.8) as f32;
         let detail = div()
             .relative()
-            .flex_1()
-            .min_w_0()
-            .h_full()
-            .border_l_1()
-            .border_color(theme.hairline)
+            .size_full()
             .child(detail)
-            .child(div().absolute().top_0().right_0().child(leave));
-        let left =
-            div().flex_none().w(px((self.width * ratio).round())).h_full().flex().flex_col().pr(px(8.)).children(list);
-        div().size_full().flex().child(left).child(detail).into_any_element()
+            .child(div().absolute().top_0().right_0().child(leave))
+            .into_any_element();
+        let left = div().size_full().flex().flex_col().pr(px(8.)).children(list).into_any_element();
+        self.beside(key, false, vec![(ratio, left), (1. - ratio, detail)], theme, cx)
     }
 
     fn tabs(
@@ -658,6 +672,7 @@ impl Parts {
             "escape" if self.menu.is_some() => self.menu = None,
             "up" => self.step(-1, cx),
             "down" => self.step(1, cx),
+            "left" | "right" if self.cursor.is_some() => self.turn_row(event.keystroke.key == "right", cx),
             "pageup" => self.step(-20, cx),
             "pagedown" => self.step(20, cx),
             "home" => self.step(isize::MIN / 2, cx),
@@ -743,6 +758,7 @@ impl Render for Parts {
         self.page.update(cx, |page, _| page.held.begin(&view)).ok();
         let made = (!tree.is_null()).then(|| self.part(&tree, "", false, &theme, window, cx));
         self.forget_fields(window, cx);
+        self.forget_players();
         let scroll = self.scrolls.entry(String::new()).or_default().clone();
         let origin = self.origin.clone();
         let menu = self.render_menu(&theme, window, cx);
@@ -765,6 +781,7 @@ impl Render for Parts {
                     .when(!fills, |d| d.overflow_y_scroll().track_scroll(&scroll))
                     .children(made),
             )
+            .children(self.pull(cx))
             .children(menu)
     }
 }

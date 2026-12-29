@@ -1,6 +1,7 @@
 //! Client logic shared by every UI: what to draw, never how to draw it.
 
 pub mod board;
+pub mod chart;
 pub mod client;
 #[cfg(feature = "ssh")]
 pub mod computers;
@@ -26,6 +27,7 @@ pub mod remote;
 pub mod replica;
 #[cfg(feature = "ssh")]
 pub mod service;
+mod shaped;
 #[cfg(feature = "ssh")]
 pub mod ssh;
 pub mod stream;

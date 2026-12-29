@@ -9,6 +9,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 use tive_proto::patch;
 
+use crate::shaped;
+
 /// Rows are asked for in pieces of this size.
 const PIECE: usize = 100;
 /// More are not kept, so that a walk through a long table does not fill a phone.
@@ -112,17 +114,21 @@ pub struct Seen {
 }
 
 /// In place of an action: it is about this screen, and only then for the plugin.
-const SCREEN: &str = "$screen";
+pub(crate) const SCREEN: &str = "$screen";
 
 impl Seen {
     /// The tree as it is on this screen.
-    pub fn shown(&self) -> Cow<'_, Value> {
+    pub fn shown(&self, is_wide: bool) -> Cow<'_, Value> {
+        let tree = match shaped::has(&self.tree) {
+            true => Cow::Owned(shaped::made(&self.tree, &self.screen, is_wide)),
+            false => Cow::Borrowed(&self.tree),
+        };
         let mut usual = Map::new();
-        if !defaults(&self.tree, &mut usual) {
-            return Cow::Borrowed(&self.tree);
+        if !defaults(&tree, &mut usual) {
+            return tree;
         }
         usual.extend(self.screen.clone());
-        Cow::Owned(on_screen(&self.tree, &usual))
+        Cow::Owned(on_screen(&tree, &usual))
     }
 
     /// Takes what someone did, if it is about this screen. Then says what is left for the plugin.
@@ -306,17 +312,17 @@ mod tests {
             {"type": "text", "text": "B or C", "when": {"tab": ["b", "c"]}},
             {"type": "button", "label": "Back", "screen": "tab", "value": "a"}]});
         assert!(seen.hear(&json!({"type": "view_shown", "seq": 1, "tree": tree})));
-        let shown = seen.shown().into_owned();
+        let shown = seen.shown(true).into_owned();
         assert_eq!((&shown["children"][0]["value"], &shown["children"][1]["text"]), (&json!("a"), &json!("A")));
         assert!(shown["children"][2].is_null());
         assert_eq!(seen.act(&shown["children"][0]["do"], json!("b")), Some((json!("tell"), json!("b"))));
-        let shown = seen.shown().into_owned();
+        let shown = seen.shown(true).into_owned();
         assert!(shown["children"][1].is_null() && shown["children"][2]["text"] == "B or C");
         assert_eq!(seen.act(&shown["children"][3]["do"], Value::Null), None, "the plugin has no use for it");
-        assert_eq!(seen.shown()["children"][1]["text"], "A");
+        assert_eq!(seen.shown(true)["children"][1]["text"], "A");
         assert_eq!(seen.act(&json!("own"), json!(1)), Some((json!("own"), json!(1))));
         let plain = Seen { tree: json!({"type": "text", "text": "when"}), ..Seen::default() };
-        assert!(matches!(plain.shown(), Cow::Borrowed(_)));
+        assert!(matches!(plain.shown(true), Cow::Borrowed(_)));
     }
 
     #[test]
