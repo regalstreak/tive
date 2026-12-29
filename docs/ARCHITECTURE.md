@@ -354,6 +354,9 @@ goes to everyone, and content ops go to that session's viewers.
 - **A chat moves** with `tive move` (`cli/moving.rs`, `hub/moving.rs`, `git/moving.rs`): `chat_give` packs what was said and the project as
   a git bundle, with what is not committed as one commit more; `chat_take` unpacks it. A project that is there already is not
   touched: the chat gets a copy of it. The agent begins anew and is told what was said.
+  The bundle also has the files byte for byte (`refs/tive/moving-exact`), written there last, as git changes the ends of lines and more by
+  its settings and attributes. How lines end on the first computer comes along, and is set for what came only, so that git does not take
+  every file for changed; in a copy of a project that is there already, by `extensions.worktreeConfig`.
 - **Dragging** to and from another computer: what is dropped on a terminal, a view or Files of it is sent there first and its path of there
   typed (`send_files`). A file dragged from its Files or Changes sets out as a copy when the drag begins (`DraggedFile::taken`), for the
   app it is let go over.
