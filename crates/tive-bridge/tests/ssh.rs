@@ -331,6 +331,11 @@ fn a_chat_goes_to_another_computer_with_its_files_and_back() {
     let mut app = here.connect();
     let (sid, _) = app.new_chat(&project);
     app.turn(&sid, "remember the number seven", "p");
+    // Its file is looked for a moment after it was written.
+    app.wait(0, "the chat in the list", |frame| {
+        let rows = frame["sessions"].as_array().into_iter().flatten();
+        frame["type"] == "sessions" && rows.into_iter().any(|row| row["sid"] == *sid)
+    });
 
     let to = there.dir.join("moved").display().to_string();
     let said = laptop.works(&["move", &sid[..8], "--to", &format!("box:{to}"), "--json"]);
