@@ -82,6 +82,7 @@ impl Parts {
                 div()
                     .id(id)
                     .reachable(theme)
+                    .aria_label(label.clone())
                     .flex_none()
                     .h(px(24.))
                     .px(px(6.))
@@ -95,11 +96,12 @@ impl Parts {
                     .child(label)
             }
             icon => {
+                let said = label.clone();
                 let ink = if is_primary { gpui::white() } else { color.unwrap_or(theme.soft) };
                 let icon = icon.map(|icon| ui::icon(icon, theme).size(px(14.)).text_color(ink));
                 let made = if is_primary { ui::primary(id, "", theme) } else { ui::button(id, "", theme) };
                 let label = div().when_some(color.filter(|_| !is_primary), |d, color| d.text_color(color)).child(label);
-                made.gap(px(6.)).children(icon).child(label)
+                made.aria_label(said).gap(px(6.)).children(icon).child(label)
             }
         };
         let made = if part["disabled"] == true { made.opacity(0.45).cursor_default() } else { made.on_click(click) };
@@ -149,6 +151,7 @@ impl Parts {
                 div()
                     .id(element("option", &format!("{key}/{ix}")))
                     .reachable(theme)
+                    .aria_label(title.clone())
                     .h(px(22.))
                     .px(px(9.))
                     .flex()

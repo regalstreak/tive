@@ -485,6 +485,7 @@ impl Workspace {
             div()
                 .id(("color", ix))
                 .reachable(&theme)
+                .aria_label(format!("Colour {}", ix + 1))
                 .size(px(32.))
                 .p(px(3.))
                 .rounded_full()

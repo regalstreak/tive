@@ -44,7 +44,7 @@ use crate::sidebar::{self, Listed, Mark, RowMenu, Sidebar, ago, drag_window};
 use crate::terminal::Terminals;
 use crate::theme::{COLUMN, Theme};
 use crate::transcript::Transcript;
-use crate::ui::{self, Reachable as _};
+use crate::ui::{self, Hinted as _, Reachable as _};
 use crate::welcome::Progress;
 use tive_core::layout::{Rect, Side};
 
@@ -238,6 +238,8 @@ pub struct Workspace {
     toast_act: Option<ToastAct>,
     toasts: u64,
     pub focus: FocusHandle,
+    /// The first thing in a menu that was opened by keyboard.
+    pub menu_focus: FocusHandle,
     pub composer: Option<mac::Composer>,
     pub composer_at: ComposerAt,
     /// 1 while the sidebar shows, and 1 while a new chat waits for its first
@@ -335,6 +337,7 @@ impl Workspace {
             this.update(cx, |this, cx| {
                 this.key_of_mode(&event.keystroke, window, cx);
                 this.key_of_overview(&event.keystroke, window, cx);
+                this.key_of_menu(&event.keystroke, window, cx);
                 this.record(&event.keystroke, cx);
             })
             .ok();
@@ -435,6 +438,7 @@ impl Workspace {
             toast: None,
             toast_act: None,
             toasts: 0,
+            menu_focus: cx.focus_handle(),
             focus,
             composer,
             composer_at: ComposerAt::default(),
@@ -588,6 +592,9 @@ impl Workspace {
                 Change::Reset => stale = true,
                 Change::ScheduleSaved => self.schedule_saved(cx),
                 Change::Done { sid, title, snippet } => self.finished(sid, title, snippet, window, cx),
+                Change::Needs { sid, title, what, .. } if self.is_looked_at(&sid, window, cx) => {
+                    mac::announce(&format!("{title} needs you. {what}"));
+                }
                 Change::Needs { sid, title, what, asks } if !self.is_looked_at(&sid, window, cx) => {
                     self.tell(true, sid, format!("{title} needs you"), what, asks, cx);
                 }
@@ -812,6 +819,7 @@ impl Workspace {
     fn show_toast_with(&mut self, text: String, act: Option<ToastAct>, cx: &mut Context<Self>) {
         self.toasts += 1;
         let id = self.toasts;
+        mac::announce(&text);
         // Long ones take longer to read.
         let seconds = 4 + text.len() as u64 / 40 + if act.is_some() { 4 } else { 0 };
         self.toast = Some((id, text));
@@ -1146,6 +1154,24 @@ impl Workspace {
         cx.notify();
     }
 
+    /// Up and down go through a menu, as everywhere.
+    fn key_of_menu(&mut self, keystroke: &gpui::Keystroke, window: &mut Window, cx: &mut Context<Self>) {
+        if self.row_menu.is_none() && self.tab_menu.is_none() {
+            return;
+        }
+        match &*keystroke.key {
+            "down" => window.focus_next(cx),
+            "up" => window.focus_prev(cx),
+            "escape" => {
+                (self.row_menu, self.tab_menu) = (None, None);
+                self.focus_main(window, cx);
+                cx.notify();
+            }
+            _ => return,
+        }
+        cx.stop_propagation();
+    }
+
     fn focus_main_if_nothing_is(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if !self.has_terminal_focus(window, cx) && !self.types_elsewhere(window, cx) {
             self.focus_main(window, cx);
@@ -1423,6 +1449,7 @@ impl Workspace {
             div()
                 .id("place")
                 .reachable(&theme)
+                .aria_label(if copies { "Works in its own copy" } else { "Works in the project" })
                 .occlude()
                 .h(px(26.))
                 .px(px(10.))
@@ -1437,7 +1464,7 @@ impl Workspace {
                 .font_weight(FontWeight::NORMAL)
                 .text_color(if copies { theme.text } else { theme.muted })
                 .hover(move |s| s.text_color(theme.text).bg(theme.hover))
-                .tooltip(ui::tip_of("A copy on its own branch keeps agents out of each other's way"))
+                .hint("A copy on its own branch keeps agents out of each other's way")
                 .on_click(cx.listener(move |this, _, _, cx| this.command("set_worktree", json!({"on": !copies}), cx)))
                 .child(ui::icon("branch", &theme).size(px(13.)))
                 .child(if copies { "Works in its own copy" } else { "Works in the project" })
@@ -1456,6 +1483,7 @@ impl Workspace {
                 div()
                     .id("headline-folder")
                     .reachable(&theme)
+                    .aria_label(format!("In {name}. Choose another folder"))
                     .occlude()
                     .flex()
                     .items_center()
@@ -1488,6 +1516,7 @@ impl Workspace {
                 div()
                     .id(("recent", ix))
                     .reachable(&theme)
+                    .aria_label(tidy_title(chat.title()))
                     .h(px(34.))
                     .px(px(14.))
                     .flex()
@@ -1783,6 +1812,8 @@ impl Workspace {
             .on_action(cx.listener(|this, told: &crate::actions::Told, window, cx| this.do_told(told, window, cx)))
             .on_action(cx.listener(|this, _: &SeeAllTabs, window, cx| this.toggle_overview(window, cx)))
             .on_action(|_: &FullScreen, window, _| window.toggle_fullscreen())
+            .on_action(cx.listener(|this, _: &ChatMenu, window, cx| this.show_chat_menu(window, cx)))
+            .on_action(cx.listener(|this, _: &TabMenu, window, cx| this.show_tab_menu(window, cx)))
             .on_action(cx.listener(|this, _: &ListAsBlock, window, cx| this.toggle_list_block(window, cx)))
             .on_action(cx.listener(|this, _: &SaveFile, _, cx| this.save_file(cx)))
             .on_action(cx.listener(|this, _: &ChooseModel, window, cx| this.show_palette(Kind::Models, window, cx)))
@@ -2143,7 +2174,11 @@ impl Render for Workspace {
                 false => {
                     self.sidebar.update(cx, |sidebar, _| sidebar.fit(sidebar_width, theme));
                     let room = StyleRefinement::default().w(px(sidebar_width)).h_full();
-                    self.sidebar.clone().cached(room).into_any_element()
+                    // What is not drawn anew is not told to a screen reader either.
+                    match window.is_a11y_active() {
+                        true => div().size_full().child(self.sidebar.clone()).into_any_element(),
+                        false => self.sidebar.clone().cached(room).into_any_element(),
+                    }
                 }
             };
             let left = px(sidebar_width * (shown - 1.));
@@ -2233,7 +2268,11 @@ impl Render for Workspace {
                     self.sidebar.update(cx, |sidebar, _| sidebar.fit(width, theme));
                     let room = StyleRefinement::default().w(px(width)).h_full();
                     let body = div().flex_1().min_h_0().relative().overflow_hidden().bg(theme.code);
-                    Some(body.child(self.sidebar.clone().cached(room)).into_any_element())
+                    let body = match window.is_a11y_active() {
+                        true => body.child(self.sidebar.clone()),
+                        false => body.child(self.sidebar.clone().cached(room)),
+                    };
+                    Some(body.into_any_element())
                 }
                 Some(Block::Tool(tool)) => {
                     let body = self.render_tool(tool, one.stack.bounds.w, theme, window, cx);
@@ -2312,6 +2351,8 @@ impl Render for Workspace {
         }
         let frame = if is_chat { self.render_frame(&drawn, theme, cx) } else { Vec::new() };
         let main = div()
+            .id("main")
+            .role(gpui::Role::Main)
             .absolute()
             .left(px(card_left))
             .top(px(card_top))

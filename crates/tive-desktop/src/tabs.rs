@@ -16,7 +16,7 @@ use crate::palette::Kind;
 use crate::panel::{Held, Tool};
 use crate::prefs::Prefs;
 use crate::theme::Theme;
-use crate::ui;
+use crate::ui::{self, Hinted as _, Reachable as _};
 use crate::workspace::{Page, Workspace};
 
 /// The strip with the tabs, which is only there when there are several.
@@ -324,6 +324,9 @@ impl Workspace {
         let items = items.into_iter().enumerate().map(|(ix, (label, does))| {
             div()
                 .id(("tab-menu", ix))
+                .when(ix == 0, |d| d.track_focus(&self.menu_focus))
+                .reachable(&theme)
+                .aria_label(label.clone())
                 .px(px(9.))
                 .h(px(30.))
                 .flex()
@@ -335,6 +338,15 @@ impl Workspace {
                 .on_click(cx.listener(move |this, _, window, cx| this.do_to_tab(at, &does, window, cx)))
         });
         Some(menu.children(items).into_any_element())
+    }
+
+    /// The same by keyboard, for the tab that is looked at.
+    pub fn show_tab_menu(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.composer.iter().for_each(|composer| composer.blur());
+        let at = gpui::point(px(self.page_at.0 + 16.), px(self.page_at.1 + BAR));
+        self.tab_menu = Some((self.blocks.layout.active(), at));
+        window.focus(&self.menu_focus, cx);
+        cx.notify();
     }
 
     fn do_to_tab(&mut self, at: usize, does: &TabDo, window: &mut Window, cx: &mut Context<Self>) {
@@ -496,7 +508,7 @@ impl Workspace {
             .child(
                 ui::icon_button("add-tab", "plus", &theme)
                     .size(px(24.))
-                    .tooltip(ui::tip_of(crate::sidebar::tip("project-tab", cx)))
+                    .hint(crate::sidebar::tip("project-tab", cx))
                     .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                     .on_click(cx.listener(|this, _, window, cx| this.add_tab(window, cx))),
             )

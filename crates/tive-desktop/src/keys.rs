@@ -59,6 +59,8 @@ actions!(
         SeeAllTabs,
         FullScreen,
         ListAsBlock,
+        ChatMenu,
+        TabMenu,
         ClearTerminal,
         CopyColored,
         ResetTerminal,
@@ -195,6 +197,8 @@ shortcuts! {
     "overview", "See all tabs at once", "cmd-shift-\\", None, SeeAllTabs;
     "full-screen", "Full screen", "ctrl-cmd-f", None, FullScreen;
     "list-block", "List of chats as a block", "", None, ListAsBlock;
+    "chat-menu", "What can be done to this chat", "shift-f10", None, ChatMenu;
+    "tab-menu", "What can be done to this tab", "", None, TabMenu;
     "issues", "Work on an issue", "", Some("issues"), ShowIssues;
     "attach", "Attach files", "cmd-u", None, AttachFiles;
     "computer", "Switch computer", "", Some("computer"), ChooseComputer;

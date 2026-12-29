@@ -27,7 +27,7 @@ use crate::keys::{Copy, SelectAll};
 use crate::motion::{self, Glide};
 use crate::prefs::Prefs;
 use crate::theme::{COLUMN, MONO, Theme};
-use crate::ui::{self, Reachable as _};
+use crate::ui::{self, Hinted as _, Reachable as _};
 use crate::waiting::Asked;
 
 /// Identifies one run of selectable text: message index, then position in it.
@@ -1075,6 +1075,7 @@ impl Transcript {
                 div()
                     .id(("option", ix))
                     .reachable(theme)
+                    .aria_label(option.clone())
                     .px_3()
                     .py(px(6.))
                     .rounded(px(10.))
@@ -1207,6 +1208,23 @@ impl Transcript {
             .into_any_element()
     }
 
+    /// What a screen reader says of a message, whose text is drawn by hand.
+    fn said(&mut self, ix: usize) -> Option<String> {
+        // Below the last one is only how things stand.
+        self.replica.messages.get(ix)?;
+        let text = self.fragments(ix).join("\n");
+        let message = self.replica.messages.get(ix)?;
+        match message.role {
+            Role::User => Some(format!("You: {text}")),
+            Role::Assistant if !text.trim().is_empty() => Some(format!("Agent: {text}")),
+            Role::Tool => {
+                let what = message.tool_name.clone().unwrap_or_default();
+                Some(format!("Step: {what} {}", message.tool_command.as_deref().or(message.tool_path.as_deref())?))
+            }
+            Role::Assistant => None,
+        }
+    }
+
     fn render_message(&mut self, ix: usize, theme: &Theme, cx: &mut Context<Self>) -> AnyElement {
         if ix >= self.tail() {
             return self.render_tail(theme, cx);
@@ -1266,7 +1284,7 @@ impl Transcript {
                                 .child(
                                     ui::icon_button(("copy-prompt", ix), "copy", theme)
                                         .size(px(26.))
-                                        .tooltip(ui::tip_of("Copy"))
+                                        .hint("Copy")
                                         .on_click(cx.listener(move |_, _, _, cx| {
                                             cx.write_to_clipboard(ClipboardItem::new_string(copied.clone()));
                                             cx.emit(Asked::Copied);
@@ -1275,13 +1293,13 @@ impl Transcript {
                                 .child(
                                     ui::icon_button(("edit-prompt", ix), "edit", theme)
                                         .size(px(26.))
-                                        .tooltip(ui::tip_of("Edit and send again"))
+                                        .hint("Edit and send again")
                                         .on_click(cx.listener(move |_, _, _, cx| cx.emit(Asked::Edit(id.clone())))),
                                 )
                                 .child(
                                     ui::icon_button(("back-prompt", ix), "undo", theme)
                                         .size(px(26.))
-                                        .tooltip(ui::tip_of("Go back to here…"))
+                                        .hint("Go back to here…")
                                         .on_click(cx.listener(move |_, _, _, cx| cx.emit(Asked::Back(back.clone())))),
                                 )
                                 .child(self.branch_button(ix, theme, cx)),
@@ -1349,15 +1367,12 @@ impl Transcript {
                         .flex()
                         .invisible()
                         .group_hover("answer", |s| s.visible())
-                        .child(
-                            ui::icon_button(("copy-answer", ix), "copy", theme)
-                                .size(px(26.))
-                                .tooltip(ui::tip_of("Copy"))
-                                .on_click(cx.listener(move |_, _, _, cx| {
-                                    cx.write_to_clipboard(ClipboardItem::new_string(text.clone()));
-                                    cx.emit(Asked::Copied);
-                                })),
-                        )
+                        .child(ui::icon_button(("copy-answer", ix), "copy", theme).size(px(26.)).hint("Copy").on_click(
+                            cx.listener(move |_, _, _, cx| {
+                                cx.write_to_clipboard(ClipboardItem::new_string(text.clone()));
+                                cx.emit(Asked::Copied);
+                            }),
+                        ))
                         .child(self.branch_button(ix, theme, cx))
                 });
                 let mut body = div().children(rows);
@@ -1394,16 +1409,15 @@ impl Transcript {
         let busy = self.replica.meta.busy;
         let step = |name: &'static str, icon: &'static str, tip: &'static str, to: usize| {
             let (id, there) = (id.clone(), (1..=count).contains(&to) && !busy);
-            ui::icon_button((name, ix), icon, theme)
-                .size(px(22.))
-                .tooltip(ui::tip_of(tip))
-                .when(!there, |d| d.opacity(0.35))
-                .when(there, |d| {
+            ui::icon_button((name, ix), icon, theme).size(px(22.)).hint(tip).when(!there, |d| d.opacity(0.35)).when(
+                there,
+                |d| {
                     d.on_click(cx.listener(move |this, _, _, cx| {
                         this.replica.command("version", json!({"message": id, "to": to}));
                         cx.notify();
                     }))
-                })
+                },
+            )
         };
         let line = div()
             .flex()
@@ -1579,6 +1593,7 @@ impl Transcript {
             .id(id("agent"))
             .group("agent")
             .reachable(theme)
+            .aria_label(format!("{} {} {}", one.name, one.verb, one.about.lines().next().unwrap_or_default()))
             .px(px(12.))
             .py(px(10.))
             .glass(Glass::Card, 14., theme)
@@ -1612,16 +1627,13 @@ impl Transcript {
                         )))
                     })
                     .when(runs, |d| {
-                        d.child(
-                            ui::icon_button(id("stop"), "stop", theme)
-                                .size(px(24.))
-                                .tooltip(ui::tip_of("Stop it"))
-                                .on_click(cx.listener(move |this, _, _, cx| {
-                                    cx.stop_propagation();
-                                    this.replica.command("block_close", json!({"block": stops}));
-                                    cx.notify();
-                                })),
-                        )
+                        d.child(ui::icon_button(id("stop"), "stop", theme).size(px(24.)).hint("Stop it").on_click(
+                            cx.listener(move |this, _, _, cx| {
+                                cx.stop_propagation();
+                                this.replica.command("block_close", json!({"block": stops}));
+                                cx.notify();
+                            }),
+                        ))
                     }),
             )
             .children(answers);
@@ -1632,7 +1644,7 @@ impl Transcript {
         let id = self.replica.messages[ix].id.clone();
         ui::icon_button(("branch", ix), "fork", theme)
             .size(px(26.))
-            .tooltip(ui::tip_of("Branch into a new chat"))
+            .hint("Branch into a new chat")
             .on_click(cx.listener(move |_, _, _, cx| cx.emit(Asked::Branch(id.clone()))))
     }
 
@@ -1983,7 +1995,17 @@ impl Render for Transcript {
         if self.list.logical_scroll_top().item_ix < 20 && self.replica.load_earlier() {
             self.send_soon(cx);
         }
-        let row = cx.processor(move |this: &mut Self, ix: usize, _, cx| this.render_message(ix, &theme, cx));
+        let row = cx.processor(move |this: &mut Self, ix: usize, window: &mut Window, cx| {
+            let row = this.render_message(ix, &theme, cx);
+            // Only while someone listens, as it is all of the text once more.
+            match window.is_a11y_active().then(|| this.said(ix)).flatten() {
+                Some(said) => {
+                    let row = div().w_full().child(row);
+                    row.id(("message", ix)).role(gpui::Role::Article).aria_label(said).into_any_element()
+                }
+                None => row,
+            }
+        });
         div()
             .size_full()
             .key_context("Transcript")

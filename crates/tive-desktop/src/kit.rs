@@ -8,7 +8,7 @@ use tive_core::replica::ToolServer;
 use crate::glass::{Glass, Material as _};
 use crate::input::{InputEvent, TextInput};
 use crate::theme::Theme;
-use crate::ui::{self, Reachable as _};
+use crate::ui::{self, Hinted as _, Reachable as _};
 use crate::workspace::Workspace;
 
 /// More of them only on a click.
@@ -107,6 +107,7 @@ impl Workspace {
                 div()
                     .id(SharedString::from(format!("kit {} {id}", server.name)))
                     .reachable(&theme)
+                    .aria_label(format!("{} for {name}", server.name))
                     .size(px(28.))
                     .flex()
                     .items_center()
@@ -115,7 +116,7 @@ impl Workspace {
                     .cursor_pointer()
                     .when(has, |d| d.glass(Glass::Row, 8., &theme))
                     .hover(move |s| s.bg(theme.hover))
-                    .tooltip(ui::tip_of(tip))
+                    .hint(tip)
                     .child(ui::agent_icon(id, &theme).size(px(15.)).text_color(if has {
                         theme.text
                     } else {
@@ -173,6 +174,7 @@ impl Workspace {
                 div()
                     .id(SharedString::from(format!("skill {} {id}", skill.name)))
                     .reachable(&theme)
+                    .aria_label(format!("{} for {name}", skill.name))
                     .size(px(28.))
                     .flex()
                     .items_center()
@@ -181,7 +183,7 @@ impl Workspace {
                     .cursor_pointer()
                     .when(has, |d| d.glass(Glass::Row, 8., &theme))
                     .hover(move |s| s.bg(theme.hover))
-                    .tooltip(ui::tip_of(tip))
+                    .hint(tip)
                     .child(ui::agent_icon(id, &theme).size(px(15.)).text_color(if has {
                         theme.text
                     } else {

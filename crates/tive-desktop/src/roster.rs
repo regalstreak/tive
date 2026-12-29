@@ -144,6 +144,7 @@ impl Workspace {
         div()
             .id(id("card"))
             .reachable(&theme)
+            .aria_label(tidy_title(row.title()))
             .flex_none()
             .p(px(11.))
             .flex()

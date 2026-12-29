@@ -8,7 +8,7 @@ use tive_core::replica::{Check, Comment, DEVICE, Pull, PullRow};
 use crate::changes::{Changes, counts};
 use crate::glass::{Glass, Material as _};
 use crate::theme::{MONO, Theme};
-use crate::ui;
+use crate::ui::{self, Hinted as _};
 use crate::workspace::Workspace;
 
 /// While checks run, it is asked again after so long.
@@ -144,7 +144,7 @@ impl Workspace {
         let back = (!is_own).then(|| {
             ui::icon_button("pull-back", "back", &theme)
                 .size(px(26.))
-                .tooltip(ui::tip_of("That of this branch"))
+                .hint("That of this branch")
                 .on_click(cx.listener(|this, _, _, cx| this.look_at_pull(None, cx)))
         });
         let (state, color) = match &*pull.state {
@@ -175,7 +175,7 @@ impl Workspace {
                     .child(
                         ui::icon_button("pull-open", "open", &theme)
                             .size(px(26.))
-                            .tooltip(ui::tip_of("Open it on GitHub"))
+                            .hint("Open it on GitHub")
                             .on_click(move |_, _, cx| cx.open_url(&url)),
                     ),
             )
@@ -229,9 +229,11 @@ impl Workspace {
         let others = self.render_pull_rows(theme, cx);
         let watch = (is_open && is_own).then(|| {
             let what = format!("{agent} fixes checks that fail, looks at what your team says, and resolves conflicts");
-            let toggle = ui::toggle("pull-watch", watches, &theme).on_click(cx.listener(move |this, _, _, cx| {
-                this.command("pull_watch", json!({"on": !watches}), cx);
-            }));
+            let toggle = ui::toggle("pull-watch", watches, &theme).aria_label("Watch this pull request").on_click(
+                cx.listener(move |this, _, _, cx| {
+                    this.command("pull_watch", json!({"on": !watches}), cx);
+                }),
+            );
             div()
                 .flex()
                 .items_center()
@@ -288,7 +290,7 @@ impl Workspace {
             "rebase" => ("Commit by commit", "merge"),
             _ => ("With a merge commit", "squash"),
         };
-        let way = ui::button("pull-how", way, &theme).tooltip(ui::tip_of("How it is merged")).on_click(cx.listener(
+        let way = ui::button("pull-how", way, &theme).hint("How it is merged").on_click(cx.listener(
             move |this, _, _, cx| {
                 if let Some(changes) = this.changes_here() {
                     (changes.pull_how, changes.confirming) = (next.to_owned(), None);

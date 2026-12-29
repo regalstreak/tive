@@ -14,6 +14,7 @@ use gpui::{
 use crate::glass::{Glass, Material as _};
 use crate::input::{self, InputEvent, TextInput};
 use crate::theme::Theme;
+use crate::ui::Hinted as _;
 use crate::{keys, ui};
 
 /// One line of text with the controls below it.
@@ -75,6 +76,9 @@ pub fn copy_html(_: &str, _: &str) -> bool {
 pub fn tick() {}
 
 pub const HAS_GLASS: bool = false;
+
+/// Screen readers here hear of what changes by the tree of the window alone.
+pub fn announce(_: &str) {}
 
 pub fn wants_contrast() -> bool {
     false
@@ -419,7 +423,7 @@ impl Composer {
             .relative()
             .cursor_pointer()
             .hover(|s| s.opacity(0.85))
-            .tooltip(ui::tip_of(if stops { "Stop" } else { "Send message" }))
+            .hint(if stops { "Stop" } else { "Send message" })
             .on_click(move |_, _, _| match stops {
                 true => drop(events.unbounded_send(ComposerEvent::Stop)),
                 false => submit(&state, &events),
@@ -455,7 +459,7 @@ impl Composer {
                     .child(button(Control::Add).child(ui::icon("plus", theme)))
                     .children(labelled)
                     .child(div().flex_1())
-                    .child(button(Control::Voice).tooltip(ui::tip_of("Dictate")).child(ui::icon("mic", theme)))
+                    .child(button(Control::Voice).hint("Dictate").child(ui::icon("mic", theme)))
                     .child(send),
             )
             .into_any_element()

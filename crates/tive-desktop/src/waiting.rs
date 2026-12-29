@@ -12,7 +12,7 @@ use crate::glass::{Glass, Material as _};
 use crate::motion;
 use crate::palette::tidy_title;
 use crate::theme::Theme;
-use crate::ui::{self, Reachable as _};
+use crate::ui::{self, Hinted as _, Reachable as _};
 use crate::workspace::Workspace;
 
 /// Height of one waiting message, with the gap below it.
@@ -130,6 +130,7 @@ impl Workspace {
             div()
                 .id(label)
                 .reachable(&theme)
+                .aria_label(label)
                 .px_3()
                 .h(px(30.))
                 .flex()
@@ -258,10 +259,12 @@ impl Workspace {
                         .items_center()
                         .gap(px(7.))
                         .child(format!("Also undo {changed} file{}", if changed == 1 { "" } else { "s" }))
-                        .child(ui::toggle("undoes-files", on, &theme).on_click(cx.listener(|this, _, _, cx| {
-                            this.undoes_files = !this.undoes_files;
-                            cx.notify();
-                        })))
+                        .child(ui::toggle("undoes-files", on, &theme).aria_label("Files go back as well").on_click(
+                            cx.listener(|this, _, _, cx| {
+                                this.undoes_files = !this.undoes_files;
+                                cx.notify();
+                            }),
+                        ))
                 }))
                 .child(
                     ui::icon_button("stop-editing", "close", &theme)
@@ -367,6 +370,7 @@ impl Workspace {
                 .rounded(px(7.))
                 .text_size(px(12.5))
                 .reachable(&theme)
+                .aria_label(format!("{}. {}", block.title, detail))
                 .cursor_pointer()
                 .hover(move |s| s.bg(theme.raised))
                 .child(sign.size(px(13.)).text_color(theme.muted))
@@ -384,7 +388,7 @@ impl Workspace {
                     let copy = ui::icon("branch", &theme).size(px(12.)).text_color(theme.faint);
                     div()
                         .id(SharedString::from(format!("copy {branch}")))
-                        .tooltip(ui::tip_of(format!("Works in a copy, on {branch}")))
+                        .hint(format!("Works in a copy, on {branch}"))
                         .child(copy)
                 }))
                 .children(counts.into_iter().flatten())
@@ -392,9 +396,7 @@ impl Workspace {
                     d.child(
                         ui::button(SharedString::from(format!("keep {}", block.id)), "Keep", &theme)
                             .h(px(22.))
-                            .tooltip(ui::tip_of(
-                                "Merge it into the project. What the others did stays on their branches",
-                            ))
+                            .hint("Merge it into the project. What the others did stays on their branches")
                             .on_click(cx.listener(move |this, _, _, cx| {
                                 cx.stop_propagation();
                                 this.command("compare_keep", json!({"block": keeps}), cx);
@@ -406,7 +408,7 @@ impl Workspace {
                     ui::icon_button(SharedString::from(format!("end {}", block.id)), icon, &theme)
                         .size(px(22.))
                         .rounded(px(6.))
-                        .tooltip(ui::tip_of(tip))
+                        .hint(tip)
                         .on_click(cx.listener(move |this, _, _, cx| {
                             cx.stop_propagation();
                             this.command("block_close", json!({"block": ends}), cx);
@@ -439,6 +441,7 @@ impl Workspace {
                 .text_size(px(12.))
                 .text_color(theme.soft)
                 .reachable(&theme)
+                .aria_label(says.clone())
                 .cursor_pointer()
                 .hover(move |s| s.text_color(theme.text))
                 .children((!is_open).then(|| mark_of(first)))
@@ -477,6 +480,7 @@ impl Workspace {
                 div()
                     .id(SharedString::from(format!("{name} {}", queued.id)))
                     .reachable(&theme)
+                    .aria_label(label)
                     .flex_none()
                     .h(px(22.))
                     .px(px(7.))
@@ -486,7 +490,7 @@ impl Workspace {
                     .cursor_pointer()
                     .text_color(theme.muted)
                     .hover(move |s| s.bg(theme.hover).text_color(theme.text))
-                    .tooltip(ui::tip_of(tip))
+                    .hint(tip)
                     .child(label)
             };
             let [sends, removes, beside, copied] = [(); 4].map(|()| queued.id.clone());
@@ -560,6 +564,7 @@ impl Workspace {
                 .text_size(px(12.))
                 .text_color(theme.soft)
                 .reachable(&theme)
+                .aria_label(says.clone())
                 .cursor_pointer()
                 .hover(move |s| s.text_color(theme.text))
                 .child(ui::icon("clock", &theme).size(px(12.)).text_color(theme.faint))
@@ -618,7 +623,7 @@ impl Workspace {
                 .cursor_pointer()
                 .when(is_open, |d| d.glass(Glass::Chosen, 9., &theme))
                 .hover(move |s| s.bg(theme.hover))
-                .tooltip(ui::tip_of(format!("Context {}% full", (share * 100.).round())))
+                .hint(format!("Context {}% full", (share * 100.).round()))
                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                 .on_click(cx.listener(|this, _, _, cx| {
                     this.usage_open = !this.usage_open;
@@ -697,7 +702,7 @@ impl Workspace {
                         .mt(px(2.))
                         .justify_center()
                         .when(busy, |d| d.opacity(0.5))
-                        .tooltip(ui::tip_of("Sums the conversation up to make room"))
+                        .hint("Sums the conversation up to make room")
                         .on_click(cx.listener(|this, _, _, cx| {
                             this.usage_open = false;
                             this.command("compact", Value::Null, cx);

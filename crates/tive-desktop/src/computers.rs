@@ -22,7 +22,7 @@ use tokio::task::JoinHandle;
 
 use crate::input::{InputEvent, TextInput};
 use crate::theme::Theme;
-use crate::ui::{self, Reachable as _};
+use crate::ui::{self, Hinted as _, Reachable as _};
 use crate::welcome::Progress;
 use crate::workspace::{Page, Workspace};
 
@@ -303,7 +303,12 @@ impl Workspace {
         let id = self.columns_made;
         let connected = connect(self.computer.as_deref(), cx);
         let column = Self::new_column(id, transcript.clone(), connected, window, cx);
+        // The chat of the new connection takes the place of the old one, and the layout is
+        // that of the other bridge, also for a folder of the same name.
+        let layout = self.blocks.kept(self.active);
+        self.followed = Default::default();
         (self.active, self.home, self.transcript) = (id, id, transcript);
+        self.blocks.bring_back(layout, id);
         self.columns = vec![column];
         if let Some(composer) = &self.composer {
             composer.set_text(open.and_then(|sid| self.drafts.get(&sid)).map_or("", String::as_str));
@@ -523,6 +528,7 @@ impl Workspace {
         let button = div()
             .id("computer")
             .reachable(&theme)
+            .aria_label(self.computer_name(cx))
             .min_w_0()
             .h(px(26.))
             .px(px(8.))
@@ -534,7 +540,7 @@ impl Workspace {
             .text_size(px(12.))
             .text_color(theme.muted)
             .hover(move |s| s.bg(theme.hover).text_color(theme.text))
-            .tooltip(ui::tip_of("Switch computer"))
+            .hint("Switch computer")
             .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .on_click(|_, window, cx| window.dispatch_action(Box::new(crate::keys::ChooseComputer), cx))
             .child(ui::dot(color))

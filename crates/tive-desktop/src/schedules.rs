@@ -10,7 +10,7 @@ use crate::input::TextInput;
 use crate::palette::{Kind, short_path};
 use crate::sidebar::ago;
 use crate::theme::Theme;
-use crate::ui::{self, Reachable as _};
+use crate::ui::{self, Hinted as _, Reachable as _};
 use crate::workspace::Workspace;
 
 const PRESETS: [(&str, &str); 7] = [
@@ -210,7 +210,7 @@ impl Workspace {
         let edited = s.clone();
         let folder = s.cwd.clone().unwrap_or_else(|| self.transcript.read(cx).replica.default_cwd.clone());
         let tool = |id: &'static str, icon: &'static str, tip: &'static str| {
-            ui::icon_button((id, ix), icon, &theme).size(px(26.)).tooltip(ui::tip_of(tip))
+            ui::icon_button((id, ix), icon, &theme).size(px(26.)).hint(tip)
         };
         let tools = div()
             .flex_none()
@@ -244,6 +244,7 @@ impl Workspace {
                 true => div()
                     .id(("delete", ix))
                     .reachable(&theme)
+                    .aria_label("Click again to delete")
                     .px(px(8.))
                     .text_size(px(12.))
                     .text_color(theme.removed)
@@ -262,6 +263,7 @@ impl Workspace {
         div()
             .id(("schedule", ix))
             .reachable(&theme)
+            .aria_label(s.name.clone())
             .group("schedule")
             .px(px(14.))
             .py(px(11.))
@@ -282,10 +284,12 @@ impl Workspace {
                     .child(div().truncate().text_size(px(12.)).text_color(theme.muted).child(detail.join(" · "))),
             )
             .child(tools)
-            .child(ui::toggle(("enabled", ix), enabled, &theme).on_click(cx.listener(move |this, _, _, cx| {
-                cx.stop_propagation();
-                this.request(toggled.clone(), cx);
-            })))
+            .child(ui::toggle(("enabled", ix), enabled, &theme).aria_label("This schedule is on").on_click(
+                cx.listener(move |this, _, _, cx| {
+                    cx.stop_propagation();
+                    this.request(toggled.clone(), cx);
+                }),
+            ))
             .into_any_element()
     }
 

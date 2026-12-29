@@ -761,6 +761,10 @@ impl Element for TextElement {
 impl Render for TextInput {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         div()
+            .id("text")
+            .role(if self.secret { gpui::Role::PasswordInput } else { gpui::Role::TextInput })
+            .aria_label(self.placeholder.clone())
+            .when(!self.secret, |d| d.aria_value(self.text.clone()))
             .w_full()
             .overflow_hidden()
             .key_context("TextInput")

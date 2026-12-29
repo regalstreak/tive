@@ -193,6 +193,18 @@ pub fn press_keys(workspace: Entity<Workspace>, window: &Window, cx: &mut App) {
                         })
                         .ok();
                     }
+                    // What a screen reader is told, as JSON. Asked twice: the first time only wakes it.
+                    #[cfg(mac)]
+                    _ if step.starts_with("read@") => {
+                        cx.update(|window, cx| {
+                            crate::mac::ask_as_reader(window);
+                            window.draw(cx).clear(cx);
+                            window.draw(cx).clear(cx);
+                            let tree = window.debug_a11y_tree_json().unwrap_or_default();
+                            std::fs::write(&step["read@".len()..], tree).expect("it is writable");
+                        })
+                        .ok();
+                    }
                     _ if step == "pages" => {
                         workspace.update(cx, |w, _| eprintln!("pages {}", w.describe_pages()));
                     }

@@ -19,7 +19,7 @@ use crate::panel::Held;
 use crate::sidebar::drag_window;
 use crate::theme::{COLUMN, Theme};
 use crate::transcript::Transcript;
-use crate::ui;
+use crate::ui::{self, Hinted as _};
 use crate::waiting::Asked;
 use crate::workspace::{Attachment, MARGIN, Page, RADIUS, TITLE, Workspace};
 use tive_core::layout::{Side, Spot};
@@ -350,7 +350,7 @@ impl Workspace {
     pub fn render_close_column(&self, id: u64, theme: Theme, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         ui::icon_button(("close-column", id), "close", &theme)
             .size(px(26.))
-            .tooltip(ui::tip_of("Close this chat's column"))
+            .hint("Close this chat's column")
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .on_click(cx.listener(move |this, _, window, cx| {
                 this.close_column(id, window, cx);

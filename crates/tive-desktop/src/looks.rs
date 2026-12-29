@@ -11,7 +11,7 @@ use crate::prefs::{Appearance, Prefs};
 use crate::settings::choices;
 use crate::terminal::Looks;
 use crate::theme::{ACCENTS, MONO, Theme};
-use crate::ui::{self, Reachable as _};
+use crate::ui::{self, Hinted as _, Reachable as _};
 use crate::workspace::Workspace;
 
 /// Still if the user wants that, here or in all of the system; and the colors of all.
@@ -141,13 +141,14 @@ impl Workspace {
             div()
                 .id(("own-colour", at))
                 .reachable(&theme)
+                .aria_label(color_name(at))
                 .size(px(30.))
                 .p(px(3.))
                 .rounded(px(9.))
                 .border_2()
                 .border_color(if chosen { theme.text } else { gpui::transparent_black() })
                 .cursor_pointer()
-                .tooltip(ui::tip_of(color_name(at)))
+                .hint(color_name(at))
                 .child(div().size_full().rounded(px(5.)).border_1().border_color(theme.hairline).bg(rgb(color)))
                 .on_click(cx.listener(move |this, _, _, cx| {
                     if let Some(making) = &mut this.making {
@@ -288,7 +289,7 @@ impl Workspace {
                 )
                 .child(
                     ui::icon_button(edit, "edit", &theme)
-                        .tooltip(ui::tip_of("Make one of your own from it"))
+                        .hint("Make one of your own from it")
                         .on_click(cx.listener(move |this, _, window, cx| this.make_look(dark, window, cx))),
                 )
         });

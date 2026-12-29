@@ -23,7 +23,7 @@ use crate::panel::{EDGE, Held, Tool};
 use crate::panes::{Visit, Web, Wish};
 use crate::prefs::Prefs;
 use crate::theme::Theme;
-use crate::ui::{self, Reachable as _};
+use crate::ui::{self, Hinted as _, Reachable as _};
 use crate::workspace::Workspace;
 
 /// A program on this machine that serves something.
@@ -1268,7 +1268,7 @@ impl Workspace {
             ui::icon_button("new-page", "plus", &theme)
                 .size(px(26.))
                 .flex_none()
-                .tooltip(ui::tip_of(crate::sidebar::tip("new-tab", cx)))
+                .hint(crate::sidebar::tip("new-tab", cx))
                 .on_click(cx.listener(|this, _, window, cx| this.new_page(window, cx)))
         };
         // One page needs no tab, and the tools above already have theirs.
@@ -1306,7 +1306,7 @@ impl Workspace {
     ) -> (gpui::Div, AnyElement) {
         let (id, visit, is_out) = (tab.id, &tab.visit, browser.out.contains(&tab.key));
         let tool = |id: &'static str, icon: &'static str, tip: &'static str, enabled: bool| {
-            ui::icon_button(id, icon, &theme).size(px(26.)).when(!enabled, |d| d.opacity(0.35)).tooltip(ui::tip_of(tip))
+            ui::icon_button(id, icon, &theme).size(px(26.)).when(!enabled, |d| d.opacity(0.35)).hint(tip)
         };
         let go = |step: fn(&Web)| {
             cx.listener(move |this: &mut Self, _: &gpui::ClickEvent, _, _| {
@@ -1441,6 +1441,7 @@ impl Workspace {
             div()
                 .id(("server", ix))
                 .reachable(&theme)
+                .aria_label(address.clone())
                 .h(px(40.))
                 .px_3()
                 .flex()

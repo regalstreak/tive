@@ -19,7 +19,7 @@ use crate::mac::Control;
 use crate::motion::{self, Glide, SHIFT};
 use crate::prefs::{Choices, Prefs};
 use crate::theme::Theme;
-use crate::ui;
+use crate::ui::{self, Hinted as _};
 use crate::workspace::{Page, Workspace};
 
 const ROW: f32 = 30.;
@@ -897,6 +897,9 @@ impl Workspace {
     fn move_palette(&mut self, by: isize, cx: &mut Context<Self>) {
         let Some(palette) = self.palette.as_mut().filter(|p| !p.shown.is_empty()) else { return };
         palette.selected = (palette.selected as isize + by).rem_euclid(palette.shown.len() as isize) as usize;
+        // The keyboard stays in the field, so nothing else would say it.
+        let item = &palette.items[palette.shown[palette.selected]];
+        crate::mac::announce(&[&*item.label, &*item.detail].join(". "));
         palette.scroll.scroll_to_item(palette.selected, ScrollStrategy::Nearest);
         cx.notify();
     }
@@ -1267,7 +1270,7 @@ impl Workspace {
                 .on_click(cx.listener(move |this, _, _, cx| this.show_agent(&id, cx)));
             match is_chosen {
                 true => tab.child(palette.turn.slide.chosen(cx.entity_id())).child(name),
-                false => tab.hover(move |s| s.bg(theme.hover)).tooltip(ui::tip_of(name)),
+                false => tab.hover(move |s| s.bg(theme.hover)).hint(name),
             }
         });
         Some(
@@ -1315,7 +1318,7 @@ impl Workspace {
                     .text_size(px(12.))
                     .when(item.current, |d| d.glass(Glass::Row, 7., &theme))
                     .when(!item.current, |d| d.text_color(theme.muted).hover(|s| s.bg(theme.hover)))
-                    .when(!item.detail.is_empty(), |d| d.tooltip(ui::tip_of(item.detail)))
+                    .when(!item.detail.is_empty(), |d| d.hint(item.detail))
                     .on_click(cx.listener(move |this, _, window, cx| {
                         this.choose(kind.clone(), choice.clone(), window, cx);
                         cx.notify();
@@ -1383,6 +1386,7 @@ impl Workspace {
                             ui::icon(name, &theme).size(px(14.)).text_color(tint)
                         });
                         let detail = div().min_w_0().truncate().text_size(px(12.5)).text_color(theme.faint);
+                        let said = [&*item.label, &*item.detail].join(". ");
                         let detail = detail.when(detailed, |d| d.child(item.detail));
                         let label = div().min_w_0().truncate().child(item.label);
                         div()
@@ -1391,6 +1395,11 @@ impl Workspace {
                             .child(
                                 div()
                                     .id(ix)
+                                    // The keyboard stays in the field, but this is what Return takes.
+                                    .role(gpui::Role::ListBoxOption)
+                                    .aria_label(said)
+                                    .aria_selected(selected)
+                                    .when(selected, |d| d.aria_active_descendant())
                                     .h(px(ROW))
                                     .px(px(9.))
                                     .flex()

@@ -402,6 +402,7 @@ impl Workspace {
             Self::plugin_row(icon, title.clone(), plugin.description.clone(), &theme)
                 .id(SharedString::from(format!("open {} {}", plugin.id, view.name)))
                 .reachable(&theme)
+                .aria_label(title.clone())
                 .hover(move |s| s.bg(hover))
                 .on_click(cx.listener(move |this, _, _, cx| this.open_view_of(&plugin.id, &view.name, cx)))
         });
@@ -426,6 +427,7 @@ impl Workspace {
         )
         .id("make-plugin")
         .reachable(&theme)
+        .aria_label("Make a plugin of your own")
         .hover(move |s| s.bg(hover))
         .on_click(cx.listener(|this, _, window, cx| {
             this.compose("Make a Tive block (see `tive block guide`) that shows ", window, cx);
@@ -510,6 +512,7 @@ impl Workspace {
                 )
             }
             _ => ui::toggle(named("on"), is_on, &theme)
+                .aria_label(format!("{} is on", plugin.name))
                 .on_click(cx.listener(move |this, _, _, cx| this.set_plugin(&toggled, json!({"on": !is_on}), cx))),
         };
         let (removed, folder) = (id.clone(), plugin.folder.clone());
@@ -538,12 +541,14 @@ impl Workspace {
             let kinds = opens.iter().take(6).map(|kind| format!(".{kind}")).collect::<Vec<_>>().join(" ");
             let more = if opens.len() > 6 { " …" } else { "" };
             let opener = id.clone();
-            let toggle = ui::toggle(named("opens"), has_files, &theme).on_click(cx.listener(move |this, _, _, cx| {
-                for kind in &opens {
-                    let with = if has_files { "tive" } else { &*opener };
-                    this.request(json!({"type": "opener_set", "ext": kind, "plugin": with}), cx);
-                }
-            }));
+            let toggle = ui::toggle(named("opens"), has_files, &theme).aria_label("Opens these files").on_click(
+                cx.listener(move |this, _, _, cx| {
+                    for kind in &opens {
+                        let with = if has_files { "tive" } else { &*opener };
+                        this.request(json!({"type": "opener_set", "ext": kind, "plugin": with}), cx);
+                    }
+                }),
+            );
             let words = div().flex_1().min_w_0().truncate().child(format!("Opens {kinds}{more}"));
             div().flex().items_center().gap(px(10.)).child(words).child(toggle)
         });

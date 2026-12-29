@@ -95,6 +95,8 @@ const FOR_AGENTS: &[&str] = &[
     "resize",
     "overview",
     "list-block",
+    "chat-menu",
+    "tab-menu",
 ];
 
 /// The action that some words name, such as `new-chat` or `tab 2`.

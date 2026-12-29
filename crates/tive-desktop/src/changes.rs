@@ -26,7 +26,7 @@ use crate::palette::tidy_title;
 use crate::panel::{EDGE, Tool};
 use crate::prefs::Prefs;
 use crate::theme::{MONO, Theme};
-use crate::ui::{self, Reachable as _};
+use crate::ui::{self, Hinted as _, Reachable as _};
 use crate::workspace::Workspace;
 
 #[derive(Clone, Debug, Default, Deserialize, PartialEq)]
@@ -693,7 +693,7 @@ impl Workspace {
             .cursor_pointer()
             .when(is_open, |d| d.glass(Glass::Row, 9., &theme))
             .hover(move |s| s.bg(theme.hover))
-            .tooltip(ui::tip_of(crate::sidebar::tip("changes", cx)))
+            .hint(crate::sidebar::tip("changes", cx))
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .on_click(cx.listener(|this, _, window, cx| this.toggle_tool(Tool::Changes, window, cx)))
             .child(ui::icon("changes", &theme).size(px(14.)))
@@ -808,6 +808,7 @@ impl Workspace {
                     div()
                         .id("undo-turn")
                         .reachable(&theme)
+                        .aria_label(if confirming { "Click again to undo all" } else { "Undo turn" })
                         .cursor_pointer()
                         .text_color(if confirming { theme.removed } else { theme.muted })
                         .hover(move |s| s.text_color(if confirming { theme.removed } else { theme.text }))
@@ -844,7 +845,7 @@ impl Workspace {
                 let picks = is_now && !is_conflict;
                 let sides = is_conflict.then(|| self.render_sides(at, &file.path, &theme, cx));
                 let tool = |id: &'static str, icon: &'static str, tip: &'static str| {
-                    ui::icon_button((id, at), icon, &theme).size(px(22.)).rounded(px(6.)).tooltip(ui::tip_of(tip))
+                    ui::icon_button((id, at), icon, &theme).size(px(22.)).rounded(px(6.)).hint(tip)
                 };
                 let tools = div()
                     .flex_none()
@@ -884,6 +885,7 @@ impl Workspace {
                 let line = div()
                     .id(("file", at))
                     .reachable(&theme)
+                    .aria_label(format!("{}, {} added, {} removed", file.path, file.additions, file.deletions))
                     .group("file")
                     .mx(px(EDGE))
                     .h(px(30.))
@@ -972,11 +974,11 @@ impl Workspace {
                                 .w(px(22.))
                                 .rounded(px(4.))
                                 .hover(move |s| s.bg(theme.accent.opacity(0.35)))
-                                .tooltip(ui::tip_of(if is_chosen {
+                                .hint(if is_chosen {
                                     "Leave out of the commit"
                                 } else {
                                     "Into the commit; ⌥ for this line alone"
-                                }))
+                                })
                                 .on_mouse_down(
                                     MouseButton::Left,
                                     cx.listener(move |this, event: &gpui::MouseDownEvent, _, cx| {
@@ -1099,7 +1101,7 @@ impl Workspace {
         goes.text.clear();
         let remove = ui::icon_button(("comment-gone", at), "close", &theme)
             .size(px(20.))
-            .tooltip(ui::tip_of("Remove this comment"))
+            .hint("Remove this comment")
             .on_click(cx.listener(move |this, _, _, cx| {
                 cx.stop_propagation();
                 this.command("comment_set", json!({"comment": goes}), cx);
@@ -1249,7 +1251,7 @@ impl Workspace {
                                 .when(next == Some(Next::Commit), |d| {
                                     d.cursor_pointer()
                                         .hover(move |s| s.bg(theme.hover).text_color(theme.text))
-                                        .tooltip(ui::tip_of("Commit to a new branch"))
+                                        .hint("Commit to a new branch")
                                         .on_click(cx.listener(|this, _, window, cx| this.toggle_branch(window, cx)))
                                 })
                                 .child(ui::icon("branch", &theme).size(px(14.)))
@@ -1269,13 +1271,13 @@ impl Workspace {
                         .child(div().flex_1())
                         .children(main.map(|main| {
                             ui::button("bring-in", format!("Bring in {main}"), &theme)
-                                .tooltip(ui::tip_of("What is new there, into this branch"))
+                                .hint("What is new there, into this branch")
                                 .on_click(cx.listener(move |this, _, _, cx| this.bring_in(&main, cx)))
                         }))
                         .when(next == Some(Next::Commit) && !changes.working, |d| {
                             d.child(
                                 ui::button("put-aside", "Put aside", &theme)
-                                    .tooltip(ui::tip_of("All of it, to have it back later from the history"))
+                                    .hint("All of it, to have it back later from the history")
                                     .on_click(cx.listener(|this, _, _, cx| this.put_aside(cx))),
                             )
                         })
@@ -1316,7 +1318,7 @@ fn tick(at: usize, staged: Option<&str>, shows: bool, theme: &Theme) -> gpui::St
             None => d.border_1().border_color(theme.faint).hover(move |s| s.border_color(theme.accent)),
         })
         .when(mark.is_none() && !shows, |d| d.opacity(0.45))
-        .tooltip(ui::tip_of(if mark == Some("check") { "Leave out of the commit" } else { "Into the commit" }))
+        .hint(if mark == Some("check") { "Leave out of the commit" } else { "Into the commit" })
 }
 
 /// Asked to be sure about all comments. No file is called that.

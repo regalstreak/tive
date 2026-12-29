@@ -20,7 +20,7 @@ use super::{Parts, element, some, text, tone};
 use crate::glass::{Glass, Material as _};
 use crate::motion::Glide;
 use crate::theme::{MONO, SANS, Theme};
-use crate::ui::{self, Reachable as _};
+use crate::ui::{self, Hinted as _, Reachable as _};
 
 /// Less than this is a click, however shaky.
 const SLIP: f32 = 4.;
@@ -582,21 +582,22 @@ impl Parts {
     fn lens(&self, key: &str, camera: Camera, theme: &Theme, cx: &mut Context<Self>) -> Div {
         let step = |icon: &'static str, tip: &'static str, by: f32, cx: &mut Context<Self>| {
             let key = key.to_owned();
-            ui::icon_button(element(tip, &key), icon, theme).size(px(24.)).tooltip(ui::tip_of(tip)).on_click(
-                cx.listener(move |this, _, _, cx| {
+            ui::icon_button(element(tip, &key), icon, theme).size(px(24.)).hint(tip).on_click(cx.listener(
+                move |this, _, _, cx| {
                     let room = this.drawings.get(&key).map(|own| own.room.get()).unwrap_or_default();
                     this.look_elsewhere(&key, cx, |camera, near| camera.zoom_at(near(room.center()), by));
-                }),
-            )
+                },
+            ))
         };
         let all = key.to_owned();
         let share = div()
             .id(element("all of it", key))
             .reachable(theme)
+            .aria_label(format!("{:.0} percent", camera.zoom * 100.))
             .min_w(px(40.))
             .text_center()
             .cursor_pointer()
-            .tooltip(ui::tip_of("See all of it"))
+            .hint("See all of it")
             .child(format!("{:.0} %", camera.zoom * 100.))
             .on_click(cx.listener(move |this, _, _, cx| {
                 this.drawings.get_mut(&all).into_iter().for_each(|own| own.camera = None);

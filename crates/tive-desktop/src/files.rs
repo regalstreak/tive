@@ -26,7 +26,7 @@ use crate::parts::DraggedFile;
 use crate::prefs::Prefs;
 use crate::theme::{MONO, Theme};
 use crate::transcript::{Transcript, decode_picture, picture_of};
-use crate::ui::{self, Reachable as _};
+use crate::ui::{self, Hinted as _, Reachable as _};
 use crate::workspace::Workspace;
 
 /// From here on, the tree stays beside the file.
@@ -764,6 +764,7 @@ impl Workspace {
                 div()
                     .id(ElementId::Name(format!("file {}", row.path).into()))
                     .reachable(&theme)
+                    .aria_label(format!("{}{name}", if row.is_dir { "Folder " } else { "" }))
                     .h_full()
                     .pl(px(EDGE + 14. * row.depth as f32))
                     .pr_2()
@@ -861,7 +862,7 @@ impl Workspace {
                     d.child(
                         ui::icon_button("save-copy", "download", &theme)
                             .size(px(24.))
-                            .tooltip(ui::tip_of("Save it to Downloads here"))
+                            .hint("Save it to Downloads here")
                             .on_click(cx.listener(move |this, _, _, cx| this.save_copy(&whole, cx))),
                     )
                 })
@@ -869,7 +870,7 @@ impl Workspace {
                     d.child(
                         ui::icon_button("open-file", "open", &theme)
                             .size(px(24.))
-                            .tooltip(ui::tip_of("Open in your editor"))
+                            .hint("Open in your editor")
                             .on_click(
                                 cx.listener(move |this, _, window, cx| this.open_in_editor(&opened, None, window, cx)),
                             ),

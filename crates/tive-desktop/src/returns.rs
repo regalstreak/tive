@@ -41,9 +41,11 @@ impl Workspace {
                 ui::setting(
                     "Agents in terminals go on",
                     Some("Claude Code, Codex, OpenCode and Pi, in the same conversation".into()),
-                    ui::toggle("returns-agents", agents, &theme).on_click(cx.listener(move |this, _, _, cx| {
-                        this.request(json!({"type": "returns_set", "agents": !agents}), cx);
-                    })),
+                    ui::toggle("returns-agents", agents, &theme).aria_label("Agents as well").on_click(cx.listener(
+                        move |this, _, _, cx| {
+                            this.request(json!({"type": "returns_set", "agents": !agents}), cx);
+                        },
+                    )),
                     &theme,
                 )
                 .into_any_element(),

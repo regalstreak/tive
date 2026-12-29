@@ -36,7 +36,7 @@ use crate::parts::DraggedFile;
 use crate::prefs::Prefs;
 use crate::theme::Theme;
 use crate::transcript::decode_picture;
-use crate::ui;
+use crate::ui::{self, Hinted as _};
 use crate::workspace::{Page, Workspace};
 
 /// More than this many bytes are not pasted without a question.
@@ -930,6 +930,10 @@ impl Render for Terminal {
             .px(px(PADDING * zoom))
             .pb(px(PADDING * zoom))
             .key_context("Terminal")
+            .id("screen")
+            .role(gpui::Role::Terminal)
+            .aria_label("Terminal")
+            .when(window.is_a11y_active(), |d| d.aria_value(self.engine.in_sight()))
             .children(Looks::of(&theme, cx).map(|look| {
                 let behind = div().absolute().inset_0().bg(rgb(look.background));
                 // Of a card, whose corners are round.
@@ -2001,7 +2005,7 @@ impl Workspace {
                 this.show_palette(Kind::RenameTerminal(renamed.clone()), window, cx);
             });
             let tip = says.unwrap_or_else(|| "Double-click to rename".into());
-            Some(tab.on_mouse_down(MouseButton::Right, rename).tooltip(ui::tip_of(tip)))
+            Some(tab.on_mouse_down(MouseButton::Right, rename).hint(tip))
         });
         let tabs: Vec<_> = tabs.collect();
         let terminal = self.terminal(cx);
@@ -2020,7 +2024,7 @@ impl Workspace {
                 ui::icon_button("new-terminal", "plus", &theme)
                     .size(px(24.))
                     .flex_none()
-                    .tooltip(ui::tip_of(crate::sidebar::tip("new-tab", cx)))
+                    .hint(crate::sidebar::tip("new-tab", cx))
                     .on_click(cx.listener(|this, _, _, cx| this.new_terminal(cx))),
             )
             .child(div().flex_1())
@@ -2035,14 +2039,14 @@ impl Workspace {
                 ui::icon_button("split-right", "split-right", &theme)
                     .size(px(24.))
                     .flex_none()
-                    .tooltip(ui::tip_of(crate::sidebar::tip("split-right", cx)))
+                    .hint(crate::sidebar::tip("split-right", cx))
                     .on_click(cx.listener(|this, _, window, cx| this.split_terminal(false, window, cx))),
             )
             .child(
                 ui::icon_button("split-down", "split-down", &theme)
                     .size(px(24.))
                     .flex_none()
-                    .tooltip(ui::tip_of(crate::sidebar::tip("split-down", cx)))
+                    .hint(crate::sidebar::tip("split-down", cx))
                     .on_click(cx.listener(|this, _, window, cx| this.split_terminal(true, window, cx))),
             );
         let body = div().flex_1().min_h_0().relative().overflow_hidden().children(self.render_panes(theme, cx));
@@ -2123,7 +2127,7 @@ impl Workspace {
                 .bg(theme.popover)
                 .invisible()
                 .group_hover("pane", |s| s.visible())
-                .tooltip(ui::tip_of("End this terminal"))
+                .hint("End this terminal")
                 .on_click(cx.listener(move |this, _, window, cx| {
                     this.close_terminals(vec![closed.clone()], window, cx);
                 }));

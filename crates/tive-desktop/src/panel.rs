@@ -12,7 +12,7 @@ use crate::blocks::{Block, Drawn, HEAD};
 use crate::glass::{Glass, Material as _};
 use crate::prefs::Prefs;
 use crate::theme::Theme;
-use crate::ui::{self, Reachable as _};
+use crate::ui::{self, Hinted as _, Reachable as _};
 use crate::workspace::{Page, Workspace};
 
 pub const WIDTH: f32 = 440.;
@@ -134,7 +134,7 @@ impl Workspace {
     pub fn render_panel_button(&self, theme: Theme, cx: &Context<Self>) -> impl IntoElement + use<> {
         ui::icon_button("panel", "panel", &theme)
             .glass(if self.has_tools() { Glass::Row } else { Glass::Quiet }, 9., &theme)
-            .tooltip(ui::tip_of(crate::sidebar::tip("panel", cx)))
+            .hint(crate::sidebar::tip("panel", cx))
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .on_click(cx.listener(|this, _, window, cx| this.toggle_panel(window, cx)))
     }
@@ -324,6 +324,7 @@ impl Workspace {
             div()
                 .id(gpui::ElementId::Name(format!("block {id}").into()))
                 .reachable(&theme)
+                .aria_label(title.clone())
                 .relative()
                 .flex_none()
                 .h(px(28.))
@@ -337,7 +338,7 @@ impl Workspace {
                 .text_color(if chosen { theme.text } else { theme.muted })
                 .hover(move |s| s.text_color(theme.text))
                 .when(chosen, |d| d.font_weight(FontWeight::MEDIUM).child(slide.chosen(cx.entity_id())))
-                .tooltip(ui::tip_of(tip))
+                .hint(tip)
                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                 .on_mouse_down(MouseButton::Right, {
                     let id = id.clone();
@@ -364,13 +365,13 @@ impl Workspace {
         let (zooms, floats, closes) = (shown.clone(), shown.clone(), shown);
         let layer = stack.layer;
         let float = ui::icon_button("float", if layer.is_some() { "dock" } else { "float" }, &theme)
-            .tooltip(ui::tip_of(if layer.is_some() { "Put it beside the chat" } else { "Let it float" }))
+            .hint(if layer.is_some() { "Put it beside the chat" } else { "Let it float" })
             .on_click(cx.listener(move |this, _, window, cx| {
                 this.toggle_float(&floats, cx);
                 this.tools_shown(window, cx);
             }));
         let small = layer.map(|layer| {
-            ui::icon_button("small", "down", &theme).tooltip(ui::tip_of("Make it small")).on_click(cx.listener(
+            ui::icon_button("small", "down", &theme).hint("Make it small").on_click(cx.listener(
                 move |this, _, _, cx| {
                     this.blocks.layout.set_small(layer, true);
                     this.keep_layout(cx);
@@ -379,7 +380,7 @@ impl Workspace {
             ))
         });
         let grow = ui::icon_button("full-panel", if is_full { "shrink" } else { "grow" }, &theme)
-            .tooltip(ui::tip_of(if is_full { "Back beside the others" } else { "Fill the window" }))
+            .hint(if is_full { "Back beside the others" } else { "Fill the window" })
             .on_click(cx.listener(move |this, _, _, cx| {
                 this.blocks.layout.toggle_zoom(&zooms);
                 this.keep_layout(cx);
@@ -397,11 +398,11 @@ impl Workspace {
         };
         let beside = closes.clone();
         let page = port.map(|port| {
-            ui::icon_button("open-port", "globe", &theme)
-                .tooltip(ui::tip_of(format!("Open localhost:{port}")))
-                .on_click(cx.listener(move |this, _, window, cx| {
+            ui::icon_button("open-port", "globe", &theme).hint(format!("Open localhost:{port}")).on_click(cx.listener(
+                move |this, _, window, cx| {
                     this.open_page_beside(&beside, &format!("http://localhost:{port}"), window, cx);
-                }))
+                },
+            ))
         });
         let close =
             ui::icon_button("close-panel", "close", &theme).on_click(cx.listener(move |this, _, window, cx| {
@@ -565,7 +566,7 @@ impl Workspace {
                 .cursor_pointer()
                 .text_size(px(12.5))
                 .text_color(theme.text)
-                .tooltip(ui::tip_of("Bring it back"))
+                .hint("Bring it back")
                 .child(ui::icon(icon, &theme).size(px(14.)))
                 .child(div().min_w_0().truncate().child(title))
                 .on_click(cx.listener(move |this, _, window, cx| {

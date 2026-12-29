@@ -159,6 +159,22 @@ impl Terminal {
         copied.filter(|_| frame["old"] != true)
     }
 
+    /// The text in sight, line by line, for whoever hears it instead.
+    pub fn in_sight(&self) -> String {
+        let mut lines = vec![String::new(); self.size.lines];
+        for run in self.screen().runs {
+            if let Some(line) = lines.get_mut(run.line) {
+                let before = line.chars().count();
+                line.extend(std::iter::repeat_n(' ', run.column.saturating_sub(before)));
+                line.push_str(&run.text);
+            }
+        }
+        while lines.last().is_some_and(|line| line.trim().is_empty()) {
+            lines.pop();
+        }
+        lines.join("\n")
+    }
+
     pub fn size(&self) -> Size {
         self.size
     }

@@ -688,6 +688,7 @@ impl Parts {
             div()
                 .id(ix)
                 .reachable(theme)
+                .aria_label(title.to_owned())
                 .flex_none()
                 .h(px(28.))
                 .px(px(9.))

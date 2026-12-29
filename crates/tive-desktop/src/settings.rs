@@ -11,7 +11,7 @@ use crate::mac;
 use crate::prefs::{Appearance, Prefs};
 use crate::sidebar::drag_window;
 use crate::theme::{ACCENTS, MONO, Theme};
-use crate::ui::{self, Reachable as _};
+use crate::ui::{self, Hinted as _, Reachable as _};
 use crate::welcome::Progress;
 use crate::workspace::{HEADER, Workspace};
 
@@ -45,6 +45,9 @@ pub fn choices<T: Copy + PartialEq + 'static>(
         div()
             .id((id, ix))
             .reachable(&theme)
+            .aria_label(*label)
+            .role(gpui::Role::RadioButton)
+            .aria_toggled(if value == current { gpui::Toggled::True } else { gpui::Toggled::False })
             .px_3()
             .h(px(24.))
             .flex()
@@ -190,6 +193,7 @@ const GROUPS: [(&str, &[&str]); 5] = [
             "rename",
             "compact",
             "aloud",
+            "chat-menu",
         ],
     ),
     ("Message", &["composer", "add", "attach", "voice", "stop"]),
@@ -232,6 +236,7 @@ const GROUPS: [(&str, &[&str]); 5] = [
             "save-layout",
             "use-layout",
             "overview",
+            "tab-menu",
         ],
     ),
     (
@@ -288,6 +293,7 @@ impl Workspace {
             div()
                 .id(label)
                 .reachable(&theme)
+                .aria_label(label)
                 .h(px(32.))
                 .px(px(10.))
                 .flex()
@@ -330,6 +336,7 @@ impl Workspace {
         let back = div()
             .id("leave-settings")
             .reachable(&theme)
+            .aria_label("Leave the settings")
             .h(px(26.))
             .px(px(8.))
             .flex()
@@ -388,6 +395,7 @@ impl Workspace {
             div()
                 .id(label)
                 .reachable(&theme)
+                .aria_label(label)
                 .px_3()
                 .h(px(24.))
                 .flex()
@@ -984,6 +992,7 @@ impl Workspace {
                     true => div()
                         .id(gpui::ElementId::Name(format!("use {id}").into()))
                         .reachable(&theme)
+                        .aria_label(if is_chosen { "For new chats" } else { "Use for new chats" })
                         .flex()
                         .items_center()
                         .gap(px(7.))
@@ -1013,7 +1022,7 @@ impl Workspace {
                             "close",
                             &theme,
                         )
-                        .tooltip(ui::tip_of("Remove it. Its chats stay"))
+                        .hint("Remove it. Its chats stay")
                         .on_click(remove);
                         div().flex().items_center().gap(px(8.)).child(control).child(remove).into_any_element()
                     }
@@ -1131,7 +1140,7 @@ impl Workspace {
         let replica = &self.transcript.read(cx).replica;
         let (devices, pairing) = (replica.devices.clone(), replica.pairing.clone());
         let pair = match pairing {
-            Some(link) => div().flex().items_center().gap(px(26.)).p(px(20.)).child(qr(&link, 190.)).child(
+            Some(link) => div().id("pair-code").flex().items_center().gap(px(26.)).p(px(20.)).child(qr(&link, 190.)).child(
                 div()
                     .flex_1()
                     .min_w_0()
@@ -1320,13 +1329,14 @@ impl Workspace {
             div()
                 .id(("colour", ix))
                 .reachable(&theme)
+                .aria_label(*name)
                 .size(px(24.))
                 .p(px(3.))
                 .rounded_full()
                 .border_2()
                 .border_color(if ix == chosen { color } else { gpui::transparent_black() })
                 .cursor_pointer()
-                .tooltip(ui::tip_of(*name))
+                .hint(*name)
                 .child(div().size_full().rounded_full().bg(color))
                 .on_click(cx.listener(move |_, _, _, cx| Self::choose_accent(ix, cx)))
         }))

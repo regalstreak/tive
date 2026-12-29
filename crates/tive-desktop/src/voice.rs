@@ -19,7 +19,7 @@ use crate::motion;
 use crate::prefs::Prefs;
 use crate::settings::SettingsTab;
 use crate::theme::Theme;
-use crate::ui::{self, Reachable as _};
+use crate::ui::{self, Hinted as _, Reachable as _};
 use crate::workspace::{Page, Workspace};
 
 /// Of the box while someone speaks: one line, as the message box is when empty.
@@ -232,7 +232,7 @@ impl Workspace {
         let voice = self.voice.as_ref().filter(|_| self.page == Page::Chat)?;
         let at = self.composer_at;
         let round = |id: &'static str, icon: &'static str, tip: &'static str| {
-            ui::icon_button(id, icon, &theme).size(px(32.)).rounded_full().tooltip(ui::tip_of(tip))
+            ui::icon_button(id, icon, &theme).size(px(32.)).rounded_full().hint(tip)
         };
         let cancel =
             round("voice-cancel", "close", "Throw it away (Esc)").on_click(cx.listener(|this, _, window, cx| {
@@ -241,6 +241,7 @@ impl Workspace {
         let send = div()
             .id("voice-send")
             .reachable(&theme)
+            .aria_label("Send")
             .flex_none()
             .size(px(32.))
             .relative()
@@ -249,7 +250,7 @@ impl Workspace {
             .justify_center()
             .rounded_full()
             .hover(|s| s.opacity(0.85))
-            .tooltip(ui::tip_of("Send it as it is (Return)"))
+            .hint("Send it as it is (Return)")
             .on_click(cx.listener(|this, _, _, cx| this.finish_voice(true, cx)))
             .child(gpui::img(ui::bead()).absolute().inset_0().size_full())
             .child(ui::icon("arrow-up", &theme).relative().text_color(gpui::white()));
@@ -410,7 +411,7 @@ impl Workspace {
         };
         let tidies = (chosen.as_deref() == Some("gemini")).then(|| {
             let tidy = speech.tidy;
-            let toggle = ui::toggle("speech-tidy", tidy, &theme).on_click(cx.listener(move |this, _, _, cx| {
+            let toggle = ui::toggle("speech-tidy", tidy, &theme).aria_label("Tidy up what I say").on_click(cx.listener(move |this, _, _, cx| {
                 this.request(json!({"type": "speech_set", "tidy": !tidy}), cx);
             }));
             let detail = "Leaves out “um” and what you take back. But it also follows what sounds like an order to it, such as “make that shorter”";

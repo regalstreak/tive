@@ -10,7 +10,7 @@ use crate::changes::{Changes, File};
 use crate::glass::{Glass, Material as _};
 use crate::sidebar::ago;
 use crate::theme::{MONO, Theme};
-use crate::ui::{self, Reachable as _};
+use crate::ui::{self, Hinted as _, Reachable as _};
 use crate::workspace::Workspace;
 
 #[derive(Clone, Debug, Default, Deserialize, PartialEq)]
@@ -278,12 +278,12 @@ impl Workspace {
             })
             .when(one.can_go, |d| {
                 d.child(
-                    ui::button("uncommit", "Take back", &theme)
-                        .tooltip(ui::tip_of("No longer committed; the changes stay"))
-                        .on_click(cx.listener(|this, _, _, cx| {
+                    ui::button("uncommit", "Take back", &theme).hint("No longer committed; the changes stay").on_click(
+                        cx.listener(|this, _, _, cx| {
                             this.close_past(cx);
                             this.git_works("uncommit", json!({}), cx);
-                        })),
+                        }),
+                    ),
                 )
             });
         let words = div()
@@ -323,7 +323,7 @@ impl Workspace {
             .child(
                 ui::icon_button("past-back", "back", &theme)
                     .size(px(24.))
-                    .tooltip(ui::tip_of("All commits"))
+                    .hint("All commits")
                     .on_click(cx.listener(|this, _, _, cx| this.close_past(cx))),
             )
             .child(words)
@@ -335,12 +335,12 @@ impl Workspace {
     pub fn render_sides(&self, at: usize, path: &str, theme: &Theme, cx: &Context<Self>) -> gpui::Div {
         let side = |id: &'static str, label: &'static str, tip: &'static str, theirs: bool| {
             let path = path.to_owned();
-            ui::button((id, at), label, theme).h(px(22.)).text_size(px(12.)).tooltip(ui::tip_of(tip)).on_click(
-                cx.listener(move |this, _, _, cx| {
+            ui::button((id, at), label, theme).h(px(22.)).text_size(px(12.)).hint(tip).on_click(cx.listener(
+                move |this, _, _, cx| {
                     cx.stop_propagation();
                     this.command("take_side", json!({"path": path, "theirs": theirs}), cx);
-                }),
-            )
+                },
+            ))
         };
         div()
             .flex_none()
@@ -414,6 +414,7 @@ fn row(ix: usize, icon: &'static str, title: &str, theme: &Theme) -> gpui::State
     div()
         .id(("past", ix))
         .reachable(&theme)
+        .aria_label(title.to_owned())
         .mx(px(crate::panel::EDGE))
         .h(px(30.))
         .px(px(crate::panel::EDGE))

@@ -16,13 +16,14 @@ use objc2::rc::Retained;
 use objc2::runtime::{AnyClass, AnyObject, NSObjectProtocol, ProtocolObject, Sel};
 use objc2::{AnyThread, DefinedClass, MainThreadMarker, MainThreadOnly, Message, define_class, msg_send, sel};
 use objc2_app_kit::{
-    NSAppearance, NSApplication, NSApplicationActivationPolicy, NSAutoresizingMaskOptions, NSButton,
-    NSCellImagePosition, NSColor, NSCursor, NSEvent, NSEventMask, NSEventModifierFlags, NSEventType, NSFont,
-    NSGlassEffectView, NSGlassEffectViewStyle, NSHapticFeedbackManager, NSHapticFeedbackPattern,
-    NSHapticFeedbackPerformanceTime, NSHapticFeedbackPerformer, NSImage, NSImageView, NSPasteboard, NSScrollView,
-    NSScroller, NSStandardKeyBindingResponding, NSTextDelegate, NSTextField, NSTextInputClient, NSTextView,
-    NSTextViewDelegate, NSView, NSVisualEffectBlendingMode, NSVisualEffectMaterial, NSVisualEffectState,
-    NSVisualEffectView, NSWindowOrderingMode, NSWorkspace,
+    NSAccessibility, NSAccessibilityAnnouncementKey, NSAccessibilityAnnouncementRequestedNotification,
+    NSAccessibilityPostNotificationWithUserInfo, NSAppearance, NSApplication, NSApplicationActivationPolicy,
+    NSAutoresizingMaskOptions, NSButton, NSCellImagePosition, NSColor, NSCursor, NSEvent, NSEventMask,
+    NSEventModifierFlags, NSEventType, NSFont, NSGlassEffectView, NSGlassEffectViewStyle, NSHapticFeedbackManager,
+    NSHapticFeedbackPattern, NSHapticFeedbackPerformanceTime, NSHapticFeedbackPerformer, NSImage, NSImageView,
+    NSPasteboard, NSScrollView, NSScroller, NSStandardKeyBindingResponding, NSTextDelegate, NSTextField,
+    NSTextInputClient, NSTextView, NSTextViewDelegate, NSView, NSVisualEffectBlendingMode, NSVisualEffectMaterial,
+    NSVisualEffectState, NSVisualEffectView, NSWindowOrderingMode, NSWorkspace,
 };
 use objc2_foundation::{NSData, NSNotification, NSObject, NSPoint, NSRange, NSRect, NSSize, NSString};
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
@@ -653,6 +654,7 @@ impl Composer {
         // SAFETY: `initWithFrame:` is `NSTextView`'s initializer.
         let text_view: Retained<ComposerText> = unsafe { msg_send![super(text_view), initWithFrame: NSRect::ZERO] };
         text_view.setFont(Some(&font));
+        text_view.setAccessibilityLabel(Some(&NSString::from_str("Message")));
         text_view.setDrawsBackground(false);
         text_view.setRichText(false);
         text_view.setAllowsUndo(true);
@@ -1180,6 +1182,39 @@ pub fn tick() {
 
 /// The window is glass, and there is a Dock.
 pub const HAS_GLASS: bool = true;
+
+/// Said by a screen reader now, if one runs: what appears by itself, wherever one is.
+pub fn announce(text: &str) {
+    if !NSWorkspace::sharedWorkspace().isVoiceOverEnabled() {
+        return;
+    }
+    let app = NSApplication::sharedApplication(main_thread());
+    let Some(window) = app.mainWindow() else { return };
+    let text = NSString::from_str(text);
+    // SAFETY: Both are strings that the system defines, and the announcement is one as well.
+    unsafe {
+        let about: Retained<objc2_foundation::NSDictionary<NSString, AnyObject>> =
+            objc2_foundation::NSDictionary::from_slices(&[NSAccessibilityAnnouncementKey], &[text.as_ref()]);
+        NSAccessibilityPostNotificationWithUserInfo(
+            &window,
+            NSAccessibilityAnnouncementRequestedNotification,
+            Some(&about),
+        );
+    }
+}
+
+/// As a screen reader does first, which makes GPUI tell what there is. For tests.
+pub fn ask_as_reader(window: &Window) {
+    let Ok(RawWindowHandle::AppKit(handle)) = HasWindowHandle::window_handle(window).map(|handle| handle.as_raw())
+    else {
+        return;
+    };
+    // SAFETY: GPUI's view lives as long as its window.
+    let canvas: &NSView = unsafe { handle.ns_view.cast().as_ref() };
+    let Some(content) = canvas.window().and_then(|window| window.contentView()) else { return };
+    // SAFETY: Every view has this, and gives an array or nothing.
+    let _: Option<Retained<AnyObject>> = unsafe { msg_send![&*content, accessibilityChildren] };
+}
 
 /// What the user asked of the whole system.
 pub fn wants_contrast() -> bool {

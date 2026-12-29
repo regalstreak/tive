@@ -162,7 +162,7 @@ impl Workspace {
                             .items_center()
                             .gap_2()
                             .child(div().flex_1().child("It may act, and not only look"))
-                            .child(ui::toggle("guest-acts", acts, &theme).on_click(cx.listener(|this, _, _, cx| {
+                            .child(ui::toggle("guest-acts", acts, &theme).aria_label("May act, not only look").on_click(cx.listener(|this, _, _, cx| {
                                 this.new_guest.iter_mut().for_each(|guest| guest.acts = !guest.acts);
                                 cx.notify();
                             }))),

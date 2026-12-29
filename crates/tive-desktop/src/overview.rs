@@ -203,6 +203,8 @@ impl Workspace {
             },
         };
         self.overview = Some(to);
+        let name = if to + 1 == count { "New tab".into() } else { self.tab_name(to, cx) };
+        crate::mac::announce(&name);
         cx.notify();
     }
 
@@ -235,6 +237,9 @@ impl Workspace {
             let is_chosen = at == chosen;
             div()
                 .id(("small-tab", at))
+                .role(gpui::Role::Tab)
+                .aria_selected(is_chosen)
+                .aria_label(name.clone())
                 .w(px(wide))
                 .cursor_pointer()
                 .on_click(cx.listener(move |this, _, window, cx| this.leave_overview(Some(at), window, cx)))

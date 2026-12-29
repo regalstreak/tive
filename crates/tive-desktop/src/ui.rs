@@ -329,10 +329,48 @@ pub fn turning_arrow(id: impl Into<ElementId>, open: bool, theme: &Theme) -> gpu
 
 /// Can be pressed: with a hand for a cursor, or got to with the Tab key, which
 /// a ring shows. Return and space press it.
+/// A few words that show while the mouse rests on it, and that a screen reader says after its name.
+pub trait Hinted: StatefulInteractiveElement + Sized {
+    fn hint(self, text: impl Into<SharedString>) -> Self {
+        let text = text.into();
+        self.aria_description(text.clone()).tooltip(tip_of(text))
+    }
+}
+
+impl<T: StatefulInteractiveElement + Sized> Hinted for T {}
+
+/// What a button is called that has only an icon.
+fn said(icon: &str) -> &str {
+    match icon {
+        "plus" => "Add",
+        "minus" | "minimize" => "Less",
+        "close" => "Close",
+        "down" | "arrow-down" => "Down",
+        "up" => "Up",
+        "back" | "left" => "Back",
+        "right" => "Forward",
+        "compose" => "New chat",
+        "sidebar" => "List of chats",
+        "panel" => "Side panel",
+        "clip" => "Attach",
+        "mic" => "Dictate",
+        "changes" => "Changes",
+        "grow" => "Fill the window",
+        "shrink" => "Back to its size",
+        "float" => "Let it float",
+        "dock" => "Put it back",
+        "split-right" => "Split to the right",
+        "split-down" => "Split downwards",
+        // The others are words already.
+        other => other,
+    }
+}
+
+/// Every one of these is a button to a screen reader, named by the words in it.
 pub trait Reachable: InteractiveElement + StatefulInteractiveElement + Styled + Sized {
     fn reachable(self, theme: &Theme) -> Self {
         let accent = theme.accent;
-        self.cursor_pointer().tab_index(0).focus_visible(move |s| {
+        self.role(gpui::Role::Button).cursor_pointer().tab_index(0).focus_visible(move |s| {
             s.shadow(vec![gpui::BoxShadow {
                 color: accent.opacity(0.9),
                 offset: gpui::point(px(0.), px(0.)),
@@ -368,8 +406,10 @@ pub fn primary(id: impl Into<ElementId>, label: impl Into<SharedString>, theme: 
 }
 
 fn plain_button(id: impl Into<ElementId>, label: impl Into<SharedString>) -> Stateful<Div> {
+    let label = label.into();
     div()
         .id(id)
+        .when(!label.is_empty(), |d| d.aria_label(label.clone()))
         .flex_none()
         .px_3()
         .h(px(28.))
@@ -378,7 +418,7 @@ fn plain_button(id: impl Into<ElementId>, label: impl Into<SharedString>) -> Sta
         .text_size(px(12.5))
         .cursor_pointer()
         // One with an icon in front has its words from whoever makes it.
-        .children(Some(label.into()).filter(|label: &SharedString| !label.is_empty()))
+        .children(Some(label).filter(|label: &SharedString| !label.is_empty()))
 }
 
 pub fn icon_button(id: impl Into<ElementId>, name: &'static str, theme: &Theme) -> Stateful<Div> {
@@ -386,6 +426,7 @@ pub fn icon_button(id: impl Into<ElementId>, name: &'static str, theme: &Theme) 
     div()
         .id(id)
         .reachable(theme)
+        .aria_label(said(name).to_owned())
         .flex_none()
         .size(px(28.))
         .flex()
@@ -402,6 +443,7 @@ pub fn icon_button(id: impl Into<ElementId>, name: &'static str, theme: &Theme) 
 /// shows on hover.
 pub fn tool(id: &'static str, name: &'static str, tip: String, active: bool, theme: &Theme) -> Stateful<Div> {
     icon_button(id, name, theme)
+        .aria_label(tip.clone())
         .size(px(30.))
         .when(active, |d| d.glass(Glass::Row, 9., theme))
         .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
@@ -468,6 +510,8 @@ pub fn toggle(id: impl Into<ElementId>, on: bool, theme: &Theme) -> Stateful<Div
     div()
         .id(id)
         .reachable(theme)
+        .role(gpui::Role::Switch)
+        .aria_toggled(if on { gpui::Toggled::True } else { gpui::Toggled::False })
         .flex_none()
         .w(px(38.))
         .h(px(22.))
@@ -504,12 +548,32 @@ pub fn column(theme: &Theme) -> Div {
 /// A page that takes the place of the transcript.
 pub fn page(title: &'static str, theme: &Theme) -> Div {
     column(theme).child(
-        div().pt_2().pb_4().text_size(px(22.)).line_height(px(30.)).font_weight(FontWeight::SEMIBOLD).child(title),
+        div()
+            .pt_2()
+            .pb_4()
+            .text_size(px(22.))
+            .line_height(px(30.))
+            .font_weight(FontWeight::SEMIBOLD)
+            .id(title)
+            .aria_label(title)
+            .role(gpui::Role::Heading)
+            .aria_level(1)
+            .child(title),
     )
 }
 
-pub fn section(title: &'static str, theme: &Theme) -> Div {
-    div().mt_6().mb_2().text_size(px(12.)).font_weight(FontWeight::MEDIUM).text_color(theme.muted).child(title)
+pub fn section(title: &'static str, theme: &Theme) -> Stateful<Div> {
+    div()
+        .mt_6()
+        .mb_2()
+        .text_size(px(12.))
+        .font_weight(FontWeight::MEDIUM)
+        .text_color(theme.muted)
+        .id(title)
+        .aria_label(title)
+        .role(gpui::Role::Heading)
+        .aria_level(2)
+        .child(title)
 }
 
 /// A rounded box holding rows separated by lines.
@@ -522,8 +586,13 @@ pub fn card(rows: impl IntoIterator<Item = gpui::AnyElement>, theme: &Theme) -> 
     )
 }
 
-pub fn setting(label: &'static str, detail: Option<String>, control: impl IntoElement, theme: &Theme) -> Div {
+pub fn setting(label: &'static str, detail: Option<String>, control: impl IntoElement, theme: &Theme) -> Stateful<Div> {
+    // What is in it is announced with these words, as a switch has none of its own.
     div()
+        .id(ElementId::Name(format!("setting {label}").into()))
+        .role(gpui::Role::Group)
+        .aria_label(label)
+        .when_some(detail.clone(), |d, detail| d.aria_description(detail))
         .px_4()
         .py(px(10.))
         .min_h(px(48.))
@@ -585,9 +654,13 @@ pub fn tabs<V: 'static>(
 /// itself is chosen among tabs with a mark.
 pub fn tab(id: impl Into<ElementId>, name: impl Into<SharedString>, chosen: bool, theme: &Theme) -> Stateful<Div> {
     let (text, hover, pressed) = (theme.text, theme.hover, theme.pressed);
+    let name = name.into();
     div()
         .id(id)
         .reachable(theme)
+        .when(!name.is_empty(), |d| d.aria_label(name.clone()))
+        .role(gpui::Role::Tab)
+        .aria_selected(chosen)
         .group("tab")
         .flex_none()
         .h(px(24.))
@@ -602,7 +675,7 @@ pub fn tab(id: impl Into<ElementId>, name: impl Into<SharedString>, chosen: bool
         .when(chosen, |d| d.font_weight(FontWeight::MEDIUM))
         .when(!chosen, |d| d.hover(move |s| s.bg(hover)).active(move |s| s.bg(pressed)))
         .children(
-            Some(name.into())
+            Some(name)
                 .filter(|name: &SharedString| !name.is_empty())
                 .map(|name| div().min_w_0().truncate().child(name)),
         )
@@ -618,9 +691,10 @@ pub fn project_tab(
     theme: &Theme,
 ) -> Stateful<Div> {
     let close = icon_button("close-tab", "close", theme).size(px(18.)).rounded(px(5.));
-    let close = close.tooltip(tip_of("Close this tab")).on_click(on_close);
+    let close = close.hint("Close this tab").on_click(on_close);
     let color = if chosen { theme.text } else { theme.muted };
     tab(id, "", chosen, theme)
+        .aria_label(name.clone())
         .pr(px(3.))
         .gap(px(6.))
         .child(icon(icon_name, theme).size(px(13.)).text_color(color))
@@ -638,8 +712,7 @@ pub fn open_tab(
     on_close: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
     theme: &Theme,
 ) -> Stateful<Div> {
-    let close =
-        icon_button("close-tab", "close", theme).size(px(18.)).rounded(px(5.)).tooltip(tip_of(tip)).on_click(on_close);
+    let close = icon_button("close-tab", "close", theme).size(px(18.)).rounded(px(5.)).hint(tip).on_click(on_close);
     tab(id, name, chosen, theme)
         .pr(px(3.))
         .child(div().flex_none().when(!chosen, |d| d.invisible().group_hover("tab", |s| s.visible())).child(close))

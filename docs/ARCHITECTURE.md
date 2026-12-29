@@ -474,6 +474,11 @@ with the bridge, and are the same on every device. The bridge keeps the last
   drawn meanwhile, so none has two sizes. Pages show a picture, chats their last words. The card of a tab is there as well.
 - **The hand anywhere in the window** (`Workspace::listen_to_hand`): the background of the window takes the mouse from what is below it, and
   the window itself is that, so moves, pinches and swipes are listened to from a canvas, before anyone else.
+- **Screen readers and the keyboard.** Whatever is `reachable` (`ui.rs`) can be tabbed to and is a button to a screen reader; it needs
+  `aria_label`, as GPUI does not take the words inside for its name. `hint` is what shows under the mouse and is said after the name.
+  A message is one article with all of its text, a terminal has what is in sight, and both are only made while someone listens
+  (`is_a11y_active`). What appears by itself is said by `mac::announce`. To see what is told, `TIVE_KEYS="read@/file.json"` asks as a
+  reader does. Menus that a right click opens also open by `chat-menu` (⇧F10) and `tab-menu`, and arrows go through them.
 - **Bars** (`Workspace::bar`, `mind_edges`): the tabs can be at any side, and hide until the mouse is at that edge, as the list of chats does.
   The list is also a block, `chats` in the layout; then nothing is beside the page.
 - **From command to command.** Where a shell says that output begins (`OSC 133;C`, as fish does by itself), the core marks the line

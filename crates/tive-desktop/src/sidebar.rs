@@ -21,7 +21,7 @@ use crate::palette::{Kind, folder_name, search, tidy_title};
 use crate::prefs::Prefs;
 use crate::projects::key;
 use crate::theme::Theme;
-use crate::ui::{self, Reachable as _};
+use crate::ui::{self, Hinted as _, Reachable as _};
 use crate::workspace::{HEADER, LIGHTS, Page, Workspace};
 
 pub const WIDTH: f32 = 272.;
@@ -701,6 +701,8 @@ impl Workspace {
             Row::Project { name, path, folded, mark, more, terminal } => {
                 let [project, listed] = [(); 2].map(|()| name.clone());
                 let head = heading(line)
+                    .aria_label(format!("Project {name}"))
+                    .aria_expanded(!folded)
                     .group("project")
                     .gap(px(5.))
                     .when(live, |d| {
@@ -720,7 +722,7 @@ impl Workspace {
                             .child(self.project_card(&path, 18., terminal, &theme, cx))
                             .when(live, |d| {
                                 let path = path.clone();
-                                d.tooltip(ui::tip_of("Change icon")).on_click(cx.listener(
+                                d.hint("Change icon").on_click(cx.listener(
                                     move |this, event: &gpui::ClickEvent, window, cx| {
                                         cx.stop_propagation();
                                         // Below the icon, which shows every change.
@@ -766,9 +768,10 @@ impl Workspace {
                     .children(mark.map(|mark| render_mark(mark, &theme)))
                     .children(more.filter(|_| live).map(|more| {
                         let label = if more > 0 { format!("{more} more") } else { "Show less".into() };
-                        quiet(label)
+                        quiet(label.clone())
                             .id("more")
                             .reachable(&theme)
+                            .aria_label(label.clone())
                             .font_weight(FontWeight::NORMAL)
                             .hover(move |s| s.text_color(theme.text))
                             .on_click(cx.listener(move |this, _, _, cx| {
@@ -790,8 +793,8 @@ impl Workspace {
                 .child(label)
                 .into_any_element(),
             Row::Archived { hidden } => {
-                let label = if hidden == 0 { "Hide archived".into() } else { format!("{hidden} archived") };
-                let head = heading(line).child(label).when(live, |d| {
+                let label: String = if hidden == 0 { "Hide archived".into() } else { format!("{hidden} archived") };
+                let head = heading(line).aria_label(label.clone()).child(label).when(live, |d| {
                     d.on_click(cx.listener(|this, _, _, cx| {
                         this.show_archived = !this.show_archived;
                         cx.notify();
@@ -800,8 +803,9 @@ impl Workspace {
                 div().pt(px(12.)).child(head).into_any_element()
             }
             Row::Later { hidden } => {
-                let label = if hidden == 0 { "Hide those for later".into() } else { format!("{hidden} for later") };
-                let head = heading(line).child(label).when(live, |d| {
+                let label: String =
+                    if hidden == 0 { "Hide those for later".into() } else { format!("{hidden} for later") };
+                let head = heading(line).aria_label(label.clone()).child(label).when(live, |d| {
                     d.on_click(cx.listener(|this, _, _, cx| {
                         this.show_later = !this.show_later;
                         cx.notify();
@@ -815,7 +819,7 @@ impl Workspace {
                     1 => "1 older project".to_owned(),
                     _ => format!("{hidden} older projects"),
                 };
-                let head = heading(line).child(label).when(live, |d| {
+                let head = heading(line).aria_label(label.clone()).child(label).when(live, |d| {
                     d.on_click(cx.listener(|this, _, _, cx| {
                         this.show_older = !this.show_older;
                         cx.notify();
@@ -846,6 +850,7 @@ impl Workspace {
                 };
                 let title = div().truncate().child(tidy_title(session.title()));
                 self.chat_row(line, &session, live, theme, cx)
+                    .aria_description(Self::chat_says(mark))
                     .gap(px(10.))
                     .when(mark.is_some(), |d| d.text_color(theme.text))
                     .child(div().min_w_0().flex_1().line_height(px(18.)).child(title).children(detail))
@@ -873,6 +878,7 @@ impl Workspace {
                 };
                 let title = div().truncate().child(tidy_title(session.title()));
                 self.chat_row(line, &session, live, theme, cx)
+                    .aria_description(Self::chat_says(mark))
                     .gap(px(8.))
                     .child(icon)
                     .child(div().min_w_0().flex_1().line_height(px(18.)).child(title).children(detail))
@@ -901,6 +907,7 @@ impl Workspace {
             div()
                 .id(one)
                 .reachable(&theme)
+                .aria_label(format!("{count} {}", if count == 1 { one } else { many }))
                 .h(px(24.))
                 .px(px(9.))
                 .flex()
@@ -925,6 +932,16 @@ impl Workspace {
     }
 
     /// What every kind of chat row does.
+    /// What the dot at its end says without words.
+    fn chat_says(mark: Option<Mark>) -> &'static str {
+        match mark {
+            Some(Mark::Blocked) => "Needs you",
+            Some(Mark::Working) => "Working",
+            Some(Mark::Unseen) => "Done, not seen yet",
+            _ => "",
+        }
+    }
+
     fn chat_row(
         &self,
         line: gpui::Stateful<gpui::Div>,
@@ -936,6 +953,7 @@ impl Workspace {
         let is_open = self.transcript.read(cx).replica.open.as_ref() == Some(&session.sid);
         let (sid, menu_sid) = (session.sid.clone(), session.sid.clone());
         let is_beside = !is_open && self.is_shown(&session.sid, cx);
+        let name = tidy_title(session.title());
         let dragged = Dragged { sid: session.sid.clone(), title: tidy_title(session.title()) };
         line.when(is_beside && self.page == Page::Chat, |d| d.bg(theme.hover))
             .text_color(if is_open { theme.text } else { theme.soft })
@@ -943,6 +961,7 @@ impl Workspace {
             .active(move |s| s.bg(theme.pressed))
             .when(live, |d| {
                 d.reachable(&theme)
+                    .aria_label(name)
                     .on_drag(dragged, |dragged, _, _, cx| cx.new(|_| dragged.clone()))
                     .on_click(cx.listener(
                         move |this, event: &ClickEvent, window, cx| match event.modifiers().platform {
@@ -971,7 +990,10 @@ impl Workspace {
         let item = |id: &'static str, label: &'static str| {
             div()
                 .id(id)
+                // Where the keyboard goes when it is what opened this.
+                .when(id == "pin", |d| d.track_focus(&self.menu_focus))
                 .reachable(&theme)
+                .aria_label(label)
                 .px_3()
                 .h(px(30.))
                 .flex()
@@ -1079,6 +1101,15 @@ impl Workspace {
                     },
                 ))),
         )
+    }
+
+    /// The same by keyboard, for the open chat.
+    pub fn show_chat_menu(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(sid) = self.transcript.read(cx).replica.open.clone() else { return };
+        self.composer.iter().for_each(|composer| composer.blur());
+        self.row_menu = Some(RowMenu { sid, at: point(px(self.page_at.0 + 16.), px(self.page_at.1 + 40.)) });
+        window.focus(&self.menu_focus, cx);
+        cx.notify();
     }
 
     /// Puts a chat away, or back. It can still be found by searching.
