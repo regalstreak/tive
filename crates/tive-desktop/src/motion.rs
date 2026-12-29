@@ -6,6 +6,7 @@ use std::time::{Duration, Instant};
 
 use std::cell::RefCell;
 use std::rc::Rc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use gpui::{
     Animation, AnyElement, App, AvailableSpace, Bounds, ContentMask, Element, ElementId, GlobalElementId,
@@ -14,6 +15,20 @@ use gpui::{
 
 /// Radians per second.
 const PACE: f32 = 31.;
+/// So much faster for people who want it quick.
+const QUICK: f32 = 1.9;
+
+static IS_QUICK: AtomicBool = AtomicBool::new(false);
+
+pub fn set_quick(quick: bool) {
+    IS_QUICK.store(quick, Ordering::Relaxed);
+}
+
+/// Time runs faster then, which is the same for every spring.
+fn pace() -> f32 {
+    if IS_QUICK.load(Ordering::Relaxed) { QUICK } else { 1. }
+}
+
 const SPRING: SpringConfig = SpringConfig::new(PACE * PACE, 2. * PACE, 1.);
 /// For what crosses half the window, which is a blur any faster.
 const CALM: f32 = 21.;
@@ -25,12 +40,13 @@ pub const SHIFT: f32 = 8.;
 
 /// For `with_spring` on elements that move in points.
 pub fn spring() -> SpringAnimation {
-    SpringAnimation::new(SPRING).with_epsilon(0.2)
+    let pace = PACE * pace();
+    SpringAnimation::new(SpringConfig::new(pace * pace, 2. * pace, 1.)).with_epsilon(0.2)
 }
 
 /// For `with_animation` on elements that appear or fade.
 pub fn fade() -> Animation {
-    Animation::new(FADE).with_easing(|t| 1. - (1. - t.clamp(0., 1.)).powi(3))
+    Animation::new(FADE.div_f32(pace())).with_easing(|t| 1. - (1. - t.clamp(0., 1.)).powi(3))
 }
 
 /// A number that glides to wherever it is told, for layout that no single
@@ -82,7 +98,7 @@ impl Glide {
         let now = Instant::now();
         let elapsed = self.last.replace(now).map_or(1. / 120., |last| (now - last).as_secs_f32());
         let spring = if self.is_calm { CALM_SPRING } else { SPRING };
-        self.state = spring.step(self.state, target, elapsed);
+        self.state = spring.step(self.state, target, elapsed * pace());
         window.request_animation_frame();
         self.state.position
     }

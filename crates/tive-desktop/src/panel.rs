@@ -481,7 +481,10 @@ impl Workspace {
                 cx.notify();
             }),
         );
-        div().child(placed(line).bg(theme.hairline)).child(handle).into_any_element()
+        // Between cards there is room instead of a line.
+        let has_line = edge.layer.is_some() || cx.global::<Prefs>().block_gap == 0.;
+        let line = has_line.then(|| placed(line).bg(theme.hairline));
+        div().children(line).child(handle).into_any_element()
     }
 
     /// Between blocks side by side, or in layers, which lie above those.

@@ -22,6 +22,7 @@ mod input;
 mod key_file;
 mod keys;
 mod kit;
+mod looks;
 #[cfg_attr(not(mac), path = "portable.rs")]
 mod mac;
 mod mic;
@@ -223,6 +224,7 @@ fn main() {
         }
         cx.set_global(Prefs::load());
         setup::follow(cx);
+        looks::show_icon(cx.global::<Prefs>());
         let computers = computers::Computers::load();
         let computer = computers.current();
         cx.set_global(computers);

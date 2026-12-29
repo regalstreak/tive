@@ -62,6 +62,36 @@ pub struct Prefs {
     /// `block`, `beam` or `underline`; what the program asks for if empty.
     pub terminal_cursor: String,
     pub terminal_blinks: bool,
+    /// In points, for what is not a block.
+    pub terminal_cursor_width: f32,
+    /// It glides to where it is next.
+    pub terminal_smooth: bool,
+    /// From 100 to 900.
+    pub terminal_weight: f32,
+    /// Between letters, in points.
+    pub terminal_spacing: f32,
+    /// `->` as one sign, where the font has one.
+    pub terminal_ligatures: bool,
+    /// Fonts for what the first one lacks, with commas between them.
+    pub terminal_fallback: String,
+    /// Colors that programs choose are kept so far from what is behind them; 1 leaves them alone.
+    pub terminal_contrast: f32,
+    /// The whole app has the colors of the terminals.
+    pub looks_everywhere: bool,
+    /// How much of what is behind the window shows through its frame, and through the page.
+    pub see_through: f32,
+    pub page_see_through: f32,
+    pub high_contrast: bool,
+    /// `natural`, `quick` or `off`. The system may turn it off as well.
+    pub motion: String,
+    /// Between blocks, in points; they are cards then.
+    pub block_gap: f32,
+    /// So much darker are those that are not in use.
+    pub block_dim: f32,
+    /// The head of a block only shows while the mouse is there.
+    pub block_heads_hide: bool,
+    /// Of the app, in the Dock: `usual`, `light` or `colour`.
+    pub app_icon: String,
     /// What is selected in it is copied at once.
     pub terminal_selects: bool,
     /// Option is Alt in it, instead of typing other letters.
@@ -116,6 +146,22 @@ impl Default for Prefs {
             terminal_line: 1.42,
             terminal_cursor: String::new(),
             terminal_blinks: false,
+            terminal_cursor_width: 1.5,
+            terminal_smooth: false,
+            terminal_weight: 400.,
+            terminal_spacing: 0.,
+            terminal_ligatures: true,
+            terminal_fallback: String::new(),
+            terminal_contrast: 3.,
+            looks_everywhere: false,
+            see_through: 0.07,
+            page_see_through: 0.,
+            high_contrast: false,
+            motion: "natural".into(),
+            block_gap: 0.,
+            block_dim: 0.,
+            block_heads_hide: false,
+            app_icon: "usual".into(),
             terminal_selects: false,
             terminal_alt: !cfg!(target_os = "macos"),
             focus_follows: false,
@@ -170,6 +216,7 @@ impl Prefs {
             eprintln!("could not save settings: {error}");
         }
         prefs.take_effect();
+        crate::looks::follow(&prefs, cx);
         cx.set_global(prefs);
         cx.refresh_windows();
     }
@@ -178,6 +225,8 @@ impl Prefs {
     pub fn take_effect(&self) {
         self.show_appearance();
         crate::theme::set_accent(self.accent);
+        crate::theme::set_glass(self.see_through, self.high_contrast || crate::mac::wants_contrast());
+        crate::motion::set_quick(self.motion == "quick");
     }
 
     /// A terminal's text, a little below the chat's own.

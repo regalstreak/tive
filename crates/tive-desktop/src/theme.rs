@@ -1,7 +1,9 @@
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::RwLock;
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering};
 
 use gpui::{Hsla, WindowAppearance, hsla, rgb, rgba};
 use tive_core::highlight::Token;
+use tive_core::look::{Look, mixed, readable};
 
 /// What everything but code is written in.
 pub const SANS: &str = if cfg!(mac) {
@@ -38,6 +40,23 @@ pub fn set_accent(accent: usize) {
     ACCENT.store(accent.min(ACCENTS.len() - 1), Ordering::Relaxed);
 }
 
+/// How much of the frame shows what is behind the window, in thousandths.
+static SEE_THROUGH: AtomicU32 = AtomicU32::new(70);
+static HIGH_CONTRAST: AtomicBool = AtomicBool::new(false);
+/// Of the terminals, for all of the app: in the dark and in the light.
+static LOOKS: RwLock<(Option<Look>, Option<Look>)> = RwLock::new((None, None));
+
+pub fn set_glass(see_through: f32, high_contrast: bool) {
+    SEE_THROUGH.store((see_through.clamp(0., 1.) * 1000.) as u32, Ordering::Relaxed);
+    HIGH_CONTRAST.store(high_contrast, Ordering::Relaxed);
+}
+
+pub fn set_looks(dark: Option<Look>, light: Option<Look>) {
+    if let Ok(mut looks) = LOOKS.write() {
+        *looks = (dark, light);
+    }
+}
+
 /// What the user chose instead of following the system: 1 for light, 2 for dark.
 /// On a Mac the whole app is told, so that windows say the same.
 #[cfg(not(mac))]
@@ -60,6 +79,8 @@ fn chosen(appearance: WindowAppearance) -> WindowAppearance {
 #[derive(Clone, Copy)]
 pub struct Theme {
     pub dark: bool,
+    /// It has colors of a look, which glass is mixed with.
+    pub is_own: bool,
     pub canvas: Hsla,
     /// The frame around the page and behind the sidebar, over the window's glass.
     pub frame: Hsla,
@@ -99,9 +120,69 @@ impl Theme {
     }
 
     fn of(appearance: WindowAppearance) -> Self {
+        let usual = Self::usual(appearance);
+        let looks = LOOKS.read().ok();
+        let look = looks.as_ref().and_then(|looks| if usual.dark { looks.0.as_ref() } else { looks.1.as_ref() });
+        let theme = look.map_or(usual, |look| usual.with(look));
+        let theme = if HIGH_CONTRAST.load(Ordering::Relaxed) { theme.clearer() } else { theme };
+        let through = SEE_THROUGH.load(Ordering::Relaxed) as f32 / 1000.;
+        Self { frame: Hsla { a: 1. - through, ..theme.frame }, ..theme }
+    }
+
+    /// In the colors of a look: everything between its text and what is behind that.
+    fn with(self, look: &Look) -> Self {
+        let (back, front) = (look.background, look.foreground);
+        let mix = |share: f32| -> Hsla { rgb(mixed(back, front, share)).into() };
+        let of = |ix: usize| -> Hsla { rgb(readable(look.ansi[ix], back)).into() };
+        Self {
+            is_own: true,
+            canvas: rgb(back).into(),
+            frame: mix(0.05),
+            popover: mix(0.06),
+            text: rgb(readable(front, back)).into(),
+            soft: rgb(readable(mixed(back, front, 0.78), back)).into(),
+            muted: rgb(readable(mixed(back, front, 0.62), back)).into(),
+            faint: rgb(readable(mixed(back, front, 0.52), back)).into(),
+            raised: mix(0.09),
+            code: mix(0.04),
+            working: of(3),
+            added: of(2),
+            removed: of(1),
+            ..self
+        }
+    }
+
+    /// For eyes that need more: what recedes does so less, and lines are lines.
+    fn clearer(self) -> Self {
+        let near = |color: Hsla, share: f32| Hsla { l: color.l + (self.text.l - color.l) * share, ..color };
+        let strong = |color: Hsla| Hsla { a: (color.a * 2.4).min(1.), ..color };
+        Self {
+            text: if self.dark { rgb(0xffffff) } else { rgb(0x000000) }.into(),
+            soft: near(self.soft, 0.6),
+            muted: near(self.muted, 0.55),
+            faint: near(self.faint, 0.5),
+            hairline: strong(self.hairline),
+            hover: strong(self.hover),
+            active: strong(self.active),
+            ..self
+        }
+    }
+
+    /// A gray of ours, or what it is on the colors of a look.
+    pub fn gray(&self, gray: u32) -> Hsla {
+        if !self.is_own {
+            return rgb(gray).into();
+        }
+        let light = (gray & 255) as f32 / 255.;
+        let over = if self.dark { hsla(0., 0., 1., light * 0.8) } else { hsla(0., 0., 0., 1. - light) };
+        self.canvas.blend(over)
+    }
+
+    fn usual(appearance: WindowAppearance) -> Self {
         if matches!(appearance, WindowAppearance::Dark | WindowAppearance::VibrantDark) {
             Self {
                 dark: true,
+                is_own: false,
                 canvas: rgb(0x000000).into(),
                 frame: rgba(0x111112ed).into(),
                 popover: rgb(0x141416).into(),
@@ -124,6 +205,7 @@ impl Theme {
         } else {
             Self {
                 dark: false,
+                is_own: false,
                 canvas: rgb(0xffffff).into(),
                 frame: rgba(0xf4f4f6ed).into(),
                 popover: rgb(0xffffff).into(),

@@ -6,7 +6,7 @@
 use gpui::{
     App, Background, BorderStyle, Bounds, BoxShadow, ContentMask, Corners, Edges, Entity, Focusable as _, Hsla,
     ParentElement, Pixels, Styled, UniformListScrollHandle, Window, canvas, hsla, linear_color_stop, linear_gradient,
-    point, px, quad, rgb,
+    point, px, quad,
 };
 
 use crate::input::TextInput;
@@ -43,29 +43,30 @@ fn falling(top: impl Into<Hsla>, bottom: impl Into<Hsla>) -> Background {
 impl Glass {
     fn look(self, theme: &Theme) -> Look {
         let white = |alpha| hsla(0., 0., 1., alpha);
+        let gray = |gray| theme.gray(gray);
         let black = |alpha| hsla(0., 0., 0., alpha);
         if theme.dark {
             let (fill, top, side) = match self {
-                Glass::Menu => (falling(rgb(0x161618), rgb(0x0b0b0d)), 0.22, 0.07),
-                Glass::Card => (falling(rgb(0x111113), rgb(0x09090b)), 0.16, 0.055),
-                Glass::Well { typing: false } => (falling(rgb(0x060607), rgb(0x0f0f11)), 0.03, 0.1),
-                Glass::Well { typing: true } => (falling(rgb(0x08080a), rgb(0x131316)), 0.09, 0.3),
-                Glass::Chosen => (falling(rgb(0x1f1f22), rgb(0x0e0e10)), 0.27, 0.06),
+                Glass::Menu => (falling(gray(0x161618), gray(0x0b0b0d)), 0.22, 0.07),
+                Glass::Card => (falling(gray(0x111113), gray(0x09090b)), 0.16, 0.055),
+                Glass::Well { typing: false } => (falling(gray(0x060607), gray(0x0f0f11)), 0.03, 0.1),
+                Glass::Well { typing: true } => (falling(gray(0x08080a), gray(0x131316)), 0.09, 0.3),
+                Glass::Chosen => (falling(gray(0x1f1f22), gray(0x0e0e10)), 0.27, 0.06),
                 Glass::Row => (falling(white(0.114), white(0.055)), 0.17, 0.05),
                 Glass::Quiet => (falling(white(0.06), white(0.03)), 0.1, 0.035),
-                Glass::Button => (falling(rgb(0x1c1c1f), rgb(0x101012)), 0.2, 0.06),
+                Glass::Button => (falling(gray(0x1c1c1f), gray(0x101012)), 0.2, 0.06),
             };
             Look { fill, rim: (white(top), white(side)) }
         } else {
             let (fill, top, side) = match self {
-                Glass::Menu => (falling(rgb(0xffffff), rgb(0xfbfbfc)), 0.07, 0.11),
-                Glass::Card => (falling(rgb(0xffffff), rgb(0xfafafb)), 0.06, 0.1),
+                Glass::Menu => (falling(gray(0xffffff), gray(0xfbfbfc)), 0.07, 0.11),
+                Glass::Card => (falling(gray(0xffffff), gray(0xfafafb)), 0.06, 0.1),
                 Glass::Well { typing: false } => (falling(black(0.063), black(0.027)), 0.11, 0.04),
                 Glass::Well { typing: true } => (falling(black(0.047), black(0.016)), 0.28, 0.18),
-                Glass::Chosen => (falling(rgb(0xffffff), rgb(0xf7f7f9)), 0.05, 0.11),
+                Glass::Chosen => (falling(gray(0xffffff), gray(0xf7f7f9)), 0.05, 0.11),
                 Glass::Row => (falling(black(0.04), black(0.07)), 0.04, 0.12),
                 Glass::Quiet => (falling(black(0.02), black(0.043)), 0.04, 0.09),
-                Glass::Button => (falling(rgb(0xffffff), rgb(0xf6f6f8)), 0.08, 0.15),
+                Glass::Button => (falling(gray(0xffffff), gray(0xf6f6f8)), 0.08, 0.15),
             };
             Look { fill, rim: (black(top), black(side)) }
         }
@@ -96,7 +97,7 @@ pub fn more_below(list: &UniformListScrollHandle, theme: &Theme) -> gpui::Div {
     if f32::from(scroll.bounds().size.height) > 0. && left < 2. {
         return gpui::div();
     }
-    let end: Hsla = rgb(if theme.dark { 0x0c0c0e } else { 0xfbfbfc }).into();
+    let end = theme.gray(if theme.dark { 0x0c0c0e } else { 0xfbfbfc });
     let fade = linear_gradient(180., linear_color_stop(end.opacity(0.), 0.), linear_color_stop(end, 1.));
     gpui::div().absolute().left_0().right_0().bottom_0().h(px(34.)).rounded_b(px(12.)).bg(fade)
 }

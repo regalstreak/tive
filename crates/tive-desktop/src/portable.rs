@@ -74,6 +74,19 @@ pub fn copy_html(_: &str, _: &str) -> bool {
 
 pub fn tick() {}
 
+pub const HAS_GLASS: bool = false;
+
+pub fn wants_contrast() -> bool {
+    false
+}
+
+pub fn wants_stillness() -> bool {
+    false
+}
+
+/// The icon here is that of the program.
+pub fn set_icon(_: Option<&[u8]>) {}
+
 /// Text fields are ours here, so all keys come by us anyway.
 pub fn keys_first(_: crate::key_file::KeyFile) {}
 

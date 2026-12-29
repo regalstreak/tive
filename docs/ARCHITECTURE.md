@@ -439,6 +439,12 @@ with the bridge, and are the same on every device. The bridge keeps the last
 - **Colors** (`look.rs` in the core, `hub/looks.rs`). `looks` lists the well-known ones, those Ghostty has here and those brought with
   `look_import {name, text}` (Ghostty, iTerm or VS Code). `look_use {name | null, dark}` takes one for all devices, told in
   `settings`. `Look::made_readable` puts colors right that cannot be read on their background. Without one, each app has its own.
+- **Looks on the desktop** (`looks.rs`, the page of the settings). Colours can be made: `Look::written` turns them into a file of Ghostty
+  that goes through `look_import` like any other. With `looksEverywhere` all of the app has them (`Theme::with`), and glass is mixed
+  with them (`Theme::gray`) instead of being ours. Colours that programs choose are kept `terminalContrast` away from what is behind
+  that very letter, but for signs that draw something. A program that fills the terminal has its colour up to the edge.
+  Movement and contrast follow the system as well (`mac::wants_stillness`). Room between blocks is taken from each of them in
+  `Blocks::arrange`, so the layout itself knows nothing of it.
 - **From command to command.** Where a shell says that output begins (`OSC 133;C`, as fish does by itself), the core marks the line
   above in the grid, so the mark moves and folds with it. `go_to_command` scrolls there: ⌘↑ and ⌘↓.
 - **Where a shell is** (`at` in `terminals`, from `OSC 7`), if that is not where it began. The tab is called so, and a terminal opened

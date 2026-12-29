@@ -627,7 +627,7 @@ impl Workspace {
     // --- by key and by name ---
 
     /// The block that has the keyboard.
-    fn block_in_use(&self, window: &Window, cx: &Context<Self>) -> String {
+    pub fn block_in_use(&self, window: &Window, cx: &Context<Self>) -> String {
         if let Some(shell) = self.shell_in_use(window, cx) {
             return Block::Shell(shell).id();
         }

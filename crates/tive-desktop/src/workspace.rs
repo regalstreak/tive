@@ -123,6 +123,7 @@ pub struct Workspace {
     pub slash: Option<SlashMenu>,
     pub row_menu: Option<RowMenu>,
     pub settings_tab: SettingsTab,
+    pub making: Option<crate::looks::Making>,
     pub new_agent: Option<crate::settings::NewAgent>,
     pub progress: Progress,
     /// Since when the bridge does not answer.
@@ -274,6 +275,10 @@ impl Workspace {
                 this.wake_connections();
                 this.look_at_computers_again(cx);
                 this.offer_actions();
+                // The system may have been set to something else meanwhile.
+                let prefs = cx.global::<Prefs>().clone();
+                prefs.take_effect();
+                crate::looks::follow(&prefs, cx);
                 this.mark_seen(cx);
             }
             cx.notify();
@@ -339,6 +344,7 @@ impl Workspace {
             slash: None,
             row_menu: None,
             settings_tab: SettingsTab::default(),
+            making: None,
             new_agent: None,
             progress: Progress::default(),
             lost_since: None,
@@ -1688,6 +1694,8 @@ impl Render for Workspace {
         self.note_place(cx);
         let theme = Theme::new(window.appearance());
         let prefs = cx.global::<Prefs>();
+        let (page_through, dims, heads_hide) = (prefs.page_see_through, prefs.block_dim, prefs.block_heads_hide);
+        let gap = prefs.block_gap;
         let (sidebar_hidden, return_sends) = (prefs.sidebar_hidden, !prefs.send_with_command);
         let viewport = window.viewport_size();
         let sidebar_width = sidebar::fitting(self.resizing.unwrap_or(prefs.sidebar_width), viewport.width);
@@ -1708,7 +1716,9 @@ impl Render for Workspace {
         let bar = self.bar();
         let whole = Rect::new(0., bar, room, f32::from(viewport.height) - card_top - GAP - 2. - bar);
         self.page_at = (page_left, card_top + 1.);
-        let drawn = self.blocks.arrange(whole, window, cx);
+        let drawn = self.blocks.arrange(whole, gap, window, cx);
+        let has_cards = is_chat && gap > 0. && drawn.iter().filter(|one| one.stack.layer.is_none()).count() > 1;
+        let used = (is_chat && (has_cards || dims > 0.)).then(|| self.block_in_use(window, cx));
         // The chat looked at, unless something else has its place.
         let looked_at = Block::Chat(self.active).id();
         let at = drawn.iter().find(|one| is_chat && one.stack.shown() == looked_at);
@@ -1847,7 +1857,7 @@ impl Render for Workspace {
                     .child(floating)
                     .into_any_element()
             }
-            Page::Settings => self.render_settings(theme, cx).into_any_element(),
+            Page::Settings => self.render_settings(theme, window, cx).into_any_element(),
             Page::Schedules => self.render_schedules(theme, cx).into_any_element(),
         };
         let toast = self.toast.as_ref().map(|(_, text)| {
@@ -1936,9 +1946,10 @@ impl Render for Workspace {
         });
         // Of the chats at the top, the one at the right has the button of the panel.
         let chats = drawn.iter().filter(|one| one.stack.shown().starts_with("chat:") && one.stack.layer.is_none());
-        let last = chats.filter(|one| one.stack.bounds.y == bar).max_by(|a, b| a.now.x.total_cmp(&b.now.x));
+        let last = chats.filter(|one| one.stack.bounds.y < bar + gap + 1.).max_by(|a, b| a.now.x.total_cmp(&b.now.x));
         let last = last.map(|one| one.stack.shown().to_owned());
-        let is_corner = |one: &Drawn| one.stack.layer.is_none() && one.stack.bounds.x == 0. && one.stack.bounds.y == 0.;
+        let is_corner =
+            |one: &Drawn| one.stack.layer.is_none() && one.stack.bounds.x < gap + 1. && one.stack.bounds.y < gap + 1.;
         let is_first = !is_chat || at.is_some_and(is_corner);
         let is_last = last.as_ref() == Some(&looked_at);
         let header = (!has_head).then(|| {
@@ -1979,6 +1990,7 @@ impl Render for Workspace {
             let is_tool = !matches!(block, Some(Block::Chat(_)) | None);
             let has_head = is_tool || one.stack.blocks.len() > 1 || one.stack.layer.is_some();
             let head = has_head.then(|| self.render_head(one, beside, theme, window, cx));
+            let is_tool_block = matches!(block, Some(Block::Tool(_)));
             let content = match block {
                 Some(Block::Chat(id)) if id == self.active => looked.take(),
                 Some(Block::Chat(id)) => {
@@ -2003,10 +2015,36 @@ impl Render for Workspace {
                 }
                 None => None,
             };
+            // One that is alone in its place may do without its head until the mouse is there.
+            let hides = heads_hide && one.stack.layer.is_none() && one.stack.blocks.len() < 2 && beside == 0.;
+            let hides = hides && !is_tool_block;
+            let head = head.map(|head| match hides {
+                false => head,
+                true => div()
+                    .absolute()
+                    .top_0()
+                    .left_0()
+                    .w_full()
+                    .h(px(TITLE))
+                    .group("head")
+                    .child(
+                        div().size_full().bg(theme.canvas).invisible().group_hover("head", |s| s.visible()).child(head),
+                    )
+                    .into_any_element(),
+            });
+            // Drawn after what it lies on.
+            let (head, over) = if hides { (None, head) } else { (head, None) };
+            let is_dim = dims > 0. && used.as_deref().is_some_and(|used| used != one.stack.shown());
             let to = one.stack.bounds;
             // It is laid out as large as it will be, and shows as much as there is room for.
             let inner = div().w(px(to.w)).h(px(to.h)).flex().flex_col().children(head).children(content);
+            let inner = inner.relative().children(over).when(is_dim, |d| d.opacity(1. - dims));
             let stack = placed(one.now).id(("stack", ix)).overflow_hidden().text_size(px(13.)).text_color(theme.text);
+            let stack = stack.when(has_cards && one.stack.layer.is_none(), |d| {
+                d.rounded(px(RADIUS)).bg(theme.canvas.opacity(1. - page_through)).border_1().border_color(
+                    if used.as_deref() == Some(one.stack.shown()) { theme.text.opacity(0.2) } else { theme.hairline },
+                )
+            });
             stacks.push(stack.child(inner).when(one.stack.layer.is_some(), |d| {
                 d.occlude()
                     .rounded(px(RADIUS))
@@ -2035,10 +2073,10 @@ impl Render for Workspace {
             .flex()
             .flex_col()
             .rounded(px(RADIUS))
-            .bg(theme.canvas)
-            .border_1()
-            .border_color(theme.hairline)
-            .overflow_hidden()
+            // Cards lie on the frame itself.
+            .when(!has_cards, |d| {
+                d.bg(theme.canvas.opacity(1. - page_through)).border_1().border_color(theme.hairline).overflow_hidden()
+            })
             .children(stacks)
             .children(frame)
             .children(self.render_lost(theme, cx))

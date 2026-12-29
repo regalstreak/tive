@@ -1,7 +1,7 @@
 //! Terminals in the project of the open chat, along the bottom of the page or in
 //! the panel. The bridge runs them; this draws them and passes on what is typed.
 
-use std::cell::Cell as Slot;
+use std::cell::{Cell as Slot, RefCell};
 use std::collections::HashMap;
 use std::rc::Rc;
 use std::sync::Arc;
@@ -179,6 +179,7 @@ pub struct Terminal {
     pub pieces: usize,
     /// The field for what is looked for.
     finding: Option<Entity<TextInput>>,
+    slides: Rc<RefCell<Slides>>,
     /// How many get what is typed here, if it is more than this one.
     together: usize,
 }
@@ -211,6 +212,7 @@ impl Terminal {
             pixels: (0, 0),
             pieces: 0,
             finding: None,
+            slides: Rc::new(RefCell::new([Glide::calm(0.), Glide::calm(0.)])),
             together: 0,
         }
     }
@@ -811,6 +813,9 @@ impl Render for Terminal {
         let (entity, zoom) = (cx.entity(), self.zoom);
         let (input, focus) = (entity.clone(), self.focus.clone());
         let find = self.render_find(theme, cx);
+        let slides = self.slides.clone();
+        let (full, size) = (self.engine.is_full_screen(), self.engine.size());
+        let columns_and_lines = (size.columns, size.lines);
         let together = (self.together > 1).then(|| {
             div()
                 .absolute()
@@ -829,7 +834,11 @@ impl Render for Terminal {
             .px(px(PADDING * zoom))
             .pb(px(PADDING * zoom))
             .key_context("Terminal")
-            .children(Looks::of(&theme, cx).map(|look| div().absolute().inset_0().bg(rgb(look.background))))
+            .children(Looks::of(&theme, cx).map(|look| {
+                let behind = div().absolute().inset_0().bg(rgb(look.background));
+                // Of a card, whose corners are round.
+                behind.when(cx.global::<Prefs>().block_gap > 0., |d| d.rounded(px(crate::workspace::RADIUS - 1.)))
+            }))
             .track_focus(&self.focus)
             .on_key_down(cx.listener(|this, event, _, cx| this.key_down(event, cx)))
             .on_action(cx.listener(|this, _: &Copy, _, cx| this.copy(cx)))
@@ -866,9 +875,10 @@ impl Render for Terminal {
                         let system = window.text_system();
                         let prefs = cx.global::<crate::prefs::Prefs>();
                         let (size, tall) = (prefs.terminal_size(), prefs.terminal_line);
-                        let id = system.resolve_font(&font(SharedString::from(prefs.terminal_family().to_owned())));
+                        let id = system.resolve_font(&face_of(prefs));
                         let cell = system.advance(id, px(size), 'm').map_or(px(7.), |advance| advance.width);
                         let scale = window.scale_factor();
+                        let cell = (cell + px(prefs.terminal_spacing)).max(px(2.));
                         entity.update(cx, |this, cx| {
                             (this.size, this.tall) = (size, tall);
                             let pixels = |n: f32| (n * scale).round() as u32;
@@ -879,7 +889,11 @@ impl Render for Terminal {
                     },
                     move |bounds, (cell, size), window, cx| {
                         window.handle_input(&focus, gpui::ElementInputHandler::new(bounds, input), cx);
-                        draw(&screen, &pictures, &composing, bounds, cell, size, zoom, focused, &theme, window, cx)
+                        let edges = full.then_some(columns_and_lines);
+                        draw(
+                            &screen, &pictures, &composing, bounds, cell, size, zoom, focused, edges, &slides, &theme,
+                            window, cx,
+                        )
                     },
                 )
                 .size_full(),
@@ -913,21 +927,54 @@ fn draw(
     text: f32,
     zoom: f32,
     focused: bool,
+    // How many columns and lines a program has that fills it all.
+    edges: Option<(usize, usize)>,
+    slides: &RefCell<Slides>,
     theme: &Theme,
     window: &mut Window,
     cx: &mut App,
 ) {
     let look = Looks::of(theme, cx).cloned();
     let prefs = cx.global::<crate::prefs::Prefs>().clone();
-    let family = SharedString::from(prefs.terminal_family().to_owned());
+    let usual = face_of(&prefs);
     let (cell, height, text_size) = (cell * zoom, px(line(text, prefs.terminal_line) * zoom), px(text * zoom));
     let at = |line: usize, column: usize| bounds.origin + point(cell * column as f32, height * line as f32);
     for (line, columns, ink) in &screen.fills {
-        let area = size(cell * columns.len() as f32, height);
-        window.paint_quad(fill(Bounds::new(at(*line, columns.start), area), paint(*ink, theme, look.as_ref())));
+        let mut area = Bounds::new(at(*line, columns.start), size(cell * columns.len() as f32, height));
+        // A program that fills the terminal has its color up to the edge.
+        if let Some((all_columns, lines)) = edges.filter(|_| matches!(ink, Ink::Named(_) | Ink::Rgb(_) | Ink::Text)) {
+            let rim = px(PADDING * zoom);
+            if columns.start == 0 {
+                area.origin.x -= rim;
+                area.size.width += rim;
+            }
+            if columns.end >= all_columns {
+                area.size.width = bounds.right() + rim - area.origin.x;
+            }
+            if line + 1 == lines {
+                area.size.height = bounds.bottom() + rim - area.origin.y;
+            }
+        }
+        let mut area = fill(area, paint(*ink, theme, look.as_ref()));
+        if edges.is_some_and(|(_, lines)| line + 1 == lines) && prefs.block_gap > 0. {
+            let round = px(crate::workspace::RADIUS - 1.);
+            area.corner_radii.bottom_left = if columns.start == 0 { round } else { px(0.) };
+            area.corner_radii.bottom_right =
+                if edges.is_some_and(|(all, _)| columns.end >= all) { round } else { px(0.) };
+        }
+        window.paint_quad(area);
     }
+    let thick = px(prefs.terminal_cursor_width.clamp(1., 6.) * zoom);
     let cursor = screen.cursor.map(|(line, column, shape)| {
-        let corner = at(line, column);
+        let corner = match prefs.terminal_smooth && focused {
+            true => {
+                let mut slides = slides.borrow_mut();
+                let [x, y] = &mut *slides;
+                let (x, y) = (x.to(column as f32, window, cx), y.to(line as f32, window, cx));
+                bounds.origin + point(cell * x, height * y)
+            }
+            false => at(line, column),
+        };
         let shape = match &*prefs.terminal_cursor {
             "block" => Cursor::Block,
             "beam" => Cursor::Beam,
@@ -935,8 +982,11 @@ fn draw(
             _ => shape,
         };
         match shape {
-            Cursor::Beam => Bounds::new(corner, size(px(1.5), height)),
-            Cursor::Underline => Bounds::new(corner + point(px(0.), height - px(2.)), size(cell, px(2.))),
+            Cursor::Beam => Bounds::new(corner, size(thick, height)),
+            Cursor::Underline => {
+                let thick = thick.max(px(2.));
+                Bounds::new(corner + point(px(0.), height - thick), size(cell, thick))
+            }
             Cursor::Block => Bounds::new(corner, size(cell, height)),
         }
     });
@@ -947,15 +997,32 @@ fn draw(
             if focused { own } else { theme.text.opacity(0.25) }
         }));
     }
+    // What is behind each piece of text, if that is not the usual.
+    let canvas = hex_of(paint(Ink::Canvas, theme, look.as_ref()));
+    let mut behind = HashMap::new();
+    if prefs.terminal_contrast > 1. {
+        for (line, columns, ink) in &screen.fills {
+            let color = hex_of(paint(*ink, theme, look.as_ref()));
+            behind.extend(columns.clone().map(|column| ((*line, column), color)));
+        }
+    }
     for run in &screen.runs {
-        let mut face = font(family.clone());
+        let mut face = usual.clone();
         if run.bold {
             face.weight = FontWeight::BOLD;
         }
         if run.italic {
             face.style = FontStyle::Italic;
         }
-        let color = paint(run.ink, theme, look.as_ref()).opacity(if run.dim { 0.6 } else { 1. });
+        let mut color = paint(run.ink, theme, look.as_ref());
+        if let Ink::Rgb(chosen) = run.ink
+            && prefs.terminal_contrast > 1.
+            && !run.text.starts_with(is_drawn)
+        {
+            let behind = behind.get(&(run.line, run.column)).copied().unwrap_or(canvas);
+            color = rgb(tive_core::look::apart(chosen, behind, prefs.terminal_contrast)).into();
+        }
+        let color = color.opacity(if run.dim { 0.6 } else { 1. });
         let style = TextRun {
             len: run.text.len(),
             font: face,
@@ -973,7 +1040,7 @@ fn draw(
         let color = paint(Ink::Text, theme, look.as_ref());
         let style = TextRun {
             len: composing.len(),
-            font: font(family.clone()),
+            font: usual.clone(),
             color,
             background_color: None,
             underline: Some(UnderlineStyle { color: Some(color), thickness: px(1.), wavy: false }),
@@ -998,11 +1065,38 @@ fn draw(
     });
 }
 
+/// The font of terminals as the user wants it.
+fn face_of(prefs: &Prefs) -> gpui::Font {
+    let mut face = font(SharedString::from(prefs.terminal_family().to_owned()));
+    face.weight = FontWeight(prefs.terminal_weight.clamp(100., 900.));
+    if !prefs.terminal_ligatures {
+        face.features = gpui::FontFeatures::disable_ligatures();
+    }
+    let others: Vec<_> = prefs.terminal_fallback.split(',').map(str::trim).filter(|name| !name.is_empty()).collect();
+    if !others.is_empty() {
+        face.fallbacks = Some(gpui::FontFallbacks::from_fonts(others.into_iter().map(str::to_owned).collect()));
+    }
+    face
+}
+
+/// Lines, blocks and arrows that draw something. Their color is that of a picture, not of text.
+fn is_drawn(sign: char) -> bool {
+    matches!(sign, '\u{2500}'..='\u{25ff}' | '\u{2800}'..='\u{28ff}' | '\u{e0a0}'..='\u{e0d7}' | '\u{1fb00}'..='\u{1fbff}')
+}
+
+fn hex_of(color: Hsla) -> u32 {
+    let color = gpui::Rgba::from(color);
+    [color.r, color.g, color.b].iter().fold(0, |all, part| all << 8 | (part * 255.).round() as u32)
+}
+
+/// Where the cursor is on its way to its column and line.
+type Slides = [Glide; 2];
+
 /// The colors that the user chose for terminals, made readable. The same for all windows.
 #[derive(Default)]
 pub struct Looks {
-    dark: Option<Look>,
-    light: Option<Look>,
+    pub dark: Option<Look>,
+    pub light: Option<Look>,
 }
 
 impl gpui::Global for Looks {}
@@ -1107,6 +1201,7 @@ impl Workspace {
         let replica = &self.transcript.read(cx).replica;
         let ready = |look: &Option<Look>| look.as_ref().map(Look::made_readable);
         let looks = Looks { dark: ready(&replica.look_dark), light: ready(&replica.look_light) };
+        crate::looks::show_everywhere(cx.global::<Prefs>().looks_everywhere, &looks);
         cx.set_global(looks);
         self.terminals.all.values().for_each(|terminal| terminal.update(cx, |_, cx| cx.notify()));
         cx.notify();

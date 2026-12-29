@@ -209,12 +209,23 @@ impl Blocks {
     }
 
     /// Where everything is in this frame, from the back to the front.
-    pub fn arrange(&mut self, room: Rect, window: &Window, cx: &App) -> Vec<Drawn> {
+    pub fn arrange(&mut self, room: Rect, gap: f32, window: &Window, cx: &App) -> Vec<Drawn> {
         // What a hand moves, or the window itself, is followed at once.
         let by_hand =
             std::mem::replace(&mut self.room, room) != room || self.dragging.is_some() || self.moving.is_some();
-        let (placed, edges) = self.layout.places(room);
+        // Without a border around all of them, those at the edge reach it.
+        let outer = Rect::new(room.x - gap / 2., room.y - gap / 2., room.w + gap, room.h + gap);
+        let (mut placed, edges) = self.layout.places(outer);
+        let is_alone = placed.iter().filter(|stack| stack.layer.is_none()).count() < 2;
         self.edges = edges;
+        if is_alone || gap == 0. {
+            (placed, self.edges) = self.layout.places(room);
+        } else {
+            for stack in placed.iter_mut().filter(|stack| stack.layer.is_none()) {
+                let Rect { x, y, w, h } = stack.bounds;
+                stack.bounds = Rect::new(x + gap / 2., y + gap / 2., w - gap, h - gap);
+            }
+        }
         let is_first = self.slid.is_empty();
         let all = self.layout.blocks();
         self.slid.retain(|id, _| all.contains(id));

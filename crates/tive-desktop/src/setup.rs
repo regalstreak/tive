@@ -62,6 +62,37 @@ const SETTINGS: &[Setting] = &[
     ),
     setting("terminal-blinks", "terminalBlinks", "the cursor blinks", Kind::Switch),
     setting("terminal-selects", "terminalSelects", "what is selected is copied at once", Kind::Switch),
+    setting("terminal-cursor-width", "terminalCursorWidth", "of a line, in points", Kind::Number(1., 6.)),
+    setting("terminal-smooth", "terminalSmooth", "the cursor glides", Kind::Switch),
+    setting("terminal-weight", "terminalWeight", "of its letters; 400 is usual, 700 bold", Kind::Number(100., 900.)),
+    setting("terminal-spacing", "terminalSpacing", "between letters, in points", Kind::Number(-2., 6.)),
+    setting("terminal-ligatures", "terminalLigatures", "signs such as -> as one", Kind::Switch),
+    setting("terminal-fallback", "terminalFallback", "fonts for what the first one lacks, with commas", Kind::Text),
+    setting(
+        "terminal-contrast",
+        "terminalContrast",
+        "the least there is for colours of programs; 1 leaves them alone",
+        Kind::Number(1., 21.),
+    ),
+    setting("looks-everywhere", "looksEverywhere", "all of Tive has the colours of the terminals", Kind::Switch),
+    setting("see-through", "seeThrough", "how much shows through the frame, from 0 to 1", Kind::Number(0., 1.)),
+    setting("page-see-through", "pageSeeThrough", "the same for the page", Kind::Number(0., 0.9)),
+    setting("high-contrast", "highContrast", "text and lines stand out more", Kind::Switch),
+    setting(
+        "motion",
+        "motion",
+        "how things move",
+        Kind::One(&[("natural", "natural"), ("quick", "quick"), ("off", "off")]),
+    ),
+    setting("block-gap", "blockGap", "between blocks, in points", Kind::Number(0., 24.)),
+    setting("block-dim", "blockDim", "how much darker those not in use are, from 0 to 0.8", Kind::Number(0., 0.8)),
+    setting("block-heads-hide", "blockHeadsHide", "the top of a block shows only under the mouse", Kind::Switch),
+    setting(
+        "app-icon",
+        "appIcon",
+        "in the Dock",
+        Kind::One(&[("usual", "usual"), ("light", "light"), ("colour", "colour")]),
+    ),
     setting("terminals-copy", "terminalsCopy", "programs may change the clipboard", Kind::Switch),
     setting("agents-browse", "agentsBrowse", "agents may use the browser beside the chat", Kind::Switch),
     setting("notices", "notifications", "on this computer", Kind::Switch),
@@ -208,6 +239,7 @@ fn load(cx: &mut App) {
     let used = file.over(&chosen);
     cx.set_global(file);
     used.take_effect();
+    crate::looks::follow(&used, cx);
     cx.set_global(used);
     cx.refresh_windows();
 }

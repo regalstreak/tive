@@ -19,7 +19,7 @@ pub struct Look {
 /// Less than this between text and what is behind it is hard to read.
 const READABLE: f32 = 3.;
 
-fn hex(text: &str) -> Option<u32> {
+pub fn hex(text: &str) -> Option<u32> {
     let text = text.trim().trim_matches(['"', '\'']).trim_start_matches('#').trim_start_matches("0x");
     match text.len() {
         // `#abc`, and `#aabbccdd` with how much shows through.
@@ -31,6 +31,12 @@ fn hex(text: &str) -> Option<u32> {
         8 => u32::from_str_radix(text.get(..6)?, 16).ok(),
         _ => None,
     }
+}
+
+/// Between two colors, a share of the way to the second.
+pub fn mixed(from: u32, to: u32, share: f32) -> u32 {
+    let (from, to) = (parts(from), parts(to));
+    whole(std::array::from_fn(|ix| from[ix] + (to[ix] - from[ix]) * share))
 }
 
 fn parts(color: u32) -> [f32; 3] {
@@ -55,16 +61,18 @@ pub fn contrast(one: u32, other: u32) -> f32 {
 
 /// The color, or as much lighter or darker as it takes to be read on `behind`.
 pub fn readable(color: u32, behind: u32) -> u32 {
-    if contrast(color, behind) >= READABLE {
+    apart(color, behind, READABLE)
+}
+
+/// The same with a contrast of one's own.
+pub fn apart(color: u32, behind: u32, least: f32) -> u32 {
+    if contrast(color, behind) >= least {
         return color;
     }
     let end = if luminance(behind) < 0.18 { [1.; 3] } else { [0.; 3] };
     let from = parts(color);
     let mixed = |share: f32| whole(std::array::from_fn(|ix| from[ix] + (end[ix] - from[ix]) * share));
-    (1..=20)
-        .map(|step| mixed(step as f32 / 20.))
-        .find(|color| contrast(*color, behind) >= READABLE)
-        .unwrap_or(mixed(1.))
+    (1..=20).map(|step| mixed(step as f32 / 20.)).find(|color| contrast(*color, behind) >= least).unwrap_or(mixed(1.))
 }
 
 /// Well-known ones, from github.com/mbadolato/iTerm2-Color-Schemes (MIT).
@@ -73,6 +81,16 @@ pub fn known() -> Vec<Look> {
 }
 
 impl Look {
+    /// As a file of Ghostty, which `read` takes back.
+    pub fn written(&self) -> String {
+        let palette: String =
+            self.ansi.iter().enumerate().map(|(ix, color)| format!("palette = {ix}=#{color:06x}\n")).collect();
+        format!(
+            "{palette}background = #{:06x}\nforeground = #{:06x}\ncursor-color = #{:06x}\nselection-background = #{:06x}\n",
+            self.background, self.foreground, self.cursor, self.selection
+        )
+    }
+
     /// The same, with all of its colors readable on its background.
     pub fn made_readable(&self) -> Self {
         let put_right = |color: &u32| readable(*color, self.background);
@@ -243,6 +261,13 @@ mod tests {
             (0..16).map(|ix| part(&format!("Ansi {ix} Color"))).chain([part("Background Color")]).collect();
         let three = Look::read("iTerm", &format!("<?xml version=\"1.0\"?><plist><dict>{all}</dict></plist>")).unwrap();
         assert_eq!((three.background, three.ansi[15]), (0x0080ff, 0x0080ff));
+    }
+
+    #[test]
+    fn one_that_is_written_down_comes_back() {
+        for look in known() {
+            assert_eq!(Look::read(&look.name, &look.written()).unwrap(), look);
+        }
     }
 
     #[test]

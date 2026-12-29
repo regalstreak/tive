@@ -143,6 +143,7 @@ pub fn row(
 pub enum SettingsTab {
     #[default]
     General,
+    Looks,
     Agents,
     Terminal,
     Dictation,
@@ -157,8 +158,9 @@ pub enum SettingsTab {
 pub const QUICK_KEY: &str = "quick window";
 const NETWORK: &str = "https://github.com/regalstreak/tive/blob/plugins/docs/NETWORK.md";
 
-const TABS: [(SettingsTab, &str, &str); 9] = [
+const TABS: [(SettingsTab, &str, &str); 10] = [
     (SettingsTab::General, "General", "settings"),
+    (SettingsTab::Looks, "Looks", "sliders"),
     (SettingsTab::Agents, "Agents", "spark"),
     (SettingsTab::Terminal, "Terminal", "terminal"),
     (SettingsTab::Dictation, "Dictation", "mic"),
@@ -344,9 +346,15 @@ impl Workspace {
             .child(div().px(px(8.)).pt(px(4.)).flex().flex_col().gap(px(2.)).children(tabs))
     }
 
-    pub fn render_settings(&self, theme: Theme, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+    pub fn render_settings(
+        &self,
+        theme: Theme,
+        window: &mut gpui::Window,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement + use<> {
         let page = match self.settings_tab {
             SettingsTab::General => self.render_general(theme, cx),
+            SettingsTab::Looks => self.render_looks(theme, window, cx),
             SettingsTab::Agents => self.render_agent_settings(theme, cx),
             SettingsTab::Terminal => self.render_terminal_settings(theme, cx),
             SettingsTab::Dictation => self.render_dictation(theme, cx),
@@ -400,11 +408,7 @@ impl Workspace {
     fn render_terminal_settings(&self, theme: Theme, cx: &Context<Self>) -> gpui::Div {
         let prefs = cx.global::<Prefs>();
         let replica = &self.transcript.read(cx).replica;
-        let name = |look: &Option<tive_core::look::Look>, usual: &str| {
-            look.as_ref().map_or_else(|| usual.to_owned(), |look| look.name.clone())
-        };
         let tells = replica.programs_tell == Some(true);
-        let look_names = (name(&replica.look_dark, "Dark: Tive"), name(&replica.look_light, "Light: Tive"));
         let font =
             if prefs.terminal_font.is_empty() { "The usual one".to_owned() } else { prefs.terminal_font.clone() };
         let step = |id: &'static str, icon: &'static str, by: f32| {
@@ -412,17 +416,6 @@ impl Workspace {
                 .on_click(move |_, _, cx| Prefs::change(cx, |prefs| prefs.larger_terminal(Some(by))))
         };
         let looks = [
-            ui::setting(
-                "Terminal colours",
-                Some("In the dark and in the light, on all your devices".into()),
-                div().flex().gap(px(6.)).children([true, false].map(|dark| {
-                    let used = if dark { &look_names.0 } else { &look_names.1 };
-                    ui::button(if dark { "look-dark" } else { "look-light" }, used.clone(), &theme)
-                        .on_click(cx.listener(move |this, _, window, cx| this.show_looks(dark, window, cx)))
-                })),
-                &theme,
-            )
-            .into_any_element(),
             ui::setting(
                 "Font",
                 None,
@@ -459,6 +452,50 @@ impl Workspace {
             )
             .into_any_element(),
         ];
+        let weights = [("Light", 300.), ("Regular", 400.), ("Medium", 500.), ("Bold", 700.)];
+        let letters = [
+            ui::setting(
+                "Weight",
+                Some("As far as the font has it".into()),
+                choices("terminal-weight", &weights, prefs.terminal_weight, theme, |v, p| p.terminal_weight = v),
+                &theme,
+            )
+            .into_any_element(),
+            ui::setting(
+                "Between letters",
+                None,
+                choices(
+                    "terminal-spacing",
+                    &[("Tight", -0.5), ("Default", 0.), ("Loose", 0.8)],
+                    prefs.terminal_spacing,
+                    theme,
+                    |v, p| p.terminal_spacing = v,
+                ),
+                &theme,
+            )
+            .into_any_element(),
+            ui::setting(
+                "Signs such as -> as one",
+                Some("Ligatures, if the font has them".into()),
+                ui::toggle("terminal-ligatures", prefs.terminal_ligatures, &theme)
+                    .on_click(|_, _, cx| Prefs::change(cx, |p| p.terminal_ligatures = !p.terminal_ligatures)),
+                &theme,
+            )
+            .into_any_element(),
+            ui::setting(
+                "Colours that are hard to read",
+                Some("Those that programs choose themselves are made lighter or darker, as much as it takes".into()),
+                choices(
+                    "terminal-contrast",
+                    &[("Leave them", 1.), ("Put right", 3.), ("Strong", 4.5)],
+                    prefs.terminal_contrast,
+                    theme,
+                    |v, p| p.terminal_contrast = v,
+                ),
+                &theme,
+            )
+            .into_any_element(),
+        ];
         let cursors = [("Automatic", ""), ("Block", "block"), ("Line", "beam"), ("Underline", "underline")];
         let cursor = cursors.iter().find(|(_, name)| *name == prefs.terminal_cursor).map_or("", |(_, name)| *name);
         let uses = [
@@ -466,6 +503,27 @@ impl Workspace {
                 "Cursor",
                 Some("Automatic is what the program asks for".into()),
                 choices("terminal-cursor", &cursors, cursor, theme, |v, p| p.terminal_cursor = v.to_owned()),
+                &theme,
+            )
+            .into_any_element(),
+            ui::setting(
+                "How thick",
+                Some("A line, and one under the letter".into()),
+                choices(
+                    "terminal-cursor-width",
+                    &[("Thin", 1.), ("Default", 1.5), ("Thick", 3.)],
+                    prefs.terminal_cursor_width,
+                    theme,
+                    |v, p| p.terminal_cursor_width = v,
+                ),
+                &theme,
+            )
+            .into_any_element(),
+            ui::setting(
+                "It glides",
+                None,
+                ui::toggle("terminal-smooth", prefs.terminal_smooth, &theme)
+                    .on_click(|_, _, cx| Prefs::change(cx, |p| p.terminal_smooth = !p.terminal_smooth)),
                 &theme,
             )
             .into_any_element(),
@@ -555,30 +613,13 @@ impl Workspace {
             .child(div().h(px(14.)))
             .child(ui::card(starts, &theme))
             .child(div().h(px(14.)))
+            .child(ui::card(letters, &theme))
+            .child(div().h(px(14.)))
             .child(ui::card(uses, &theme))
     }
 
     fn render_general(&self, theme: Theme, cx: &Context<Self>) -> gpui::Div {
         let prefs = cx.global::<Prefs>().clone();
-        let appearance = [("System", Appearance::System), ("Dark", Appearance::Dark), ("Light", Appearance::Light)];
-        let sizes = [("Small", 13.), ("Default", 14.), ("Large", 16.)];
-        let looks = [
-            ui::setting(
-                "Appearance",
-                None,
-                choices("appearance", &appearance, prefs.appearance, theme, |v, p| p.appearance = v),
-                &theme,
-            )
-            .into_any_element(),
-            ui::setting("Colour", None, self.render_accents(theme, cx), &theme).into_any_element(),
-            ui::setting(
-                "Text size",
-                None,
-                choices("size", &sizes, prefs.text_size, theme, |v, p| p.text_size = v),
-                &theme,
-            )
-            .into_any_element(),
-        ];
         let writing = [
             ui::setting(
                 "Send messages with",
@@ -741,8 +782,6 @@ impl Workspace {
         )
         .into_any_element()];
         ui::page("General", &theme)
-            .child(ui::card(looks, &theme))
-            .child(div().h(px(14.)))
             .child(ui::card(writing, &theme))
             .child(div().h(px(14.)))
             .child(ui::card(notices, &theme))
@@ -1162,7 +1201,7 @@ impl Workspace {
         page
     }
 
-    fn render_accents(&self, theme: Theme, cx: &Context<Self>) -> gpui::Div {
+    pub fn render_accents(&self, theme: Theme, cx: &Context<Self>) -> gpui::Div {
         let chosen = cx.global::<Prefs>().accent;
         div().flex().gap(px(6.)).children(ACCENTS.iter().enumerate().map(|(ix, (name, ..))| {
             let color = Theme::accent_of(ix, theme.dark);

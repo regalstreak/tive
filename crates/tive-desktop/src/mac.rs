@@ -22,7 +22,7 @@ use objc2_app_kit::{
     NSHapticFeedbackPerformer, NSImage, NSImageView, NSPasteboard, NSScrollView, NSScroller,
     NSStandardKeyBindingResponding, NSTextDelegate, NSTextField, NSTextInputClient, NSTextView, NSTextViewDelegate,
     NSView, NSVisualEffectBlendingMode, NSVisualEffectMaterial, NSVisualEffectState, NSVisualEffectView,
-    NSWindowOrderingMode,
+    NSWindowOrderingMode, NSWorkspace,
 };
 use objc2_foundation::{NSData, NSNotification, NSObject, NSPoint, NSRange, NSRect, NSSize, NSString};
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
@@ -1151,13 +1151,32 @@ pub fn tick() {
     );
 }
 
-/// Makes the app follow the system, or stay dark or light.
+/// The window is glass, and there is a Dock.
+pub const HAS_GLASS: bool = true;
+
+/// What the user asked of the whole system.
+pub fn wants_contrast() -> bool {
+    NSWorkspace::sharedWorkspace().accessibilityDisplayShouldIncreaseContrast()
+}
+
+pub fn wants_stillness() -> bool {
+    NSWorkspace::sharedWorkspace().accessibilityDisplayShouldReduceMotion()
+}
+
+/// In the Dock while the app runs; the one it came with if none.
+pub fn set_icon(png: Option<&[u8]>) {
+    let image = png.and_then(|png| NSImage::initWithData(NSImage::alloc(), &NSData::with_bytes(png)));
+    // SAFETY: On the main thread, and nothing means the usual one.
+    unsafe { NSApplication::sharedApplication(main_thread()).setApplicationIconImage(image.as_deref()) };
+}
+
 /// The number on the icon in the Dock; none for zero.
 pub fn badge(count: usize) {
     let label = (count > 0).then(|| NSString::from_str(&count.to_string()));
     NSApplication::sharedApplication(main_thread()).dockTile().setBadgeLabel(label.as_deref());
 }
 
+/// Makes the app follow the system, or stay dark or light.
 pub fn set_appearance(dark: Option<bool>) {
     let name = dark.map(|dark| if dark { "NSAppearanceNameDarkAqua" } else { "NSAppearanceNameAqua" });
     let appearance = name.and_then(|name| NSAppearance::appearanceNamed(&NSString::from_str(name)));
