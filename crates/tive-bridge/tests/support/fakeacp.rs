@@ -36,6 +36,11 @@ struct Chat {
 }
 
 fn main() {
+    // For whoever looks at what goes on without its agent.
+    if std::env::args().any(|arg| arg == "serve") {
+        println!("serving");
+        return std::thread::sleep(std::time::Duration::from_secs(60));
+    }
     if std::env::args().any(|arg| arg == "linger") {
         return std::thread::sleep(std::time::Duration::from_secs(3));
     }

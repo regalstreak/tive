@@ -108,14 +108,52 @@ pub async fn show(mut bridge: Bridge, words: Words, out: &Out) -> anyhow::Result
 /// `tive open FILE [--with PLUGIN]`: beside the chat, in what shows such files.
 pub async fn open(mut bridge: Bridge, mut words: Words, out: &Out) -> anyhow::Result<()> {
     let with = words.option("--with")?;
-    let wanted = words.next("which file")?;
+    let wanted = words.next("which file, folder or address")?;
     words.nothing_left("open")?;
+    if tive_proto::address::of(&wanted).is_some() {
+        let opened = bridge.ask("browser", json!({"action": "open", "address": wanted})).await?["answer"].take();
+        out.value(&json!({"address": wanted, "shown": "browser"}));
+        out.line(plain(opened["address"].as_str().unwrap_or(&wanted)));
+        return Ok(());
+    }
     let path = std::path::absolute(&wanted)?;
     ensure!(path.exists(), "no file {wanted}");
+    // For a person it is the project they want to work in; an agent has one, and shows what is in it.
+    if path.is_dir() && with.is_none() && !super::far::is_agent() {
+        return open_folder(bridge, &path, out).await;
+    }
     let shown = bridge.ask("open_file", json!({"path": path, "with": with, "show": true})).await?;
     let shown_with = shown["with"].as_str().unwrap_or("tive").to_owned();
     out.value(&json!({"path": path, "shown": shown_with}));
     out.line(format!("Shown with {shown_with}"));
+    Ok(())
+}
+
+/// The app with a new chat in that folder. It is started if it is not there.
+async fn open_folder(mut bridge: Bridge, folder: &std::path::Path, out: &Out) -> anyhow::Result<()> {
+    let folder = crate::config::real(folder)?;
+    let started = Instant::now();
+    let mut is_starting = false;
+    loop {
+        let why = match bridge.ask("folder_open", json!({"path": folder})).await {
+            Ok(_) => break,
+            Err(why) => why,
+        };
+        let is_away = crate::failure::code_for(&why) == Code::Away;
+        if !is_away || started.elapsed() > Duration::from_secs(20) {
+            return Err(why);
+        }
+        if !std::mem::replace(&mut is_starting, true) {
+            // Only a Mac knows an app by its name.
+            let ran = std::process::Command::new("/usr/bin/open").args(["-a", "Tive"]).output();
+            if !cfg!(target_os = "macos") || !ran.is_ok_and(|ran| ran.status.success()) {
+                return Err(why);
+            }
+        }
+        tokio::time::sleep(Duration::from_millis(400)).await;
+    }
+    out.value(&json!({"path": folder, "shown": "app"}));
+    out.line(format!("Opened {}", folder.display()));
     Ok(())
 }
 

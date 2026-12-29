@@ -55,6 +55,7 @@ impl State {
                 Ok(wire)
             }
             "device_ask" => self.ask_device(command),
+            "folder_open" => self.open_folder(command),
             "guests" | "guest_add" | "guest_remove" => self.guest_command(conn, &kind, command),
             _ => return false,
         };
@@ -110,6 +111,21 @@ impl State {
     }
 
     /// Asks one device to show a block, to open a file or an address, or to tell the user something.
+    /// Has the app in front begin a new chat in a folder.
+    fn open_folder(&mut self, command: &Value) -> Result<Value, String> {
+        let folder =
+            string(command, "path").filter(|path| std::path::Path::new(path).is_dir()).ok_or("no such folder")?;
+        let apps = self.connections.iter().filter(|(_, one)| {
+            let can = |who: &Who| who.kind == "computer" && who.can.iter().any(|can| can == "do:open");
+            one.local && one.guest.is_none() && one.who.as_ref().is_some_and(can)
+        });
+        let front = apps.max_by_key(|(conn, one)| (one.app, **conn)).map(|(conn, _)| *conn);
+        // In the words of what is away; see `failure.rs`.
+        let front = front.ok_or("cannot reach the app; is it open?")?;
+        self.send(front, &json!({"type": "device_asked", "do": "open", "folder": folder}));
+        Ok(json!({"type": "folder_opened", "path": folder}))
+    }
+
     fn ask_device(&mut self, command: &Value) -> Result<Value, String> {
         let does = text_of(command, "do");
         if !DOES.contains(&does) {

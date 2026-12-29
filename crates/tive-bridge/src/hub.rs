@@ -17,6 +17,7 @@ mod kept;
 mod kinds;
 mod kit;
 mod layouts;
+mod left;
 mod looks;
 mod notice;
 mod programs;
@@ -140,6 +141,14 @@ pub enum Msg {
     Holding(crate::held::Link, Vec<Value>),
     /// What a terminal followed is over, and how.
     FollowedEnded(String, String),
+    /// What a chat left running, seen after a turn.
+    LeftRunning {
+        sid: String,
+        found: Vec<crate::left::Left>,
+    },
+    LookAtLeft,
+    /// The terminals of those that have ended.
+    LeftEnded(Vec<String>),
     /// The time to bring back a closed terminal is over.
     ClosedOver,
     Agent {
@@ -742,6 +751,7 @@ struct State {
     secrets: secrets::Secrets,
     attention: attention::Attention,
     accounts: accounts::Accounts,
+    left: left::LeftRunning,
     triggers: triggers::Triggers,
     /// Pages of projects, for the browser.
     sites: crate::site::Sites,
@@ -882,6 +892,7 @@ pub async fn run(config: Config) -> anyhow::Result<()> {
         secrets: secrets::Secrets::default(),
         attention: attention::Attention::default(),
         accounts: accounts::Accounts::load(&config.state_dir),
+        left: left::LeftRunning::load(config.state_dir.join("left.json")),
         triggers: triggers::Triggers::load(config.state_dir.join("triggers.json")),
         pages: crate::pages::Pages::new(&config.state_dir, hub.clone()),
         sites: crate::site::Sites::load(&config.state_dir),
@@ -918,6 +929,7 @@ pub async fn run(config: Config) -> anyhow::Result<()> {
     };
     state.watch_later();
     state.watch_pulls();
+    state.watch_left();
     if state.lock.held {
         state.go_on(held);
     }
@@ -1107,6 +1119,9 @@ impl State {
             }
             Msg::Held(None) => self.holder_lost(),
             Msg::ClosedOver => self.shells.end_closed(),
+            Msg::LeftRunning { sid, found } => self.left_running(&sid, found),
+            Msg::LookAtLeft => self.look_at_left(),
+            Msg::LeftEnded(gone) => self.left_ended(&gone),
             Msg::FollowedEnded(id, how) => {
                 let frames = self.shells.finish(&id, &how);
                 self.send_all(frames);
@@ -2354,7 +2369,8 @@ impl State {
     }
 
     fn save_terminals(&self) {
-        self.shells.save(|id| self.sessions.values().any(|s| s.tasks.values().any(|shown| shown == id)));
+        let follows = |id: &str| self.sessions.values().any(|s| s.tasks.values().any(|shown| shown == id));
+        self.shells.save(|id| follows(id) || self.left.shows(id));
     }
 
     /// They end with the agent that started them.
@@ -2530,6 +2546,7 @@ impl State {
     }
 
     fn turn_ended(&mut self, sid: &str) {
+        self.look_for_left(sid);
         let Some(session) = self.sessions.get_mut(sid) else { return };
         let (hub, sid, cwd, began) = (self.hub.clone(), sid.to_owned(), session.cwd.clone(), session.began.take());
         let at = session.began_at;
@@ -4295,6 +4312,7 @@ impl State {
                     // follows there is ended by the agent, and does not come back.
                     "terminal_close"
                         if command["undo"] == true
+                            && !self.left.shows(terminal)
                             && !self.sessions.values().any(|s| s.tasks.values().any(|shown| shown == terminal)) =>
                     {
                         let Some(name) = self.shells.put_away(terminal) else { return };
@@ -4321,6 +4339,7 @@ impl State {
                                 }
                             }
                         }
+                        self.end_left(terminal);
                         if self.shells.close(terminal) {
                             self.terminals_changed();
                         }

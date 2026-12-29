@@ -1041,3 +1041,59 @@ done
     assert_eq!(ask(&mut app, &sid, "and now"), usual);
     std::fs::remove_dir_all(folder).ok();
 }
+
+#[cfg(unix)]
+#[test]
+fn what_an_agent_leaves_running_gets_a_terminal_that_ends_it() {
+    use std::os::unix::fs::PermissionsExt as _;
+    let folder = std::env::temp_dir().join(format!("tive-left-{}", uuid::Uuid::new_v4()));
+    std::fs::create_dir_all(&folder).unwrap();
+    // Not a program of the system, whose environment a Mac hides, nor one with the name of ours.
+    let server = folder.join("webserver");
+    std::fs::copy(env!("CARGO_BIN_EXE_fakeacp"), &server).unwrap();
+    let claude = folder.join("claude");
+    let script = format!(
+        r#"#!/bin/sh
+while read -r line; do
+  id=$(echo "$line" | sed -n 's/.*"request_id":"\([^"]*\)".*/\1/p')
+  case "$line" in
+    *control_request*) echo "{{\"type\":\"control_response\",\"response\":{{\"subtype\":\"success\",\"request_id\":\"$id\",\"response\":{{}}}}}}" ;;
+    *) sh -c '"{server}" serve > "{folder}/out.log" 2>&1 & echo $! > "{folder}/pid"'
+       echo "{{\"type\":\"result\",\"subtype\":\"success\",\"result\":\"started\"}}" ;;
+  esac
+done
+"#,
+        server = server.display(),
+        folder = folder.display()
+    );
+    std::fs::write(&claude, script).unwrap();
+    std::fs::set_permissions(&claude, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let bridge = Bridge::start_with(vec![("TIVE_CLAUDE_BIN".into(), claude.to_string_lossy().into_owned())]);
+    let mut app = bridge.connect();
+    let sid = new_chat(&mut app, json!({"agent": "claude"}));
+    ask(&mut app, &sid, "start the server");
+    let shown = |f: &Value| -> Option<Value> {
+        let all = f["terminals"].as_array()?;
+        all.iter().find(|one| text(one, "name").contains("webserver")).cloned()
+    };
+    let frame = app.wait(0, "its terminal", |f| shown(f).is_some());
+    let terminal = shown(&frame).unwrap();
+    assert_eq!((&terminal["job"]["by"], &terminal["job"]["has_ended"]), (&json!(sid), &json!(false)));
+    let from = app.mark();
+    app.send(json!({"type": "terminal_view", "terminal": terminal["id"]}));
+    let said = app.wait(from, "what it printed", |f| f["type"] == "terminal_output" && f["terminal"] == terminal["id"]);
+    use base64::Engine as _;
+    let bytes = base64::prelude::BASE64_STANDARD.decode(text(&said, "data")).unwrap();
+    assert!(String::from_utf8_lossy(&bytes).contains("serving"));
+    // Closing it is how one ends the server.
+    let pid = std::fs::read_to_string(folder.join("pid")).unwrap();
+    let is_there = || std::process::Command::new("kill").args(["-0", pid.trim()]).output().unwrap().status.success();
+    assert!(is_there());
+    app.send(json!({"type": "terminal_close", "terminal": terminal["id"], "undo": true}));
+    let until = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    while is_there() {
+        assert!(std::time::Instant::now() < until, "it still runs");
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    }
+    std::fs::remove_dir_all(folder).ok();
+}

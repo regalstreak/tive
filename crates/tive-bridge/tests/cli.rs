@@ -425,3 +425,20 @@ fn a_guest_sees_its_project_and_acts_only_if_it_may() {
     assert_ne!(tive_in(&bridge, &project, &sid, &["guest", "add", "Friend", "--project"]).0, 0);
     assert_eq!(std::fs::read_to_string(bridge.dir.join("state/guests.json")).unwrap(), before);
 }
+
+#[test]
+fn a_folder_is_opened_in_the_app_and_says_so_if_there_is_none() {
+    let (bridge, project) = ready();
+    let folder = std::fs::canonicalize(&project).unwrap();
+    let mut app = bridge.connect();
+    let from = app.mark();
+    app.send(json!({"type": "folder_open", "path": folder, "id": "1"}));
+    assert_eq!(app.wait_type(from, "error")["code"], "away", "nobody is there to show it");
+    app.send(json!({"type": "introduce", "device": "mac", "name": "Mac", "kind": "computer", "version": "1", "can": ["do:open"]}));
+    let from = app.mark();
+    let (code, said, why) = tive(&bridge, &project, &["open", "."]);
+    assert!(code == 0 && said.contains("Opened"), "{said} {why}");
+    let asked = app.wait_type(from, "device_asked");
+    let told = std::fs::canonicalize(text(&asked, "folder")).unwrap();
+    assert_eq!((text(&asked, "do"), told), ("open", folder));
+}

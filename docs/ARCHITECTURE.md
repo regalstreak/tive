@@ -716,6 +716,10 @@ Codex says what still runs once a turn is over (`thread/backgroundTerminals/list
 on telling what it prints, which the bridge writes to `tasks/` and follows in the same way.
 pi has no such commands of its own; `tive run` is what it is told to use.
 
+What an agent started with `&` and left running (`left.rs`) is looked for after each turn: programs with the mark of the
+chat in their environment (`TIVE_CHAT`) that lost their parent. Each gets a terminal as well, which follows the file it
+writes to, if there is one; closing it ends the program. Not on Windows, nor for OpenCode, whose one process has no mark.
+
 ## 5h. Copies of a project (`worktrees.rs`)
 
 A copy is a git worktree on a branch of its own. On a Mac it starts with what was built

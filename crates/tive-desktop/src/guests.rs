@@ -198,6 +198,11 @@ impl Workspace {
                 let anchor = self.blocks.layout.tab().blocks().first().cloned().unwrap_or_default();
                 self.open_page_beside(&anchor, &text("address"), window, cx);
             }
+            "open" if frame["folder"].is_string() => {
+                self.new_chat(Some(text("folder")), window, cx);
+                window.activate_window();
+                cx.activate(true);
+            }
             "open" => self.open_path(&text("path"), window, cx),
             "show" => {
                 let id = text("block");

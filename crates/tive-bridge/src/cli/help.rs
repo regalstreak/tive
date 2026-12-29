@@ -72,8 +72,8 @@ pub const COMMANDS: &[Command] = &[
     Command {
         tool: "open",
         group: "Files for the user",
-        about: "Shows the user a file beside the chat.",
-        usage: &["open FILE [--with PLUGIN]"],
+        about: "Shows the user a file beside the chat, an address in the browser, or a folder as a project.",
+        usage: &["open FILE [--with PLUGIN]", "open ADDRESS", "open FOLDER"],
         example: "tive open docs/index.html",
         more: &["A file opens in whatever shows such files, a page of the project in the browser."],
         actions: &[],
