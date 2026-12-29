@@ -10,6 +10,7 @@ The agents you use talk to their own services; that is between you and them, and
 | `tive.310898.xyz` (push) | An agent is done or needs you, and a phone with notifications is paired | A message sealed with a key that only your phone has. Google passes it on (`fcm.googleapis.com`) | Turn off notifications on the phone, or name your own in `TIVE_PUSH_URL` |
 | Another computer, through your own `ssh` | You add one by its address, or name it in a `tive` command | What `ssh` sends, as you, and in it all that goes between the two | Remove it from the list of computers |
 | `cdn.agentclientprotocol.com` | You open “Add an agent” | A request for the public list of agents | Do not open it |
+| The websites of agents (`code.claude.com`, `developers.openai.com`, `opencode.ai`, `pi.dev`) | You click “How to get it” on the first page | They open in your browser | Do not click it |
 | `huggingface.co` | You choose a dictation model that runs on your computer | A request for the file | Choose another, or `TIVE_MODELS_URL` |
 | `generativelanguage.googleapis.com`, `openrouter.ai` | You dictate, after you chose such a model and gave your key | What you said, as sound | Choose a model that runs on your computer |
 | GitHub, through your own `gh` | You look at a pull request or at issues, or watch one | What `gh` asks for, as you | Do not use them |

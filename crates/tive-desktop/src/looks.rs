@@ -232,7 +232,7 @@ impl Workspace {
             .child(step("more", "plus", 1.))
     }
 
-    fn render_languages(&self, theme: Theme, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+    pub fn render_languages(&self, theme: Theme, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let now = cx.global::<Prefs>().language.clone();
         let choose = |name: String, cx: &mut App| {
             Prefs::change(cx, |prefs| prefs.language = if name == "English" { String::new() } else { name });

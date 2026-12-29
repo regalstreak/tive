@@ -327,17 +327,34 @@ fn whole(prefs: &Prefs, key_file: &str) -> String {
 
 /// What would change, before anything does.
 #[derive(Default, Debug, PartialEq)]
-struct Coming {
-    settings: Vec<String>,
+pub struct Coming {
+    pub settings: Vec<String>,
     keys: Vec<(&'static str, String)>,
-    file: String,
+    pub file: String,
+    /// Colors: what to call them, and a theme of Ghostty.
+    pub look: Option<(String, String)>,
+    /// Those that are known by a name, for the dark (true), the light, or whichever they are.
+    pub themes: Vec<(Option<bool>, String)>,
     /// Lines that mean nothing here.
-    skipped: usize,
+    pub skipped: usize,
 }
 
 impl Coming {
+    /// How much it is, in words.
+    pub fn sum(&self) -> String {
+        let keys = self.keys.len() + KeyFile::read(&self.file).lines.len();
+        let count = |count: usize, one: &str, many: &str| match count {
+            0 => None,
+            1 => Some(format!("1 {one}")),
+            count => Some(format!("{count} {many}")),
+        };
+        let colors = (self.look.is_some() || !self.themes.is_empty()).then(|| "colours".to_owned());
+        let parts = [count(self.settings.len(), "setting", "settings"), count(keys, "key", "keys"), colors];
+        parts.into_iter().flatten().collect::<Vec<_>>().join(", ")
+    }
+
     /// What someone should see before they take it.
-    fn careful(&self) -> Vec<String> {
+    pub fn careful(&self) -> Vec<String> {
         let file = KeyFile::read(&self.file);
         let acts = |line: &&key_file::Line| {
             line.action().is_some_and(|action| {
@@ -356,12 +373,16 @@ impl Coming {
         of_keys.chain(of_settings.cloned()).collect()
     }
 
-    fn is_empty(&self) -> bool {
-        self.settings.is_empty() && self.keys.is_empty() && KeyFile::read(&self.file).lines.is_empty()
+    pub fn is_empty(&self) -> bool {
+        self.look.is_none()
+            && self.themes.is_empty()
+            && self.settings.is_empty()
+            && self.keys.is_empty()
+            && KeyFile::read(&self.file).lines.is_empty()
     }
 }
 
-fn coming(text: &str) -> Coming {
+pub fn coming(text: &str) -> Coming {
     match () {
         () if text.contains(SETTINGS_PART) => of_tive(text),
         () if text.lines().any(|line| {
@@ -407,7 +428,9 @@ fn of_tive(text: &str) -> Coming {
 }
 
 fn of_ghostty(text: &str) -> Coming {
-    let mut coming = Coming::default();
+    let look =
+        tive_core::look::Look::read("Ghostty", text).ok().map(|look| ("From Ghostty".to_owned(), look.written()));
+    let mut coming = Coming { look, ..Coming::default() };
     for line in text.lines().map(str::trim).filter(|line| !line.is_empty() && !line.starts_with('#')) {
         let Some((key, value)) = line.split_once('=').map(|(key, value)| (key.trim(), value.trim().trim_matches('"')))
         else {
@@ -416,6 +439,18 @@ fn of_ghostty(text: &str) -> Coming {
         };
         let on = if value == "true" { "on" } else { "off" };
         let taken = match key {
+            // `dark:One,light:Two`, or one for both.
+            "theme" => {
+                let themes = value.split(',').map(str::trim).filter(|one| !one.is_empty());
+                coming.themes.extend(themes.map(|one| match one.split_once(':') {
+                    Some(("dark", name)) => (Some(true), name.to_owned()),
+                    Some(("light", name)) => (Some(false), name.to_owned()),
+                    _ => (None, one.to_owned()),
+                }));
+                continue;
+            }
+            // Read above, all of them together.
+            "palette" | "background" | "foreground" | "cursor-color" | "selection-background" => continue,
             "font-family" if !value.is_empty() => Some(format!("terminal-font = {value}")),
             // Ours are told as what they are more than usual.
             "font-size" => value.parse::<f64>().ok().map(|size| format!("terminal-larger = {}", size - 12.)),
@@ -535,6 +570,7 @@ fn of_tmux(text: &str) -> Coming {
 
 /// Adds it to what is there: nothing that was there before is lost.
 fn take(coming: &Coming, cx: &mut App) -> std::io::Result<()> {
+    let fonts = cx.text_system().all_font_names();
     if !KeyFile::read(&coming.file).lines.is_empty() {
         let path = key_file::path();
         let before = std::fs::read_to_string(&path).unwrap_or_default();
@@ -546,7 +582,15 @@ fn take(coming: &Coming, cx: &mut App) -> std::io::Result<()> {
         std::fs::write(&path, format!("{before}{end}\n[keys]\n# Brought over\n{}", coming.file))?;
     }
     for line in &coming.settings {
-        set(line, cx).ok();
+        // One that is not on this computer would leave the terminal with whatever stands in.
+        match line.strip_prefix("terminal-font = ") {
+            Some(font) => {
+                if let Some(font) = crate::bringing::known_font(font, &fonts) {
+                    set(&format!("terminal-font {font}"), cx).ok();
+                }
+            }
+            None => drop(set(line, cx)),
+        }
     }
     Prefs::change(cx, |prefs| prefs.keys.extend(coming.keys.iter().map(|(id, keys)| ((*id).to_owned(), keys.clone()))));
     keys::apply(cx);
@@ -581,6 +625,21 @@ impl Workspace {
         .detach();
     }
 
+    pub fn take_setup(&mut self, coming: &Coming, cx: &mut Context<Self>) {
+        // The bridge has the colors, for all devices.
+        if let Some((name, text)) = &coming.look {
+            self.request(json!({"type": "look_import", "name": format!("{name}.conf"), "text": text}), cx);
+        }
+        for (dark, name) in &coming.themes {
+            self.request(json!({"type": "look_use", "name": name, "dark": dark}), cx);
+        }
+        let said = match take(coming, cx) {
+            Ok(()) => "Brought over".to_owned(),
+            Err(error) => format!("Could not bring it over: {error}"),
+        };
+        self.show_toast(said, cx);
+    }
+
     pub fn choose_setup(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let options =
             PathPromptOptions { files: true, directories: false, multiple: false, prompt: Some("Bring over".into()) };
@@ -594,12 +653,11 @@ impl Workspace {
     }
 
     pub fn bring_setup(&mut self, path: &Path, window: &mut Window, cx: &mut Context<Self>) {
-        let coming = std::fs::read_to_string(path).map(|text| coming(&text)).unwrap_or_default();
+        let coming = crate::bringing::read(path);
         if coming.is_empty() {
             return self.show_toast("There is nothing in it that Tive could use".into(), cx);
         }
-        let keys = coming.keys.len() + KeyFile::read(&coming.file).lines.len();
-        let mut detail = format!("{} settings and {keys} keys.", coming.settings.len());
+        let mut detail = format!("{}.", coming.sum());
         if coming.skipped > 0 {
             detail += &format!(" {} more mean nothing here.", coming.skipped);
         }
@@ -614,11 +672,7 @@ impl Workspace {
                 return;
             }
             this.update(cx, |this, cx| {
-                let said = match take(&coming, cx) {
-                    Ok(()) => "Brought over".to_owned(),
-                    Err(error) => format!("Could not bring it over: {error}"),
-                };
-                this.show_toast(said, cx);
+                this.take_setup(&coming, cx);
             })
             .ok();
         })

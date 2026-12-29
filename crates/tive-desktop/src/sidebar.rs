@@ -463,7 +463,7 @@ impl Workspace {
             self.filter = None;
         }
         let (rows, height) = self.placed_rows(cx);
-        let in_block = self.has_list_block();
+        let in_block = self.page == Page::Chat && self.has_list_block();
         let at_right = cx.global::<Prefs>().sidebar_right;
         let searching = !self.search.read(cx).text().trim().is_empty();
         self.listed.update(&rows, searching);

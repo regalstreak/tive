@@ -245,6 +245,7 @@ const GROUPS: [(&str, &[&str]); 5] = [
             "commands",
             "sidebar",
             "list-block",
+            "welcome",
             "full-screen",
             "panel",
             "changes",
@@ -1298,7 +1299,7 @@ impl Workspace {
         let share = ui::setting(
             "Your setup",
             Some(
-                "Keys and settings, to take along or give away. Also brings over the config of Ghostty or tmux".into(),
+                "Keys and settings, to take along or give away. Also brings over those of Ghostty, iTerm, kitty and tmux".into(),
             ),
             div()
                 .flex()

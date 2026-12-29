@@ -281,7 +281,6 @@
  "Keep a tab when its last block is closed": "Einen Tab behalten, wenn sein letzter Block geschlossen wird",
  "Keep an eye on it": "Im Auge behalten",
  "Keep blocks even": "Blöcke gleich groß halten",
- "Keys and settings, to take along or give away. Also brings over the config of Ghostty or tmux": "Tasten und Einstellungen, zum Mitnehmen oder Weitergeben. Übernimmt auch die von Ghostty oder tmux",
  "Keys in a file": "Tasten in einer Datei",
  "Language": "Sprache",
  "Large": "Groß",
@@ -715,5 +714,19 @@
  "Archive": "Archivieren",
  "Unarchive": "Aus dem Archiv holen",
  "Plugins": "Plugins",
- "15 s": "15 s"
+ "15 s": "15 s",
+ "Keys and settings, to take along or give away. Also brings over those of Ghostty, iTerm, kitty and tmux": "Tasten und Einstellungen, zum Mitnehmen oder Weitergeben. Übernimmt auch die von Ghostty, iTerm, kitty und tmux",
+ "Brought over": "Übernommen",
+ "Set Tive up": "Tive einrichten",
+ "Welcome to Tive": "Willkommen bei Tive",
+ "All of this can be changed later, in the settings": "All das lässt sich später in den Einstellungen ändern",
+ "Your agents": "Deine Agenten",
+ "From your other terminals": "Aus deinen anderen Terminals",
+ "How it looks": "Wie es aussieht",
+ "Your phone and other computers": "Dein Telefon und andere Computer",
+ "They connect by a code, whenever you like": "Sie verbinden sich mit einem Code, wann immer du willst",
+ "Ready, with the sign-in it has": "Bereit, mit seiner Anmeldung",
+ "Not signed in. Run in a terminal": "Nicht angemeldet. Führe in einem Terminal aus",
+ "Not on this computer": "Nicht auf diesem Computer",
+ "How to get it": "So bekommst du ihn"
 }

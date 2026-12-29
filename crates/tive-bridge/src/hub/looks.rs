@@ -73,7 +73,9 @@ impl State {
                     if look.is_none() && !name.is_empty() {
                         error("there is no such theme")
                     } else {
-                        return hub.send(Msg::Look { dark: command["dark"] == true, look: look.map(Box::new) });
+                        // For whichever it is made, unless someone says for which.
+                        let dark = command["dark"].as_bool().or_else(|| Some(look.as_ref()?.is_dark()));
+                        return hub.send(Msg::Look { dark: dark == Some(true), look: look.map(Box::new) });
                     }
                 }
                 "look_import" => match import(&own, text_of(&command, "name"), text_of(&command, "text")) {

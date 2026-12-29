@@ -36,6 +36,8 @@ pub struct Prefs {
     /// Which of `theme::ACCENTS`.
     pub accent: usize,
     pub text_size: f32,
+    /// It was started before.
+    pub welcomed: bool,
     /// What the app speaks; empty is English.
     pub language: String,
     pub notifications: bool,
@@ -158,6 +160,7 @@ impl Default for Prefs {
             appearance: Appearance::Dark,
             accent: 0,
             text_size: 14.,
+            welcomed: false,
             language: String::new(),
             notifications: true,
             sound_needs: String::new(),
@@ -235,7 +238,10 @@ pub fn path() -> PathBuf {
 impl Prefs {
     pub fn load() -> Self {
         let stored = std::fs::read(path()).unwrap_or_default();
-        serde_json::from_slice(&stored).unwrap_or_default()
+        let mut prefs: Self = serde_json::from_slice(&stored).unwrap_or_default();
+        // Whoever had Tive before there was a welcome needs none.
+        prefs.welcomed |= !stored.is_empty() && !String::from_utf8_lossy(&stored).contains("\"welcomed\"");
+        prefs
     }
 
     pub fn change(cx: &mut App, change: impl FnOnce(&mut Self)) {

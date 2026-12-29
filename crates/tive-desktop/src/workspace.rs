@@ -77,6 +77,7 @@ pub enum Page {
     Schedules,
     Agents,
     Settings,
+    Welcome,
 }
 
 pub struct Attachment {
@@ -203,6 +204,8 @@ pub struct Workspace {
     pub mode: Option<String>,
     /// All tabs are shown, small, and which of them would be opened.
     pub overview: Option<usize>,
+    /// What the first start offers to bring over.
+    pub offers: Vec<crate::first::Offer>,
     /// What hides, but shows as long as the mouse is there.
     pub peeks: Option<crate::tabs::Peek>,
     /// How far two fingers went apart, or to the side, since they were put down.
@@ -415,6 +418,7 @@ impl Workspace {
             recording: None,
             mode: None,
             overview: None,
+            offers: Vec::new(),
             peeks: None,
             pinched: 0.,
             swiped: 0.,
@@ -465,6 +469,10 @@ impl Workspace {
         this.blocks.restore(cx.global::<Prefs>().blocks.clone(), this.active);
         if this.is_first_start() {
             this.install_bridge(window, cx);
+        }
+        if this.is_first && !cx.global::<Prefs>().welcomed {
+            Prefs::change(cx, |prefs| prefs.welcomed = true);
+            this.show_welcome(window, cx);
         }
         if this.is_first && std::env::var_os("TIVE_BACKGROUND").is_none() {
             this.says_when_used(window, cx);
@@ -1820,6 +1828,7 @@ impl Workspace {
             .on_action(cx.listener(|this, _: &TogglePanel, window, cx| this.toggle_panel(window, cx)))
             .on_action(cx.listener(|this, told: &crate::actions::Told, window, cx| this.do_told(told, window, cx)))
             .on_action(cx.listener(|this, _: &SeeAllTabs, window, cx| this.toggle_overview(window, cx)))
+            .on_action(cx.listener(|this, _: &keys::Welcome, window, cx| this.show_welcome(window, cx)))
             .on_action(|_: &FullScreen, window, _| window.toggle_fullscreen())
             .on_action(cx.listener(|this, _: &ChatMenu, window, cx| this.show_chat_menu(window, cx)))
             .on_action(cx.listener(|this, _: &TabMenu, window, cx| this.show_tab_menu(window, cx)))
@@ -2116,6 +2125,7 @@ impl Render for Workspace {
             Page::Settings => self.render_settings(theme, window, cx).into_any_element(),
             Page::Schedules => self.render_schedules(theme, cx).into_any_element(),
             Page::Agents => self.render_roster(theme, cx),
+            Page::Welcome => self.render_welcome(theme, cx),
         };
         let toast = self.toast.as_ref().map(|(_, text)| {
             let act = self.toast_act.clone();
