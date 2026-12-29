@@ -14,7 +14,8 @@ use support::{Bridge, Client, text};
 
 /// Not text, and more than is shown.
 const SOUND: [u8; 3_000_000] = [0xff; 3_000_000];
-const VALUE: &str = "sk-test/4242+plum&quince";
+/// Part of it is looked for everywhere, so it is no word that a program has in it, as the names of colours are.
+const VALUE: &str = "sk-test/4242+plumtree&quince";
 
 /// Says what it was asked, in all the ways a careless server might.
 fn server() -> (String, mpsc::Receiver<String>) {
@@ -126,7 +127,7 @@ fn an_agent_uses_a_secret_that_nobody_can_read_anywhere() {
     assert_eq!(code, 0, "{said}");
     let head = asked.recv().unwrap();
     assert!(head.to_lowercase().contains(&format!("authorization: bearer {VALUE}").to_lowercase()), "{head}");
-    assert!(said.contains("‹KEY›") && !said.contains(VALUE) && !said.contains("plum"), "{said}");
+    assert!(said.contains("‹KEY›") && !said.contains(VALUE) && !said.contains("plumtree"), "{said}");
     let sound = bench.bridge.project("a").join("a.mp3");
     let words = ["secret", "request", "KEY", &format!("http://{host}/sound"), "--output", "a.mp3"];
     let (code, said) = bench.tive(&words).join().unwrap();
@@ -135,21 +136,21 @@ fn an_agent_uses_a_secret_that_nobody_can_read_anywhere() {
     asked.recv().unwrap();
     // The next address is not gone to, and says nothing either.
     let (_, said) = bench.tive(&["secret", "request", "KEY", &format!("http://{host}/away"), "--json"]).join().unwrap();
-    assert!(said.contains("302") && said.contains("‹KEY›") && !said.contains("plum"), "{said}");
+    assert!(said.contains("302") && said.contains("‹KEY›") && !said.contains("plumtree"), "{said}");
     assert!(!said.to_lowercase().contains("cookie"), "{said}");
     // Nor does the bridge tell anyone, whatever it is asked, or write it down.
     for words in [&["secret", "list", "--json"][..], &["report"], &["logs", "--lines", "500"], &["api", "secrets"]] {
         let (_, said) = bench.tive(words).join().unwrap();
-        assert!(!said.contains("plum"), "{words:?}: {said}");
+        assert!(!said.contains("plumtree"), "{words:?}: {said}");
     }
     other.listen(std::time::Duration::from_millis(300));
     bench.app.listen(std::time::Duration::from_millis(100));
     for frame in other.frames.iter().chain(&bench.app.frames) {
-        assert!(!frame.to_string().contains("plum"), "{frame}");
+        assert!(!frame.to_string().contains("plumtree"), "{frame}");
     }
     #[cfg(unix)]
     bench.bridge.stop();
-    assert_eq!(holds(&bench.bridge.dir, b"plum"), None);
+    assert_eq!(holds(&bench.bridge.dir, b"plumtree"), None);
 }
 
 #[test]
@@ -211,5 +212,5 @@ fn a_no_is_a_no_and_what_is_typed_on_a_notice_is_no_message() {
     assert!(bench.app.messages(&sid).is_empty());
     // The value is not for the command line either, and is not said again.
     let (code, said) = bench.tive(&["secret", "ask", "KEY", VALUE, "--host", "api.example.com"]).join().unwrap();
-    assert!(code == 2 && !said.contains("plum"), "{code} {said}");
+    assert!(code == 2 && !said.contains("plumtree"), "{code} {said}");
 }
