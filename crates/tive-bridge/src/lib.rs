@@ -7,7 +7,6 @@
 mod added;
 mod agent;
 mod archive;
-#[cfg(unix)]
 mod attach;
 mod chats;
 pub mod cli;

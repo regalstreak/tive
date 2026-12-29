@@ -44,6 +44,17 @@ function sockPath(): string {
   return process.env.TIVECODE_LIVE_SOCK || path.join(os.homedir(), ".tivecode", "live.sock");
 }
 
+/** On Windows the file has the port of this computer where the bridge listens. */
+function reach(place: string): net.Socket {
+  if (process.platform !== "win32") return net.createConnection(place);
+  let port = 0;
+  try {
+    port = Number(fs.readFileSync(place, "utf8").trim());
+  } catch {}
+  // Nobody answers at port 1, which is tried again later like any other failure.
+  return net.createConnection({ host: "127.0.0.1", port: port > 0 && port < 65536 ? port : 1 });
+}
+
 function readToken(): string {
   if (process.env.TIVECODE_LIVE_TOKEN) return process.env.TIVECODE_LIVE_TOKEN;
   try {
@@ -210,7 +221,7 @@ export default function (pi: ExtensionAPI) {
     if (shuttingDown) return;
     if (sock && !sock.destroyed) return;
     const target = sockPath();
-    const s = net.createConnection(target);
+    const s = reach(target);
     sock = s;
     buf = "";
     s.on("connect", () => {

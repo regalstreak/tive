@@ -1,17 +1,15 @@
 //! Chats that run in a terminal. The test plays the pi extension.
-#![cfg(unix)]
 
 mod support;
 
 use std::io::{BufRead as _, BufReader, ErrorKind, Write as _};
-use std::os::unix::net::UnixStream;
 use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 use support::{Bridge, Client, LIVE_TOKEN, text};
 
 struct Terminal {
-    stream: BufReader<UnixStream>,
+    stream: BufReader<support::Local>,
     line: Vec<u8>,
     frames: Vec<Value>,
     closed: bool,
@@ -20,7 +18,7 @@ struct Terminal {
 
 impl Terminal {
     fn connect(bridge: &Bridge, attach: Value) -> Self {
-        let stream = UnixStream::connect(bridge.socket()).unwrap();
+        let stream = support::local(&bridge.socket()).unwrap();
         stream.set_read_timeout(Some(Duration::from_millis(20))).unwrap();
         let mut terminal =
             Self { stream: BufReader::new(stream), line: Vec::new(), frames: Vec::new(), closed: false, events: 0 };

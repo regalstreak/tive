@@ -2,8 +2,6 @@
 #![allow(dead_code)] // Each suite is its own crate and uses a different part.
 
 use std::net::{Ipv4Addr, TcpStream};
-#[cfg(unix)]
-use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicU32, Ordering};
@@ -13,6 +11,24 @@ use serde_json::{Value, json};
 use tokio_tungstenite::tungstenite::{Error, Message, WebSocket, client};
 
 const PATIENCE: Duration = Duration::from_secs(40);
+
+/// What a chat in a terminal comes by.
+#[cfg(unix)]
+pub type Local = std::os::unix::net::UnixStream;
+#[cfg(windows)]
+pub type Local = TcpStream;
+
+#[cfg(unix)]
+pub fn local(place: &Path) -> std::io::Result<Local> {
+    Local::connect(place)
+}
+
+#[cfg(windows)]
+pub fn local(place: &Path) -> std::io::Result<Local> {
+    let port = std::fs::read_to_string(place)?.trim().parse().map_err(std::io::Error::other)?;
+    Local::connect((Ipv4Addr::LOCALHOST, port))
+}
+
 pub const TOKEN: &str = "testtoken";
 pub const LIVE_TOKEN: &str = "livetesttoken";
 
@@ -140,11 +156,7 @@ impl Bridge {
         // It has to be this one that answers: a process that a killed bridge was
         // just starting can hold on to its ports for a moment.
         let is_up = |pid: u32| {
-            #[cfg(unix)]
-            let listens = UnixStream::connect(self.dir.join("live.sock")).is_ok();
-            // Chats in terminals only attach on Unix.
-            #[cfg(not(unix))]
-            let listens = true;
+            let listens = local(&self.dir.join("live.sock")).is_ok();
             answers_as(self.port, pid).unwrap_or(false) && listens
         };
         while !is_up(child.id()) {

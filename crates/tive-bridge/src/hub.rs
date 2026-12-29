@@ -221,7 +221,6 @@ pub enum Msg {
     },
     Scan,
     Scanned(Index),
-    #[cfg(unix)]
     Attach {
         sid: String,
         id: u64,
@@ -344,16 +343,12 @@ struct Process {
 struct Terminal {
     id: u64,
     pid: Option<i64>,
-    #[cfg(unix)]
     sender: crate::attach::Terminal,
 }
 
 impl Terminal {
     fn send(&self, message: Value) {
-        #[cfg(unix)]
         self.sender.send(message).ok();
-        #[cfg(not(unix))]
-        let _ = message;
     }
 }
 
@@ -972,7 +967,6 @@ pub async fn run(config: Config) -> anyhow::Result<()> {
         state.lock.release();
         anyhow::bail!("port {}: {error}", config.port);
     }
-    #[cfg(unix)]
     if state.lock.held
         && let Err(error) = crate::attach::listen(&config, hub.clone())
     {
@@ -1023,7 +1017,6 @@ pub async fn run(config: Config) -> anyhow::Result<()> {
     state.link.leave();
     tokio::time::sleep(Duration::from_millis(100)).await;
     state.lock.release();
-    #[cfg(unix)]
     if state.lock.held {
         std::fs::remove_file(&config.live_socket).ok();
     }
@@ -1264,7 +1257,6 @@ impl State {
                     self.schedule_scan();
                 }
             }
-            #[cfg(unix)]
             Msg::Attach { sid, id, hello, terminal } => self.attach(sid, id, &hello, terminal),
             Msg::Terminal { sid, id, message } => self.terminal_message(&sid, id, message),
             Msg::Detached { sid, id } => self.detached(&sid, id),
@@ -1344,7 +1336,6 @@ impl State {
             Msg::Heartbeat => {
                 if self.lock.beat() {
                     log!("single-instance lock acquired (promoted from standby)");
-                    #[cfg(unix)]
                     crate::attach::listen(&self.config, self.hub.clone()).ok();
                     let (hub, state) = (self.hub.clone(), self.config.state_dir.clone());
                     tokio::spawn(async move {
@@ -3517,7 +3508,6 @@ impl State {
 
     // --- terminal attachments ---
 
-    #[cfg(unix)]
     fn attach(&mut self, sid: String, id: u64, hello: &Value, terminal: crate::attach::Terminal) {
         let pid = hello["pid"].as_i64();
         let reject = |code: Option<&str>, reason: String| {

@@ -3,15 +3,18 @@
 //! A `pi` running in a terminal with the tivecode-live extension connects here
 //! so it can be followed and driven remotely without a second process writing
 //! the same session file. Newline-delimited JSON; see
-//! docs/LIVE_PI_SESSION_ATTACH_PLAN.md.
+//! docs/LIVE_PI_SESSION_ATTACH_PLAN.md. Windows has no such sockets for Node, so
+//! there the file says which port of this computer it is.
 
 use std::io;
-use std::os::unix::fs::PermissionsExt as _;
 use std::path::Path;
 
 use serde_json::{Value, json};
 use tokio::io::{AsyncBufReadExt as _, AsyncWriteExt as _, BufReader};
-use tokio::net::{UnixListener, UnixStream};
+#[cfg(windows)]
+use tokio::net::{TcpListener as Listener, TcpStream as Stream};
+#[cfg(unix)]
+use tokio::net::{UnixListener as Listener, UnixStream as Stream};
 use tokio::sync::mpsc;
 
 use crate::config::{Config, same_token, write_private};
@@ -26,12 +29,7 @@ pub fn listen(config: &Config, hub: Hub) -> io::Result<()> {
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir)?;
     }
-    // It gets its name only once nobody else can open it.
-    let unnamed = path.with_extension(format!("{}", std::process::id()));
-    std::fs::remove_file(&unnamed).ok();
-    let listener = UnixListener::bind(&unnamed)?;
-    std::fs::set_permissions(&unnamed, std::fs::Permissions::from_mode(0o600))?;
-    std::fs::rename(&unnamed, path)?;
+    let listener = open(path)?;
     crate::log!("live attachment socket: {}", path.display());
     let token = match &config.live_token {
         Some(token) => token.clone(),
@@ -46,6 +44,26 @@ pub fn listen(config: &Config, hub: Hub) -> io::Result<()> {
     Ok(())
 }
 
+#[cfg(unix)]
+fn open(path: &Path) -> io::Result<Listener> {
+    use std::os::unix::fs::PermissionsExt as _;
+    // It gets its name only once nobody else can open it.
+    let unnamed = path.with_extension(format!("{}", std::process::id()));
+    std::fs::remove_file(&unnamed).ok();
+    let listener = Listener::bind(&unnamed)?;
+    std::fs::set_permissions(&unnamed, std::fs::Permissions::from_mode(0o600))?;
+    std::fs::rename(&unnamed, path)?;
+    Ok(listener)
+}
+
+#[cfg(windows)]
+fn open(path: &Path) -> io::Result<Listener> {
+    let listener = std::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0))?;
+    listener.set_nonblocking(true)?;
+    write_private(path, listener.local_addr()?.port().to_string().as_bytes())?;
+    Listener::from_std(listener)
+}
+
 fn stored_token(path: &Path) -> io::Result<String> {
     if let Ok(token) = std::fs::read_to_string(path) {
         return Ok(token.trim().to_owned());
@@ -55,7 +73,7 @@ fn stored_token(path: &Path) -> io::Result<String> {
     Ok(token)
 }
 
-async fn serve(stream: UnixStream, id: u64, token: String, hub: Hub) {
+async fn serve(stream: Stream, id: u64, token: String, hub: Hub) {
     let (reader, mut writer) = stream.into_split();
     let mut lines = BufReader::new(reader).lines();
     let (terminal, mut outgoing) = mpsc::unbounded_channel::<Value>();

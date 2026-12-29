@@ -203,7 +203,8 @@ Env: `PORT`, `PI_TOKEN` (comma-separated allowlist), `PI_CWD`, `PI_BIN`,
 - **To look at it on a Mac**, build with `--features elsewhere`: `cfg(mac)`, which `build.rs`
   sets, is then off, and with it all that is a view of the system. Check that it compiles
   after every change to `mac.rs` or `panes.rs`, whose names both sides share.
-- **Missing there:** dictation, and on Windows chats of a `pi` in a terminal (§4).
+- **Chats of a `pi` in a terminal** (§4) come by a port of 127.0.0.1 on Windows, which `live.sock` names, with the same token.
+- **Dictation** is the same as on a Mac but for that of the system.
 
 ## 4. Terminal sessions (`attach.rs`, `apps/pi-extension/tivecode-live/`)
 
