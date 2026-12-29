@@ -774,6 +774,11 @@ impl Workspace {
         browser.all().map(one).collect::<Vec<_>>().join("; ")
     }
 
+    /// The same of the page that the tool shows.
+    pub fn still_of_browser(&self) -> Option<std::sync::Arc<gpui::RenderImage>> {
+        self.browser.as_ref()?.web()?.glance()
+    }
+
     pub fn stop_glancing(&self) {
         let pages = self.browser.iter().flat_map(Browser::all).filter_map(|tab| tab.web.as_ref());
         pages.for_each(|web| web.stop_glancing());

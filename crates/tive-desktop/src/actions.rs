@@ -9,6 +9,7 @@ use tive_core::layout::Side;
 use crate::blocks::Block;
 use crate::key_file::KeyFile;
 use crate::keys::{self, SHORTCUTS};
+use crate::panel::Tool;
 use crate::prefs::Prefs;
 use crate::setup;
 use crate::workspace::Workspace;
@@ -230,7 +231,12 @@ impl Workspace {
                 }
             }
             "say" => self.compose(said, window, cx),
-            "page" => self.visit(said, window, cx),
+            "page" => {
+                if !self.shows_tool(Tool::Browser) {
+                    self.show_tool(Tool::Browser, window, cx);
+                }
+                self.visit(said, window, cx);
+            }
             "file" => self.open_path(said, window, cx),
             "mode" => {
                 let is_there = cx.try_global::<KeyFile>().is_some_and(|file| file.has_mode(said));
