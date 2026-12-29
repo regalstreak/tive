@@ -1588,6 +1588,7 @@ impl State {
     fn find_session(&mut self, sid: &str) -> bool {
         if let Some(head) = self.chats.get(sid).cloned() {
             let mut session = Session::of(head);
+            session.name = session.name.or_else(|| self.marks.children.get(sid)?.name.clone());
             session.path = Some(self.chats.path(sid));
             self.sessions.insert(sid.to_owned(), session);
             return true;
@@ -1597,7 +1598,7 @@ impl State {
         let FileInfo { path, mtime, cwd, name, preview, .. } = info;
         let mut session = Session::new(cwd.map_or_else(|| self.config.cwd.clone(), PathBuf::from));
         session.path = Some(path);
-        session.name = name;
+        session.name = name.or_else(|| self.marks.children.get(sid)?.name.clone());
         session.preview = preview;
         session.mtime = mtime;
         self.sessions.insert(sid.to_owned(), session);

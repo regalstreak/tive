@@ -6,7 +6,7 @@ use gpui::{
     point, prelude::*, px,
 };
 use serde_json::{Value, json};
-use tive_core::replica::{BlockKind, BlockState, Queued, Usage};
+use tive_core::replica::{Block, BlockKind, BlockState, Queued, Usage, summary};
 
 use crate::glass::{Glass, Material as _};
 use crate::motion;
@@ -22,6 +22,8 @@ const GOING: f32 = 112.;
 /// Of the line that says how all stand that was started here, and of each of them below it.
 const HEAD: f32 = 26.;
 const STARTED: f32 = 28.;
+/// Of the line between agents and what else runs.
+const APART: f32 = 9.;
 /// More of them are scrolled to.
 const MOST_STARTED: usize = 7;
 /// More messages that wait are scrolled to.
@@ -51,19 +53,22 @@ pub enum Asked {
     Copied,
 }
 
-/// How all of them stand, in as few words as it takes.
-fn summary(states: &[BlockState]) -> String {
-    let count = |state: BlockState| states.iter().filter(|one| **one == state).count();
-    let needs = if count(BlockState::Waiting) == 1 { "needs you" } else { "need you" };
-    let said = [
-        (BlockState::Waiting, needs),
-        (BlockState::Working, "working"),
-        (BlockState::Failed, "failed"),
-        (BlockState::Open, "open"),
-        (BlockState::Done, "done"),
-    ];
-    let said = said.into_iter().map(|(state, word)| (count(state), word)).filter(|(count, _)| *count > 0);
-    said.take(2).map(|(count, word)| format!("{count} {word}")).collect::<Vec<_>>().join(" · ")
+/// What needs the user first, and then what still works.
+fn order(state: BlockState) -> usize {
+    match state {
+        BlockState::Waiting => 0,
+        BlockState::Working => 1,
+        BlockState::Failed => 2,
+        BlockState::Open => 3,
+        BlockState::Done => 4,
+    }
+}
+
+/// How tall the list of them is.
+fn list_height(blocks: &[Block]) -> f32 {
+    let agents = blocks.iter().filter(|block| block.kind == BlockKind::Chat).count();
+    let apart = if agents > 0 && agents < blocks.len() { APART } else { 0. };
+    (blocks.len() as f32 * STARTED + apart).min(MOST_STARTED as f32 * STARTED)
 }
 
 impl Workspace {
@@ -192,10 +197,10 @@ impl Workspace {
     pub fn waiting_height(&self, cx: &Context<Self>) -> f32 {
         let replica = &self.transcript.read(cx).replica;
         let queue = replica.meta.queue.len();
-        let blocks = replica.blocks().len();
-        let started = match blocks {
+        let blocks = replica.blocks();
+        let started = match blocks.len() {
             0 => 0.,
-            _ if self.all_blocks => HEAD + blocks.min(MOST_STARTED) as f32 * STARTED + 4. + 6.,
+            _ if self.all_blocks => HEAD + list_height(&blocks) + 4. + 6.,
             _ => HEAD + 6.,
         };
         let waits = match queue {
@@ -215,14 +220,8 @@ impl Workspace {
         let meta = &self.transcript.read(cx).replica.meta;
         let (queue, busy) = (meta.queue.clone(), meta.busy);
         let mut blocks = self.transcript.read(cx).replica.blocks();
-        // What needs the user first, and then what still works.
-        blocks.sort_by_key(|block| match block.state {
-            BlockState::Waiting => 0,
-            BlockState::Working => 1,
-            BlockState::Failed => 2,
-            BlockState::Open => 3,
-            BlockState::Done => 4,
-        });
+        // Agents, and below them commands and whatever else runs.
+        blocks.sort_by_key(|block| (block.kind != BlockKind::Chat, order(block.state)));
         let replica = &self.transcript.read(cx).replica;
         let asks = replica.going.is_some() && self.editing.is_none();
         let undone = replica.meta.undone;
@@ -319,10 +318,12 @@ impl Workspace {
                     })),
                 ))
         });
-        let says = summary(&blocks.iter().map(|block| block.state).collect::<Vec<_>>());
-        let first = blocks.first().map(|block| block.state);
+        let says = summary(&blocks);
+        let first = blocks.iter().map(|block| block.state).min_by_key(|state| order(*state));
         let is_open = self.all_blocks;
-        let height = blocks.len().min(MOST_STARTED) as f32 * STARTED;
+        let height = list_height(&blocks);
+        let agents = blocks.iter().filter(|block| block.kind == BlockKind::Chat).count();
+        let is_mixed = agents > 0 && agents < blocks.len();
         let mark_of = move |state: BlockState| match state {
             BlockState::Working => ui::working("block", &theme).into_any_element(),
             BlockState::Open => div().into_any_element(),
@@ -415,7 +416,12 @@ impl Workspace {
                     BlockKind::View => this.show_view(&opens, window, cx),
                 }))
         });
-        let blocks: Vec<_> = blocks.collect();
+        let mut blocks: Vec<_> = blocks.map(IntoElement::into_any_element).collect();
+        if is_open && is_mixed {
+            let line = div().h(px(1.)).w_full().bg(theme.hairline);
+            let line = div().flex_none().h(px(APART)).px(px(8.)).flex().items_center().child(line);
+            blocks.insert(agents, line.into_any_element());
+        }
         // One small line, and all of it behind a click.
         let started = first.map(|first| {
             let head = div()
@@ -770,14 +776,6 @@ mod tests {
             ["950", "24k", "200k", "1M", "0"]
         );
         assert_eq!((dollars(0.004), dollars(1.239)), ("under $0.01".into(), "$1.24".into()));
-    }
-
-    #[test]
-    fn what_needs_the_user_is_said_first() {
-        use BlockState::{Done, Failed, Waiting, Working};
-        assert_eq!(summary(&[Working]), "1 working");
-        assert_eq!(summary(&[Done, Working, Waiting, Working]), "1 needs you · 2 working");
-        assert_eq!(summary(&[Waiting, Waiting, Failed]), "2 need you · 1 failed");
     }
 
     #[test]

@@ -22,6 +22,9 @@ const DEEPEST: usize = 3;
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Child {
     pub by: String,
+    /// What the one that started it called it. An agent may keep no names itself.
+    #[serde(default)]
+    pub name: Option<String>,
     /// Its card was put away. The chat stays.
     #[serde(default)]
     pub closed: bool,
@@ -190,14 +193,16 @@ impl State {
         }
         session.name = string(command, "name").filter(|name| !name.trim().is_empty()).map(brief);
         session.loaded = true;
+        let name = session.name.clone();
         let id = uuid::Uuid::new_v4().to_string();
         self.sessions.insert(id.clone(), session);
         if let Some(limit) = limit {
             self.limit(&id, limit);
         }
-        self.marks
-            .children
-            .insert(id.clone(), Child { by: sid.to_owned(), tells: command["tells"] == true, ..Child::default() });
+        self.marks.children.insert(
+            id.clone(),
+            Child { by: sid.to_owned(), name, tells: command["tells"] == true, ..Child::default() },
+        );
         let local = string(command, "localId").map_or_else(|| uuid::Uuid::new_v4().to_string(), str::to_owned);
         let prompt = json!({"type": "prompt", "sid": id, "text": text, "localId": local,
             "attachments": attachments});
@@ -222,7 +227,11 @@ impl State {
 
     /// For the chat that started it, which shows it in a line of its own.
     pub(super) fn about_child(&self, sid: &str, row: &mut Value) {
-        let Some((child, session)) = self.marks.children.get(sid).zip(self.sessions.get(sid)) else { return };
+        let Some(child) = self.marks.children.get(sid) else { return };
+        if row.get("name").is_some_and(Value::is_null) {
+            row["name"] = json!(child.name);
+        }
+        let Some(session) = self.sessions.get(sid) else { return };
         row["dialog"] = session.dialog.clone();
         row["since"] = session.since.into();
         row["made"] = json!(child.made);

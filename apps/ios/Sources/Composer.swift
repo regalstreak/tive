@@ -288,7 +288,9 @@ private struct Running: View {
     var body: some View {
         // What needs the user first, and then what still works.
         let order = ["waiting", "working", "failed", "open", "done"]
-        let blocks = store.blocks.sorted { order.firstIndex(of: $0.state) ?? 9 < order.firstIndex(of: $1.state) ?? 9 }
+        let rank = { (one: Started) in (one.isChat ? 0 : 10) + (order.firstIndex(of: one.state) ?? 9) }
+        // Agents, and below them commands and whatever else runs.
+        let blocks = store.blocks.sorted { rank($0) < rank($1) }
         if store.parent != nil || !blocks.isEmpty {
             Group {
                 if isOpen && !blocks.isEmpty {
@@ -304,14 +306,24 @@ private struct Running: View {
         }
     }
 
-    /// In as few words as it takes: "1 needs you · 2 working".
+    /// As `summary` in the core says it: "1 needs you · 2 working · 1 command running".
     private func summary(_ blocks: [Started]) -> String {
-        let words = [("waiting", "need you"), ("working", "working"), ("failed", "failed"), ("open", "open"), ("done", "done")]
-        let said = words.compactMap { state, word -> String? in
-            let count = blocks.count { $0.state == state }
-            return count == 0 ? nil : "\(count) \(state == "waiting" && count == 1 ? "needs you" : word)"
+        let agents = blocks.filter(\.isChat), others = blocks.filter { $0.isPage || $0.isView }
+        let shells = blocks.filter { !$0.isChat && !$0.isPage && !$0.isView }
+        func count(_ list: [Started], _ state: String) -> Int { list.count { $0.state == state } }
+        func commands(_ state: String, _ end: String) -> (Int, String) {
+            let count = count(shells, state)
+            return (count, "\(count == 1 ? "command" : "commands") \(end)")
         }
-        return said.prefix(2).joined(separator: " · ")
+        let needs = count(agents, "waiting") + count(others, "waiting")
+        let said: [(Int, String)] = [
+            (needs, needs == 1 ? "needs you" : "need you"),
+            (count(agents, "working"), "working"), (count(agents, "failed"), "failed"),
+            commands("working", "running"), commands("failed", "failed"),
+            (count(others, "working"), "loading"), (count(others, "failed"), "not loaded"), (count(others, "open"), "open"),
+            (count(agents, "done") + count(others, "done"), "done"), commands("done", "done"),
+        ]
+        return said.filter { $0.0 > 0 }.prefix(3).map { "\($0.0) \($0.1)" }.joined(separator: " · ")
     }
 
     @ViewBuilder private var back: some View {
@@ -326,10 +338,10 @@ private struct Running: View {
     }
 
     private func started(_ blocks: [Started]) -> some View {
-        let text = summary(blocks)
+        let text = summary(blocks), isMixed = blocks.contains(where: \.isChat) && !blocks.allSatisfy(\.isChat)
         return VStack(spacing: 0) {
             HStack(spacing: 8) {
-                if !isOpen { StateMark(state: blocks[0].state) }
+                if !isOpen { StateMark(state: ["waiting", "working", "failed", "open"].first { state in blocks.contains { $0.state == state } } ?? "done") }
                 Text(text).type(13, .soft).lineLimit(1).fixedSize()
                 if isOpen { Spacer(minLength: 0) }
                 Icon(isOpen ? "down" : "up", 11, .faint)
@@ -338,9 +350,13 @@ private struct Running: View {
             .tap(isOpen ? "\(text), show less" : "\(text), show all") { withAnimation(.glide) { isOpen.toggle() } }
             if isOpen {
                 ScrollView {
-                    VStack(spacing: 0) { ForEach(blocks) { row($0) } }
+                    VStack(spacing: 0) {
+                        ForEach(blocks.filter(\.isChat)) { row($0) }
+                        if isMixed { Rectangle().fill(Color.hairline).frame(height: 1).padding(.horizontal, 12).padding(.vertical, 4) }
+                        ForEach(blocks.filter { !$0.isChat }) { row($0) }
+                    }
                 }
-                .scrollBounceBehavior(.basedOnSize).frame(height: min(CGFloat(blocks.count) * 38, 228)).padding(.bottom, 4)
+                .scrollBounceBehavior(.basedOnSize).frame(height: min(CGFloat(blocks.count) * 38 + (isMixed ? 9 : 0), 228)).padding(.bottom, 4)
             }
         }
         .glass(RoundedRectangle(cornerRadius: isOpen ? 20 : 17, style: .continuous)).appears()

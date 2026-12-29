@@ -357,11 +357,20 @@ private fun GoingBack(store: Store, going: Going) = Column(
     Pill("Cancel", Modifier.fillMaxWidth()) { store.stay() }
 }
 
-/** How all of them stand, in as few words as it takes: "1 needs you · 2 working". */
-private fun summary(blocks: List<Started>): String {
-    val count = blocks.groupingBy { it.state }.eachCount()
-    val said = listOf("waiting" to if (count["waiting"] == 1) "needs you" else "need you", "working" to "working", "failed" to "failed", "open" to "open", "done" to "done")
-    return said.mapNotNull { (state, word) -> count[state]?.let { "$it $word" } }.take(2).joinToString(" · ")
+/** How all of them stand, as `summary` in the core says it: "1 needs you · 2 working · 1 command running". */
+internal fun summary(blocks: List<Started>): String {
+    val (agents, rest) = blocks.partition { it.isChat }
+    val (shells, others) = rest.partition { it.kind == "terminal" }
+    fun List<Started>.of(state: String) = count { it.state == state }
+    fun commands(count: Int, end: String) = count to "${if (count == 1) "command" else "commands"} $end"
+    val needs = agents.of("waiting") + others.of("waiting")
+    return listOf(
+        needs to if (needs == 1) "needs you" else "need you",
+        agents.of("working") to "working", agents.of("failed") to "failed",
+        commands(shells.of("working"), "running"), commands(shells.of("failed"), "failed"),
+        others.of("working") to "loading", others.of("failed") to "not loaded", others.of("open") to "open",
+        agents.of("done") + others.of("done") to "done", commands(shells.of("done"), "done"),
+    ).filter { it.first > 0 }.take(3).joinToString(" · ") { (count, words) -> "$count $words" }
 }
 
 @Composable
@@ -377,7 +386,8 @@ private fun Running(store: Store, nav: Navigator) {
     val above = store.parent
     // What needs the user first, and then what still works.
     val order = listOf("waiting", "working", "failed", "open", "done")
-    val blocks = store.blocks.sortedBy { order.indexOf(it.state) }
+    // Agents, and below them commands and whatever else runs.
+    val blocks = store.blocks.sortedWith(compareBy({ !it.isChat }, { order.indexOf(it.state) }))
     if (above == null && blocks.isEmpty()) return
     var isOpen by remember(store.open) { mutableStateOf(false) }
     // The next one to be started does not find it open.
@@ -403,12 +413,17 @@ private fun Running(store: Store, nav: Navigator) {
                     .tap(label = if (isOpen) "$text, show less" else "$text, show all") { isOpen = !isOpen }.then(line),
                 Arrangement.spacedBy(8.dp), Alignment.CenterVertically,
             ) {
-                if (!isOpen) Mark(blocks.first().state)
+                if (!isOpen) Mark(blocks.minBy { order.indexOf(it.state) }.state)
                 Txt(text, if (isOpen) Modifier.weight(1f) else Modifier, size = 13.sp, color = colors.soft, lines = 1)
                 Icon(if (isOpen) "down" else "up", size = 11.dp, color = colors.faint)
             }
             if (isOpen) Column(Modifier.heightIn(max = 228.dp).verticalScroll(rememberScrollState()).padding(bottom = 4.dp)) {
-                blocks.forEach { block -> key(block.id) { StartedRow(store, nav, block) } }
+                blocks.forEachIndexed { at, block ->
+                    if (at > 0 && !block.isChat && blocks[at - 1].isChat) {
+                        Box(Modifier.padding(horizontal = 12.dp, vertical = 4.dp).fillMaxWidth().height(1.dp).background(colors.hairline))
+                    }
+                    key(block.id) { StartedRow(store, nav, block) }
+                }
             }
         }
     }

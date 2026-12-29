@@ -591,3 +591,28 @@ fn a_chat_of_pi_goes_back_and_forth_in_its_file() {
     app.turn(&sid, "after two", "L4");
     assert_eq!(said(&app), ["one", "two", "after two"]);
 }
+
+#[test]
+fn an_agent_keeps_the_name_it_was_given_over_a_restart() {
+    if !fake() {
+        return;
+    }
+    let mut bridge = Bridge::start();
+    let mut app = bridge.connect();
+    let (sid, _) = app.new_chat(&bridge.project("a"));
+    app.turn(&sid, "hello", "L1");
+    let from = app.mark();
+    app.send(json!({"type": "start_beside", "sid": sid, "text": "a long task", "name": "Short", "id": "1"}));
+    let child = text(&app.wait_type(from, "started_beside"), "block").to_owned();
+    app.wait(from, "it to be done", |f| f["type"] == "status" && f["sid"] == *child && f["done"] == true);
+    // Nothing is left of the running agent, only its own file, which has no name in it.
+    bridge.stop();
+    std::fs::remove_dir_all(bridge.dir.join("state/live")).ok();
+    bridge.restart();
+    let mut app = bridge.connect();
+    let is_named = |f: &Value| {
+        f["sessions"].as_array().into_iter().flatten().any(|row| row["sid"] == *child && row["name"] == "Short")
+    };
+    app.wait(0, "its name in the list", is_named);
+    assert_eq!(app.open(&child)["meta"]["name"], "Short");
+}

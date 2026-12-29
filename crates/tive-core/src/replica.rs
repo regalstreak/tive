@@ -819,6 +819,33 @@ pub enum BlockState {
     Open,
 }
 
+/// How all of them stand, in as few words as it takes. Agents work, need the user
+/// or fail; a command only runs, so the two are never one number.
+pub fn summary(blocks: &[Block]) -> String {
+    use BlockState::{Done, Failed, Open, Waiting, Working};
+    let count = |is_it: &dyn Fn(&Block) -> bool| blocks.iter().filter(|block| is_it(block)).count();
+    let chats = |state| count(&|block| block.kind == BlockKind::Chat && block.state == state);
+    let shells = |state| count(&|block| block.kind == BlockKind::Terminal && block.state == state);
+    let others =
+        |state| count(&|block| !matches!(block.kind, BlockKind::Chat | BlockKind::Terminal) && block.state == state);
+    let needs = chats(Waiting) + others(Waiting);
+    let several = |count: usize| if count == 1 { "command" } else { "commands" };
+    let said = [
+        (needs, if needs == 1 { "needs you" } else { "need you" }.to_owned()),
+        (chats(Working), "working".to_owned()),
+        (chats(Failed), "failed".to_owned()),
+        (shells(Working), format!("{} running", several(shells(Working)))),
+        (shells(Failed), format!("{} failed", several(shells(Failed)))),
+        (others(Working), "loading".to_owned()),
+        (others(Failed), "not loaded".to_owned()),
+        (others(Open), "open".to_owned()),
+        (chats(Done) + others(Done), "done".to_owned()),
+        (shells(Done), format!("{} done", several(shells(Done)))),
+    ];
+    let said = said.into_iter().filter(|(count, _)| *count > 0).take(3);
+    said.map(|(count, words)| format!("{count} {words}")).collect::<Vec<_>>().join(" · ")
+}
+
 /// Whatever runs, as one kind of thing: what it is, how it stands and who
 /// started it. Apps show all of them the same way.
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
@@ -1460,12 +1487,12 @@ impl Replica {
             .collect()
     }
 
-    /// What was started from the open chat, as far as it still matters and does
-    /// not show in the chat itself: agents first, then commands.
+    /// What was started from the open chat, as far as it still matters: agents
+    /// first, then commands. An agent that is done shows in the chat itself.
     pub fn blocks(&self) -> Vec<Block> {
         let starters = self.messages.iter().filter(|message| message.starts_agents());
         let shown: Vec<_> = starters.flat_map(|message| self.started_by(message)).map(|block| block.id).collect();
-        let chats = self.children().filter(|row| !shown.contains(&row.sid));
+        let chats = self.children().filter(|row| row.busy || row.blocked || !shown.contains(&row.sid));
         let of_chat = |job: &Job| job.by.is_some() && job.by == self.open && job.matters();
         let shells = self.terminals.iter().filter(|shell| shell.job.as_ref().is_some_and(of_chat));
         // The one that was started last is at the end, as in the terminals.
@@ -2197,6 +2224,33 @@ mod tests {
         let order: Vec<_> = order.iter().map(|(sid, below)| (&**sid, *below)).collect();
         assert_eq!(order, [("a", false), ("c1", true), ("c2", true), ("b", false), ("d", false)]);
         assert_eq!(nested(vec![row("x", Some("y")), row("y", Some("x"))]).len(), 2);
+    }
+
+    #[test]
+    fn agents_and_commands_are_counted_apart() {
+        let mut r = Replica { open: Some("a".into()), connected: true, ..Replica::default() };
+        let agent = |sid: &str, busy: bool, blocked: bool| SessionRow {
+            sid: sid.into(),
+            by: Some("a".into()),
+            busy,
+            blocked,
+            ..SessionRow::default()
+        };
+        let shell = |id: &str, code: Option<i64>| Shell {
+            id: id.into(),
+            job: Some(Job { command: "make".into(), by: Some("a".into()), has_ended: code.is_some(), code }),
+            ..Shell::default()
+        };
+        r.sessions = vec![agent("1", true, false), agent("2", true, false)];
+        assert_eq!(summary(&r.blocks()), "2 working");
+        r.terminals = vec![shell("t", None)];
+        assert_eq!(summary(&r.blocks()), "2 working · 1 command running");
+        r.sessions.push(agent("3", true, true));
+        r.terminals.push(shell("u", None));
+        assert_eq!(summary(&r.blocks()), "1 needs you · 2 working · 2 commands running");
+        r.sessions.clear();
+        r.terminals = vec![shell("t", Some(1))];
+        assert_eq!(summary(&r.blocks()), "1 command failed");
     }
 
     #[test]
