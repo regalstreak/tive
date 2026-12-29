@@ -287,10 +287,7 @@ impl App {
         state.round += 1;
         let round = state.round;
         state.replica = Replica::default();
-        // The same at every start, and nothing that tells its key.
-        let mut id = std::hash::DefaultHasher::new();
-        std::hash::Hash::hash(&("tive device", state.stored.key), &mut id);
-        let id = format!("phone {:016x}", std::hash::Hasher::finish(&id));
+        let id = state.device();
         state.replica.introduce(&id, &self.name, "phone", &["open", "tell"]);
         state.live = None;
         if let Some(kept) = state.stored.current.as_ref().and_then(|id| std::fs::read(self.kept(id)).ok()) {

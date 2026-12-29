@@ -164,15 +164,30 @@ struct DrawingPart: View {
     @State private var from: [String: CGRect] = [:]
     @State private var last: [String: CGRect] = [:]
     @State private var share: CGFloat = 1
+    /// The keyboard takes room away, but what is typed into stays as large, and in sight.
+    @State private var types = false
+    @State private var full = CGSize.zero
+    @State private var earlier = CGSize.zero
+    @State private var since = Date.distantPast
+    @State private var touched: CGPoint?
+
+    private func look(_ shapes: [Shape], _ room: CGSize) -> Camera {
+        var camera = own ?? Camera(part, shapes, types && full != .zero ? full : room)
+        guard types, let touched, camera.screen(touched).y > room.height - 40 else { return camera }
+        camera.y = touched.y - room.height * 0.6 / camera.zoom
+        return camera
+    }
 
     var body: some View {
         let shapes = part.parts("items").enumerated().map { Shape($1, $0) }
         GeometryReader { room in
-            let camera = own ?? Camera(part, shapes, room.size)
+            let camera = look(shapes, room.size)
             Gliding(share: share) { share in content(shapes, camera, room.size, share) }
                 .contentShape(Rectangle())
                 .gesture(drag(shapes, camera), including: takes(shapes) ? .all : .subviews)
                 .simultaneousGesture(pinch(camera), including: moves ? .all : .subviews)
+                .simultaneousGesture(SpatialTapGesture().onEnded { touched = camera.ground($0.location) })
+                .onChange(of: room.size, initial: true) { if !types { (earlier, full, since) = (full, room.size, .now) } }
                 .overlay(alignment: .bottomTrailing) {
                     // Back to all of it, once one has moved away.
                     if moves && own != nil { RoundButton("grow", "See all of it", glyph: 17, lit: .button) { own = nil }.padding(8) }
@@ -181,6 +196,12 @@ struct DrawingPart: View {
         .frame(height: part.grow ? nil : part["height"].number.map { CGFloat($0) } ?? 300)
         .clipShape(RoundedRectangle(cornerRadius: part.grow ? 0 : 14, style: .continuous))
         .accessibilityElement(children: .contain).accessibilityLabel(part.text("name"))
+        .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { _ in
+            // Room can be made for it before it is told of.
+            if !types && since.timeIntervalSinceNow > -0.5 && earlier.width == full.width && earlier.height > full.height { full = earlier }
+            types = true
+        }
+        .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardDidHideNotification)) { _ in types = false }
         .onChange(of: shapes.map(\.area), initial: true) {
             dropped = nil
             from = last
@@ -438,12 +459,13 @@ struct HeldInside: View {
             .onChange(of: store.current, initial: true) { store.watchInside(id, true) }.onDisappear { store.watchInside(id, false) }
         } else {
             let shell = store.shells.first { kind == "terminal" && $0.id == id }
+            let chat = store.sessions.first { kind == "chat" && $0.sid == id }
             let opens: (() -> Void)? = if let shell { { store.chosenShell[store.meta.cwd ?? ""] = shell.id; held.nav.show(.terminal) } }
-                else if kind == "chat" { { store.open(id) } }
+                else if chat != nil { { store.open(id); held.nav.leave() } }
                 else if kind == "file" { { store.showFile(id) } } else { nil }
             VStack(spacing: 5) {
                 Icon(kind == "terminal" ? "terminal" : kind == "chat" ? "chat" : kind == "page" ? "globe" : kind == "file" ? "file" : "puzzle", 22, .soft)
-                Text(shell?.title ?? of.some("title") ?? kind.capitalized).type(14).lineLimit(1)
+                Text(shell?.title ?? chat?.title ?? of.some("title") ?? kind.capitalized).type(14).lineLimit(1)
                 Text(opens == nil ? "Is not here" : "Tap to open it").type(12.5, .faint).lineLimit(1)
             }
             .padding(12).frame(maxWidth: .infinity, maxHeight: .infinity).contentShape(Rectangle())

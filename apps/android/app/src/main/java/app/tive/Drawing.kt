@@ -32,6 +32,8 @@ import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.input.pointer.PointerEventTimeoutCancellationException
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.changedToDown
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChanged
 import androidx.compose.ui.platform.LocalDensity
@@ -198,7 +200,14 @@ fun DrawingPart(part: Part, modifier: Modifier) {
     val at = part.id ?: "drawing"
     var own by remember { mutableStateOf<Camera?>(null) }
     // Until someone moves it, it shows what the plugin wants to be seen.
-    val camera = own ?: Camera.first(part, shapes, room)
+    // The keyboard takes room away, but what is typed into stays as large, and in sight.
+    val types = WindowInsets.ime.getBottom(LocalDensity.current) > 0
+    var full by remember { mutableStateOf(Size.Zero) }
+    var touched by remember { mutableStateOf<Offset?>(null) }
+    val camera = (own ?: Camera.first(part, shapes, if (types && full != Size.Zero) full else room)).let { look ->
+        val at = touched?.takeIf { types } ?: return@let look
+        if (look.screen(at).y < room.height - 40) look else look.moved(Offset(0f, room.height * 0.6f - look.screen(at).y), Offset.Zero, 1f)
+    }
     var hold by remember { mutableStateOf<Hold?>(null) }
     // Let go there, until the plugin says where it belongs.
     var dropped by remember(part) { mutableStateOf<Hold.Moved?>(null) }
@@ -254,7 +263,12 @@ fun DrawingPart(part: Part, modifier: Modifier) {
         }
     }
 
-    val gestures = Modifier.pointerInput(tool, density) {
+    val gestures = Modifier.pointerInput(density) {
+        // Before what lies in here gets it.
+        awaitPointerEventScope {
+            while (true) awaitPointerEvent(PointerEventPass.Initial).changes.firstOrNull { it.changedToDown() }?.let { touched = now.third.ground(it.position / density) }
+        }
+    }.pointerInput(tool, density) {
         awaitEachGesture {
             val down = awaitFirstDown()
             val (first, all, start) = now
@@ -330,7 +344,7 @@ fun DrawingPart(part: Part, modifier: Modifier) {
     val size = if (part.grow) modifier.fillMaxSize() else modifier.fillMaxWidth().height((part.number("height") ?: 300.0).dp).clip(RoundedCornerShape(14.dp))
     BoxWithConstraints(size.clipToBounds().then(gestures).semantics { part.some("name")?.let { contentDescription = it } }) {
         val here = Size(maxWidth.value, maxHeight.value)
-        SideEffect { room = here }
+        SideEffect { room = here; if (!types) full = here }
         if (room == Size.Zero) return@BoxWithConstraints
         val chosen = part["chosen"].let { (it as? JsonArray)?.toList() ?: listOfNotNull(it) }
         val seen = shapes.filter { camera.screen(place(it)).inflate(it.thick * camera.zoom).overlaps(sight) }

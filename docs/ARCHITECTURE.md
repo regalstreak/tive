@@ -281,6 +281,7 @@ Transport: WS text frames, one JSON object each. Auth via `?token=`.
 | `session {sid, seq, meta, messages}` | Full snapshot; resets the client's cursor. |
 | `m {sid, seq, msg}` / `a {sid, seq, id, text?, thinking?}` / `d {sid, seq, id}` | Message upsert / streamed append / delete. |
 | `meta {sid, seq, meta}` | Session meta changed (busy, model, name, dialog). |
+| `rows {rows[], gone[]}` | In place of a further `sessions`, for apps that `introduce` themselves with `rows` in `can`: only the chats that changed since, and the ids of those that are gone (`hub/rows.rs`). The list is sorted by `mtime`. |
 | `status {sid, busy, blocked, activity, done?, name?, snippet?}` | Broadcast to every client for every chat; drives the sidebar and notifications. `blocked` means it waits for an answer; `activity` says in a few words what it is doing or asking. Rows in `sessions` carry both too. |
 | `schedules {schedules[]}` | The schedule list, pushed on every change. |
 | `created`, `ack`, `aborted`, `toast`, `error`, `dir_listing`, `schedule_saved`, `schedule_deleted`, `schedule_ran` | Command results. An `error` carries `code` (`not_found`, `not_allowed`, `bad_request`, `away`, `timeout`, `conflict`, `failed`), `message` and, where known, `next`. |

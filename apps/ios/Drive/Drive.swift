@@ -41,6 +41,8 @@ final class Drive: XCTestCase {
                 }
             // Goes on in another app, such as com.apple.mobilesafari.
             case "in": app = XCUIApplication(bundleIdentifier: rest); app.activate()
+            // Wide enough for two at once, as an iPad is.
+            case "turn": XCUIDevice.shared.orientation = rest == "back" ? .portrait : .landscapeLeft
             case "home": XCUIDevice.shared.press(.home)
             case "open": app.open(URL(string: rest)!)
             default: said += "what is \(step)?\n"

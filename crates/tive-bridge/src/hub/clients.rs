@@ -27,6 +27,10 @@ impl Who {
     pub(super) fn does(&self, what: &str) -> bool {
         self.can.iter().any(|can| can.strip_prefix("do:") == Some(what))
     }
+
+    pub(super) fn can(&self, what: &str) -> bool {
+        self.can.iter().any(|one| one == what)
+    }
 }
 
 /// What can be asked of a device.

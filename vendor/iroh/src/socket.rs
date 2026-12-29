@@ -2033,7 +2033,13 @@ fn new_re_stun_timer(initial_delay: bool) -> time::Interval {
     // Pick a random duration between 20 and 26 seconds (just under 30s,
     // a common UDP NAT timeout on Linux,etc)
     let mut rng = rand::rng();
-    let d: Duration = rng.random_range(Duration::from_secs(20)..=Duration::from_secs(26));
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
+    let range = Duration::from_secs(20)..=Duration::from_secs(26);
+    // TIVE: nobody connects to a phone, and each time costs it some 60 KB. When its network
+    // changes, it looks at once anyway.
+    #[cfg(any(target_os = "android", target_os = "ios"))]
+    let range = Duration::from_secs(150)..=Duration::from_secs(180);
+    let d: Duration = rng.random_range(range);
     if initial_delay {
         debug!("scheduling periodic_stun to run in {}s", d.as_secs());
         time::interval_at(time::Instant::now() + d, d)

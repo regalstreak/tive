@@ -1436,10 +1436,15 @@ impl Replica {
     /// What this device is, for the bridge and all others: its id and name, what
     /// kind it is, and what it can be asked to do besides what every app knows.
     pub fn introduce(&mut self, device: &str, name: &str, kind: &str, does: &[&str]) {
+        self.introduction = Some(Self::introduction(device, name, kind, does));
+    }
+
+    /// The same as a frame, for a connection that has no use for the rest that comes with it.
+    pub fn introduction(device: &str, name: &str, kind: &str, does: &[&str]) -> Value {
         let features = tive_proto::features::names().map(str::to_owned);
         let can: Vec<_> = features.chain(does.iter().map(|does| format!("do:{does}"))).collect();
-        self.introduction = Some(json!({"type": "introduce", "device": device, "name": name, "kind": kind,
-            "version": env!("CARGO_PKG_VERSION"), "can": can}));
+        json!({"type": "introduce", "device": device, "name": name, "kind": kind, "version": env!("CARGO_PKG_VERSION"),
+            "can": can})
     }
 
     /// What the bridge does not know that this app could use, in words.
@@ -1933,6 +1938,15 @@ impl Replica {
                 self.sessions = parse(&frame["sessions"]);
                 vec![Change::Sessions]
             }
+            // Only what changed in it, as the introduction says that this is known here.
+            "rows" => {
+                let rows: Vec<SessionRow> = parse(&frame["rows"]);
+                let gone: Vec<String> = parse(&frame["gone"]);
+                self.sessions.retain(|row| !gone.contains(&row.sid) && rows.iter().all(|new| new.sid != row.sid));
+                self.sessions.extend(rows);
+                self.sessions.sort_by(|a, b| b.mtime.total_cmp(&a.mtime));
+                vec![Change::Sessions]
+            }
             "devices" => {
                 let before = self.devices.len();
                 self.devices = parse(&frame["devices"]);
@@ -2375,6 +2389,20 @@ fn parse<T: for<'de> Deserialize<'de> + Default>(value: &Value) -> T {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn what_changed_in_the_list_is_put_where_it_belongs() {
+        let mut replica = Replica::default();
+        replica.apply(json!({"type": "sessions", "sessions": [{"sid": "a", "mtime": 3.0}, {"sid": "b", "mtime": 2.0},
+            {"sid": "c", "mtime": 1.0}]}));
+        replica.apply(
+            json!({"type": "rows", "rows": [{"sid": "c", "mtime": 9.0, "busy": true}, {"sid": "d", "mtime": 2.5}],
+            "gone": ["b"]}),
+        );
+        let ids: Vec<_> = replica.sessions.iter().map(|row| &*row.sid).collect();
+        assert_eq!(ids, ["c", "a", "d"]);
+        assert!(replica.sessions[0].busy);
+    }
+
     #[test]
     fn the_roster_has_who_waits_works_and_is_done() {
         let row = |sid: &str, mtime: f64| SessionRow { sid: sid.into(), mtime, ..SessionRow::default() };

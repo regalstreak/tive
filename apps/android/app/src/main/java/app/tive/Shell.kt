@@ -317,7 +317,7 @@ fun Shell(store: Store, shared: Intent?, onShared: () -> Unit, askToNotify: () -
                     )
                 }
             }
-            if (isPair && side.shown is Place.Tools) Between(chatWide, side.at.value) { by -> store.prefs.chatShare += by / wide }
+            if (isPair && side.shown is Place.Tools) Between(chatWide + sidebar * open.value, side.at.value) { by -> store.prefs.chatShare += by / wide }
         }
         SideMoves(side, nav.place, back)
         Aside(side, side.shown != null && side.shown !is Place.Tools, back, content = page)

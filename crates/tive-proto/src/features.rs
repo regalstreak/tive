@@ -9,6 +9,7 @@ pub const FEATURES: &[(&str, &str)] = &[
     ("block_call", "the same calls for every kind of block"),
     ("undo", "bringing back tabs and projects that were closed"),
     ("devices", "opening something on another device"),
+    ("rows", "less data for the list of chats"),
 ];
 
 pub fn names() -> impl Iterator<Item = &'static str> {
@@ -27,7 +28,7 @@ mod tests {
 
     #[test]
     fn an_older_one_lacks_what_it_does_not_name() {
-        assert_eq!(lacking(["layouts", "board", "block_call", "undo", "devices", "newer"]), [""; 0]);
+        assert_eq!(lacking(["layouts", "board", "block_call", "undo", "devices", "rows", "newer"]), [""; 0]);
         assert_eq!(lacking(["layouts"]).len(), FEATURES.len() - 1);
         assert_eq!(lacking([]).len(), FEATURES.len());
     }

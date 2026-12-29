@@ -35,6 +35,13 @@ fn chats(replica: &Replica) -> Vec<Value> {
 }
 
 impl State {
+    /// The same at every start, and nothing that tells its key.
+    pub fn device(&self) -> String {
+        let mut id = std::hash::DefaultHasher::new();
+        std::hash::Hash::hash(&("tive device", self.stored.key), &mut id);
+        format!("phone {:016x}", std::hash::Hasher::finish(&id))
+    }
+
     /// All other computers, in the order of the settings.
     pub fn others_told(&self) -> Value {
         let all = self.stored.computers.iter().filter(|computer| Some(&computer.id) != self.stored.current.as_ref());
@@ -108,16 +115,19 @@ impl App {
             Event::Connected => state.push_command(id),
             _ => None,
         };
+        let introduction = Replica::introduction(&state.device(), &self.name, "phone", &[]);
         let Some(other) = state.others.iter_mut().find(|other| other.id == id) else { return false };
         match event {
             Event::Connected => {
                 other.replica.set_connected(true);
+                // With it, only what changes in the list of chats comes from there.
+                other.commands.send(introduction).ok();
             }
             Event::Disconnected(_) | Event::Refused(_) => {
                 other.replica.set_connected(false);
             }
             // The rest is only of interest for the one that is looked at.
-            Event::Frame(frame) if matches!(frame["type"].as_str(), Some("sessions" | "status")) => {
+            Event::Frame(frame) if matches!(frame["type"].as_str(), Some("sessions" | "rows" | "status")) => {
                 other.replica.apply(frame);
             }
             Event::Frame(_) => return true,

@@ -82,6 +82,30 @@ fn a_first_turn_streams_and_is_saved() {
 }
 
 #[test]
+fn whoever_takes_it_gets_only_what_changed_in_the_list() {
+    let bridge = Bridge::start();
+    let (mut app, mut older) = (bridge.connect(), bridge.connect());
+    app.send(json!({"type": "introduce", "device": "p", "name": "Phone", "kind": "phone", "can": ["rows"]}));
+    let has = |rows: &Value, sid: &Value| rows.as_array().is_some_and(|rows| rows.iter().any(|row| row["sid"] == *sid));
+    let mut made = Vec::new();
+    for name in ["one", "two", "three"] {
+        let from = (app.mark(), older.mark());
+        app.send(json!({"type": "new", "localId": name, "cwd": bridge.project("a")}));
+        let sid = app.wait_type(from.0, "created")["sid"].clone();
+        app.send(json!({"type": "prompt", "sid": sid, "text": name, "localId": name}));
+        older.wait(from.1, "the whole list", |f| f["type"] == "sessions" && has(&f["sessions"], &sid));
+        // The first time, it is not known what the app has.
+        app.wait(from.0, "the chat", |f| has(&f["sessions"], &sid) || has(&f["rows"], &sid));
+        made.push(sid);
+    }
+    let from = app.mark();
+    app.send(json!({"type": "mark", "sid": made[0], "pinned": true}));
+    let told = app.wait(from, "the row", |f| f["type"] == "rows" && has(&f["rows"], &made[0]));
+    assert!(told["rows"].as_array().unwrap().iter().any(|row| row["sid"] == made[0] && row["pinned"] == true));
+    assert!(!has(&told["rows"], &made[1]), "{told}");
+}
+
+#[test]
 fn steering_reaches_every_viewer() {
     let bridge = Bridge::start();
     let (mut app, mut other) = (bridge.connect(), bridge.connect());

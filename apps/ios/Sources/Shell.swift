@@ -117,7 +117,7 @@ struct Main: View {
                     }
                     chat(open, isPair ? 0 : under).frame(width: isPair ? wide + (chatWide - wide) * under : wide)
                         .offset(x: travel * open - (isPair ? 0 : wide * under)).accessibilityHidden(nav.sidebar || (nav.place != nil && !(isPair && nav.place == .tools)))
-                    if isPair && nav.place == .tools { between(chatWide, wide).opacity(1 - away) }
+                    if isPair && nav.place == .tools { between(chatWide, wide).opacity(1 - away).offset(x: travel * open) }
                     if !beneath {
                         Color.black.opacity(0.4 * (1 - away)).ignoresSafeArea().allowsHitTesting(false)
                         page.frame(maxWidth: .infinity, maxHeight: .infinity).background(Color.canvas.ignoresSafeArea())

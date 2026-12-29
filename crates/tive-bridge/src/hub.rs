@@ -27,6 +27,7 @@ mod quiet;
 mod report;
 mod returns;
 mod roster;
+mod rows;
 mod saved;
 mod scratch;
 mod secrets;
@@ -320,6 +321,8 @@ struct Connection {
     app: u64,
     /// It can make pictures of views.
     draws: bool,
+    /// The list of chats as it was last told, by id, if it takes what changed in that.
+    listed: Option<rows::Listed>,
 }
 
 struct Process {
@@ -1089,6 +1092,7 @@ impl State {
                         guest: None,
                         app: 0,
                         draws: false,
+                        listed: None,
                     },
                 );
                 self.send(id, &self.hello());
@@ -1252,7 +1256,7 @@ impl State {
                 self.trust_what_is_known();
                 let stale = self.scan == Scan::RunningStale;
                 self.scan = Scan::Idle;
-                self.broadcast(&self.session_list());
+                self.broadcast_list();
                 if stale {
                     self.schedule_scan();
                 }
@@ -3453,7 +3457,7 @@ impl State {
                 log!("could not save a chat of {agent}: {error}");
             }
         }
-        self.broadcast(&self.session_list());
+        self.broadcast_list();
     }
 
     fn save_catalogs(&self) {
@@ -3723,12 +3727,12 @@ impl State {
         self.write(sid, command)
     }
 
-    fn save_marks(&self) {
+    fn save_marks(&mut self) {
         let body = json!(self.marks).to_string();
         if let Err(error) = write_private(&self.config.state_dir.join("marks.json"), body.as_bytes()) {
             log!("could not save pinned chats: {error}");
         }
-        self.broadcast(&self.session_list());
+        self.broadcast_list();
     }
 
     /// Every listed chat with its file, latest first.

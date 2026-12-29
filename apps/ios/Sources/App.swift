@@ -38,6 +38,9 @@ final class Delegate: NSObject, UIApplicationDelegate, UNUserNotificationCenterD
     func changed(_ phase: ScenePhase) {
         switch phase {
         case .active:
+            #if targetEnvironment(simulator)
+            takeOtherSize()
+            #endif
             nav.covered = false
             // What was kept from the share sheet of another app.
             if nav.sheet == nil, let shared = Shared.waiting().first { nav.sheet = .share(shared) }
@@ -121,3 +124,16 @@ struct Root: View {
 
     private func unlock() { askWhoItIs { nav.locked = false } }
 }
+
+#if targetEnvironment(simulator)
+/// In the simulator of a phone, what it looks like on a tablet: `SIMCTL_CHILD_TIVE_ROOM=820x1180 xcrun simctl launch ..`.
+func takeOtherSize() {
+    let asked = ProcessInfo.processInfo.environment["TIVE_ROOM"]?.split(separator: "x").compactMap { Double($0) } ?? []
+    guard asked.count == 2, let window = (UIApplication.shared.connectedScenes.first as? UIWindowScene)?.windows.first else { return }
+    let screen = window.screen.bounds, by = min(screen.width / asked[0], screen.height / asked[1])
+    window.transform = .identity
+    window.bounds = CGRect(x: 0, y: 0, width: asked[0], height: asked[1])
+    window.center = CGPoint(x: screen.midX, y: screen.midY)
+    window.transform = CGAffineTransform(scaleX: by, y: by)
+}
+#endif

@@ -24,6 +24,9 @@ use crate::mux::{Mux, Pair};
 /// first is short. Bad networks need the longer ones.
 const CONNECT: (Duration, Duration) = (Duration::from_secs(6), Duration::from_secs(20));
 const RETRY: (Duration, Duration) = (Duration::from_millis(500), Duration::from_secs(20));
+/// One that could not be reached for the first of these is most likely off, and each attempt
+/// costs a phone some 50 KB: from then on the second lies between them.
+const GIVES_UP: (Duration, Duration) = (Duration::from_secs(3 * 60), Duration::from_secs(60));
 /// Older than this, an attempt to connect starts over when the phone wakes.
 const HANGS_AFTER: Duration = Duration::from_secs(1);
 /// What was on its way while the phone slept has arrived after this.
@@ -123,6 +126,7 @@ fn connect_from(
         let mut bridge = bridge;
         let mut wait = RETRY.0;
         let mut limit = CONNECT.0;
+        let mut unreached = Instant::now();
         // Where it was met without a relay. The endpoint forgets that after a
         // minute, and to find out again takes seconds.
         let mut direct = Vec::new();
@@ -159,13 +163,19 @@ fn connect_from(
                 while outgoing.try_recv().is_ok() {}
                 continue;
             }
-            if started.elapsed() > RETRY.1 {
+            // An attempt that failed can take as long as that too.
+            if was_connected && started.elapsed() > RETRY.1 {
                 wait = RETRY.0;
             }
+            if was_connected {
+                unreached = Instant::now();
+            }
+            let most = if unreached.elapsed() > GIVES_UP.0 { GIVES_UP.1 } else { RETRY.1 };
             tokio::select! {
-                () = tokio::time::sleep(wait) => wait = (wait * 2).min(RETRY.1),
+                () = tokio::time::sleep(wait) => wait = (wait * 2).min(most),
                 Some(()) = woken.recv() => {
                     wait = RETRY.0;
+                    unreached = Instant::now();
                     if let Some(endpoint) = &endpoint {
                         endpoint.network_change().await;
                     }
