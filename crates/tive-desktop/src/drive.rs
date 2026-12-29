@@ -85,6 +85,27 @@ pub fn press_keys(workspace: Entity<Workspace>, window: &Window, cx: &mut App) {
                         };
                         cx.update(|window, cx| window.dispatch_event(event, cx)).ok();
                     }
+                    // How long a frame takes us while something is looked at closer and closer: `frames@x,y,120`.
+                    #[cfg(feature = "pictures")]
+                    _ if step.starts_with("frames@") => {
+                        let mut at = step["frames@".len()..].split(',').filter_map(|n| n.parse::<f32>().ok());
+                        let mut next = || at.next().unwrap_or(0.);
+                        let (position, count) = (point(px(next()), px(next())), next() as usize);
+                        let mut took = Vec::new();
+                        for ix in 0..count {
+                            let delta = if ix % 40 < 20 { 0.03 } else { -0.03 };
+                            let phase = gpui::TouchPhase::Moved;
+                            let event = gpui::PinchEvent { position, delta, modifiers: Default::default(), phase };
+                            let since = std::time::Instant::now();
+                            // What changed is only known once the update is over.
+                            cx.update(|window, cx| window.dispatch_event(PlatformInput::Pinch(event), cx)).ok();
+                            cx.update(|window, cx| window.draw(cx).clear(cx)).ok();
+                            took.push(since.elapsed().as_secs_f32() * 1000.);
+                        }
+                        took.sort_by(f32::total_cmp);
+                        let at = |part: f32| took.get((took.len() as f32 * part) as usize).copied().unwrap_or(0.);
+                        eprintln!("{step}: half in {:.1} ms, nearly all in {:.1} ms", at(0.5), at(0.95));
+                    }
                     // The wheel of a mouse, by so many steps.
                     _ if step.starts_with("wheel@") => {
                         let mut at = step["wheel@".len()..].split(',').filter_map(|n| n.parse::<f32>().ok());

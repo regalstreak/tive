@@ -630,8 +630,10 @@ fn a_plugin_can_do_what_was_agreed_to_and_no_more() {
     let said = call(&mut app, &sid, "blocks", json!({}));
     assert!(text(&said, "message").contains("not allowed"), "{said}");
     allow(&mut app, asks["may"].clone());
-    assert_eq!(call(&mut app, &sid, "blocks", json!({}))["result"], "done");
-    assert_eq!(call(&mut app, &sid, "network", port)["result"], "done");
+    let said = call(&mut app, &sid, "blocks", json!({}));
+    assert_eq!(said["result"], "done", "{said}");
+    let said = call(&mut app, &sid, "network", port);
+    assert_eq!(said["result"], "done", "{said}");
 
     // And so for one that says nothing any more, which can do everything.
     write(Value::Null);
@@ -730,4 +732,61 @@ fn a_whiteboard_a_canvas_and_chess_are_for_devices_and_agents_alike() {
         let log = ask(&mut mac, json!({"type": "plugin_log", "plugin": plugin}));
         assert!(!text(&log, "text").contains("tive:"), "{plugin}: {log}");
     }
+}
+
+/// What a guide says has to be true: its examples are written down as an author would, and work.
+#[test]
+fn the_examples_of_the_guide_work() {
+    if !has("node") || !has("python3") {
+        return eprintln!("no Node or Python here");
+    }
+    let guide = include_str!("../src/plugins/GUIDE.md");
+    let block = |after: &str| {
+        let rest = &guide[guide.find(after).unwrap_or_else(|| panic!("the guide has no “{after}”")) + after.len()..];
+        let lines =
+            rest.trim_start_matches('\n').lines().take_while(|line| line.starts_with("    ") || line.is_empty());
+        lines.map(|line| line.strip_prefix("    ").unwrap_or(line)).collect::<Vec<_>>().join("\n")
+    };
+    let looks = block("as whoever looks at it likes:");
+    let in_looks = format!(
+        "import {{ draw, serve, ui }} from \"tive\";\nconst items = [draw.rect({{ x: 0, y: 0, w: 90, h: 50, text: \"One\" }})];\nconst rows = [{{ id: 1, title: \"One\" }}];\n\
+         serve({{ render: (view) => {looks} }});"
+    );
+    let python = "from tive import draw, serve, ui\nserve(render=lambda view: ui.looks([{\"id\": \"a\", \"title\": \"A\", \"part\": ui.list(items=[{\"id\": 1, \"title\": \"One\"}])}, \
+                  {\"id\": \"b\", \"title\": \"B\", \"part\": \"In words\"}], first=\"b\"))";
+    let manifest = |run: &str| json!({"run": run, "may": []}).to_string();
+    let bridge = Bridge::start();
+    let folder = bridge.project("a");
+    let mut app = bridge.connect();
+    let sid = app.new_chat(&folder).0;
+    let mut number = 100;
+    let mut ask = |app: &mut Client, mut command: Value| {
+        number += 1;
+        (command["id"], command["sid"]) = (number.into(), sid.clone().into());
+        app.send(command);
+        app.wait(0, "an answer", |frame| frame["id"] == number)
+    };
+    let all = [
+        ("todo", block("\n`plugin.json`\n"), "main.ts", block("\n`main.ts`\n")),
+        ("load", manifest("main.ts"), "main.ts", block("Something live, whole:")),
+        ("looks", manifest("main.ts"), "main.ts", in_looks),
+        ("words", manifest("main.py"), "main.py", python.to_owned()),
+    ];
+    let place = ask(&mut app, json!({"type": "plugin_new", "name": "first"}));
+    let plugins = Path::new(text(&place, "folder")).parent().unwrap().to_owned();
+    for (id, manifest, file, main) in all {
+        std::fs::create_dir_all(plugins.join(id)).unwrap();
+        std::fs::write(plugins.join(id).join(file), main).unwrap();
+        std::fs::write(plugins.join(id).join("plugin.json"), manifest).unwrap();
+        ask(&mut app, json!({"type": "plugin_set", "plugin": id, "allowed": true}));
+        let said = ask(&mut app, json!({"type": "plugin_check", "plugin": id}));
+        assert_eq!(said["health"]["wrong"], json!([]), "{id}: {said}");
+        let views = said["health"]["views"].as_array().unwrap();
+        assert!(views.len() == 2 && views.iter().all(|view| view["wrong"].is_null()), "{id}: {said}");
+    }
+    let add = json!({"type": "plugin_call", "plugin": "todo", "method": "add", "params": {"title": "Fix the login"}});
+    ask(&mut app, json!({"type": "view_open", "plugin": "todo"}));
+    ask(&mut app, add);
+    let list = ask(&mut app, json!({"type": "plugin_call", "plugin": "todo", "method": "list"}));
+    assert_eq!(list["result"][0]["title"], "Fix the login", "{list}");
 }

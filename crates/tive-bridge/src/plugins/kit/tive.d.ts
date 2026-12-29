@@ -112,8 +112,10 @@ declare module "tive" {
     /** Rows that unfold, on each screen by itself. `open`: how many levels are open at first, or `true` for all. */
     tree(props: Common & { items: Branch[]; open?: boolean | number; chosen?: string | number | null; do?: Do<any>; drop?: Do<string[]>; empty?: string; large?: boolean }): Part;
     table(props: Common & { columns: (string | Column)[]; rows: Row[] | ((asked: { from: number; count: number; view: View }) => Row[] | Promise<Row[]>); count?: number; version?: string | number; chosen?: string | number | null; do?: Do<any>; sort?: Do<string>; empty?: string; wrap?: boolean }): Part;
-    /** Another block of the project, alive: `terminal:ID` or `view:ID`. See `view.blocks()`. */
+    /** Another block of the project, alive: `chat:ID`, `terminal:ID`, `page:ID`, `view:ID` or `file:PATH`. See `view.blocks()`. */
     block(block: string, props?: Common & { title?: string; height?: number }): Part;
+    /** The same thing in several ways, of which each screen shows one. */
+    looks(looks: { id: string; title: string; icon?: string; part: Part | string }[], options?: Common & { first?: string; screen?: string }): Part;
     /** Free drawing, on ground that the app moves and zooms by itself. See `draw` for what can lie in it. */
     drawing(props: Common & {
       /** Those at the end lie above the others. */
@@ -171,7 +173,7 @@ declare module "tive" {
     /** A picture of a file. It covers its room. */
     picture(path: string, props?: Rest & Box & { entry?: string; round?: number }): Shape;
     icon(icon: string, props?: Rest & { x?: number; y?: number; size?: number; tone?: Ink }): Shape;
-    /** Another block, alive: `view:ID`, `terminal:ID`. */
+    /** Another block, alive: `chat:ID`, `terminal:ID`, `page:ID`, `view:ID` or `file:PATH`. */
     block(block: string, props?: Rest & Box & { title?: string }): Shape;
   };
 

@@ -121,6 +121,17 @@ class _Ui:
     def block(self, block, **props):
         return {"type": "block", "block": block, **props}
 
+    def looks(self, looks, first=None, screen="look", **props):
+        """The same thing in several ways, of which each screen shows one:
+        `ui.looks([{"id": "list", "title": "List", "part": ..}, ..], first="map" if view.wide else "list")`."""
+        options = [{key: value for key, value in one.items() if key != "part"} for one in looks]
+        parts = [{"type": "text", "text": one["part"]} if isinstance(one["part"], str) else one["part"] for one in looks]
+        if len(looks) == 1:
+            return parts[0]
+        choice = {"type": "tabs", "screen": screen, "value": first or looks[0]["id"], "options": options}
+        shown = [{**part, "when": {screen: one["id"]}} for one, part in zip(looks, parts)]
+        return {"type": "column", "grow": True, **props, "children": [choice, *shown]}
+
     def button(self, label, action, **props):
         return {"type": "button", "label": label, "do": action, **props}
 

@@ -76,6 +76,56 @@ In Python it is the same: `from tive import ui, serve`, `serve(render=.., open=.
 parts as `ui.list(items=[{"id": 1, "title": "One", "do": lambda: ..}])`. Methods and what parts do may
 leave out arguments they do not need.
 
+## Whole ones to read
+
+In `~/.tivecode/kit/examples` lie the plugins that come with Tive. Look at the one that is nearest to what you make:
+
+| | |
+|---|---|
+| `board` | Cards in columns, kept in a file of the project that is watched, and handed to agents |
+| `database` | Opens files, tables of any length, a split of list and detail |
+| `pulls` | Runs a program (`gh`), loads slowly and says so, asks before it does something for good |
+| `space` | Python; a tree of folders, a chart, throwing away |
+| `whiteboard` | Free drawing: tools, a pen, dragging, arrows, one step to undo while someone types |
+| `canvas` | Living blocks on ground that is zoomed: chats, terminals, pages and files |
+| `chess` | A game for two devices or an agent: rules apart from looks, shared state, both sides of a board |
+
+## How it looks and feels
+
+Tive is quiet: near black or white, one accent, and much room. Colours mean something or tell things apart, and never
+decorate. What you make lies beside terminals and chats, often 400 points wide, so:
+
+- **The thing itself, at once.** No title of what the tab says already, no welcome, no words on how to use it. What
+  one came for fills the page (`grow`); what one does to it is one row above or below.
+- **One thing stands out.** One `primary` button at most, for what one does next. What is rare goes into `view.menu` or the
+  `menu` of a row. What cannot be undone is `danger` and has a `confirm`; what can be undone does not ask.
+- **Say what is, in few words.** `Black to move`, `3 left`, `Checks failed`: sentence case, no exclamation marks, no emoji for icons.
+  Numbers with their unit. Errors say what to do.
+- **Nothing is ever just empty.** `ui.empty` says what will be here and has the button that makes the first one. While
+  something loads, what was there stays, or `ui.progress()`.
+- **Read it at arm's length.** `size: "small"` is for what one may miss. Details are `muted`, and no text is coloured only to be pretty.
+- **Both lights, both widths.** Use tones and never think of a colour: they change with light and dark. On a phone a row of
+  five buttons is too much: `wrap`, or leave out by `view.wide`. What is tapped is 44 points large.
+- **It answers.** Change what is on screen first and do the slow part after it. Give things an `id`, and they glide.
+- **What a hand does, a method does.** Whatever can be pressed that matters, an agent can call, with words for values and answers that say
+  what came of it. An error lists what would have been right.
+
+| Rather not | But |
+|---|---|
+| `ui.title("Todo App")`, then `ui.text("Welcome! Here you can..")` | The list, and `view.note = "3 left"` on its card |
+| A card around every row | `ui.list`, with `detail`, `badge` and `menu` |
+| Buttons `Edit`, `Delete`, `Share` in each row | `do` opens it, the rest is in its `menu` |
+| `ui.text("Error!", { tone: "bad" })` | `ui.empty("GitHub cannot be asked", "Sign in with: gh auth login")` |
+| A drawing of boxes with words | `ui.board` or `ui.table`, which people know how to use |
+| A page that says it is only for wide screens | `ui.looks`, with a list for narrow ones |
+
+**Several looks.** The same thing can be a drawing, a list and plain words, and each screen shows one of them, as whoever looks at it likes:
+
+    ui.looks([
+      { id: "map", title: "Map", icon: "map", part: ui.drawing({ grow: true, items }) },
+      { id: "list", title: "List", icon: "list", part: ui.list({ items: rows }) },
+    ], { first: view.wide ? "map" : "list" })
+
 ## plugin.json
 
 | | |
@@ -161,7 +211,8 @@ What can be asked of Tive, all of it `await`able:
 | `view.agent(task, {new, name, agent, copy, fresh})` | Starts an agent on it, beside the chat or with `new` in one of its own |
 | `view.run(command, {name})` | A command in a terminal the user can watch |
 | `view.openFile(path, {with})` | Shows a file in whatever shows such files |
-| `view.openView(name, params, plugin, {show})` | Another view, also of another plugin. With `show: false` it is only made, to lie in this one |
+| `view.openView(name, params, plugin, {show})` | Another view, also of another plugin. `show` is `"beside"`, `"float"` above the others, `"tab"`, or `"window"` for one of its own; a phone makes a page of each. With `show: false` it is only made, to lie in this one |
+| `view.close()` | Closes this one, as a window does when it is done |
 | `view.blocks()` | What there is in the project: chats, terminals, pages and views, each with `block`, `kind`, `title`, `state` |
 | `view.follow(({event, block}) => ..)` | Hears when one is `opened`, `renamed`, `closed` or has another `state` |
 | `view.tive(method, params)` | Whatever `tive api` lists, about this project: `view.tive("terminal_text", {terminal: id})` |
@@ -284,9 +335,10 @@ never how to get there: with an `id`, a shape glides to its new place.
 Up to 5000 shapes stay quick. A drawing is seen on phones as well: make what is tapped 44 points large when all of it is in sight.
 
 **Other blocks in yours:** `ui.block("terminal:ID", {title, height})`, or `draw.block("view:ID", {x, y, w, h, drag, resize})` in a drawing.
-They are alive: one types in the terminal and presses the buttons, also when the drawing is zoomed. `view.blocks()` says which there are,
-`view.openView(.., {show: false})` makes one for it, and a chat or a web page shows what it is called and opens when pressed. On a phone only
-views are alive in there; a terminal opens when it is tapped. Which of
+They are alive at any size, also when the drawing is zoomed: one types in a terminal, writes in a `chat:ID`, uses a `page:ID`, presses the buttons
+of a `view:ID`, and changes and saves a `file:PATH` of the project. `view.blocks()` says which there are, and `view.openView(.., {show: false})`,
+`view.tive("block_open", {kind: "terminal", hidden: true})` and `view.agent(task, {new: true})` make new ones. You do not see what is in them.
+On a phone only views are alive in there; the others open when they are tapped. Which of
 them lie where is best shared, so that every device shows the same.
 
 **On this screen only:** which tab is chosen need not go through your program, nor to the other devices.

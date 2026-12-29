@@ -54,6 +54,8 @@ pub struct Drawing {
     /// What the shapes were made of.
     tree: Option<Rc<Value>>,
     shapes: Rc<Vec<Shape>>,
+    /// What it is asked for besides them, which each frame hands to those that listen.
+    about: Rc<Value>,
     camera: Option<Camera>,
     room: Rc<Cell<Bounds<Pixels>>>,
     hold: Option<(Hold, Point<Pixels>, bool)>,
@@ -400,13 +402,15 @@ impl Parts {
         let own = self.drawings.entry(key.to_owned()).or_default();
         if own.tree.as_ref().is_none_or(|before| !Rc::ptr_eq(before, &tree)) {
             own.shapes = Rc::new(drawing::shapes(part));
+            let about = part.as_object().into_iter().flatten().filter(|(name, _)| *name != "items");
+            own.about = Rc::new(about.map(|(name, value)| (name.clone(), value.clone())).collect());
             own.tree = Some(tree);
             // The plugin has said where it belongs.
             own.dropped.clear();
             let shapes = own.shapes.clone();
             own.glides.retain(|key, _| shapes.iter().any(|shape| shape.key == *key));
         }
-        let (room, shapes) = (own.room.clone(), own.shapes.clone());
+        let (room, shapes, about) = (own.room.clone(), own.shapes.clone(), own.about.clone());
         let bounds = room.get();
         let (wide, high) = (f32::from(bounds.size.width), f32::from(bounds.size.height));
         // Until someone moves it, it shows what the plugin wants to be seen.
@@ -518,7 +522,7 @@ impl Parts {
             _ if can_move => CursorStyle::OpenHand,
             _ => CursorStyle::Arrow,
         };
-        let on = |key: &str| (key.to_owned(), part.clone());
+        let on = |key: &str| (key.to_owned(), about.clone());
         let ((down, for_down), (menu, for_menu)) = (on(key), on(key));
         let ((go, for_go), (up, for_up)) = (on(key), on(key));
         let (out, for_out) = on(key);

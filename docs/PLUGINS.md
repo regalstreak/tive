@@ -57,7 +57,6 @@ Everything on the page is a block with a place of its own: a chat (`chat:<column
 - A terminal dragged out of its tool is a block of its own, and the tool lists only the others. Closing one, a tool or
   a tab can be undone (`Closed`).
 
-Not there yet: single web pages and the list of chats as blocks, a canvas, and phones.
 
 ## Pieces
 
@@ -133,7 +132,10 @@ if anything is wrong. What it may do is held by `may.rs`.
   the screen: the plugin never hears of moving and zooming. A shape with an `id` glides to where it is next.
 - On the desktop, `parts/drawing.rs` paints and `held.rs` puts living blocks on the ground: `Window::with_zoom` of our copy of gpui
   (`vendor/gpui/TIVE.md`) draws them larger or smaller, sharp, with the mouse and the keys in the right place. What is open beside it, or
-  would lie in itself, gets a stand-in, and so do chats and web pages, which open when pressed.
+  would lie in itself, gets a stand-in.
+- `held_live.rs` has chats and files that are held: a chat has a connection, a transcript and a message box of its own (12 at most), a file
+  is read and written over the bridge as the Files tool does. A page of the browser is a view of the system, above all that we draw:
+  it is itself where all of it is in sight with nothing above it (`HeldBlocks::whole_pages`), and else its picture.
 - `poses.rs` makes the pictures for agents: the bridge opens a view that is in no list (`pose-..`), and so is whatever it opens; the
   app draws it in a window that nobody sees, once nothing changes any more. Terminals are left out there, as they would take that size.
 

@@ -71,6 +71,14 @@ export const ui = {
   drawing: described("drawing"),
   /** Another block, alive: `ui.block("terminal:ID", { height: 300 })`. */
   block: (block, props = {}) => ({ type: "block", block, ...props }),
+  /** The same thing in several ways, of which each screen shows one:
+      `ui.looks([{ id: "list", title: "List", icon: "list", part }, ..], { first: view.wide ? "map" : "list" })`. */
+  looks: (looks, { first = looks[0]?.id, screen = "look", ...props } = {}) =>
+    ui.column(
+      { grow: true, ...props },
+      looks.length > 1 && ui.tabs({ screen, value: first, options: looks.map(({ part, ...option }) => option) }),
+      looks.map(({ id, part }) => ({ ...(typeof part === "string" ? ui.text(part) : part), ...(looks.length > 1 && { when: { [screen]: id } }) })),
+    ),
 };
 
 const shaped = (shape) => (props = {}) => ({ shape, ...props });

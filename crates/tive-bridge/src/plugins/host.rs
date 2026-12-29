@@ -179,6 +179,8 @@ pub struct Shared {
     home: PathBuf,
     hub: Hub,
     state: Mutex<State>,
+    /// One at a time, or one that began earlier brings back what was there before.
+    scans: Mutex<()>,
 }
 
 /// Cheap to clone; all of them are the same.
@@ -433,7 +435,12 @@ impl Plugins {
             (kept.id, view)
         });
         let state = State { views: views.collect(), settings, ..State::default() };
-        let plugins = Self(Arc::new(Shared { home: home.to_owned(), hub: hub.clone(), state: Mutex::new(state) }));
+        let plugins = Self(Arc::new(Shared {
+            home: home.to_owned(),
+            hub: hub.clone(),
+            state: Mutex::new(state),
+            scans: Mutex::default(),
+        }));
         if let Err(error) = kit::write(&plugins.kit()) {
             log!("could not write the kits for plugins: {error}");
         }
@@ -560,6 +567,7 @@ impl Plugins {
 
     /// Reads what is there, and starts again what has changed.
     fn scan(&self) {
+        let _one = self.0.scans.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         let projects: Vec<_> = self.lock().projects.iter().cloned().collect();
         let mut found: Vec<(String, Place, Option<PathBuf>, Result<Manifest, String>, u64)> = Vec::new();
         for (id, text) in own::ALL {

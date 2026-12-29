@@ -85,7 +85,9 @@ fn put(folder: &Path, files: &[(&str, &str)]) -> std::io::Result<()> {
 
 /// The kits, as they are in this version.
 pub fn write(folder: &Path) -> std::io::Result<()> {
-    put(folder, &KIT)
+    put(folder, &KIT)?;
+    // To be read by whoever makes one: whole, and known to work.
+    OURS.iter().try_for_each(|(id, files)| put(&folder.join("examples").join(id), files))
 }
 
 /// What there is to get, and whether it is there already.
