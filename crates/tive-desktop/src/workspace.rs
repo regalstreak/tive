@@ -1719,16 +1719,20 @@ impl Render for Workspace {
         self.prepare_pages(window, cx);
         // Views of the system are above all of ours, so they make way.
         let covered = self.palette.is_some() || self.row_menu.is_some() || self.icon_panel.is_some() || self.usage_open;
-        let covered = covered || is_held || !is_chat || !self.ssh_asked.is_empty();
+        let covered = covered || is_held || !self.ssh_asked.is_empty();
+        // A page can leave its picture there.
+        let under = covered;
+        let covered = covered || !is_chat;
         let sight = |tool| drawn.iter().find(|one| one.stack.shown() == Block::Tool(tool).id());
         let shows = |tool| !covered && sight(tool).is_some_and(|one| one.rests && !one.covered);
         if let Some(browser) = &self.browser {
-            let own = drawn.iter().filter(|one| !covered && one.rests && !one.covered);
+            let own = drawn.iter().filter(|one| is_chat && one.rests && !one.covered);
             let own = own.filter_map(|one| match Block::parse(one.stack.shown()) {
                 Some(Block::Page(page)) => Some(page),
                 _ => None,
             });
-            browser.show(shows(Tool::Browser), &own.collect::<Vec<_>>());
+            let tool = is_chat && sight(Tool::Browser).is_some_and(|one| one.rests && !one.covered);
+            browser.show(tool, &own.collect::<Vec<_>>(), under);
         }
         if let Some(files) = &self.files {
             files.show_editor(shows(Tool::Files));

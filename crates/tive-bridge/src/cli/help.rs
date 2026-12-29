@@ -198,6 +198,9 @@ pub const COMMANDS: &[Command] = &[
             "browser scroll up|down|top|bottom",
             "browser picture [FILE]                  saves what is in sight as PNG; prints where",
             "browser eval SCRIPT                     what a line of JavaScript says",
+            "browser console [--errors]              what the page said since it loaded, and what went wrong in it",
+            "browser network [--errors]              what it loaded, with the answers",
+            "browser size phone|tablet|computer|WxH  shows it at that size",
             "browser back | reload | close",
         ],
         example: "tive browser open localhost:3000",
@@ -206,7 +209,8 @@ pub const COMMANDS: &[Command] = &[
             "Numbers are only good until the page changes: read it again after that.",
         ],
         actions: &[
-            "open", "tabs", "read", "click", "type", "key", "scroll", "picture", "eval", "back", "reload", "close",
+            "open", "tabs", "read", "click", "type", "key", "scroll", "picture", "eval", "console", "network", "size",
+            "back", "reload", "close",
         ],
     },
     Command {

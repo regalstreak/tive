@@ -57,6 +57,22 @@ pub async fn run(mut bridge: Bridge, mut words: Words, out: &Out) -> anyhow::Res
             let usual = || std::env::temp_dir().join(format!("tive-page-{}.png", crate::now_ms()));
             file = Some(words.next("a file").map_or_else(|_| usual(), PathBuf::from));
         }
+        "console" | "network" => ask["failed"] = words.flag("--errors").into(),
+        "size" => {
+            let wanted = words.next("which size: phone, tablet, computer or 390x844")?;
+            let (size, phone) = match &*wanted {
+                "phone" => (Some((390, 844)), true),
+                "tablet" => (Some((820, 1180)), true),
+                "computer" => (None, false),
+                other => {
+                    let sides =
+                        other.split_once(['x', '×']).and_then(|(w, h)| Some((w.parse().ok()?, h.parse().ok()?)));
+                    let why = || Failure::new(Code::BadRequest, format!("a size is like 390x844, not “{other}”"));
+                    (Some(sides.ok_or_else(why)?), words.flag("--phone"))
+                }
+            };
+            (ask["size"], ask["phone"]) = (json!(size), phone.into());
+        }
         "tabs" | "back" | "reload" | "close" => {}
         _ => return Err(help::no_such("browser", &action)),
     }
@@ -89,6 +105,33 @@ pub async fn run(mut bridge: Bridge, mut words: Words, out: &Out) -> anyhow::Res
             }
         }
         "eval" => out.line(of("result")),
+        "console" => {
+            for one in answer["all"].as_array().into_iter().flatten() {
+                let of = |key: &str| plain(one[key].as_str().unwrap_or_default());
+                out.line(format!("{:5} {}", of("kind"), of("text")));
+            }
+            if answer["all"].as_array().is_none_or(Vec::is_empty) {
+                out.line("nothing was said since the page loaded");
+            }
+        }
+        "network" => {
+            for one in answer["all"].as_array().into_iter().flatten() {
+                let of = |key: &str| plain(one[key].as_str().unwrap_or_default());
+                let status = match (one["waits"] == true, one["status"].as_u64()) {
+                    (true, _) => "...".to_owned(),
+                    (_, Some(status)) if status > 0 => status.to_string(),
+                    _ if one["failed"] == true => "failed".to_owned(),
+                    // The browser only says so of what comes from the same place.
+                    _ => "?".to_owned(),
+                };
+                let time = one["ms"].as_u64().map(|ms| format!("  {ms} ms")).unwrap_or_default();
+                let why = if of("why").is_empty() { String::new() } else { format!("  {}", of("why")) };
+                out.line(format!("{status:6} {:5} {}  ({}){time}{why}", of("method"), of("address"), of("kind")));
+            }
+            if answer["all"].as_array().is_none_or(Vec::is_empty) {
+                out.line("nothing");
+            }
+        }
         "picture" => {
             let file = file.unwrap_or_default();
             // Never over something else that happens to have the name.

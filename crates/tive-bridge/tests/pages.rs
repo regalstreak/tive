@@ -9,7 +9,7 @@ use std::path::Path;
 use serde_json::{Value, json};
 use support::{Bridge, text};
 
-const HOME: &str = "<title>Home</title><h1>Hello</h1><a href='/next'>Go on</a><input placeholder=Name>\
+const HOME: &str = "<title>Home</title><meta name=viewport content='width=device-width'><h1>Hello</h1><a href='/next'>Go on</a><input placeholder=Name>\
 <button onclick=\"document.querySelector('h1').innerText = 'Hi ' + document.querySelector('input').value\">Greet</button>\
 <a href='/next' target=_blank>Beside</a>";
 
@@ -108,6 +108,43 @@ fn agents_browse_without_an_app_and_apps_can_watch() {
     let from = app.mark();
     app.send(json!({"type": "page_go", "page": id, "to": "back"}));
     app.wait(from, "back again", listed);
+
+    // What went wrong in the page is told, and what it loaded.
+    let wrong = "console.warn('low', {a: 1}); fetch('/missing').then(() => { setTimeout(() => { throw new Error('broken') }) }); 1";
+    tive(&["eval", wrong]);
+    std::thread::sleep(std::time::Duration::from_millis(500));
+    let (_, said) = tive(&["console"]);
+    assert!(said.contains("warn  low {\"a\":1}") && said.contains("broken"), "{said}");
+    let (_, said) = tive(&["network"]);
+    assert!(said.contains("200") && said.contains("/missing") && said.contains("(fetch)"), "{said}");
+    assert!(!tive(&["network", "--errors"]).1.contains("/missing"));
+    // At the size of a phone.
+    let (ok, said) = tive(&["size", "phone"]);
+    assert!(ok, "{said}");
+    assert_eq!(tive(&["eval", "innerWidth + ' ' + innerHeight"]).1.trim(), "390 844");
+    assert!(tive(&["size", "computer"]).0 && !tive(&["size", "huge"]).0);
+
+    // Someone points at the button.
+    tive(&["eval", "document.querySelector('input').value = 'Zed'"]);
+    let point = |app: &mut support::Client, what: &str| {
+        let from = app.mark();
+        app.send(json!({"type": "page_point", "page": id, "do": what, "ask": 1}));
+        text(&app.wait_type(from, "page_pointed"), "said").to_owned()
+    };
+    assert_eq!((point(&mut app, "pick"), point(&mut app, "picked")), (String::new(), String::new()));
+    let place = place.replace("document.links[0]", "document.querySelector('button')");
+    let at: Vec<f64> = serde_json::from_str(tive(&["eval", &place]).1.trim()).unwrap();
+    for way in ["move", "down", "up"] {
+        app.send(json!({"type": "page_input", "page": id, "do": way, "x": at[0], "y": at[1]}));
+    }
+    std::thread::sleep(std::time::Duration::from_millis(400));
+    let thing: Value = serde_json::from_str(&point(&mut app, "picked")).unwrap();
+    assert_eq!((text(&thing, "way"), text(&thing, "text")), ("button", "Greet"), "{thing}");
+    assert!(text(&thing, "html").contains("onclick") && !tive(&["read"]).1.contains("Hi Zed"), "it was not pressed");
+    assert_eq!(point(&mut app, "picked"), "{}", "it is over");
+    let from = app.mark();
+    app.send(json!({"type": "page_point", "page": id, "do": "evil()", "id": 8}));
+    app.wait(from, "a refusal", |f| f["type"] == "error" && f["id"] == 8);
 
     // One that a page opens stands beside it.
     let (_, page) = tive(&["read"]);

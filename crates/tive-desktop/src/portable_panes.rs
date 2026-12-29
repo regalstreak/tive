@@ -126,12 +126,15 @@ pub enum Wish {
     Visit(String),
     Failed(Page, String),
     Say(String),
+    Draw,
     /// For the bridge.
     Tell(Value),
 }
 
 /// How it is looked at: width, height and scale in hundredths, and as a phone.
 type View = (u32, u32, u32, bool);
+
+type Said = Box<dyn Fn(Result<String, String>)>;
 
 /// A page in the browser of the bridge. It is drawn from the pictures that come,
 /// and what is done to it goes back.
@@ -150,6 +153,10 @@ pub struct Web {
     view: Cell<Option<View>>,
     is_visible: Cell<bool>,
     is_phone: Cell<bool>,
+    /// The size of a screen it is shown at, in the middle of its room.
+    screen: Cell<Option<(f32, f32)>>,
+    /// Who waits for what a script says, by the number of the question.
+    askers: RefCell<std::collections::HashMap<u64, Said>>,
     zoom: Cell<f32>,
     is_held: Cell<bool>,
     focus: RefCell<Option<FocusHandle>>,
@@ -228,6 +235,8 @@ impl Web {
             view: Cell::new(None),
             is_visible: Cell::new(false),
             is_phone: Cell::new(false),
+            screen: Cell::new(None),
+            askers: RefCell::default(),
             zoom: Cell::new(1.),
             is_held: Cell::new(false),
             focus: RefCell::default(),
@@ -297,6 +306,22 @@ impl Web {
 
     pub fn run(&self, _: &str) {}
 
+    /// Pointing at a thing: `pick`, `picked` or `unpick`. The bridge has the page, and does nothing else for it.
+    pub fn point(&self, what: &str, done: impl Fn(Result<String, String>) + 'static) {
+        thread_local!(static LAST: Cell<u64> = const { Cell::new(0) });
+        let id = LAST.get() + 1;
+        LAST.set(id);
+        self.askers.borrow_mut().insert(id, Box::new(done));
+        self.tell(json!({"type": "page_point", "do": what, "ask": id}));
+    }
+
+    pub fn pointed(&self, frame: &Value) {
+        let asker = frame["ask"].as_u64().and_then(|id| self.askers.borrow_mut().remove(&id));
+        if let Some(asker) = asker {
+            asker(frame["said"].as_str().map(str::to_owned).ok_or_else(|| "the page did not answer".to_owned()));
+        }
+    }
+
     /// Agents ask the bridge, which has the page.
     pub fn ask(&self, _: &str, _: bool, done: impl Fn(Result<String, String>) + 'static) {
         done(Err("the bridge has this page".into()));
@@ -318,7 +343,8 @@ impl Web {
         self.tell(json!({"type": "page_go", "to": "reload"}));
     }
 
-    pub fn set_phone(&self, phone: bool) {
+    pub fn set_screen(&self, screen: Option<(f32, f32)>, phone: bool) {
+        self.screen.set(screen);
         self.is_phone.set(phone);
         self.view.set(None);
     }
@@ -341,14 +367,14 @@ impl Web {
     }
 
     pub fn place(&self, bounds: Bounds<Pixels>, window: &Window) {
+        let (bounds, scale) = crate::browser::within(bounds, self.screen.get());
         self.at.set(bounds);
         if !self.is_visible.get() {
             return;
         }
         let (width, height) = (f32::from(bounds.size.width), f32::from(bounds.size.height));
-        let zoom = self.zoom.get();
+        let zoom = self.zoom.get() * scale;
         let is_phone = self.is_phone.get();
-        let width = if is_phone { width.min(390.) } else { width };
         let view =
             ((width / zoom) as u32, (height / zoom) as u32, (window.scale_factor() * zoom * 100.) as u32, is_phone);
         if view.0 > 0 && view.1 > 0 && self.view.replace(Some(view)) != Some(view) {
@@ -365,6 +391,9 @@ impl Web {
             self.tell(json!({"type": "page_leave"}));
         }
     }
+
+    /// It is a picture anyway, which everything can lie on.
+    pub fn set_covered(&self, _: bool) {}
 
     pub fn has_keyboard(&self) -> bool {
         self.is_visible.get() && self.has_keyboard.get()
@@ -387,20 +416,9 @@ impl Web {
 
     /// Where on the page that is, if it is on it.
     fn spot(&self, at: Point<Pixels>) -> (f32, f32) {
-        let (room, size) = (self.drawn_at(), self.size.get());
+        let (room, size) = (self.at.get(), self.size.get());
         let share = |at: Pixels, from: Pixels, side: Pixels| f32::from(at - from) / f32::from(side).max(1.);
         (share(at.x, room.origin.x, room.size.width) * size.0, share(at.y, room.origin.y, room.size.height) * size.1)
-    }
-
-    /// As a phone it is in the middle of its room.
-    fn drawn_at(&self) -> Bounds<Pixels> {
-        let mut room = self.at.get();
-        if self.is_phone.get() {
-            let width = room.size.width.min(px(390.));
-            room.origin.x += (room.size.width - width) / 2.;
-            room.size.width = width;
-        }
-        room
     }
 
     fn hand(&self, way: &str, at: Point<Pixels>, held: &Modifiers, more: Value) {
@@ -452,8 +470,10 @@ impl RenderOnce for PageField {
         web.has_keyboard.set(focus.is_focused(window));
         let picture = web.picture.borrow().clone();
         let picture = picture.map(|picture| {
-            let picture = img(picture).h_full().max_w_full().object_fit(ObjectFit::Fill);
-            if web.is_phone.get() { picture.w(px(390.)) } else { picture.w_full() }
+            let picture = img(picture).object_fit(ObjectFit::Fill);
+            // As it was placed, which is all of the room but for a screen of its own.
+            let size = web.at.get().size;
+            if web.screen.get().is_some() { picture.w(size.width).h(size.height) } else { picture.size_full() }
         });
         let [presses, lifts, moves, scrolls, types] = [(); 5].map(|()| web.clone());
         div()
@@ -461,6 +481,7 @@ impl RenderOnce for PageField {
             .absolute()
             .inset_0()
             .flex()
+            .items_center()
             .justify_center()
             .track_focus(&focus)
             .key_context("Page")

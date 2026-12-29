@@ -21,6 +21,9 @@ use crate::hub::{Hub, Msg};
 
 /// What the scripts for agents share; the Mac app has the same.
 const TOOLS: &str = include_str!("../../tive-desktop/src/agents.js");
+/// Keeps what a page says and loads, and points at things on it.
+const WATCH: &str = include_str!("../../tive-desktop/src/watch.js");
+const PICK: &str = include_str!("../../tive-desktop/src/pick.js");
 /// How long a page may take to load before we say how far it is.
 const PATIENCE: Duration = Duration::from_secs(15);
 const STEP: Duration = Duration::from_millis(150);
@@ -544,6 +547,8 @@ impl Pages {
         let attached = tools.call(None, "Target.attachToTarget", json!({"targetId": target, "flatten": true})).await?;
         let session = text_of(&attached, "sessionId").to_owned();
         tools.call(Some(&session), "Page.enable", json!({})).await?;
+        let watches = json!({"source": WATCH, "runImmediately": true});
+        tools.call(Some(&session), "Page.addScriptToEvaluateOnNewDocument", watches).await.ok();
         let tree = tools.call(Some(&session), "Page.getFrameTree", json!({})).await?;
         // Headless is in the name it gives itself, which some sites do not like.
         let about = tools.call(None, "Browser.getVersion", json!({})).await?;
@@ -677,6 +682,16 @@ impl Pages {
                 "" => drop(self.go(id, text_of(command, "address")).await),
                 way => self.move_on(id, way).await?,
             },
+            // Someone points at a thing with their own hand.
+            "page_point" => {
+                let what = text_of(command, "do");
+                if !["pick", "picked", "unpick"].contains(&what) {
+                    return Err("nobody knows how to point like that".into());
+                }
+                let said = self.script(id, &format!("(() => {{ {PICK}\nreturn {what}() ?? ''; }})()"), true).await.ok();
+                let frame = json!({"type": "page_pointed", "page": id, "ask": command["ask"], "said": said});
+                self.hub.send(Msg::Reply { conn, frame });
+            }
             "page_close" => self.close(id)?,
             other => return Err(format!("nobody knows {other}")),
         }
@@ -723,10 +738,14 @@ impl Pages {
     /// Runs one of our scripts, `apart` from the page unless it is to use what
     /// the page made.
     async fn run(&self, id: &str, script: &str, apart: bool) -> Result<String, String> {
-        let (tools, session) = self.session(id)?;
         let script = format!(
             "(() => {{ {TOOLS}\ntry {{ return String({script} ?? ''); }} catch (e) {{ return 'failed: ' + e; }} }})()"
         );
+        self.script(id, &script, apart).await
+    }
+
+    async fn script(&self, id: &str, script: &str, apart: bool) -> Result<String, String> {
+        let (tools, session) = self.session(id)?;
         let mut evaluate = json!({"expression": script, "returnByValue": true, "userGesture": true});
         if apart {
             let frame = locked(&self.state).pages.get(id).map(|page| page.frame.clone());
@@ -804,6 +823,26 @@ impl Pages {
                 .run(&id, &format!("evaluate({})", json!(text("script"))), false)
                 .await
                 .map(|said| json!({"result": said})),
+            "console" | "network" => {
+                let said =
+                    self.run(&id, &format!("told({}, {})", json!(action), command["failed"] == true), false).await?;
+                let all: Value = serde_json::from_str(&said).map_err(|_| said)?;
+                Ok(json!({"all": all}))
+            }
+            "size" => {
+                let (tools, session) = self.session(&id)?;
+                let (width, height, phone) = match command["size"].as_array().map(Vec::as_slice) {
+                    Some([width, height]) => {
+                        let side = |n: &Value| n.as_f64().unwrap_or(0.).clamp(200., 4000.);
+                        (side(width), side(height), command["phone"] == true)
+                    }
+                    _ => (1180., 800., false),
+                };
+                let set = metrics(width, height, if phone { 2. } else { 1. }, phone);
+                tools.call(Some(&session), "Emulation.setDeviceMetricsOverride", set).await?;
+                tools.call(Some(&session), "Emulation.setTouchEmulationEnabled", json!({"enabled": phone})).await.ok();
+                self.settled(&folder, &id).await
+            }
             "picture" => {
                 let (tools, session) = self.session(&id)?;
                 let taken = tools.call(Some(&session), "Page.captureScreenshot", json!({"format": "png"})).await?;

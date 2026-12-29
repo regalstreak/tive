@@ -7,7 +7,10 @@ use std::time::{Duration, Instant};
 
 use futures::StreamExt as _;
 use futures::channel::mpsc::{UnboundedSender, unbounded};
-use gpui::{AnyElement, Context, Entity, FontWeight, ImageFormat, Subscription, Window, canvas, div, prelude::*, px};
+use gpui::{
+    AnyElement, Bounds, Context, Entity, FontWeight, ImageFormat, Pixels, Subscription, Window, canvas, div,
+    prelude::*, px,
+};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
@@ -45,14 +48,14 @@ struct Tab {
     opener: Option<usize>,
     /// Where it could not go, and why.
     problem: Option<(String, String)>,
-    /// It asks for pages as a phone does.
-    phone: bool,
+    /// The screen it is shown at, if not all of its room.
+    screen: Option<Screen>,
 }
 
 impl Tab {
     fn new(id: usize, web: Option<Rc<Web>>) -> Self {
         let key = uuid::Uuid::new_v4().simple().to_string();
-        Self { id, key, web, visit: Visit::default(), opener: None, problem: None, phone: false }
+        Self { id, key, web, visit: Visit::default(), opener: None, problem: None, screen: None }
     }
 
     /// Without one, it shows what runs here.
@@ -71,6 +74,44 @@ impl Tab {
         let name = if self.visit.title.trim().is_empty() { host } else { self.visit.title.trim() };
         if name.is_empty() { "New tab".into() } else { name.to_owned() }
     }
+}
+
+/// The screen of some device, that a page is shown at.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Screen {
+    pub name: &'static str,
+    pub width: f32,
+    pub height: f32,
+    /// It asks for pages as a phone does.
+    pub phone: bool,
+}
+
+pub const SCREENS: [Screen; 5] = [
+    Screen { name: "iPhone", width: 393., height: 852., phone: true },
+    Screen { name: "Small phone", width: 360., height: 640., phone: true },
+    Screen { name: "Large phone", width: 430., height: 932., phone: true },
+    Screen { name: "Tablet", width: 820., height: 1180., phone: true },
+    Screen { name: "Laptop", width: 1280., height: 800., phone: false },
+];
+
+impl Screen {
+    pub fn of_own(width: f32, height: f32, phone: bool) -> Self {
+        Self { name: "Own size", width: width.clamp(200., 4000.), height: height.clamp(200., 4000.), phone }
+    }
+
+    pub fn turned(self) -> Self {
+        Self { width: self.height, height: self.width, ..self }
+    }
+}
+
+/// The middle of the room, as large as the screen. One that is too wide is made smaller, by as much
+/// as it says; of one that is too high there is less to see.
+pub fn within(room: Bounds<Pixels>, screen: Option<(f32, f32)>) -> (Bounds<Pixels>, f32) {
+    let Some((width, height)) = screen else { return (room, 1.) };
+    let scale = (f32::from(room.size.width) / width).clamp(0.1, 1.);
+    let size = gpui::size(px(width * scale), px(height * scale).min(room.size.height));
+    let (left, top) = ((room.size.width - size.width) / 2., (room.size.height - size.height) / 2.);
+    (Bounds::new(room.origin + gpui::point(left, top), size), scale)
 }
 
 /// The tabs of a project. There is always one.
@@ -101,6 +142,8 @@ pub struct Browser {
     led: HashMap<String, u64>,
     /// Closed by themselves; their blocks go as well.
     gone: Vec<String>,
+    /// The page on which someone points at a thing.
+    pointing: Option<usize>,
     _typed: Subscription,
 }
 
@@ -149,11 +192,14 @@ impl Browser {
     }
 
     /// What is in sight: the chosen page of the tool, and those that are blocks.
-    pub fn show(&self, tool: bool, pages: &[String]) {
+    /// `covered` are those that something of ours floats over: a picture takes their place.
+    pub fn show(&self, tool: bool, pages: &[String], covered: bool) {
         let chosen = self.tab().filter(|_| tool).map(|tab| tab.id);
         for tab in self.all() {
             if let Some(web) = &tab.web {
-                web.set_visible(tab.has_page() && (Some(tab.id) == chosen || pages.contains(&tab.key)));
+                let is_seen = tab.has_page() && (Some(tab.id) == chosen || pages.contains(&tab.key));
+                web.set_covered(is_seen && covered);
+                web.set_visible(is_seen);
             }
         }
     }
@@ -307,6 +353,7 @@ impl Workspace {
                 parked: Vec::new(),
                 led: HashMap::new(),
                 gone: Vec::new(),
+                pointing: None,
                 _typed: typed,
             });
             cx.spawn_in(window, async move |this, cx| {
@@ -547,6 +594,7 @@ impl Workspace {
                 // What was typed stays, to be corrected.
                 return cx.notify();
             }
+            Wish::Draw => return cx.notify(),
             Wish::Say(text) => return self.show_toast(text, cx),
             Wish::Tell(command) => {
                 let kind = command["type"].as_str().unwrap_or_default().to_owned();
@@ -617,6 +665,9 @@ impl Workspace {
         let Some(web) = web else { return };
         if frame["type"] == "page_opened" {
             return web.opened(frame["page"].as_str().unwrap_or_default());
+        }
+        if frame["type"] == "page_pointed" {
+            return web.pointed(frame);
         }
         // Taking a picture apart takes longer than a frame may.
         let (data, frame) = (frame["data"].as_str().unwrap_or_default().to_owned(), frame.clone());
@@ -860,13 +911,18 @@ impl Workspace {
         self.choose_block(&block, window, cx);
     }
 
-    fn toggle_phone(&mut self, id: usize, cx: &mut Context<Self>) {
+    pub fn screen_of(&self, id: usize) -> Option<Screen> {
+        self.browser.as_ref()?.by_id(id)?.screen
+    }
+
+    pub fn set_screen(&mut self, id: usize, screen: Option<Screen>, cx: &mut Context<Self>) {
         let Some(browser) = &mut self.browser else { return };
         let mut tabs = browser.tabs.values_mut().flat_map(|tabs| &mut tabs.all);
         let Some(tab) = tabs.find(|tab| tab.id == id) else { return };
-        tab.phone = !tab.phone;
+        tab.screen = screen;
         if let Some(web) = &tab.web {
-            web.set_phone(tab.phone);
+            let is_phone = screen.is_some_and(|screen| screen.phone);
+            web.set_screen(screen.map(|screen| (screen.width, screen.height)), is_phone);
         }
         cx.notify();
     }
@@ -1044,6 +1100,69 @@ impl Workspace {
         .detach();
     }
 
+    /// The user points at a thing on the page. What it is and what it looks like go into the message.
+    pub fn point_at(&mut self, id: usize, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(browser) = &mut self.browser else { return };
+        let was = browser.pointing.take();
+        let web = |browser: &Browser, id: usize| browser.by_id(id).and_then(|tab| tab.web.clone());
+        if let Some(web) = was.and_then(|was| web(browser, was)) {
+            web.point("unpick", |_| {});
+        }
+        let Some(web) = web(browser, id).filter(|_| was != Some(id)) else { return cx.notify() };
+        browser.pointing = Some(id);
+        web.focus();
+        cx.notify();
+        cx.spawn_in(window, async move |this, cx| {
+            let ask = async |what: &'static str| {
+                let (send, said) = futures::channel::oneshot::channel();
+                let send = std::cell::Cell::new(Some(send));
+                web.point(what, move |answer| drop(send.take().map(|send| send.send(answer))));
+                said.await.ok().and_then(Result::ok)
+            };
+            ask("pick").await;
+            let said = loop {
+                cx.background_executor().timer(Duration::from_millis(120)).await;
+                let goes_on = this.update(cx, |this, _| this.browser.as_ref()?.pointing).ok().flatten() == Some(id);
+                if !goes_on {
+                    return;
+                }
+                match ask("picked").await {
+                    Some(said) if said.is_empty() => {}
+                    other => break other,
+                }
+            };
+            this.update(cx, |this, cx| {
+                this.browser.iter_mut().for_each(|browser| browser.pointing = None);
+                cx.notify();
+            })
+            .ok();
+            let thing: Value = said.and_then(|said| serde_json::from_str(&said).ok()).unwrap_or_default();
+            // It was let go of, or the page went elsewhere.
+            if !thing["way"].is_string() {
+                return;
+            }
+            let (send, taken) = futures::channel::oneshot::channel();
+            let send = std::cell::Cell::new(Some(send));
+            web.picture(move |png| drop(send.take().map(|send| send.send(png))));
+            let picture = taken.await.ok().and_then(|picture| cut_out(&picture, &thing));
+            this.update_in(cx, |this, window, cx| {
+                if let Some(picture) = picture {
+                    this.attach_picture("What I point at", ImageFormat::Png, picture, cx);
+                }
+                let address = this
+                    .browser
+                    .as_ref()
+                    .map(|browser| browser.forwards.there(thing["address"].as_str().unwrap_or_default()));
+                let text = |key: &str| thing[key].as_str().unwrap_or_default().to_owned();
+                let intro = format!("On {}, `{}`:", address.unwrap_or_default(), text("way"));
+                let about = format!("{}\n/* {} */", text("html"), text("style"));
+                this.quote(&intro, "html", &about, window, cx);
+            })
+            .ok();
+        })
+        .detach();
+    }
+
     pub fn render_browser(&self, theme: Theme, window: &Window, cx: &Context<Self>) -> AnyElement {
         let Some(browser) = &self.browser else { return div().into_any_element() };
         let Some((tabs, tab)) = browser.tabs.get(&browser.folder).zip(browser.tab()) else {
@@ -1153,11 +1272,18 @@ impl Workspace {
                     .child(ui::field(browser.field(id), &theme).py(px(3.))),
             )
             .when(has_page, |d| {
-                let phone =
-                    tool("page-phone", "phone", if tab.phone { "As on a computer" } else { "As on a phone" }, true)
-                        .when(tab.phone, |d| d.glass(Glass::Chosen, 9., &theme))
-                        .on_click(cx.listener(move |this, _, _, cx| this.toggle_phone(id, cx)));
+                let phone = tool("page-phone", "phone", "Show it as on a phone or another screen", true)
+                    .when(tab.screen.is_some(), |d| d.glass(Glass::Chosen, 9., &theme))
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        this.show_palette(crate::palette::Kind::Screens(id), window, cx);
+                    }));
+                let points = browser.pointing == Some(id);
                 d.child(phone)
+                    .child(
+                        tool("page-point", "target", "Point at something and tell the agent", true)
+                            .when(points, |d| d.glass(Glass::Chosen, 9., &theme))
+                            .on_click(cx.listener(move |this, _, window, cx| this.point_at(id, window, cx))),
+                    )
                     .child(
                         tool("page-quote", "camera", "Add a picture of it to the message", true)
                             .on_click(cx.listener(move |this, _, window, cx| this.quote_page(id, window, cx))),
@@ -1283,9 +1409,53 @@ impl Workspace {
     }
 }
 
+/// The thing with a little around it, from a picture of the page.
+fn cut_out(picture: &[u8], thing: &Value) -> Option<Vec<u8>> {
+    const AROUND: f32 = 24.;
+    let number = |list: &str, ix: usize| thing[list][ix].as_f64().map(|n| n as f32);
+    let picture = image::load_from_memory(picture).ok()?;
+    let (across, down) = (picture.width() as f32 / number("room", 0)?, picture.height() as f32 / number("room", 1)?);
+    let (x, y) = (number("box", 0)? - AROUND, number("box", 1)? - AROUND);
+    let (right, bottom) = (x + number("box", 2)? + 2. * AROUND, y + number("box", 3)? + 2. * AROUND);
+    let left = (x.max(0.) * across) as u32;
+    let top = (y.max(0.) * down) as u32;
+    let width = ((right * across) as u32).min(picture.width()).checked_sub(left).filter(|n| *n > 0)?;
+    let height = ((bottom * down) as u32).min(picture.height()).checked_sub(top).filter(|n| *n > 0)?;
+    let mut out = std::io::Cursor::new(Vec::new());
+    picture.crop_imm(left, top, width, height).write_to(&mut out, image::ImageFormat::Png).ok()?;
+    Some(out.into_inner())
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{address, after_closing};
+    use super::{address, after_closing, cut_out, within};
+
+    #[test]
+    fn a_screen_is_in_the_middle_of_its_room() {
+        let room =
+            gpui::Bounds::new(gpui::point(gpui::px(10.), gpui::px(20.)), gpui::size(gpui::px(500.), gpui::px(400.)));
+        assert_eq!(within(room, None), (room, 1.));
+        let (phone, scale) = within(room, Some((300., 800.)));
+        assert_eq!(scale, 1.);
+        let (laptop, scale) = within(room, Some((1000., 700.)));
+        assert_eq!((laptop.size.width, laptop.size.height, scale), (gpui::px(500.), gpui::px(350.), 0.5));
+        assert_eq!((phone.origin.x, phone.origin.y), (gpui::px(110.), gpui::px(20.)));
+        assert_eq!((phone.size.width, phone.size.height), (gpui::px(300.), gpui::px(400.)));
+    }
+
+    #[test]
+    fn what_is_pointed_at_is_cut_out_of_the_picture() {
+        let mut page = std::io::Cursor::new(Vec::new());
+        image::RgbImage::new(400, 200).write_to(&mut page, image::ImageFormat::Png).unwrap();
+        let cut = |place: serde_json::Value| {
+            let thing = serde_json::json!({"room": [200, 100], "box": place});
+            let cut = cut_out(page.get_ref(), &thing)?;
+            image::load_from_memory(&cut).ok().map(|cut| (cut.width(), cut.height()))
+        };
+        assert_eq!(cut(serde_json::json!([50, 40, 20, 10])), Some((136, 116)));
+        assert_eq!(cut(serde_json::json!([0, 0, 500, 500])), Some((400, 200)));
+        assert_eq!(cut(serde_json::json!([0, 300, 5, 5])), None);
+    }
 
     #[test]
     fn closing_a_tab_keeps_or_moves_to_the_neighbour() {

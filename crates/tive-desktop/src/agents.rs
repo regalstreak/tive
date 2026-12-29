@@ -10,6 +10,7 @@ use futures::channel::oneshot;
 use gpui::{AsyncWindowContext, Context, WeakEntity, Window};
 use serde_json::{Value, json};
 
+use crate::browser::Screen;
 use crate::panel::Tool;
 use crate::panes::Web;
 use crate::prefs::Prefs;
@@ -87,6 +88,19 @@ async fn answer(this: &WeakEntity<Workspace>, ask: &Value, cx: &mut AsyncWindowC
         "eval" => {
             let script = format!("evaluate({})", json!(text("script")));
             run(&web, &script, false).await.map(|said| json!({"result": said}))
+        }
+        "console" | "network" => {
+            let script = format!("told({}, {})", json!(action), ask["failed"] == true);
+            let said = run(&web, &script, false).await?;
+            let all: Value = serde_json::from_str(&said).map_err(|_| said)?;
+            Ok(json!({"all": all}))
+        }
+        "size" => {
+            let size = ask["size"].as_array().and_then(|size| Some((size.first()?.as_f64()?, size.get(1)?.as_f64()?)));
+            let screen = size.map(|(width, height)| Screen::of_own(width as f32, height as f32, ask["phone"] == true));
+            this.update(cx, |this, cx| this.set_screen(id, screen, cx)).map_err(|_| CLOSED)?;
+            cx.background_executor().timer(STEP * 2).await;
+            settled(this, &folder, id, cx).await
         }
         "picture" => {
             let (send, taken) = oneshot::channel();

@@ -4,7 +4,7 @@
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
-use std::sync::OnceLock;
+use std::sync::{Arc, OnceLock};
 
 use block2::{DynBlock, RcBlock};
 use futures::channel::mpsc::UnboundedSender;
@@ -27,7 +27,8 @@ use objc2_pdf_kit::{PDFDocument, PDFView};
 use objc2_web_kit::{
     WKContentWorld, WKDownload, WKDownloadDelegate, WKFrameInfo, WKNavigation, WKNavigationAction,
     WKNavigationActionPolicy, WKNavigationDelegate, WKNavigationResponse, WKNavigationResponsePolicy, WKNavigationType,
-    WKOpenPanelParameters, WKUIDelegate, WKWebView, WKWebViewConfiguration, WKWindowFeatures,
+    WKOpenPanelParameters, WKUIDelegate, WKUserScript, WKUserScriptInjectionTime, WKWebView, WKWebViewConfiguration,
+    WKWindowFeatures,
 };
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 
@@ -272,9 +273,16 @@ pub struct Visit {
 /// Pages here are views of the system, not pictures from the bridge.
 pub const ARE_OURS: bool = true;
 
-/// Nothing: the view lies above it.
-pub fn page_field(_: &std::rc::Rc<Web>) -> Option<gpui::Empty> {
-    None
+/// The picture that stands in for a page while something floats over it. The view of the
+/// system would lie above that.
+pub fn page_field(web: &Rc<Web>) -> Option<gpui::AnyElement> {
+    use gpui::{IntoElement as _, ParentElement as _, Styled as _, StyledImage as _};
+    let picture = web.still.borrow().clone().filter(|_| web.is_covered.get())?;
+    let frame = web.pane.view.frame().size;
+    let picture = gpui::img(picture).object_fit(gpui::ObjectFit::Fill);
+    let picture = picture.w(gpui::px(frame.width as f32)).h(gpui::px(frame.height as f32));
+    let place = gpui::div().absolute().inset_0().flex().items_center().justify_center();
+    Some(place.child(picture).into_any_element())
 }
 
 /// What a page wants of the tabs.
@@ -289,6 +297,8 @@ pub enum Wish {
     Failed(Retained<WKWebView>, String),
     /// Something to tell, as that a file was saved.
     Say(String),
+    /// Its picture is there.
+    Draw,
     /// For the bridge.
     #[allow(dead_code)]
     Tell(serde_json::Value),
@@ -616,6 +626,13 @@ pub struct Web {
     page: Retained<WKWebView>,
     /// How much larger or smaller than usual someone wants it.
     zoom: Cell<f64>,
+    /// The size of a screen it is shown at, in the middle of its room.
+    screen: Cell<Option<(f32, f32)>>,
+    /// By so much that is made smaller.
+    scale: Cell<f64>,
+    /// Something of ours is over it, and what it looked like when that came.
+    is_covered: Cell<bool>,
+    still: Rc<RefCell<Option<Arc<gpui::RenderImage>>>>,
     /// Where scripts for agents run. Without it here, WebKit forgets what they
     /// left for the next one.
     world: Retained<WKContentWorld>,
@@ -635,6 +652,13 @@ impl Web {
             configuration.preferences().setJavaScriptCanOpenWindowsAutomatically(false);
             configuration.preferences().setElementFullscreenEnabled(true);
             configuration.setApplicationNameForUserAgent(Some(&NSString::from_str(browser_name())));
+            let watches = WKUserScript::initWithSource_injectionTime_forMainFrameOnly(
+                WKUserScript::alloc(main_thread()),
+                &NSString::from_str(include_str!("watch.js")),
+                WKUserScriptInjectionTime::AtDocumentStart,
+                true,
+            );
+            configuration.userContentController().addUserScript(&watches);
             configuration
         };
         Self::of(page(&configuration), wishes, window)
@@ -655,6 +679,10 @@ impl Web {
             pane: Pane::new(Retained::into_super(page.clone()), window)?,
             page,
             zoom: Cell::new(1.),
+            screen: Cell::new(None),
+            scale: Cell::new(1.),
+            is_covered: Cell::new(false),
+            still: Rc::default(),
             // SAFETY: On the main thread.
             world: unsafe { WKContentWorld::worldWithName(&NSString::from_str("tive"), main_thread()) },
             _opener: opener,
@@ -730,6 +758,11 @@ impl Web {
         };
     }
 
+    /// Pointing at a thing: `pick`, `picked` or `unpick`.
+    pub fn point(&self, what: &str, done: impl Fn(Result<String, String>) + 'static) {
+        self.ask(&format!("(() => {{ {}\nreturn {what}() ?? ''; }})()", include_str!("pick.js")), true, done);
+    }
+
     /// Where it is, for tests.
     pub fn describe(&self) -> String {
         format!("hidden: {}, {:?}", self.pane.view.isHidden(), self.pane.frame.get())
@@ -751,8 +784,14 @@ impl Web {
     }
 
     /// Asks for pages as a phone or as a Mac.
-    pub fn set_phone(&self, phone: bool) {
+    pub fn set_screen(&self, screen: Option<(f32, f32)>, phone: bool) {
+        self.screen.set(screen);
         let name = phone.then(|| NSString::from_str(PHONE));
+        // SAFETY: As above.
+        let before = unsafe { self.page.customUserAgent() }.map(|name| name.to_string()).unwrap_or_default();
+        if before == name.as_ref().map(|name| name.to_string()).unwrap_or_default() {
+            return;
+        }
         // SAFETY: As above.
         unsafe {
             self.page.setCustomUserAgent(name.as_deref());
@@ -773,10 +812,10 @@ impl Web {
         unsafe {
             let host = self.page.URL().and_then(|url| url.host()).map(|host| host.to_string()).unwrap_or_default();
             let ours = host == "localhost" || host.ends_with(".local") || host.parse::<std::net::IpAddr>().is_ok();
-            let phone = self.page.customUserAgent().is_some_and(|name| name.length() > 0);
+            let phone = self.screen.get().is_some();
             let width = self.page.frame().size.width;
             let usual = if ours || phone || width < 1. { 1. } else { (width / WHOLE).clamp(SMALLEST, 1.) };
-            let zoom = usual * self.zoom.get();
+            let zoom = usual * self.zoom.get() * self.scale.get();
             if (self.page.pageZoom() - zoom).abs() > 0.005 {
                 self.page.setPageZoom(zoom);
             }
@@ -800,6 +839,8 @@ impl Web {
     }
 
     pub fn place(&self, bounds: Bounds<Pixels>, window: &Window) {
+        let (bounds, scale) = crate::browser::within(bounds, self.screen.get());
+        self.scale.set(scale.into());
         self.pane.place(bounds, window);
     }
 
@@ -808,7 +849,26 @@ impl Web {
     }
 
     pub fn set_visible(&self, visible: bool) {
-        self.pane.set_visible(visible);
+        // It goes once its picture is there, so that nothing blinks.
+        self.pane.set_visible(visible && !(self.is_covered.get() && self.still.borrow().is_some()));
+    }
+
+    pub fn set_covered(&self, covered: bool) {
+        if self.is_covered.replace(covered) == covered {
+            return;
+        }
+        self.still.replace(None);
+        if !covered || self.pane.view.isHidden() {
+            return;
+        }
+        if self.has_keyboard() {
+            self.pane.focus(&self.pane.canvas);
+        }
+        let (still, wishes) = (self.still.clone(), self._opener.ivars().wishes.clone());
+        self.picture(move |png| {
+            still.replace(crate::transcript::picture_of(&png, (2000., 2000.)));
+            wishes.unbounded_send(Wish::Draw).ok();
+        });
     }
 
     pub fn has_keyboard(&self) -> bool {

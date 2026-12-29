@@ -60,6 +60,8 @@ pub enum Choice {
     ImportLook,
     /// None is the usual one.
     Font(Option<String>),
+    /// For the page of the palette.
+    Screen(Option<crate::browser::Screen>),
     Chat(String),
     /// One in the layout, in whichever tab.
     Block(String),
@@ -119,6 +121,8 @@ pub enum Kind {
     /// The program of new terminals, and what is set for what runs in them.
     TerminalShell,
     TerminalEnv,
+    /// The size of a page, by its tab.
+    Screens(usize),
 }
 
 pub struct Palette {
@@ -227,6 +231,7 @@ impl Workspace {
                 let tab = self.blocks.layout.tabs().get(*at);
                 ("Name this tab", tab.map(|tab| tab.name.clone()).unwrap_or_default())
             }
+            Kind::Screens(_) => ("A device, or a size such as 390x844", String::new()),
             Kind::TerminalShell => {
                 let usual = &self.transcript.read(cx).replica.usual_terminal;
                 ("A program, such as /bin/zsh. Empty for the usual one", usual.program.clone())
@@ -574,6 +579,28 @@ impl Workspace {
                 });
                 all.collect()
             }
+            Kind::Screens(id) => {
+                let used = self.screen_of(*id);
+                let item = |label: String, detail: String, icon, current, choice| Item {
+                    label,
+                    detail,
+                    icon: Some(icon),
+                    current,
+                    choice,
+                };
+                let sides = |screen: crate::browser::Screen| format!("{} × {}", screen.width, screen.height);
+                let all = item("All of its room".into(), String::new(), "laptop", used.is_none(), Choice::Screen(None));
+                let mut all = vec![all];
+                if let Some(used) = used {
+                    let turned = used.turned();
+                    all.push(item("Turned".into(), sides(turned), "rotate", false, Choice::Screen(Some(turned))));
+                }
+                all.extend(crate::browser::SCREENS.into_iter().map(|screen| {
+                    let icon = if screen.phone { "phone" } else { "laptop" };
+                    item(screen.name.into(), sides(screen), icon, used == Some(screen), Choice::Screen(Some(screen)))
+                }));
+                all
+            }
             Kind::SaveTab | Kind::TerminalShell | Kind::TerminalEnv => Vec::new(),
             Kind::Fonts => {
                 let system = cx.text_system();
@@ -731,6 +758,15 @@ impl Workspace {
             self.rename_tab(at, &typed, cx);
             return self.close_palette(window, cx);
         }
+        // Sides that someone typed.
+        if let Kind::Screens(id) = palette.kind
+            && let Some((width, height)) = typed.split_once(['x', '×', ' '])
+            && let Some((width, height)) = width.trim().parse().ok().zip(height.trim().parse().ok())
+        {
+            let screen = crate::browser::Screen::of_own(width, height, width < 900.);
+            self.set_screen(id, Some(screen), cx);
+            return self.close_palette(window, cx);
+        }
         if let Some(key) = match palette.kind {
             Kind::TerminalShell => Some("program"),
             Kind::TerminalEnv => Some("env"),
@@ -846,6 +882,11 @@ impl Workspace {
             Choice::Tab(at) => self.show_tab(at, window, cx),
             Choice::File(path) => self.open_path(&path, window, cx),
             Choice::SavedTab(name) => self.about_saved("tab_use", &name, cx),
+            Choice::Screen(screen) => {
+                if let Some(Kind::Screens(id)) = self.palette.as_ref().map(|palette| palette.kind.clone()) {
+                    self.set_screen(id, screen, cx);
+                }
+            }
             Choice::Font(name) => Prefs::change(cx, |prefs| prefs.terminal_font = name.unwrap_or_default()),
             Choice::Computer(id) => self.look_at_computer(id, window, cx),
             Choice::AddComputer => self.add_computer(window, cx),

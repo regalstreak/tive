@@ -73,6 +73,12 @@ function scroll(to) {
   else if (to === 'bottom') window.scrollTo(0, document.documentElement.scrollHeight);
   else window.scrollBy(0, (to === 'up' ? -0.85 : 0.85) * innerHeight);
 }
+// What `watch.js` kept, from the page's own world.
+function told(what, failed) {
+  const all = window.__tiveLog?.[what] || [];
+  const wrong = (one) => one.failed || one.kind === 'error' || one.kind === 'warn';
+  return JSON.stringify(failed ? all.filter(wrong) : all);
+}
 function evaluate(script) {
   const said = (0, eval)(script);
   return typeof said === 'string' ? said : JSON.stringify(said) ?? '';
