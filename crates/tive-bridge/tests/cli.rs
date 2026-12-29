@@ -411,7 +411,8 @@ fn a_guest_sees_its_project_and_acts_only_if_it_may() {
     let socket = bridge.request(&format!("/ws?token={acts}"), "Host: localhost:{port}\r\n");
     assert!(socket.contains("401"), "and one for a project gets nowhere else: {socket}");
     assert!(post("wrong", "", ping.clone()).0.contains("401") && post("", "", ping.clone()).0.contains("401"));
-    assert!(post(&acts, "Origin: https://evil.example\r\n", ping.clone()).0.contains("403"));
+    let site = format!("Authorization: Bearer {acts}\r\nOrigin: https://evil.example\r\n");
+    assert!(runtime.block_on(support::http(&address, "POST", &site, b"")).0.contains("403"));
     assert!(post(&acts, "", json!({"jsonrpc": "2.0", "method": "notifications/initialized"})).0.contains("202"));
     let kept = std::fs::read_to_string(bridge.dir.join("state/guests.json")).unwrap();
     assert!(!kept.contains(&acts) && !kept.contains(&looks));

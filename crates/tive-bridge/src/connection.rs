@@ -224,6 +224,10 @@ async fn body<S: AsyncRead + Unpin>(stream: &mut S, request: &Request, most: usi
 
 /// One call of a tool, or a question about them, by a guest that has a project.
 async fn by_mcp<S: AsyncRead + AsyncWrite + Unpin>(mut stream: S, request: &Request, config: &Config) {
+    // Before anything is said to it: one that still sends would not hear it.
+    let Some(body) = body(&mut stream, request, 1024 * 1024).await else {
+        return respond(&mut stream, "413 Content Too Large", &json!({"error": "that is too much"})).await;
+    };
     let key = request.header("authorization").and_then(|line| line.split_once(' '));
     let key = key.filter(|(kind, _)| kind.eq_ignore_ascii_case("bearer")).map(|(_, key)| key.trim());
     let guest = key.and_then(|key| crate::guests::admit(&config.state_dir, key, None));
@@ -234,9 +238,6 @@ async fn by_mcp<S: AsyncRead + AsyncWrite + Unpin>(mut stream: S, request: &Requ
     if request.method != "POST" {
         return respond(&mut stream, "405 Method Not Allowed", &json!({"error": "send a POST"})).await;
     }
-    let Some(body) = body(&mut stream, request, 1024 * 1024).await else {
-        return respond(&mut stream, "413 Content Too Large", &json!({"error": "that is too much"})).await;
-    };
     let Ok(asked) = serde_json::from_slice::<Value>(&body) else {
         return respond(&mut stream, "400 Bad Request", &json!({"error": "that is no JSON"})).await;
     };
