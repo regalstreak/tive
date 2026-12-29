@@ -71,6 +71,7 @@ const RECENT: usize = 3;
 pub enum Page {
     Chat,
     Schedules,
+    Agents,
     Settings,
 }
 
@@ -1678,6 +1679,9 @@ impl Workspace {
                 Prefs::change(cx, |prefs| prefs.sidebar_hidden = !prefs.sidebar_hidden);
             }))
             .on_action(cx.listener(|this, _: &OpenSchedules, window, cx| this.show_page(Page::Schedules, window, cx)))
+            .on_action(
+                cx.listener(|this, _: &crate::keys::OpenAgents, window, cx| this.show_page(Page::Agents, window, cx)),
+            )
             .on_action(cx.listener(|this, _: &OpenSettings, window, cx| this.show_page(Page::Settings, window, cx)))
             .on_action(cx.listener(|this, _: &Dismiss, window, cx| this.dismiss(window, cx)))
             .on_action(cx.listener(|this, _: &keys::Send, _, cx| match &this.composer {
@@ -1860,6 +1864,7 @@ impl Render for Workspace {
             }
             Page::Settings => self.render_settings(theme, window, cx).into_any_element(),
             Page::Schedules => self.render_schedules(theme, cx).into_any_element(),
+            Page::Agents => self.render_roster(theme, cx),
         };
         let toast = self.toast.as_ref().map(|(_, text)| {
             let act = self.toast_act.clone();

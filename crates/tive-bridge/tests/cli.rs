@@ -290,3 +290,36 @@ fn a_method_that_acts_for_the_user_asks_the_same_as_the_command() {
     assert_eq!(code, 4, "{why}");
     assert!(why.contains("does not want"), "{why}");
 }
+
+#[test]
+fn all_agents_are_told_with_what_they_need() {
+    let bridge = Bridge::start_with_acp(&[]);
+    let config = json!({"port": bridge.port(), "token": support::TOKEN}).to_string();
+    std::fs::write(bridge.dir.join("state/config.json"), config).unwrap();
+    let mut app = bridge.connect();
+    let mut chat = |project: &str, prompt: &str| {
+        let from = app.mark();
+        app.send(json!({"type": "new", "agent": "opencode", "localId": "n", "cwd": bridge.project(project), "access": "ask"}));
+        let sid = text(&app.wait_type(from, "created"), "sid").to_owned();
+        app.send(json!({"type": "open", "sid": ""}));
+        let from = app.prompt(&sid, prompt, &uuid::Uuid::new_v4().to_string());
+        app.wait(from, "it to get there", |f| {
+            f["type"] == "status" && f["sid"] == *sid && (f["blocked"] == true || f["done"] == true)
+        });
+        sid
+    };
+    let (asks, done) = (chat("a", "ASK"), chat("b", "hello"));
+    let told = |chat: &str, words: &[&str]| -> Vec<(String, String)> {
+        let (_, said, why) = tive_in(&bridge, &bridge.project("a"), chat, words);
+        let told: Value = serde_json::from_str(said.trim()).unwrap_or_else(|_| panic!("{said} {why}"));
+        let all = told["agents"].as_array().unwrap().iter();
+        all.map(|one| (text(one, "id").to_owned(), text(one, "state").to_owned())).collect()
+    };
+    // A person sees all projects, an agent its own.
+    let all = told("", &["agents", "--json"]);
+    assert_eq!(all, [(asks.clone(), "waiting".into()), (done, "done".into())]);
+    assert_eq!(told(&asks, &["agents", "--json"]).len(), 1);
+    assert_eq!(told("", &["agents", "--needs", "--json"]).len(), 1);
+    let (_, said, _) = tive_in(&bridge, &bridge.project("a"), "", &["agents"]);
+    assert!(said.contains("waiting") && said.contains("ASK"), "{said}");
+}

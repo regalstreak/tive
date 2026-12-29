@@ -157,6 +157,18 @@ tive api block_call '{"block": "1a2b3c4d", "method": "read", "params": {"lines":
 
 May ask the user first: it acts for them.
 
+## `agents`
+
+Every agent that needs the user, works, or is done and was not read. An agent sees those of its project.
+
+Takes nothing.
+
+Answers: agents: id, state (waiting, failed, working, done or later), agent, title, folder, says, by, since.
+
+```bash
+tive api agents '{}'
+```
+
 ## `block_text`
 
 The last words of an agent, or the end of what a terminal shows.

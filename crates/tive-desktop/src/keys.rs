@@ -80,6 +80,7 @@ actions!(
         PreviousChat,
         ToggleSidebar,
         OpenSchedules,
+        OpenAgents,
         OpenSettings,
         Dismiss,
         Send,
@@ -236,6 +237,7 @@ shortcuts! {
     "next", "Next chat", "ctrl-tab", None, NextChat;
     "previous", "Previous chat", "ctrl-shift-tab", None, PreviousChat;
     "sidebar", "Show or hide sidebar", "cmd-s", None, ToggleSidebar;
+    "agents", "All agents", "cmd-shift-i", Some("agents"), OpenAgents;
     "schedules", "Schedules", "cmd-shift-s", Some("schedules"), OpenSchedules;
     "settings", "Settings", "cmd-,", Some("settings"), OpenSettings;
 }
@@ -539,6 +541,7 @@ pub fn apply(cx: &mut App) {
             MenuItem::action("Previous Chat", PreviousChat),
             MenuItem::action("Go to Message Box", FocusComposer),
             MenuItem::separator(),
+            MenuItem::action("All Agents", OpenAgents),
             MenuItem::action("Schedules", OpenSchedules),
         ]),
         Menu::new("Window").items([MenuItem::action("Minimize", Minimize), MenuItem::action("Close", CloseWindow)]),

@@ -52,6 +52,15 @@ pub const COMMANDS: &[Command] = &[
         actions: &[],
     },
     Command {
+        tool: "agents",
+        group: "Other agents",
+        about: "Every agent that needs the user, works, or is done and was not read, of all projects.",
+        usage: &["agents [--needs] [--json]"],
+        example: "tive agents --needs",
+        more: &["An agent sees those of its own project."],
+        actions: &[],
+    },
+    Command {
         tool: "show",
         group: "Files for the user",
         about: "Gives the user files in this chat, to open, save and share on whatever device they are.",

@@ -247,6 +247,27 @@ pub struct Found {
     pub snippet: String,
 }
 
+/// Chats that matter now, whichever project they are of: those that need the user or broke off,
+/// those that work, those that are done and were not read, and those that were put away.
+pub fn roster(rows: &[SessionRow]) -> [Vec<&SessionRow>; 4] {
+    let mut columns: [Vec<&SessionRow>; 4] = Default::default();
+    for row in rows.iter().filter(|row| !row.archived) {
+        let at = match () {
+            () if row.blocked => 0,
+            () if row.busy => 1,
+            () if row.later.is_some() => 3,
+            () if row.unread => usize::from(!row.failed) * 2,
+            () => continue,
+        };
+        columns[at].push(row);
+    }
+    // Whoever waits longest comes first, and what is newest where nobody waits.
+    columns[0].sort_by(|a, b| a.mtime.total_cmp(&b.mtime));
+    columns[1].sort_by_key(|row| std::cmp::Reverse(row.since));
+    columns[2].sort_by(|a, b| b.mtime.total_cmp(&a.mtime));
+    columns
+}
+
 /// Puts each chat that was started from another one below that, in the order
 /// they were started. One whose parent is not here stands for itself.
 pub fn nested(rows: Vec<SessionRow>) -> Vec<SessionRow> {
@@ -2132,6 +2153,23 @@ fn parse<T: for<'de> Deserialize<'de> + Default>(value: &Value) -> T {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn the_roster_has_who_waits_works_and_is_done() {
+        let row = |sid: &str, mtime: f64| SessionRow { sid: sid.into(), mtime, ..SessionRow::default() };
+        let rows = [
+            SessionRow { blocked: true, busy: true, ..row("asks", 5.) },
+            SessionRow { unread: true, failed: true, ..row("broke", 2.) },
+            SessionRow { busy: true, since: 1, ..row("works", 3.) },
+            SessionRow { busy: true, since: 9, ..row("began", 3.) },
+            SessionRow { unread: true, ..row("done", 4.) },
+            SessionRow { unread: true, later: Some(Later::default()), ..row("later", 4.) },
+            SessionRow { unread: true, archived: true, ..row("gone", 4.) },
+            row("read", 4.),
+        ];
+        let names = roster(&rows).map(|rows| rows.iter().map(|row| &*row.sid).collect::<Vec<_>>());
+        assert_eq!(names, [vec!["broke", "asks"], vec!["began", "works"], vec!["done"], vec!["later"]]);
+    }
+
     #[test]
     fn a_secret_is_sent_at_once_or_not_at_all() {
         let mut replica = Replica::default();

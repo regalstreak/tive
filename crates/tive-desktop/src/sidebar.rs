@@ -15,7 +15,7 @@ use tive_core::replica::{SessionRow, nested};
 use crate::beside::Dragged;
 use crate::glass::{Glass, Material as _};
 use crate::input::InputEvent;
-use crate::keys::{NewChat, OpenSchedules, OpenSettings, ToggleSidebar};
+use crate::keys::{NewChat, OpenAgents, OpenSchedules, OpenSettings, ToggleSidebar};
 use crate::motion::{self, FADE, SHIFT};
 use crate::palette::{Kind, folder_name, search, tidy_title};
 use crate::prefs::Prefs;
@@ -183,7 +183,7 @@ pub fn project(path: &str) -> &str {
 }
 
 /// The folder of the project, also for a chat that works in a copy of it.
-fn folder_of(session: &SessionRow) -> &str {
+pub fn folder_of(session: &SessionRow) -> &str {
     session.project.as_deref().or(session.cwd.as_deref()).unwrap_or_default()
 }
 
@@ -554,6 +554,10 @@ impl Workspace {
                     .child(
                         ui::tool("settings", "settings", tip("settings", cx), self.page == Page::Settings, &theme)
                             .on_click(|_, window, cx| window.dispatch_action(Box::new(OpenSettings), cx)),
+                    )
+                    .child(
+                        ui::tool("agents", "board", tip("agents", cx), self.page == Page::Agents, &theme)
+                            .on_click(|_, window, cx| window.dispatch_action(Box::new(OpenAgents), cx)),
                     )
                     .child(
                         ui::tool("schedules", "clock", tip("schedules", cx), self.page == Page::Schedules, &theme)

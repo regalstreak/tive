@@ -154,6 +154,40 @@ pub async fn list(mut bridge: Bridge, mut words: Words, out: &Out) -> anyhow::Re
     Ok(())
 }
 
+/// `tive agents`: every agent that needs the user, works, or is done and was not read.
+pub async fn agents(mut bridge: Bridge, mut words: Words, out: &Out) -> anyhow::Result<()> {
+    let needs = words.flag("--needs");
+    words.nothing_left("agents")?;
+    let said = bridge.ask("agents", json!({})).await?;
+    let mut all = said["agents"].as_array().cloned().unwrap_or_default();
+    all.retain(|one| !needs || matches!(one["state"].as_str(), Some("waiting" | "failed")));
+    out.value(&json!({"agents": all}));
+    if all.is_empty() {
+        out.line(if needs { "Nobody waits for you." } else { "Nothing going on." });
+    }
+    let rows: Vec<Vec<Cell>> = all
+        .iter()
+        .map(|one| {
+            let of = |key: &str| one[key].as_str().unwrap_or_default().to_owned();
+            let folder = of("folder");
+            let project =
+                folder.trim_end_matches(['/', '\\']).rsplit(['/', '\\']).next().unwrap_or_default().to_owned();
+            vec![
+                Cell::dim(short(&of("id"))),
+                Cell { text: of("state"), ink: ink_of(&of("state")) },
+                Cell::dim(of("agent")),
+                Cell::dim(project),
+                Cell::new(plain(&match (of("title"), of("says")) {
+                    (title, says) if says.is_empty() => title,
+                    (title, says) => format!("{title}: {says}"),
+                })),
+            ]
+        })
+        .collect();
+    out.table(&rows, 4);
+    Ok(())
+}
+
 /// How a state is drawn.
 fn ink_of(state: &str) -> Ink {
     match state {

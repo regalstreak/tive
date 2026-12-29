@@ -125,6 +125,14 @@ pub const METHODS: &[Method] = &[
         asks: true,
     },
     Method {
+        name: "agents",
+        about: "Every agent that needs the user, works, or is done and was not read. An agent sees those of its project.",
+        params: &[],
+        answer: "agents: id, state (waiting, failed, working, done or later), agent, title, folder, says, by, since",
+        example: "{}",
+        asks: false,
+    },
+    Method {
         name: "block_text",
         about: "The last words of an agent, or the end of what a terminal shows.",
         params: &[("block", "its id"), ("lines", "100 unless given")],

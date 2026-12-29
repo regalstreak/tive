@@ -562,6 +562,12 @@ shell command, it falls under whatever the agent has to ask for before it runs o
 - **Pages** cannot change what an agent reads: scripts of ours run in a world of their own.
   Only `eval` runs in that of the page.
 
+## 5t. All agents at once (`roster` in the core, `roster.rs`)
+
+`roster` sorts the chats of every project into who needs the user, works, is done and unread, or was put away. The
+desktop shows it as a page (⌘⇧I) on which questions are answered in place; `tive agents` prints it, where an agent sees
+its own project only. Rows and `status` carry `since`, `dialog`, `changes` and `outcome` for every chat for this.
+
 ## 5s. Being heard while an agent writes
 
 Claude Code hears a message only once it has written all it wanted to, unless that has `priority: "now"`. It gets

@@ -18,6 +18,7 @@ mod notice;
 mod programs;
 mod prompts;
 mod report;
+mod roster;
 mod saved;
 mod scratch;
 mod secrets;
@@ -1370,6 +1371,15 @@ impl State {
             if let Some(session) = self.sessions.get(&sid).filter(|session| session.dialog.is_object()) {
                 row["dialog"] = session.dialog.clone();
             }
+            // Since when it works, what came of it, and how much it changed.
+            if let Some(session) = self.sessions.get(&sid) {
+                row["since"] = session.since.into();
+                row["changes"] = session.changes.clone();
+                if !session.busy && !session.messages.all().is_empty() {
+                    row["failed"] = session.problem.is_object().into();
+                    row["outcome"] = brief(&session.outcome()).into();
+                }
+            }
             row["archived"] = self.marks.archived.contains(&sid).into();
             if let (Some(row), kept) = (row.as_object_mut(), self.marks.kept_of(&sid)) {
                 row.extend(kept.as_object().cloned().unwrap_or_default());
@@ -1377,10 +1387,6 @@ impl State {
             if let Some(parent) = self.marks.parent(&sid) {
                 row["by"] = parent.into();
                 self.about_child(&sid, row);
-                if let Some(session) = self.sessions.get(&sid).filter(|session| !session.busy) {
-                    row["failed"] = session.problem.is_object().into();
-                    row["outcome"] = brief(&session.outcome()).into();
-                }
             }
             if let Some(tree) = string(row, "cwd").and_then(|cwd| self.worktrees.get(Path::new(cwd))) {
                 row["project"] = json!(tree.project);
@@ -1589,6 +1595,9 @@ impl State {
             // For a notice of the system that can be answered where it is.
             status["asks"] = asks;
         }
+        status["since"] = session.since.into();
+        status["changes"] = session.changes.clone();
+        status["dialog"] = session.dialog.clone();
         self.about_child(sid, &mut status);
         let Some(session) = self.sessions.get(sid) else { return };
         if done {
@@ -3519,6 +3528,7 @@ impl State {
             || self.scratch_command(conn, &command)
             || self.settings_command(conn, &command)
             || self.secret_command(conn, &command)
+            || self.roster_command(conn, &command)
         {
             return;
         }
