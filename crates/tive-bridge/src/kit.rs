@@ -425,8 +425,44 @@ const HOOKED: [(&str, &str, &Hooks); 2] = [
     ),
 ];
 
+/// Those that load a program of ours instead: the file they find it in, and what it is.
+const LOADED: [(&str, &str, &str); 2] = [
+    ("pi", ".pi/agent/extensions/tive-says.js", concat!(include_str!("says/common.js"), include_str!("says/pi.js"))),
+    (
+        "opencode",
+        ".config/opencode/plugins/tive-says.js",
+        concat!(include_str!("says/common.js"), include_str!("says/opencode.js")),
+    ),
+];
+
 pub fn can_have_hooks(agent: &str) -> bool {
-    HOOKED.iter().any(|(one, ..)| *one == agent)
+    HOOKED.iter().any(|(one, ..)| *one == agent) || loaded(Path::new(""), agent).is_some()
+}
+
+fn loaded(home: &Path, agent: &str) -> Option<(PathBuf, &'static str)> {
+    LOADED.iter().find(|(one, ..)| *one == agent).map(|(_, file, text)| (home.join(file), *text))
+}
+
+/// Whether we wrote it, in this version or another.
+fn is_ours(file: &Path) -> bool {
+    std::fs::read_to_string(file).is_ok_and(|text| text.starts_with("// From Tive: "))
+}
+
+fn set_loaded(file: &Path, text: &str, program: &Path, on: bool) -> Outcome<()> {
+    let is_there = file.symlink_metadata().is_ok();
+    if is_there && !is_ours(file) {
+        return if on { Err(format!("{} is there already, and not from Tive", file.display())) } else { Ok(()) };
+    }
+    let done = if on {
+        let program = json!(program.to_string_lossy()).to_string();
+        let text = text.replacen("const TIVE = \"\";", &format!("const TIVE = {program};"), 1);
+        file.parent().map_or(Ok(()), std::fs::create_dir_all).and_then(|()| std::fs::write(file, text))
+    } else if is_there {
+        std::fs::remove_file(file)
+    } else {
+        Ok(())
+    };
+    done.map_err(|error| format!("{}: {error}", file.display()))
 }
 
 fn hooked(home: &Path, agent: &str) -> Outcome<(PathBuf, &'static Hooks)> {
@@ -448,6 +484,9 @@ fn is_our_hook(one: &Value) -> bool {
 
 /// Whether an agent says in terminals how it stands.
 pub fn has_hooks(home: &Path, agent: &str) -> bool {
+    if let Some((file, _)) = loaded(home, agent) {
+        return is_ours(&file);
+    }
     let Ok((file, hooks)) = hooked(home, agent) else { return false };
     let held = read(&file).ok().flatten().unwrap_or_default();
     hooks.iter().all(|(event, ..)| held["hooks"][*event].as_array().is_some_and(|all| all.iter().any(is_our_hook)))
@@ -455,6 +494,9 @@ pub fn has_hooks(home: &Path, agent: &str) -> bool {
 
 /// Has it do so, or no longer. Other hooks stay as they are.
 pub fn set_hooks(home: &Path, agent: &str, program: &Path, on: bool) -> Outcome<()> {
+    if let Some((file, text)) = loaded(home, agent) {
+        return set_loaded(&file, text, program, on);
+    }
     let (file, hooks) = hooked(home, agent)?;
     let mut ours = Vec::new();
     for (event, only, stand) in hooks {
@@ -642,6 +684,28 @@ mod tests {
         assert_eq!(std::fs::read_to_string(home.join("said")).unwrap(), "say waiting\n", "only in a terminal of Tive");
         set_hooks(&home, "claude", &program, false).unwrap();
         assert_eq!(read(&file).unwrap().unwrap(), before);
+        std::fs::remove_dir_all(home).unwrap();
+    }
+
+    #[test]
+    fn agents_that_load_programs_get_ours_and_keep_their_own() {
+        let home = home();
+        let program = Path::new("/a \"folder\"/tive");
+        for agent in ["pi", "opencode"] {
+            let (file, _) = loaded(&home, agent).unwrap();
+            for _ in 0..2 {
+                set_hooks(&home, agent, program, true).unwrap();
+            }
+            let text = std::fs::read_to_string(&file).unwrap();
+            assert!(has_hooks(&home, agent) && text.contains(r#"const TIVE = "/a \"folder\"/tive";"#), "{text}");
+            set_hooks(&home, agent, program, false).unwrap();
+            assert!(!file.exists() && !has_hooks(&home, agent));
+            // One of the user with that name stays.
+            std::fs::write(&file, "mine").unwrap();
+            assert!(set_hooks(&home, agent, program, true).is_err());
+            set_hooks(&home, agent, program, false).unwrap();
+            assert_eq!(std::fs::read_to_string(&file).unwrap(), "mine");
+        }
         std::fs::remove_dir_all(home).unwrap();
     }
 

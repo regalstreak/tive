@@ -602,8 +602,9 @@ tive setup add [AGENT...] [--hooks]
 tive setup remove [AGENT...]
 ```
 
---hooks: Claude Code and Codex in a terminal of Tive also say there whether they work, wait or are done. That
-adds hooks to their settings; what those were is kept beside them. Codex uses them once you trust them: /hooks.
+--hooks: Claude Code, Codex, Pi and OpenCode in a terminal of Tive also say there whether they work, wait or
+are done. That adds hooks to the settings of the first two; what those were is kept beside them. Codex uses them
+once you trust them: /hooks. Pi and OpenCode get a small file of ours, which they load when they start.
 Agents started in Tive know of it anyway. For the user, not for agents.
 
 As in `tive setup add claude codex`

@@ -623,6 +623,9 @@ agents a skill `tive` in the same way, for those started outside; `status` says 
 refused to agents, as commands of `tive` are otherwise run without a question.
 With `--hooks`, Claude Code and Codex in a terminal of Tive also run `tive say` when they start, wait, go on and end (`HOOKED`: in
 `settings.json` and `hooks.json`, silent, never failing, nothing outside our terminals). Codex wants the user to trust them first.
+Pi and OpenCode load a program instead (`LOADED`, `says/`): one file in their own folder, which says the same and is only touched if it is ours.
+OpenCode does not tell its plugins that it ends, so what it said last stays at the tab until the next command. After `say none`, the end of
+a long command makes no mark (`Shells::say`): the user ended it.
 
 ## 5v. Several accounts of an agent (`hub/accounts.rs`)
 

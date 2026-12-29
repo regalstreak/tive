@@ -1094,7 +1094,12 @@ impl Shells {
         for heard in shell.listener.take(bytes) {
             let mut told = shell.told.lock().unwrap_or_else(PoisonError::into_inner);
             match heard {
-                Heard::Stands(says) => told.says = says,
+                Heard::Stands(says) => {
+                    if says.is_none() {
+                        shell.began = None;
+                    }
+                    told.says = says;
+                }
                 Heard::Begins(line) => {
                     (shell.began, told.says) = (Some(Instant::now()), None);
                     shell.runs = line;
@@ -1131,8 +1136,12 @@ impl Shells {
 
     /// How one stands, as said with `tive say`. False if there is no such terminal.
     pub fn say(&mut self, id: &str, says: Option<Says>) -> bool {
-        let shell = self.all.get(id);
+        let shell = self.all.get_mut(id);
         shell.is_some_and(|shell| {
+            // What takes back how it stands is ended by the user, who need not be told of it.
+            if says.is_none() {
+                shell.began = None;
+            }
             shell.told.lock().unwrap_or_else(PoisonError::into_inner).says = says;
             true
         })
