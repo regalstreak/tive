@@ -288,9 +288,6 @@ pub struct Visit {
 /// Pages here are views of the system, not pictures from the bridge.
 pub const ARE_OURS: bool = true;
 
-/// A project can have cookies and sign-ins of its own.
-pub const HAS_PROFILES: bool = true;
-
 /// The same for the same folder, always.
 fn profile_of(folder: &str) -> Option<Retained<NSUUID>> {
     let id = uuid::Uuid::new_v5(&uuid::Uuid::NAMESPACE_URL, format!("tive:{folder}").as_bytes());

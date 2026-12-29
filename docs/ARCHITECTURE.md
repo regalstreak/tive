@@ -918,7 +918,7 @@ names another program.
   puts that and a picture of it into the message. For a page of the bridge the app sends `page_point {page, do: pick | picked | unpick}`.
 - **Sizes:** `Screen` in `browser.rs` shows a page at the size of a device, made smaller if it is wider than its room.
 - **Under menus** a page of the Mac app, which lies above all of ours, makes way for a picture of itself (`Web::set_covered`).
-- **Sign-ins of its own:** a project can have a store of cookies of its own on a Mac (`own_logins`). The bridge has one profile for all.
+- **Sign-ins of its own:** a project can have cookies of its own: a store of its own on a Mac (`own_logins`), and in the bridge (`page_profile {own}`) a browser with a profile of its own, `browser-own/`.
 
 ## 5n. Dictation (`speech.rs` and `ears.rs` in the bridge)
 

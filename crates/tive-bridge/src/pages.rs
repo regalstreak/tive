@@ -28,6 +28,8 @@ const PICK: &str = include_str!("../../tive-desktop/src/pick.js");
 const PATIENCE: Duration = Duration::from_secs(15);
 const STEP: Duration = Duration::from_millis(150);
 const ANSWERS: Duration = Duration::from_secs(20);
+/// How long the browser may take to close.
+const ENDS: Duration = Duration::from_secs(5);
 /// A page stands still while it waits for the user.
 const ASKS: Duration = Duration::from_secs(60);
 /// Pictures are not worth more than this on any screen.
@@ -300,13 +302,101 @@ struct State {
     order: Vec<String>,
 }
 
+/// One browser with its pages.
 #[derive(Clone)]
-pub struct Pages {
+struct Profile {
     state: Arc<Mutex<State>>,
     /// Only one starts it.
     starting: Arc<tokio::sync::Mutex<()>>,
     profile: PathBuf,
+    /// All there are, as they are told together.
+    all: All,
     hub: Hub,
+}
+
+type All = Arc<Mutex<Vec<Profile>>>;
+
+fn wire(all: &All) -> Value {
+    // Not while the list is held, as each may be telling of itself.
+    let all = locked(all).clone();
+    json!({"type": "pages", "pages": all.iter().flat_map(Profile::pages).collect::<Vec<_>>()})
+}
+
+/// All pages. The first profile is for all projects; those that want sign-ins of
+/// their own have one each, which is a browser of its own.
+pub struct Pages {
+    all: All,
+    /// Which projects do.
+    own: HashMap<String, PathBuf>,
+    state_dir: PathBuf,
+    hub: Hub,
+}
+
+impl Pages {
+    pub fn new(state_dir: &Path, hub: Hub) -> Self {
+        let all = All::default();
+        locked(&all).push(Profile::new(state_dir.join("browser"), all.clone(), hub.clone()));
+        let own = std::fs::read(state_dir.join("own-logins.json")).ok();
+        let own = own.and_then(|raw| serde_json::from_slice(&raw).ok()).unwrap_or_default();
+        Self { all, own, state_dir: state_dir.to_owned(), hub }
+    }
+
+    /// Those there are, for whoever lists them.
+    pub fn wire(&self) -> Value {
+        wire(&self.all)
+    }
+
+    pub fn has(&self, id: &str) -> bool {
+        locked(&self.all).iter().any(|profile| profile.has(id))
+    }
+
+    /// Stops sending pictures to someone who is gone.
+    pub fn disconnected(&self, conn: u64) {
+        let all = locked(&self.all).clone();
+        all.iter().for_each(|profile| profile.disconnected(conn));
+    }
+
+    pub fn ask(&self, ask: Ask) {
+        let page = text_of(&ask.command, "page");
+        let has_it = locked(&self.all).iter().find(|profile| profile.has(page)).cloned();
+        has_it.unwrap_or_else(|| self.of(ask.folder.as_deref().unwrap_or_default())).ask(ask);
+    }
+
+    /// The profile that pages of a project get.
+    fn of(&self, folder: &str) -> Profile {
+        let mut all = locked(&self.all);
+        let Some(place) = self.own.get(folder) else { return all[0].clone() };
+        if let Some(known) = all.iter().find(|profile| profile.profile == *place) {
+            return known.clone();
+        }
+        let new = Profile::new(place.clone(), self.all.clone(), self.hub.clone());
+        all.push(new.clone());
+        new
+    }
+
+    /// Gives a project sign-ins of its own, or those of all. Its pages close, as they belong to
+    /// the others. What it had of its own is kept for the next time.
+    pub fn set_own(&mut self, folder: &str, own: bool) {
+        if self.own.contains_key(folder) == own {
+            return;
+        }
+        let before = self.of(folder);
+        let pages = before.pages();
+        for page in pages.iter().filter(|page| text_of(page, "folder") == folder) {
+            before.close(text_of(page, "id")).ok();
+        }
+        if own {
+            use sha2::Digest as _;
+            let name: String = sha2::Sha256::digest(folder).iter().take(12).map(|byte| format!("{byte:02x}")).collect();
+            self.own.insert(folder.to_owned(), self.state_dir.join("browser-own").join(name));
+        } else {
+            self.own.remove(folder);
+        }
+        let known = serde_json::to_vec(&self.own).unwrap_or_default();
+        if let Err(why) = crate::config::write_private(&self.state_dir.join("own-logins.json"), &known) {
+            crate::log!("could not keep which projects have sign-ins of their own: {why}");
+        }
+    }
 }
 
 /// What an agent or an app asks for.
@@ -321,37 +411,36 @@ fn text_of<'a>(value: &'a Value, key: &str) -> &'a str {
     value[key].as_str().unwrap_or_default()
 }
 
-impl Pages {
-    pub fn new(state_dir: &Path, hub: Hub) -> Self {
-        Self { state: Arc::default(), starting: Arc::default(), profile: state_dir.join("browser"), hub }
+impl Profile {
+    fn new(profile: PathBuf, all: All, hub: Hub) -> Self {
+        Self { state: Arc::default(), starting: Arc::default(), profile, all, hub }
     }
 
-    /// Those there are, for whoever lists them.
-    pub fn wire(&self) -> Value {
+    fn pages(&self) -> Vec<Value> {
         let state = locked(&self.state);
         let pages = state.order.iter().filter_map(|id| Some((id, state.pages.get(id)?)));
         let pages = pages.map(|(id, page)| {
             json!({"id": id, "folder": page.folder, "by": page.by, "address": page.address, "title": page.title,
                 "loading": page.loading, "problem": page.problem, "back": page.can.0, "forward": page.can.1})
         });
-        json!({"type": "pages", "pages": pages.collect::<Vec<_>>()})
+        pages.collect()
     }
 
-    pub fn has(&self, id: &str) -> bool {
+    fn has(&self, id: &str) -> bool {
         locked(&self.state).pages.contains_key(id)
     }
 
     fn changed(&self) {
-        self.hub.send(Msg::Tell(self.wire()));
+        self.hub.send(Msg::Tell(wire(&self.all)));
     }
 
     /// Stops sending pictures to someone who is gone.
-    pub fn disconnected(&self, conn: u64) {
+    fn disconnected(&self, conn: u64) {
         let ids = locked(&self.state).order.clone();
         ids.iter().for_each(|id| self.leave(id, conn));
     }
 
-    pub fn ask(&self, ask: Ask) {
+    fn ask(&self, ask: Ask) {
         let id = text_of(&ask.command, "page");
         match text_of(&ask.command, "type") {
             // At once, as a press and a release must not change places.
@@ -398,19 +487,26 @@ impl Pages {
         downloads(&tools, false);
         let mut state = locked(&self.state);
         (state.tools, state.child) = (Some(tools.clone()), Some(child));
-        tokio::spawn(self.clone().listen(heard));
+        tokio::spawn(self.clone().listen(heard, tools.clone()));
         Ok(tools)
     }
 
-    async fn listen(self, mut heard: UnboundedReceiver<Value>) {
+    async fn listen(self, mut heard: UnboundedReceiver<Value>, tools: Tools) {
         while let Some(event) = heard.recv().await {
             let params = &event["params"];
             match text_of(&event, "method") {
                 "gone" => {
                     let mut state = locked(&self.state);
-                    *state = State::default();
+                    // Another one may have been started since.
+                    let is_it = state.tools.as_ref().is_some_and(|now| Arc::ptr_eq(&now.waiting, &tools.waiting));
+                    if is_it {
+                        *state = State::default();
+                    }
                     drop(state);
-                    return self.changed();
+                    if is_it {
+                        self.changed();
+                    }
+                    return;
                 }
                 "Target.targetInfoChanged" => {
                     let info = &params["targetInfo"];
@@ -554,6 +650,20 @@ impl Pages {
         self.changed();
     }
 
+    /// Lets the browser close by itself, or it would lose the sign-ins of the last half minute.
+    fn end(&self, state: State) {
+        let State { tools: Some(tools), child: Some(mut child), .. } = state else { return };
+        // Nobody starts another one with the same profile meanwhile.
+        let only = self.starting.clone().try_lock_owned();
+        tokio::spawn(async move {
+            tools.send(None, "Browser.close", json!({}));
+            if tokio::time::timeout(ENDS, child.wait()).await.is_err() {
+                child.kill().await.ok();
+            }
+            drop(only);
+        });
+    }
+
     fn forget(&self, is_it: impl Fn(&Page) -> bool) {
         let mut state = locked(&self.state);
         let Some(id) = state.pages.iter().find(|(_, page)| is_it(page)).map(|(id, _)| id.clone()) else { return };
@@ -561,7 +671,7 @@ impl Pages {
         state.order.retain(|one| *one != id);
         // It takes a lot of memory for nothing.
         if state.pages.is_empty() {
-            *state = State::default();
+            self.end(std::mem::take(&mut *state));
         }
         drop(state);
         self.changed();

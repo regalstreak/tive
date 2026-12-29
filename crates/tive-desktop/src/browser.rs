@@ -1134,9 +1134,6 @@ impl Workspace {
     /// Cookies and sign-ins of its own for the pages of this project, as for a second account, or
     /// those that all others share. What is open loads anew.
     pub fn toggle_own_logins(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if !crate::panes::HAS_PROFILES {
-            return self.show_toast("Pages share their sign-ins on this system".into(), cx);
-        }
         let Some(folder) = self.transcript.read(cx).replica.meta.cwd.clone() else { return };
         let was = cx.global::<Prefs>().own_logins.contains(&folder);
         let name = folder.trim_end_matches('/').rsplit('/').next().unwrap_or_default().to_owned();
@@ -1148,6 +1145,8 @@ impl Workspace {
                 prefs.own_logins.insert(changed)
             };
         });
+        // The bridge's own browser does the same, and closes what is open in it.
+        self.request(json!({"type": "page_profile", "cwd": folder, "own": !was}), cx);
         self.start_browser(window, cx);
         let tabs = self.browser.as_mut().and_then(|browser| browser.tabs.get_mut(&folder));
         let again: Vec<_> = tabs

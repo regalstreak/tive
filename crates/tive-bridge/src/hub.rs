@@ -4271,6 +4271,12 @@ impl State {
                     self.send(from, &command);
                 }
             }
+            // Whether the pages of a project share the sign-ins of all others.
+            "page_profile" => {
+                if let Some(folder) = self.project_of(&sid, &command) {
+                    self.pages.set_own(&folder.to_string_lossy(), command["own"] == true);
+                }
+            }
             "pages" => {
                 let mut wire = self.pages.wire();
                 wire["id"] = id;

@@ -213,9 +213,6 @@ pub struct Visit {
 /// Pages here are pictures from the bridge, whose own browser has them.
 pub const ARE_OURS: bool = false;
 
-/// The bridge has one profile for all.
-pub const HAS_PROFILES: bool = false;
-
 /// A page that another one opened: the bridge lists it by itself.
 pub struct Page;
 

@@ -171,6 +171,20 @@ fn agents_browse_without_an_app_and_apps_can_watch() {
     tive(&["click", &number(&page, "link Beside")]);
     app.wait(from, "two pages", |f| f["type"] == "pages" && f["pages"].as_array().unwrap().len() == 2);
 
+    // The project gets sign-ins of its own, and its old pages go, as they had those of all.
+    tive(&["eval", "document.cookie = 'who=shared;max-age=999'"]);
+    let from = app.mark();
+    app.send(json!({"type": "page_profile", "sid": sid, "own": true}));
+    app.wait(from, "no pages", |f| f["type"] == "pages" && f["pages"] == json!([]));
+    tive(&["open", &port]);
+    assert_eq!(tive(&["eval", "'[' + document.cookie + ']'"]).1.trim(), "[]");
+    let from = app.mark();
+    app.send(json!({"type": "page_profile", "sid": sid, "own": false}));
+    app.wait(from, "no pages", |f| f["type"] == "pages" && f["pages"] == json!([]));
+    let (_, said) = tive(&["open", &port]);
+    assert!(said.contains("tab 1"), "{said}");
+    assert!(tive(&["eval", "document.cookie"]).1.contains("who=shared"));
+
     // The user has the last word.
     app.send(json!({"type": "browser_host", "on": false, "allowed": false}));
     std::thread::sleep(std::time::Duration::from_millis(300));
