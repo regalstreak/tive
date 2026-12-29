@@ -350,3 +350,75 @@ fn agents_elsewhere_are_told_of_tive_by_the_user_alone() {
     assert!(code == 4 && why.contains("only the user"), "{code} {why}");
     std::fs::remove_dir_all(home).unwrap();
 }
+
+#[cfg(unix)]
+#[test]
+fn a_guest_sees_its_project_and_acts_only_if_it_may() {
+    let (bridge, project) = ready();
+    // As a project is known: by what runs there.
+    tive(&bridge, &project, &["run", "--name", "server", "--", "echo", "listening"]);
+    let elsewhere = bridge.project("b");
+    tive(&bridge, &elsewhere, &["run", "--name", "hidden-one", "--", "echo", "secret words"]);
+    let let_in = |words: &[&str]| -> String {
+        let (code, said, why) = tive(&bridge, &project, words);
+        assert_eq!(code, 0, "{why}");
+        let told: Value = serde_json::from_str(said.trim()).unwrap();
+        text(&told, "key").to_owned()
+    };
+    let address = format!("http://127.0.0.1:{}/mcp", bridge.port());
+    let looks = let_in(&["guest", "add", "Cloud", "--project", "--json"]);
+    let acts = let_in(&["guest", "add", "Helper", "--project", "--acts", "--json"]);
+    let everywhere = let_in(&["guest", "add", "Deck", "--json"]);
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let post = |secret: &str, more: &str, asked: Value| {
+        let body = asked.to_string();
+        let lines = format!("Authorization: Bearer {secret}\r\n{more}Content-Length: {}\r\n", body.len());
+        let (head, said) = runtime.block_on(support::http(&address, "POST", &lines, body.as_bytes()));
+        (head.lines().next().unwrap().to_owned(), serde_json::from_slice::<Value>(&said).unwrap_or_default())
+    };
+    let ask = |secret: &str, method: &str, params: Value| {
+        post(secret, "", json!({"jsonrpc": "2.0", "id": 1, "method": method, "params": params})).1
+    };
+    let use_tool =
+        |secret: &str, name: &str, given: Value| ask(secret, "tools/call", json!({"name": name, "arguments": given}));
+    let names = |secret: &str| -> Vec<String> {
+        let all = ask(secret, "tools/list", json!({}))["result"]["tools"].clone();
+        all.as_array().unwrap().iter().map(|tool| text(tool, "name").to_owned()).collect()
+    };
+    assert!(
+        names(&looks).contains(&"terminal_read".into())
+            && !names(&looks).iter().any(|n| n.contains("run") || n.starts_with("browser"))
+    );
+    assert!(
+        names(&acts).contains(&"terminal_run".into())
+            && !names(&acts).iter().any(|name| name.starts_with("secret") || name.starts_with("browser"))
+    );
+    // Its own project and no other.
+    let seen = use_tool(&looks, "block_list", json!({})).to_string();
+    assert!(seen.contains("server") && !seen.contains("hidden-one"), "{seen}");
+    assert!(use_tool(&looks, "terminal_read", json!({"id": "server"})).to_string().contains("listening"));
+    assert_eq!(use_tool(&looks, "terminal_read", json!({"id": "hidden-one"}))["result"]["isError"], true);
+    // Not by asking for it all the same.
+    let mark = project.join("made");
+    let touch = json!({"command": format!("touch '{}'", mark.display()), "wait": true});
+    assert!(text(&use_tool(&looks, "terminal_run", touch.clone())["error"], "message").contains("does not let you"));
+    assert!(!mark.exists());
+    use_tool(&acts, "terminal_run", touch);
+    assert!(mark.exists());
+    // Nobody else, no website, and not after it was sent away.
+    let ping = json!({"jsonrpc": "2.0", "id": 1, "method": "ping"});
+    assert!(post(&everywhere, "", ping.clone()).0.contains("401"), "it is for no project");
+    let socket = bridge.request(&format!("/ws?token={acts}"), "Host: localhost:{port}\r\n");
+    assert!(socket.contains("401"), "and one for a project gets nowhere else: {socket}");
+    assert!(post("wrong", "", ping.clone()).0.contains("401") && post("", "", ping.clone()).0.contains("401"));
+    assert!(post(&acts, "Origin: https://evil.example\r\n", ping.clone()).0.contains("403"));
+    assert!(post(&acts, "", json!({"jsonrpc": "2.0", "method": "notifications/initialized"})).0.contains("202"));
+    let kept = std::fs::read_to_string(bridge.dir.join("state/guests.json")).unwrap();
+    assert!(!kept.contains(&acts) && !kept.contains(&looks));
+    assert_eq!(tive(&bridge, &project, &["guest", "remove", "Helper"]).0, 0);
+    assert!(post(&acts, "", ping).0.contains("401"));
+    // An agent lets nobody in.
+    let mut app = bridge.connect();
+    let (sid, _) = app.new_chat(&bridge.project("a"));
+    assert_eq!(tive_in(&bridge, &project, &sid, &["guest", "add", "Friend", "--project"]).0, 4);
+}

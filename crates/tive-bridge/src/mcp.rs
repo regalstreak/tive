@@ -323,10 +323,26 @@ fn command(name: &str, given: &Value) -> Option<Vec<String>> {
     Some(words)
 }
 
-async fn call(name: &str, given: &Value) -> (String, bool) {
+/// What a guest was let in to, and whether it may act there.
+pub struct Pass {
+    pub folder: std::path::PathBuf,
+    pub acts: bool,
+}
+
+/// Where a guest is. The agents of Tive have that in their environment.
+type Place<'a> = Option<(&'a Pass, &'a std::path::Path)>;
+
+async fn call(name: &str, given: &Value, place: Place<'_>) -> (String, bool) {
     let Some(words) = command(name, given) else { return (format!("{name}: something is missing"), true) };
     let Ok(program) = std::env::current_exe() else { return ("Tive is gone".into(), true) };
-    let ran = tokio::process::Command::new(program).args(words).stdin(std::process::Stdio::null()).output().await;
+    let mut command = tokio::process::Command::new(program);
+    if let Some((pass, state)) = place {
+        command.current_dir(&pass.folder).env("TIVE_HOME", state).env_remove("TIVE_CHAT");
+        for secret in crate::config::SECRETS {
+            command.env_remove(secret);
+        }
+    }
+    let ran = command.args(words).stdin(std::process::Stdio::null()).kill_on_drop(true).output().await;
     match ran {
         Ok(ran) if ran.status.success() => (String::from_utf8_lossy(&ran.stdout).trim_end().to_owned(), false),
         Ok(ran) => {
@@ -337,7 +353,31 @@ async fn call(name: &str, given: &Value) -> (String, bool) {
     }
 }
 
-async fn answer(asked: &Value) -> Result<Value, Value> {
+/// What a guest may use that only looks.
+const LOOKS: [&str; 7] =
+    ["terminal_list", "terminal_read", "terminal_wait", "block_list", "block_wait", "bridge_status", "plugin_list"];
+/// And what acts. Never keys, nor the browser, which is signed in as the user.
+const ACTS: [&str; 6] =
+    ["terminal_run", "terminal_new", "terminal_send", "terminal_key", "terminal_close", "plugin_call"];
+
+fn may(tool: &str, acts: bool) -> bool {
+    LOOKS.contains(&tool) || acts && ACTS.contains(&tool)
+}
+
+/// Answers a guest. None if there is nothing to say to it.
+pub async fn for_guest(asked: &Value, pass: &Pass, state: &std::path::Path) -> Option<Value> {
+    if asked["id"].is_null() {
+        return None;
+    }
+    let mut frame = json!({"jsonrpc": "2.0", "id": asked["id"]});
+    match answer(asked, Some((pass, state))).await {
+        Ok(result) => frame["result"] = result,
+        Err(error) => frame["error"] = error,
+    }
+    Some(frame)
+}
+
+async fn answer(asked: &Value, place: Place<'_>) -> Result<Value, Value> {
     let params = &asked["params"];
     match asked["method"].as_str().unwrap_or_default() {
         "initialize" => Ok(json!({"protocolVersion": params["protocolVersion"], "capabilities": {"tools": {}},
@@ -353,10 +393,18 @@ async fn answer(asked: &Value) -> Result<Value, Value> {
                     all.retain(|tool| !tool["name"].as_str().is_some_and(|name| name.starts_with("agent_")))
                 });
             }
+            if let Some((pass, _)) = place {
+                let all = tools.as_array_mut().into_iter();
+                all.for_each(|all| all.retain(|tool| tool["name"].as_str().is_some_and(|name| may(name, pass.acts))));
+            }
             Ok(json!({"tools": tools}))
         }
         "tools/call" => {
-            let (text, failed) = call(params["name"].as_str().unwrap_or_default(), &params["arguments"]).await;
+            let name = params["name"].as_str().unwrap_or_default();
+            if place.is_some_and(|(pass, _)| !may(name, pass.acts)) {
+                return Err(json!({"code": -32602, "message": format!("the user does not let you use {name}")}));
+            }
+            let (text, failed) = call(name, &params["arguments"], place).await;
             Ok(json!({"content": [{"type": "text", "text": text}], "isError": failed}))
         }
         _ => Err(json!({"code": -32601, "message": "not supported"})),
@@ -374,7 +422,7 @@ pub async fn serve() -> anyhow::Result<()> {
             continue;
         }
         let mut frame = json!({"jsonrpc": "2.0", "id": asked["id"]});
-        match answer(&asked).await {
+        match answer(&asked, None).await {
             Ok(result) => frame["result"] = result,
             Err(error) => frame["error"] = error,
         }

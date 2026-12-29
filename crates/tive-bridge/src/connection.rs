@@ -142,7 +142,12 @@ pub async fn listen(config: Arc<Config>, hub: Hub, health: watch::Receiver<Healt
                 // Browsers say which site asks. None has any business here, but for those that
                 // the user let in, each with a key of its own.
                 let from = request.header("origin");
+                // One for a single project may come by a tunnel of the user, so under any name.
+                if request.path == "/mcp" && from.is_none() && health.borrow().held {
+                    return by_mcp(stream, &request, &config).await;
+                }
                 let guest = crate::guests::admit(&config.state_dir, request.token(), from);
+                let guest = guest.filter(|guest| guest.folder.is_none());
                 if !request.is_for_us(config.port) || (from.is_some() && guest.is_none()) {
                     return respond(&mut stream, "403 Forbidden", &json!({"error": "not for websites"})).await;
                 }
@@ -201,25 +206,59 @@ pub async fn listen(config: Arc<Config>, hub: Hub, health: watch::Receiver<Healt
     Ok(())
 }
 
-/// Starts a schedule that waits for a webhook, with what was sent.
-async fn hooked<S: AsyncRead + AsyncWrite + Unpin>(mut stream: S, request: &Request, secret: &str, hub: &Hub) {
-    const MOST: usize = 256 * 1024;
-    if request.method != "POST" {
-        return respond(&mut stream, "405 Method Not Allowed", &json!({"error": "send a POST"})).await;
-    }
+/// Reads the body of a request. None if it is more than that, or does not come.
+async fn body<S: AsyncRead + Unpin>(stream: &mut S, request: &Request, most: usize) -> Option<Vec<u8>> {
     let length = request.header("content-length").and_then(|length| length.parse::<usize>().ok()).unwrap_or(0);
-    if length > MOST {
-        return respond(&mut stream, "413 Content Too Large", &json!({"error": "that is too much"})).await;
+    if length > most {
+        return None;
     }
     let mut body = request.rest.clone();
     let read = async {
         while body.len() < length && stream.read_buf(&mut body).await? > 0 {}
         io::Result::Ok(())
     };
-    if !matches!(tokio::time::timeout(HEAD_TIMEOUT, read).await, Ok(Ok(()))) {
-        return;
-    }
+    tokio::time::timeout(HEAD_TIMEOUT, read).await.ok()?.ok()?;
     body.truncate(length);
+    Some(body)
+}
+
+/// One call of a tool, or a question about them, by a guest that has a project.
+async fn by_mcp<S: AsyncRead + AsyncWrite + Unpin>(mut stream: S, request: &Request, config: &Config) {
+    let key = request.header("authorization").and_then(|line| line.split_once(' '));
+    let key = key.filter(|(kind, _)| kind.eq_ignore_ascii_case("bearer")).map(|(_, key)| key.trim());
+    let guest = key.and_then(|key| crate::guests::admit(&config.state_dir, key, None));
+    let Some(pass) = guest.and_then(|guest| Some(crate::mcp::Pass { folder: guest.folder?, acts: guest.acts })) else {
+        let why = "not let in; see: tive guest add NAME --project";
+        return respond(&mut stream, "401 Unauthorized", &json!({"error": why})).await;
+    };
+    if request.method != "POST" {
+        return respond(&mut stream, "405 Method Not Allowed", &json!({"error": "send a POST"})).await;
+    }
+    let Some(body) = body(&mut stream, request, 1024 * 1024).await else {
+        return respond(&mut stream, "413 Content Too Large", &json!({"error": "that is too much"})).await;
+    };
+    let Ok(asked) = serde_json::from_slice::<Value>(&body) else {
+        return respond(&mut stream, "400 Bad Request", &json!({"error": "that is no JSON"})).await;
+    };
+    match crate::mcp::for_guest(&asked, &pass, &config.state_dir).await {
+        Some(said) => respond(&mut stream, "200 OK", &said).await,
+        // It only told us something.
+        None => {
+            stream.write_all(b"HTTP/1.1 202 Accepted\r\ncontent-length: 0\r\nconnection: close\r\n\r\n").await.ok();
+            stream.shutdown().await.ok();
+        }
+    }
+}
+
+/// Starts a schedule that waits for a webhook, with what was sent.
+async fn hooked<S: AsyncRead + AsyncWrite + Unpin>(mut stream: S, request: &Request, secret: &str, hub: &Hub) {
+    const MOST: usize = 256 * 1024;
+    if request.method != "POST" {
+        return respond(&mut stream, "405 Method Not Allowed", &json!({"error": "send a POST"})).await;
+    }
+    let Some(body) = body(&mut stream, request, MOST).await else {
+        return respond(&mut stream, "413 Content Too Large", &json!({"error": "that is too much"})).await;
+    };
     let (answer, heard) = tokio::sync::oneshot::channel();
     let body = String::from_utf8_lossy(&body).into_owned();
     hub.send(Msg::Hooked { secret: secret.to_owned(), body, answer });

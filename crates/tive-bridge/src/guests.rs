@@ -21,6 +21,9 @@ pub struct Guest {
     key: String,
     /// Scheme and host, for a web page.
     pub page: Option<String>,
+    /// The one project it is let in to. Such a one comes by MCP alone, where that is held to.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub folder: Option<PathBuf>,
     /// It may do things, and not only look.
     pub acts: bool,
     made: i64,
@@ -119,7 +122,7 @@ impl Guest {
     }
 
     pub fn wire(&self) -> Value {
-        json!({"id": self.id, "name": self.name, "page": self.page, "acts": self.acts, "made": self.made})
+        json!({"id": self.id, "name": self.name, "page": self.page, "folder": self.folder, "acts": self.acts, "made": self.made})
     }
 }
 
@@ -159,12 +162,21 @@ fn origin(page: &str) -> Result<String, String> {
 }
 
 /// A new one, and its key, which nobody can look up again.
-pub fn add(state: &Path, name: &str, page: Option<&str>, acts: bool) -> Result<(Guest, String), String> {
+pub fn add(
+    state: &Path,
+    name: &str,
+    page: Option<&str>,
+    folder: Option<PathBuf>,
+    acts: bool,
+) -> Result<(Guest, String), String> {
     let name: String = name.trim().chars().filter(|c| !c.is_control()).take(60).collect();
     if name.is_empty() {
         return Err("say what it is called".into());
     }
     let page = page.filter(|page| !page.trim().is_empty()).map(origin).transpose()?;
+    if page.is_some() && folder.is_some() {
+        return Err("a web page is not let in for one project".into());
+    }
     let mut known = all(state);
     if known.len() >= MOST {
         return Err("there are too many already; remove one first".into());
@@ -172,7 +184,7 @@ pub fn add(state: &Path, name: &str, page: Option<&str>, acts: bool) -> Result<(
     let secret = [(); 2].map(|()| uuid::Uuid::new_v4().simple().to_string()).concat();
     let key = format!("{START}{secret}");
     let id = uuid::Uuid::new_v4().simple().to_string()[..8].to_owned();
-    let guest = Guest { id, name, key: hashed(&key), page, acts, made: crate::now_ms() };
+    let guest = Guest { id, name, key: hashed(&key), page, folder, acts, made: crate::now_ms() };
     known.push(guest.clone());
     save(state, &known)?;
     Ok((guest, key))
@@ -205,8 +217,8 @@ mod tests {
     fn a_key_works_from_where_it_is_for_and_until_it_is_taken_back() {
         let state = std::env::temp_dir().join(format!("tive-guests-{}", uuid::Uuid::new_v4().simple()));
         crate::config::private_folder(&state).unwrap();
-        let (tool, tool_key) = add(&state, "Deck", None, false).unwrap();
-        let (page, page_key) = add(&state, "Board", Some("https://Example.com/app/"), true).unwrap();
+        let (tool, tool_key) = add(&state, "Deck", None, None, false).unwrap();
+        let (page, page_key) = add(&state, "Board", Some("https://Example.com/app/"), None, true).unwrap();
         assert_eq!(page.page.as_deref(), Some("https://example.com"));
         assert!(!std::fs::read_to_string(file(&state)).unwrap().contains(&page_key), "the key is not kept");
         assert_eq!(admit(&state, &tool_key, None), Some(tool.clone()));

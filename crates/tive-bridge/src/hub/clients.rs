@@ -172,8 +172,12 @@ impl State {
         let mut frame = json!({"type": "guests"});
         match kind {
             "guest_add" => {
-                let made =
-                    guests::add(&state, text_of(command, "name"), string(command, "page"), command["acts"] == true);
+                let folder = match command["project"] == true {
+                    true => Some(self.project_of("", command).ok_or("there is no such folder")?),
+                    false => None,
+                };
+                let acts = command["acts"] == true;
+                let made = guests::add(&state, text_of(command, "name"), string(command, "page"), folder, acts);
                 let (guest, key) = made?;
                 (frame["added"], frame["key"]) = (guest.wire(), key.into());
                 frame["port"] = self.config.port.into();

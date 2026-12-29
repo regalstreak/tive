@@ -849,6 +849,11 @@ each with a key of its own, of which only the hash is kept, a web page only from
 and `ACTS` name every frame they may send; all else is refused before it gets anywhere. What is new in the
 protocol is so not theirs by itself.
 
+An agent or a cloud that Tive did not start is a guest for one project (`tive guest add NAME --project`). It comes by
+`POST /mcp` alone, with its key as a bearer, and `mcp.rs` says which tools it has: those that look, with `--acts` the
+terminals too, and never the browser or keys. Each is a `tive` command run in the folder of its project. The bridge still
+listens on this computer alone, so from elsewhere it takes a tunnel of the user.
+
 ## 5m. The bridge's own browser (`pages.rs`)
 
 A Chromium that is installed anyway (Edge, Chrome, Brave), started without a window when the

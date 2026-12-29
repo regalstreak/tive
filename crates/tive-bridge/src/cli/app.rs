@@ -73,8 +73,9 @@ pub async fn guest(mut bridge: Bridge, mut words: Words, out: &Out) -> anyhow::R
         "list" => bridge.ask("guests", json!({})).await?,
         "add" => {
             let (page, acts) = (words.option("--page")?, words.flag("--acts"));
+            let project = words.flag("--project");
             let name = words.rest();
-            bridge.ask("guest_add", json!({"name": name, "page": page, "acts": acts})).await?
+            bridge.ask("guest_add", json!({"name": name, "page": page, "acts": acts, "project": project})).await?
         }
         "remove" => bridge.ask("guest_remove", json!({"guest": words.rest()})).await?,
         other => return Err(help::no_such("guest", other)),
@@ -82,6 +83,11 @@ pub async fn guest(mut bridge: Bridge, mut words: Words, out: &Out) -> anyhow::R
     out.value(&json!({"guests": said["guests"], "added": said["added"], "key": said["key"]}));
     if let Some(key) = said["key"].as_str() {
         out.line(format!("its key, which is not shown again: {key}"));
+        if let Some(folder) = said["added"]["folder"].as_str() {
+            out.line(format!("it speaks MCP, for {folder} alone: http://127.0.0.1:{}/mcp", said["port"]));
+            out.line("with the header Authorization: Bearer KEY. From elsewhere, lead a tunnel of yours there");
+            return Ok(());
+        }
         out.line(format!("it connects to ws://127.0.0.1:{}/ws?token=KEY", said["port"]));
         return Ok(());
     }
@@ -91,7 +97,7 @@ pub async fn guest(mut bridge: Bridge, mut words: Words, out: &Out) -> anyhow::R
             Cell::dim(guest["id"].as_str().unwrap_or_default()),
             Cell::new(guest["name"].as_str().unwrap_or_default()),
             Cell::new(if guest["acts"] == true { "looks and acts" } else { "only looks" }),
-            Cell::dim(guest["page"].as_str().unwrap_or_default()),
+            Cell::dim(guest["page"].as_str().or(guest["folder"].as_str()).unwrap_or_default()),
         ]
     });
     let rows: Vec<_> = rows.collect();

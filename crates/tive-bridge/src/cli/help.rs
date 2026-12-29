@@ -342,6 +342,7 @@ pub const COMMANDS: &[Command] = &[
         usage: &[
             "guest list",
             "guest add NAME [--page https://…] [--acts]   prints its key, once",
+            "guest add NAME --project [--acts]           an agent or a cloud, by MCP, for this folder alone",
             "guest remove NAME|ID",
         ],
         example: "tive guest add Deck",
