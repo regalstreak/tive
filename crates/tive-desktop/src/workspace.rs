@@ -1104,7 +1104,8 @@ impl Workspace {
         if !self.types_elsewhere(window, cx) && self.voice_key(keys, cx) {
             return cx.stop_propagation();
         }
-        let elsewhere = self.types_elsewhere(window, cx);
+        // The terminal gets it as text, by way of the keyboard of the system.
+        let elsewhere = self.types_elsewhere(window, cx) || self.has_terminal_focus(window, cx);
         if elsewhere || keys.modifiers.platform || keys.modifiers.control || keys.modifiers.function {
             return;
         }

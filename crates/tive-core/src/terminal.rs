@@ -17,6 +17,7 @@ use serde_json::{Value, json};
 use crate::copy_mode::CopyMode;
 use crate::find_in_terminal::Finding;
 use crate::links::{self, Lead};
+pub use crate::terminal_input::{Key, Mouse, Press};
 
 /// What a shell prints before the output of a command, and what marks the line of that command.
 const OUTPUT: &[u8] = b"\x1b]133;C";
@@ -129,7 +130,7 @@ pub struct Terminal {
 impl Terminal {
     pub fn new(size: Size) -> Self {
         let copied = Copied::default();
-        let term = Term::new(Config::default(), &size, copied.clone());
+        let term = Term::new(Config { kitty_keyboard: true, ..Config::default() }, &size, copied.clone());
         Self {
             term,
             parser: Processor::new(),
@@ -333,6 +334,94 @@ impl Terminal {
         }
     }
 
+    /// What the mouse did, for a program that wants to know.
+    pub fn mouse(&self, mouse: &Mouse) -> Option<Vec<u8>> {
+        mouse.bytes(*self.term.mode())
+    }
+
+    /// The program has the mouse, so nothing is selected with it.
+    pub fn takes_mouse(&self) -> bool {
+        self.term.mode().intersects(TermMode::MOUSE_MODE)
+    }
+
+    /// Also letters are to be told as keys, not as text.
+    pub fn tells_all_keys(&self) -> bool {
+        self.term.mode().contains(TermMode::REPORT_ALL_KEYS_AS_ESC)
+    }
+
+    /// Whether the keyboard is here, for a program that wants to know.
+    pub fn focus(&self, is_here: bool) -> Option<&'static [u8]> {
+        let wants = self.term.mode().contains(TermMode::FOCUS_IN_OUT);
+        wants.then_some(if is_here { b"\x1b[I" } else { b"\x1b[O" })
+    }
+
+    /// What is selected as a page has it, with the colors that `color` gives.
+    pub fn selected_html(&self, color: impl Fn(Ink) -> u32) -> Option<String> {
+        let range = self.term.selection.as_ref()?.to_range(&self.term)?;
+        let (mut html, last) = (String::new(), self.term.last_column());
+        let grid = self.term.grid();
+        for line in range.start.line.0..=range.end.line.0 {
+            let row = &grid[Line(line)];
+            let (from, to) = match range.is_block {
+                true => (range.start.column, range.end.column),
+                false => (
+                    if line == range.start.line.0 { range.start.column } else { Column(0) },
+                    if line == range.end.line.0 { range.end.column } else { last },
+                ),
+            };
+            let (mut text, mut style) = (String::new(), String::new());
+            let mut done = |text: &mut String, style: &str| {
+                let safe = text.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;");
+                match style.is_empty() || safe.is_empty() {
+                    true => html += &safe,
+                    false => html += &format!("<span style=\"{style}\">{safe}</span>"),
+                }
+                text.clear();
+            };
+            // What is empty at the end of a line is not part of it.
+            let filled = (from.0..=to.0).rev().find(|column| {
+                let cell = &row[Column(*column)];
+                cell.c != ' ' || cell.bg != Color::Named(NamedColor::Background)
+            });
+            for column in from.0..filled.map_or(from.0, |filled| filled + 1) {
+                let cell = &row[Column(column)];
+                let has = |flags| cell.flags.intersects(flags);
+                if has(Flags::WIDE_CHAR_SPACER) {
+                    continue;
+                }
+                let (mut front, mut back) = (ink(cell.fg, has(Flags::BOLD)), ink(cell.bg, false));
+                if has(Flags::INVERSE) {
+                    (front, back) = (back.or(Some(Ink::Canvas)), front.or(Some(Ink::Text)));
+                }
+                let mut next = String::new();
+                for (what, ink) in [("color", front), ("background", back)] {
+                    next += &ink.map(|ink| format!("{what}:#{:06x};", color(ink))).unwrap_or_default();
+                }
+                for (flag, says) in [
+                    (Flags::BOLD, "font-weight:bold;"),
+                    (Flags::ITALIC, "font-style:italic;"),
+                    (Flags::ALL_UNDERLINES, "text-decoration:underline;"),
+                ] {
+                    next += if has(flag) { says } else { "" };
+                }
+                if next != style {
+                    done(&mut text, &style);
+                    style = next;
+                }
+                text.push(cell.c);
+                text.extend(cell.zerowidth().into_iter().flatten());
+            }
+            done(&mut text, &style);
+            let goes_on = row[last].flags.contains(Flags::WRAPLINE) && !range.is_block;
+            if line != range.end.line.0 && !goes_on {
+                html.push('\n');
+            }
+        }
+        let (text, canvas) = (color(Ink::Text), color(Ink::Canvas));
+        let looks = format!("font-family:monospace;color:#{text:06x};background:#{canvas:06x}");
+        (!html.is_empty()).then(|| format!("<pre style=\"{looks}\">{html}</pre>"))
+    }
+
     pub fn is_full_screen(&self) -> bool {
         self.term.mode().contains(TermMode::ALT_SCREEN)
     }
@@ -359,7 +448,7 @@ impl Terminal {
     }
 
     pub fn key(&self, key: &Key) -> Option<Vec<u8>> {
-        key.bytes(self.term.mode().contains(TermMode::APP_CURSOR))
+        key.bytes(*self.term.mode())
     }
 
     pub fn screen(&self) -> Screen {
@@ -468,98 +557,9 @@ pub fn input(terminal: &str, bytes: &[u8]) -> Value {
     json!({"type": "terminal_input", "terminal": terminal, "data": BASE64_STANDARD.encode(bytes)})
 }
 
-/// The numbers of the function keys after the fourth, which leave some out.
-const FUNCTIONS: [(&str, u8); 8] =
-    [("f5", 15), ("f6", 17), ("f7", 18), ("f8", 19), ("f9", 20), ("f10", 21), ("f11", 23), ("f12", 24)];
-
-/// A key that was pressed: its name, such as `up` or `a`, and what it types.
-#[derive(Clone, Debug, Default)]
-pub struct Key {
-    pub name: String,
-    pub text: Option<String>,
-    pub shift: bool,
-    pub alt: bool,
-    pub control: bool,
-    pub command: bool,
-}
-
-impl Key {
-    /// What it sends, as xterm has it. None is for the app.
-    fn bytes(&self, app_cursor: bool) -> Option<Vec<u8>> {
-        if self.command {
-            // The Mac's own ways to move and delete in a line.
-            return match &*self.name {
-                "left" => Some(b"\x01".to_vec()),
-                "right" => Some(b"\x05".to_vec()),
-                "backspace" => Some(b"\x15".to_vec()),
-                _ => None,
-            };
-        }
-        let modifier = 1 + u8::from(self.shift) + 2 * u8::from(self.alt) + 4 * u8::from(self.control);
-        let arrow = |letter: char| match modifier {
-            1 if app_cursor => format!("\x1bO{letter}"),
-            1 => format!("\x1b[{letter}"),
-            _ => format!("\x1b[1;{modifier}{letter}"),
-        };
-        let tilde =
-            |number: u8| if modifier == 1 { format!("\x1b[{number}~") } else { format!("\x1b[{number};{modifier}~") };
-        let text = match &*self.name {
-            "left" if self.alt => "\x1bb".into(),
-            "right" if self.alt => "\x1bf".into(),
-            "backspace" if self.alt => "\x1b\x7f".into(),
-            "up" => arrow('A'),
-            "down" => arrow('B'),
-            "right" => arrow('C'),
-            "left" => arrow('D'),
-            "home" => arrow('H'),
-            "end" => arrow('F'),
-            "pageup" => tilde(5),
-            "pagedown" => tilde(6),
-            "delete" => tilde(3),
-            "insert" => tilde(2),
-            // The first four are older than the others.
-            name @ ("f1" | "f2" | "f3" | "f4") => {
-                let letter = char::from(b'P' + name.as_bytes()[1] - b'1');
-                if modifier == 1 { format!("\x1bO{letter}") } else { format!("\x1b[1;{modifier}{letter}") }
-            }
-            name if FUNCTIONS.iter().any(|(key, _)| *key == name) => {
-                tilde(FUNCTIONS.iter().find(|(key, _)| *key == name).map_or(15, |(_, number)| *number))
-            }
-            "enter" => "\r".into(),
-            "tab" if self.shift => "\x1b[Z".into(),
-            "tab" if self.control => return None,
-            "tab" => "\t".into(),
-            "escape" => "\x1b".into(),
-            "backspace" => "\x7f".into(),
-            "space" if self.control => "\0".into(),
-            letter if self.control && letter.len() == 1 => {
-                let code = letter.as_bytes()[0].to_ascii_uppercase();
-                return matches!(code, b'@'..=b'_').then(|| vec![code - b'@']);
-            }
-            _ => self.text.clone()?,
-        };
-        Some(text.into_bytes())
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn keys_send_what_programs_expect() {
-        let key = |name: &str| Key { name: name.into(), ..Key::default() };
-        let plain = |key: Key| key.bytes(false).unwrap();
-        assert_eq!(plain(Key { control: true, ..key("c") }), [3]);
-        assert_eq!(plain(key("up")), b"\x1b[A");
-        assert_eq!(plain(Key { shift: true, ..key("right") }), b"\x1b[1;2C");
-        assert_eq!(plain(Key { alt: true, ..key("left") }), b"\x1bb");
-        assert_eq!(plain(Key { command: true, ..key("backspace") }), [0x15]);
-        assert_eq!(Key { command: true, ..key("k") }.bytes(false), None);
-        assert_eq!(key("up").bytes(true).unwrap(), b"\x1bOA");
-        assert_eq!((plain(key("f1")), plain(key("f12"))), (b"\x1bOP".to_vec(), b"\x1b[24~".to_vec()));
-        assert_eq!(plain(Key { shift: true, ..key("f5") }), b"\x1b[15;2~");
-    }
 
     #[test]
     fn commands_are_found_again_also_after_a_resize() {
@@ -605,6 +605,22 @@ mod tests {
         assert_eq!((at(0, 5).unwrap().1, at(1, 2).unwrap().1), (long.clone(), long));
         assert_eq!(at(2, 3), Some(("github.com".into(), Lead::Web("https://evil.example".into()))));
         assert_eq!((at(0, 0), at(2, 11)), (None, None));
+    }
+
+    #[test]
+    fn what_is_selected_is_a_page_with_its_colors() {
+        let mut terminal = Terminal::new(Size { columns: 12, lines: 3 });
+        terminal.output(&json!({"data": BASE64_STANDARD.encode("a<\x1b[1;31mred\x1b[0m\r\n\x1b[42mok")}));
+        terminal.select_all();
+        let html = terminal.selected_html(|ink| match ink {
+            Ink::Named(color) => color.into(),
+            Ink::Canvas => 0xffffff,
+            _ => 0,
+        });
+        let inside = "a&lt;<span style=\"color:#000009;font-weight:bold;\">red</span>\n\
+            <span style=\"background:#000002;\">ok</span>\n";
+        let around = "<pre style=\"font-family:monospace;color:#000000;background:#ffffff\">";
+        assert_eq!(html.unwrap(), format!("{around}{inside}</pre>"));
     }
 
     #[test]

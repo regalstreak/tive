@@ -218,6 +218,65 @@ struct Job {
     code: Option<i64>,
 }
 
+/// How new terminals start, as the user wants it.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct Usual {
+    /// The shell and its options. Empty is that of the account.
+    pub program: String,
+    /// Set for all that runs in them.
+    pub env: Vec<(String, String)>,
+    /// They begin where the last one that was typed in is, rather than in the project.
+    pub follows: bool,
+}
+
+impl Usual {
+    /// What a person wrote: a program, and `NAME=value` with spaces between.
+    pub fn read(command: &Value, before: &Self) -> Result<Self, String> {
+        let mut usual = before.clone();
+        if let Some(line) = command["program"].as_str() {
+            let words = shlex::split(line).ok_or("a quote in it has no end")?;
+            if let Some(program) = words.first() {
+                crate::agent::find_program(program).ok_or(format!("there is no program {program}"))?;
+            }
+            usual.program = line.trim().to_owned();
+        }
+        if let Some(line) = command["env"].as_str() {
+            let words = shlex::split(line).ok_or("a quote in it has no end")?;
+            let is_name = |name: &str| {
+                !name.is_empty()
+                    && !name.starts_with(|c: char| c.is_ascii_digit())
+                    && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+            };
+            usual.env = words
+                .iter()
+                .map(|word| {
+                    let (name, value) = word.split_once('=').filter(|(name, _)| is_name(name)).ok_or(word)?;
+                    Ok((name.to_owned(), value.to_owned()))
+                })
+                .collect::<Result<_, &String>>()
+                .map_err(|word| format!("write NAME=value, not “{word}”"))?;
+        }
+        usual.follows = command["follows"].as_bool().unwrap_or(usual.follows);
+        Ok(usual)
+    }
+
+    /// The shell with its options: a login shell, as a service has none of the PATH set up for one.
+    fn shell(&self) -> Vec<String> {
+        let words = shlex::split(&self.program).filter(|words| !words.is_empty());
+        let Some(mut words) = words else { return shell() };
+        let known = ["sh", "bash", "zsh", "fish", "dash", "ksh", "nu"];
+        if words.len() == 1 && cfg!(unix) && known.contains(&&*name_of_program(&words[0])) {
+            words.push("-l".into());
+        }
+        words
+    }
+}
+
+fn name_of_program(path: &str) -> String {
+    Path::new(path).file_stem().map(|name| name.to_string_lossy().to_lowercase()).unwrap_or_default()
+}
+
 /// Frames, and the connections they are for.
 pub type Outgoing = Vec<(u64, Value)>;
 
@@ -330,6 +389,9 @@ pub struct Shells {
     tabs: Vec<Pane>,
     splits: usize,
     closed: HashMap<String, Closed>,
+    usual: Usual,
+    /// Where someone typed last.
+    used: Option<String>,
     /// Not told yet.
     notices: Vec<Notice>,
 }
@@ -450,7 +512,7 @@ impl Shells {
         }
         let id = uuid::Uuid::new_v4().to_string();
         let Some(line) = command["run"].as_str().filter(|line| !line.trim().is_empty()) else {
-            self.run(&id, &shell(), folder, command)?;
+            self.run(&id, &self.usual.shell(), folder, command)?;
             if let Some(name) = command["name"].as_str() {
                 self.rename(&id, name);
             }
@@ -462,7 +524,7 @@ impl Shells {
             let over = self.all.iter().find(|(_, shell)| over(shell)).map(|(id, _)| id.clone());
             over.into_iter().for_each(|id| self.ended(&id));
         }
-        self.run(&id, &with_shell(line, &self.state), folder, command)?;
+        self.run(&id, &with_shell(self.usual.shell(), line, &self.state), folder, command)?;
         self.rename(&id, command["name"].as_str().unwrap_or(line));
         let by = (!by.is_empty()).then(|| by.to_owned());
         let job = Job { command: line.into(), by, again: command["again"] == true, has_ended: false, code: None };
@@ -525,7 +587,10 @@ impl Shells {
         let size = size(command);
         // Beside another one, it begins where that is now.
         let beside = command["beside"].as_str().unwrap_or_default();
-        let at = self.folder_of(beside).filter(|_| !command["run"].is_string());
+        let used = self.used.clone().filter(|_| self.usual.follows && beside.is_empty());
+        // Only one of this project, or it would be somewhere else altogether.
+        let used = used.filter(|id| self.all.get(id).is_some_and(|shell| shell.folder == folder));
+        let at = self.folder_of(used.as_deref().unwrap_or(beside)).filter(|_| !command["run"].is_string());
         self.launch(id, words, at.as_deref().unwrap_or(folder), size);
         let taken: Vec<_> = self.all.values().filter(|s| s.folder == folder).map(|s| s.number).collect();
         let number = (1..).find(|n| !taken.contains(n)).unwrap_or(1);
@@ -549,6 +614,7 @@ impl Shells {
         for (name, value) in [("TERM", "xterm-256color"), ("COLORTERM", "truecolor"), ("TERM_PROGRAM", "Tive")] {
             env.insert(name.into(), value.into());
         }
+        env.extend(self.usual.env.iter().map(|(name, value)| (name.clone(), value.as_str().into())));
         env.insert("PATH".into(), crate::cli::path(&self.state).into());
         env.insert("TIVE_HOME".into(), json!(self.state));
         // The keys of another computer, as long as it lends them; see `lends.rs`.
@@ -593,7 +659,11 @@ impl Shells {
             size,
             at,
             answered,
-            term: Term::new(Config { scrolling_history: HISTORY, ..Config::default() }, &Cells(size), answers),
+            term: Term::new(
+                Config { scrolling_history: HISTORY, kitty_keyboard: true, ..Config::default() },
+                &Cells(size),
+                answers,
+            ),
             parser: Processor::new(),
             kept: Vec::new(),
             start: 0,
@@ -631,7 +701,7 @@ impl Shells {
 
     /// What there was before this bridge: still running in the holder, or ended
     /// with the computer. Those start again where they were, below what they said.
-    pub fn restore(link: Link, state: &Path, held: &[Value]) -> Self {
+    pub fn restore(link: Link, state: &Path, held: &[Value], usual: Usual) -> Self {
         let mut shells = Self {
             link,
             state: state.to_owned(),
@@ -639,6 +709,8 @@ impl Shells {
             tabs: Vec::new(),
             splits: 0,
             closed: HashMap::new(),
+            usual,
+            used: None,
             notices: Vec::new(),
         };
         let saved: Value =
@@ -667,10 +739,10 @@ impl Shells {
                 shells.show(id, &[&before, &b"\x1b[?1049l\x1b[!p\x1b[0m\r\n"[..]].concat());
             }
             match job {
-                None => shells.launch(id, &shell(), folder, size(one)),
+                None => shells.launch(id, &shells.usual.shell(), folder, size(one)),
                 Some(job) if job.has_ended => {}
                 Some(job) if job.again => {
-                    shells.launch(id, &with_shell(&job.command, &shells.state), folder, size(one))
+                    shells.launch(id, &with_shell(shells.usual.shell(), &job.command, &shells.state), folder, size(one))
                 }
                 // Twice could do harm.
                 Some(_) => drop(shells.exited(id, None)),
@@ -919,6 +991,7 @@ impl Shells {
     /// Someone types there, and so has heard it. True if that is news.
     pub fn heard(&mut self, id: &str) -> bool {
         let Some(shell) = self.all.get_mut(id) else { return false };
+        self.used = Some(id.to_owned());
         let mut told = shell.told.lock().unwrap_or_else(PoisonError::into_inner);
         told.rang = false;
         // What it works on goes on; how it ended, or that it waited, was seen.
@@ -1004,6 +1077,10 @@ impl Shells {
         over.iter().for_each(|id| self.ended(id));
     }
 
+    pub fn set_usual(&mut self, usual: Usual) {
+        self.usual = usual;
+    }
+
     pub fn ids(&self) -> Vec<String> {
         self.all.keys().cloned().collect()
     }
@@ -1029,17 +1106,21 @@ fn shell() -> Vec<String> {
 ///
 /// That puts the folders of the system first, so ours goes before them again: what the
 /// command opens is to land in Tive (see `opener.rs`).
-fn with_shell(line: &str, state: &Path) -> Vec<String> {
-    let mut words = shell();
+fn with_shell(mut words: Vec<String>, line: &str, state: &Path) -> Vec<String> {
     let folder = crate::cli::folder(state).to_string_lossy().into_owned();
-    let program = Path::new(&words[0]).file_name().map(|name| name.to_string_lossy().into_owned());
+    let program = name_of_program(&words[0]);
     // All of these understand it the same way.
-    let is_known = ["sh", "bash", "zsh", "fish", "dash", "ksh"].map(Some).contains(&program.as_deref());
+    let is_known = ["sh", "bash", "zsh", "fish", "dash", "ksh"].contains(&&*program);
     let line = match crate::opener::NAME.filter(|_| is_known && !folder.contains(['\'', ':'])) {
         Some(name) => format!("export PATH='{folder}':\"$PATH\" BROWSER='{folder}/{name}'\n{line}"),
         None => line.to_owned(),
     };
-    words.extend([if cfg!(windows) { "-Command" } else { "-c" }.to_owned(), line]);
+    let runs = match &*program {
+        "powershell" | "pwsh" => "-Command",
+        "cmd" => "/C",
+        _ => "-c",
+    };
+    words.extend([runs.to_owned(), line]);
     words
 }
 
@@ -1050,7 +1131,7 @@ fn shell() -> Vec<String> {
 
 #[cfg(test)]
 mod tests {
-    use super::{Instant, Link, Pane, Shells, folder_in, worth};
+    use super::{Instant, Link, Pane, Shells, Usual, folder_in, with_shell, worth};
     use serde_json::json;
 
     #[test]
@@ -1069,6 +1150,23 @@ mod tests {
         assert_eq!(folder_in(&said("other-computer", "\u{7}")), None);
         assert_eq!(folder_in(b"\x1b]7;file:///no/such/folder\x07"), None);
         std::fs::remove_dir_all(here).unwrap();
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn a_shell_of_ones_own_is_read_and_started_as_it_wants() {
+        let before = Usual { follows: true, ..Usual::default() };
+        let read = |line: serde_json::Value| Usual::read(&line, &before);
+        let usual = read(json!({"program": "/bin/sh", "env": "A=1 B='two words' C="})).unwrap();
+        let env: Vec<_> = usual.env.iter().map(|(name, value)| format!("{name}:{value}")).collect();
+        assert_eq!((env.join(","), usual.follows), ("A:1,B:two words,C:".into(), true));
+        assert_eq!(usual.shell(), ["/bin/sh", "-l"]);
+        let run = with_shell(usual.shell(), "ls", std::path::Path::new("/x"));
+        assert!(run[..3] == ["/bin/sh", "-l", "-c"] && run[3].ends_with("ls"));
+        let own = Usual { program: "/bin/sh -i".into(), ..Usual::default() };
+        assert_eq!(own.shell(), ["/bin/sh", "-i"]);
+        assert!(read(json!({"program": "/no/such/shell"})).is_err() && read(json!({"env": "1A=2"})).is_err());
+        assert!(read(json!({"env": "word"})).is_err() && read(json!({"program": ""})).unwrap().program.is_empty());
     }
 
     #[test]
@@ -1102,7 +1200,7 @@ mod tests {
     #[test]
     fn what_was_closed_comes_back_where_it_was() {
         let state = std::env::temp_dir().join(format!("tive-shells-{}", uuid::Uuid::new_v4()));
-        let mut shells = Shells::restore(Link::none(), &state, &[]);
+        let mut shells = Shells::restore(Link::none(), &state, &[], Usual::default());
         let mut start = |beside: &str| {
             shells.run(&uuid::Uuid::new_v4().to_string(), &["sh".to_owned()], &state, &json!({"beside": beside}))
         };

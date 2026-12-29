@@ -56,6 +56,7 @@ actions!(
         ShowIssues,
         CopyMode,
         ClearTerminal,
+        CopyColored,
         ResetTerminal,
         TypeInAll,
         GoAnywhere,
@@ -164,6 +165,7 @@ shortcuts! {
     "use-layout", "Open a saved layout", "", None, UseLayout;
     "copy-mode", "Select in the terminal by keyboard", "cmd-shift-c", None, CopyMode;
     "clear-terminal", "Clear the terminal", "cmd-shift-k", None, ClearTerminal;
+    "copy-colored", "Copy from the terminal with its colours", "", None, CopyColored;
     "reset-terminal", "Reset the terminal", "", None, ResetTerminal;
     "type-in-all", "Type in all terminals of this tab", "alt-cmd-i", None, TypeInAll;
     "terminal-larger", "Larger text in the terminal", "", None, LargerText;

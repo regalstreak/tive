@@ -1132,6 +1132,14 @@ impl Drop for Composer {
     }
 }
 
+/// Text, and the same with its looks for what can take them.
+pub fn copy_html(text: &str, html: &str) -> bool {
+    let board = NSPasteboard::generalPasteboard();
+    board.clearContents();
+    let put = |what: &str, kind: &str| board.setString_forType(&NSString::from_str(what), &NSString::from_str(kind));
+    put(html, "public.html") && put(text, "public.utf8-plain-text")
+}
+
 /// A tick of the trackpad under the finger that drags something.
 pub fn tick() {
     if std::env::var_os("TIVE_BACKGROUND").is_some() {

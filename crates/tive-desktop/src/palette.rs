@@ -116,6 +116,9 @@ pub enum Kind {
     RenameTerminal(String),
     /// And for one of the project.
     RenameTab(usize),
+    /// The program of new terminals, and what is set for what runs in them.
+    TerminalShell,
+    TerminalEnv,
 }
 
 pub struct Palette {
@@ -223,6 +226,14 @@ impl Workspace {
             Kind::RenameTab(at) => {
                 let tab = self.blocks.layout.tabs().get(*at);
                 ("Name this tab", tab.map(|tab| tab.name.clone()).unwrap_or_default())
+            }
+            Kind::TerminalShell => {
+                let usual = &self.transcript.read(cx).replica.usual_terminal;
+                ("A program, such as /bin/zsh. Empty for the usual one", usual.program.clone())
+            }
+            Kind::TerminalEnv => {
+                let usual = &self.transcript.read(cx).replica.usual_terminal;
+                ("NAME=value, with spaces between several", usual.env_line())
             }
             Kind::RenameTerminal(id) => {
                 let shells = &self.transcript.read(cx).replica.terminals;
@@ -563,7 +574,7 @@ impl Workspace {
                 });
                 all.collect()
             }
-            Kind::SaveTab => Vec::new(),
+            Kind::SaveTab | Kind::TerminalShell | Kind::TerminalEnv => Vec::new(),
             Kind::Fonts => {
                 let system = cx.text_system();
                 // All letters are as wide as each other, or it is none for a terminal.
@@ -718,6 +729,14 @@ impl Workspace {
         }
         if let Kind::RenameTab(at) = palette.kind {
             self.rename_tab(at, &typed, cx);
+            return self.close_palette(window, cx);
+        }
+        if let Some(key) = match palette.kind {
+            Kind::TerminalShell => Some("program"),
+            Kind::TerminalEnv => Some("env"),
+            _ => None,
+        } {
+            self.request(json!({"type": "settings_set", "terminals": {key: typed}}), cx);
             return self.close_palette(window, cx);
         }
         if let Kind::RenameTerminal(id) = &palette.kind {
@@ -1168,7 +1187,15 @@ impl Workspace {
         let viewport = window.viewport_size();
         let (width, height) = (f32::from(viewport.width), f32::from(viewport.height));
         let (left, wide, docked) = self.palette_place(&kind, width);
-        let renames = matches!(kind, Kind::Rename(_) | Kind::RenameTerminal(_) | Kind::RenameTab(_) | Kind::SaveTab);
+        let renames = matches!(
+            kind,
+            Kind::Rename(_)
+                | Kind::RenameTerminal(_)
+                | Kind::RenameTab(_)
+                | Kind::SaveTab
+                | Kind::TerminalShell
+                | Kind::TerminalEnv
+        );
         let searches = !matches!(kind, Kind::Thinking | Kind::Access);
         let hint = (count == 0 && !renames).then(|| match (&kind, &self.issues) {
             (Kind::Issues, None) => "Asking GitHub…".to_owned(),

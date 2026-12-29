@@ -26,4 +26,5 @@ pub mod service;
 pub mod ssh;
 pub mod stream;
 pub mod terminal;
+mod terminal_input;
 pub mod trail;

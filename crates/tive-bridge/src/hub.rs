@@ -786,6 +786,7 @@ pub async fn run(config: Config) -> anyhow::Result<()> {
         true => crate::held::connect(config.state_dir.clone(), hub.clone()).await,
         false => (crate::held::Link::none(), Vec::new()),
     };
+    let settings = settings::Settings::load(config.state_dir.join("settings.json"));
     let mut state = State {
         remote: Remote::load(&config, hub.clone()),
         speech: crate::speech::Speech::load(&config.state_dir, hub.clone()),
@@ -800,14 +801,14 @@ pub async fn run(config: Config) -> anyhow::Result<()> {
             .and_then(|raw| serde_json::from_slice(&raw).ok())
             .unwrap_or_default(),
         schedules: Schedules::load(config.schedules.clone()),
-        shells: crate::shells::Shells::restore(link.clone(), &config.state_dir, &held),
+        shells: crate::shells::Shells::restore(link.clone(), &config.state_dir, &held, settings.terminals()),
         layouts: layouts::Layouts::load(&config.state_dir),
         board: board::Board::load(config.state_dir.join("blocks.json")),
         prompts: prompts::Prompts::load(config.state_dir.join("prompts.json")),
         comments: comments::Comments::load(config.state_dir.join("comments.json")),
         saved_tabs: saved::SavedTabs::load(config.state_dir.join("saved-tabs.json")),
         used: usage::Usage::load(config.state_dir.join("usage.json")),
-        settings: settings::Settings::load(config.state_dir.join("settings.json")),
+        settings,
         secrets: secrets::Secrets::default(),
         pages: crate::pages::Pages::new(&config.state_dir, hub.clone()),
         sites: crate::site::Sites::load(&config.state_dir),
@@ -985,7 +986,12 @@ impl State {
             }
             Msg::Held(Some(frame)) => self.held(&frame),
             Msg::Holding(link, held) => {
-                self.shells = crate::shells::Shells::restore(link.clone(), &self.config.state_dir, &held);
+                self.shells = crate::shells::Shells::restore(
+                    link.clone(),
+                    &self.config.state_dir,
+                    &held,
+                    self.settings.terminals(),
+                );
                 self.link = link;
                 self.go_on(held);
                 self.terminals_changed();

@@ -511,3 +511,35 @@ fn a_picture_in_a_terminal_is_a_mark_that_leads_to_it() {
 fn shell_words(line: &str) -> String {
     format!("'{}'", line.replace('\'', "'\\''"))
 }
+
+#[test]
+fn new_terminals_start_as_the_user_wants() {
+    let bridge = Bridge::start();
+    std::fs::create_dir_all(bridge.project("usual").join("deep")).unwrap();
+    let project = bridge.project("usual").canonicalize().unwrap();
+    let mut app = bridge.connect();
+    let (sid, _) = app.new_chat(&project);
+    let from = app.mark();
+    app.send(json!({"type": "settings_set", "id": 7, "terminals": {"program": "/no/such/shell"}}));
+    app.wait(from, "that it is not there", |f| f["type"] == "error" && f["id"] == 7);
+    app.send(json!({"type": "settings_set", "terminals": {"program": "/bin/sh", "env": "FRUIT='red plum'", "follows": true}}));
+    app.wait(from, "the settings", |f| f["type"] == "settings" && f["terminals"]["env"][0][1] == "red plum");
+    app.send(json!({"type": "terminal_new", "sid": sid}));
+    let first = text(&app.wait_type(from, "terminal_started"), "terminal").to_owned();
+    view(&mut app, &first);
+    let deep = project.join("deep");
+    run(&mut app, &first, &format!("echo \"[$FRUIT $0]\"; cd deep; printf '\\033]7;file://{}\\007'", deep.display()));
+    let said = read_until(&mut app, &first, from, "[red plum");
+    assert!(said.contains("sh]") || read_until(&mut app, &first, from, "sh]").contains("sh]"));
+    app.wait(from, "where it is", |f| {
+        f["type"] == "terminals" && f["terminals"][0]["at"].as_str().is_some_and(|at| at.ends_with("/deep"))
+    });
+    // The next one begins there.
+    let from = app.mark();
+    app.send(json!({"type": "terminal_new", "sid": sid}));
+    let second = text(&app.wait_type(from, "terminal_started"), "terminal").to_owned();
+    view(&mut app, &second);
+    let from = app.mark();
+    run(&mut app, &second, "echo at=$PWD");
+    read_until(&mut app, &second, from, "/usual/deep");
+}

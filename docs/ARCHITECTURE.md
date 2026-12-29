@@ -463,6 +463,14 @@ with the bridge, and are the same on every device. The bridge keeps the last
   block, and `tive wait` goes by it. Typing there takes away how it ended.
 - **Notices of programs** (`OSC 9`, `99`, `777`, or `tive notice`) go to the desktop as `terminal_notice`. Anything that is printed
   can ask for one, so the app shows them itself until the user allows it (`programsTell` in `settings`). Phones do not get them yet.
+- **Pictures** (`pictures.rs`): those of iTerm (`OSC 1337`), Kitty and Sixel are taken out of the output and kept as files in
+  `terminal-pictures/`. In their place goes `OSC 5113;picture;ID;COLUMNS;ROWS`, which the core keeps in the first cell, so a picture
+  moves and goes with the text. Apps ask for one with `terminal_image {terminal, picture}`. Kitty's ways to name a file are
+  refused, as whatever is printed could then read files. Apps send the pixels of a cell as `cell` with the size, for `CSI 14 t`, `16 t` and the pty.
+- **Keys and mouse** (`terminal_input.rs` in the core): xterm's, and Kitty's for programs that ask for them, so ⇧Return can be a new
+  line. Letters come by way of the system's keyboard (`EntityInputHandler`), so accents and other scripts work. With Shift the mouse
+  always selects; with Option a box.
+- **New terminals** start as `terminals {program, env, follows}` of the settings says (`shells::Usual`).
 - **Undo close.** `terminal_close` with `undo` (what the apps send) takes a terminal out of sight
   and lets it go on for a minute; the app that closed it gets `terminal_closed {terminal, name}`
   and offers `terminal_reopen`, which puts it back in its tab and its split. Without `undo`, as

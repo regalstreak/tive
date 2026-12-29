@@ -23,6 +23,8 @@ struct Chosen {
     quiet: Option<[u16; 2]>,
     /// Whether programs in terminals may send notices. Without, the apps ask.
     programs_tell: Option<bool>,
+    /// How new terminals start.
+    terminals: crate::shells::Usual,
 }
 
 impl Default for Chosen {
@@ -35,6 +37,7 @@ impl Default for Chosen {
             tells_needs: true,
             quiet: None,
             programs_tell: None,
+            terminals: Default::default(),
         }
     }
 }
@@ -54,7 +57,11 @@ impl Settings {
         json!({"type": "settings", "steers": self.chosen.steers, "lookDark": self.chosen.look_dark,
             "lookLight": self.chosen.look_light, "tellsDone": self.chosen.tells_done,
             "tellsNeeds": self.chosen.tells_needs, "quiet": self.chosen.quiet,
-            "programsTell": self.chosen.programs_tell})
+            "programsTell": self.chosen.programs_tell, "terminals": self.chosen.terminals})
+    }
+
+    pub(super) fn terminals(&self) -> crate::shells::Usual {
+        self.chosen.terminals.clone()
     }
 
     pub(super) fn programs_tell(&self) -> Option<bool> {
@@ -91,6 +98,19 @@ impl State {
         match text_of(command, "type") {
             "settings" => self.send(conn, &self.settings.wire()),
             "settings_set" => {
+                if command["terminals"].is_object() {
+                    match crate::shells::Usual::read(&command["terminals"], &self.settings.chosen.terminals) {
+                        Ok(usual) => {
+                            self.shells.set_usual(usual.clone());
+                            self.settings.chosen.terminals = usual;
+                        }
+                        Err(why) => {
+                            let why = format!("Not changed: {why}");
+                            self.send(conn, &json!({"type": "error", "id": command["id"], "message": why}));
+                            return true;
+                        }
+                    }
+                }
                 if let Some(steers) = command["steers"].as_bool() {
                     self.settings.chosen.steers = steers;
                 }

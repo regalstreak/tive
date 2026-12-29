@@ -1052,6 +1052,29 @@ pub struct Says {
     pub message: Option<String>,
 }
 
+/// How the user wants new terminals.
+#[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq)]
+#[serde(default, rename_all = "camelCase")]
+pub struct UsualTerminal {
+    /// The shell and its options. Empty is that of the account.
+    pub program: String,
+    pub env: Vec<(String, String)>,
+    /// They begin where the last one is, rather than in the project.
+    pub follows: bool,
+}
+
+impl UsualTerminal {
+    /// `A=1 B='two words'`, as one would type it.
+    pub fn env_line(&self) -> String {
+        let is_plain = |c: char| c.is_ascii_alphanumeric() || "-_./:@%+,~".contains(c);
+        let one = |(name, value): &(String, String)| match value.chars().all(is_plain) {
+            true => format!("{name}={value}"),
+            false => format!("{name}='{}'", value.replace('\'', r"'\''")),
+        };
+        self.env.iter().map(one).collect::<Vec<_>>().join(" ")
+    }
+}
+
 /// A command with a terminal of its own.
 #[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq)]
 #[serde(default)]
@@ -1182,6 +1205,8 @@ pub struct Replica {
     pub quiet: Option<[u16; 2]>,
     /// Whether programs in terminals may send notices. None until the user has said so.
     pub programs_tell: Option<bool>,
+    /// How new terminals start.
+    pub usual_terminal: UsualTerminal,
     /// Those there are. None until they were asked for.
     pub looks: Option<Vec<Look>>,
     pub terminals: Vec<Shell>,
@@ -1727,6 +1752,7 @@ impl Replica {
                 (self.mutes_done, self.mutes_needs) = (frame["tellsDone"] == false, frame["tellsNeeds"] == false);
                 self.quiet = parse(&frame["quiet"]);
                 self.programs_tell = parse(&frame["programsTell"]);
+                self.usual_terminal = parse(&frame["terminals"]);
                 vec![Change::Settings]
             }
             "prompts" => {

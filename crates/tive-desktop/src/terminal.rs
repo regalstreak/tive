@@ -12,21 +12,23 @@ use alacritty_terminal::index::{Column, Line, Point as Cell, Side as Half};
 use alacritty_terminal::selection::{Selection, SelectionType};
 use gpui::{
     AnyElement, App, Bounds, ClipboardEntry, ClipboardItem, Context, Entity, EventEmitter, FocusHandle, Focusable,
-    FontStyle, FontWeight, Hsla, KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, Pixels, Point, Render,
-    RenderImage, ScrollEvent, SharedString, TextAlign, TextRun, UnderlineStyle, Window, canvas, div, fill, font, point,
-    prelude::*, px, rgb, size,
+    FontStyle, FontWeight, Hsla, KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels,
+    Point, Render, RenderImage, ScrollEvent, SharedString, TextAlign, TextRun, UnderlineStyle, Window, canvas, div,
+    fill, font, point, prelude::*, px, rgb, size,
 };
 use serde_json::{Value, json};
 use tive_core::layout::{Side, Spot};
 use tive_core::links::Lead;
 use tive_core::look::Look;
 use tive_core::replica::Pane;
-use tive_core::terminal::{self, Cursor, Ink, Key, Screen, Size};
+use tive_core::terminal::{self, Cursor, Ink, Key, Mouse, Press, Screen, Size};
 
 use crate::blocks::Block;
 use crate::glass::{Glass, Material as _};
 use crate::input::{InputEvent, TextInput};
-use crate::keys::{ClearTerminal, Copy, FindInChat, FocusDown, FocusLeft, FocusRight, FocusUp, Paste, ResetTerminal};
+use crate::keys::{
+    ClearTerminal, Copy, CopyColored, FindInChat, FocusDown, FocusLeft, FocusRight, FocusUp, Paste, ResetTerminal,
+};
 use crate::motion::{Glide, between};
 use crate::palette::Kind;
 use crate::panel::{EDGE, Held, Tool};
@@ -164,6 +166,11 @@ pub struct Terminal {
     /// The cursor blinks, and is not there right now.
     is_dark: bool,
     blinks: bool,
+    /// Letters that an input method has not decided on yet.
+    composing: String,
+    /// Where the program was last told that the mouse is.
+    pointed: Option<(usize, usize)>,
+    had_focus: bool,
     /// Pictures that programs show here. None if one was asked for, or is gone.
     pictures: HashMap<String, Option<Arc<RenderImage>>>,
     /// What a cell measures on the screen itself, for programs that ask.
@@ -197,6 +204,9 @@ impl Terminal {
             tall: 1.42,
             is_dark: false,
             blinks: false,
+            composing: String::new(),
+            pointed: None,
+            had_focus: false,
             pictures: HashMap::new(),
             pixels: (0, 0),
             pieces: 0,
@@ -397,6 +407,46 @@ impl Terminal {
         (Cell::new(Line(line as i32 - offset), Column((column as usize).min(size.columns - 1))), side)
     }
 
+    /// Tells the program what the mouse did, if it wants to know. With Shift it is always for selecting.
+    fn mouse_goes(
+        &mut self,
+        press: Press,
+        button: Option<MouseButton>,
+        at: Point<Pixels>,
+        held: gpui::Modifiers,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if held.shift || !self.engine.takes_mouse() || self.engine.is_in_copy_mode() {
+            return false;
+        }
+        let (cell, _) = self.cell_at(at);
+        let line = (cell.line.0 + self.engine.term.grid().display_offset() as i32).max(0) as usize;
+        let button = button.and_then(|button| match button {
+            MouseButton::Left => Some(0),
+            MouseButton::Middle => Some(1),
+            MouseButton::Right => Some(2),
+            _ => None,
+        });
+        // Only from cell to cell, not for every point.
+        let place = Some((line, cell.column.0));
+        if press == Press::Move && std::mem::replace(&mut self.pointed, place) == place {
+            return true;
+        }
+        self.pointed = place;
+        let (alt, control) = (held.alt, held.control);
+        let mouse = Mouse { press, button, line, column: cell.column.0, shift: false, alt, control };
+        if let Some(bytes) = self.engine.mouse(&mouse) {
+            self.write(&bytes, cx);
+        }
+        true
+    }
+
+    fn other_button(&mut self, event: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        crate::mac::take_keyboard(window);
+        window.focus(&self.focus, cx);
+        self.mouse_goes(Press::Down, Some(event.button), event.position, event.modifiers, cx);
+    }
+
     fn mouse_down(&mut self, event: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         crate::mac::take_keyboard(window);
         window.focus(&self.focus, cx);
@@ -412,7 +462,11 @@ impl Terminal {
             }
             return;
         }
+        if self.mouse_goes(Press::Down, Some(MouseButton::Left), event.position, event.modifiers, cx) {
+            return;
+        }
         let kind = match event.click_count {
+            1 if event.modifiers.alt => SelectionType::Block,
             1 => SelectionType::Simple,
             2 => SelectionType::Semantic,
             _ => SelectionType::Lines,
@@ -448,7 +502,10 @@ impl Terminal {
         .detach();
     }
 
-    fn mouse_up(&mut self, cx: &mut Context<Self>) {
+    fn mouse_up(&mut self, event: &MouseUpEvent, cx: &mut Context<Self>) {
+        if !self.selecting && self.mouse_goes(Press::Up, Some(event.button), event.position, event.modifiers, cx) {
+            return;
+        }
         if std::mem::take(&mut self.selecting)
             && cx.global::<crate::prefs::Prefs>().terminal_selects
             && let Some(text) = self.selected()
@@ -464,6 +521,8 @@ impl Terminal {
                 selection.update(cell, side);
             }
             cx.notify();
+        } else if !self.selecting {
+            self.mouse_goes(Press::Move, event.pressed_button, event.position, event.modifiers, cx);
         }
     }
 
@@ -474,6 +533,13 @@ impl Terminal {
         let lines = self.scrolled.trunc();
         self.scrolled -= lines;
         if lines == 0. {
+            return;
+        }
+        if self.engine.takes_mouse() && !event.modifiers.shift {
+            let press = if lines > 0. { Press::WheelUp } else { Press::WheelDown };
+            for _ in 0..lines.abs() as usize {
+                self.mouse_goes(press, None, event.position, event.modifiers, cx);
+            }
             return;
         }
         // Full-screen programs scroll by themselves, with the arrow keys.
@@ -487,6 +553,24 @@ impl Terminal {
 
     pub fn selected(&self) -> Option<String> {
         self.engine.term.selection_to_string().filter(|text| !text.trim().is_empty())
+    }
+
+    /// With its colors, for what can take them: mails, documents, slides.
+    fn copy_colored(&self, window: &Window, cx: &mut Context<Self>) {
+        let theme = Theme::new(window.appearance());
+        let look = Looks::of(&theme, cx).cloned();
+        let color = |ink| {
+            let color = gpui::Rgba::from(paint(ink, &theme, look.as_ref()));
+            let part = |n: f32| (n * 255.).round() as u32;
+            part(color.r) << 16 | part(color.g) << 8 | part(color.b)
+        };
+        if let Some((text, html)) = self.selected().zip(self.engine.selected_html(color)) {
+            let is_done = crate::mac::copy_html(&text, &html);
+            if !is_done {
+                cx.write_to_clipboard(ClipboardItem::new_string(text));
+            }
+            cx.emit(Say(json!({"type": "copied", "plain": !is_done})));
+        }
     }
 
     fn copy(&self, cx: &mut Context<Self>) {
@@ -555,11 +639,18 @@ impl Terminal {
 
     fn key_down(&mut self, event: &KeyDownEvent, cx: &mut Context<Self>) {
         let held = event.keystroke.modifiers;
+        // What an input method is still putting together is for it.
+        if !self.composing.is_empty() {
+            return;
+        }
+        let is_letter = event.keystroke.key.chars().count() == 1 || event.keystroke.key == "space";
+        // Option types other letters, unless the user wants it to be Alt.
+        let alt = held.alt && (!is_letter || cx.global::<Prefs>().terminal_alt);
         let key = Key {
             name: event.keystroke.key.clone(),
             text: event.keystroke.key_char.clone(),
             shift: held.shift,
-            alt: held.alt,
+            alt,
             control: held.control,
             command: held.platform,
         };
@@ -592,17 +683,99 @@ impl Terminal {
             cx.stop_propagation();
             return cx.notify();
         }
+        // Text comes by way of the system, which knows all keyboards and may put letters together first.
+        let is_text = is_letter && !alt && !key.control && !key.command;
+        if is_text && !self.engine.tells_all_keys() {
+            return;
+        }
         if let Some(bytes) = self.engine.key(&key) {
+            self.typed(&bytes, cx);
+            cx.stop_propagation();
+        }
+    }
+
+    /// Something is typed here, by whoever.
+    fn typed(&mut self, bytes: &[u8], cx: &mut Context<Self>) {
+        {
             // Whoever types has it in their size.
             if self.room.is_some_and(|room| room != self.engine.size()) {
                 self.claim("terminal_resize", cx);
             }
             self.engine.term.selection = None;
             self.engine.term.scroll_display(Scroll::Bottom);
-            self.type_in(&bytes, cx);
-            cx.stop_propagation();
+            self.type_in(bytes, cx);
             cx.notify();
         }
+    }
+}
+
+/// The keyboard of the system types here, with all it knows: other scripts, accents, dictation.
+impl gpui::EntityInputHandler for Terminal {
+    fn text_for_range(
+        &mut self,
+        _: std::ops::Range<usize>,
+        _: &mut Option<std::ops::Range<usize>>,
+        _: &mut Window,
+        _: &mut Context<Self>,
+    ) -> Option<String> {
+        None
+    }
+
+    fn selected_text_range(&mut self, _: bool, _: &mut Window, _: &mut Context<Self>) -> Option<gpui::UTF16Selection> {
+        let end = self.composing.encode_utf16().count();
+        Some(gpui::UTF16Selection { range: end..end, reversed: false })
+    }
+
+    fn marked_text_range(&self, _: &mut Window, _: &mut Context<Self>) -> Option<std::ops::Range<usize>> {
+        (!self.composing.is_empty()).then(|| 0..self.composing.encode_utf16().count())
+    }
+
+    fn unmark_text(&mut self, _: &mut Window, cx: &mut Context<Self>) {
+        self.composing.clear();
+        cx.notify();
+    }
+
+    fn replace_text_in_range(
+        &mut self,
+        _: Option<std::ops::Range<usize>>,
+        text: &str,
+        _: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.composing.clear();
+        if !text.is_empty() && !self.engine.is_in_copy_mode() {
+            self.typed(text.as_bytes(), cx);
+        }
+        cx.notify();
+    }
+
+    fn replace_and_mark_text_in_range(
+        &mut self,
+        _: Option<std::ops::Range<usize>>,
+        text: &str,
+        _: Option<std::ops::Range<usize>>,
+        _: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.composing = text.to_owned();
+        cx.notify();
+    }
+
+    /// Where the choices of an input method are shown.
+    fn bounds_for_range(
+        &mut self,
+        _: std::ops::Range<usize>,
+        bounds: Bounds<Pixels>,
+        _: &mut Window,
+        _: &mut Context<Self>,
+    ) -> Option<Bounds<Pixels>> {
+        let (line, column, _) = self.engine.screen().cursor?;
+        let tall = px(crate::terminal::line(self.size, self.tall));
+        Some(Bounds::new(bounds.origin + point(self.cell * column as f32, tall * line as f32), size(self.cell, tall)))
+    }
+
+    fn character_index_for_point(&mut self, _: Point<Pixels>, _: &mut Window, _: &mut Context<Self>) -> Option<usize> {
+        None
     }
 }
 
@@ -627,9 +800,16 @@ impl Render for Terminal {
             screen.cursor = None;
         }
         let focused = self.focus.is_focused(window);
+        if std::mem::replace(&mut self.had_focus, focused) != focused
+            && let Some(bytes) = self.engine.focus(focused)
+        {
+            self.write(bytes, cx);
+        }
+        let composing = self.composing.clone();
         let is_low = screen.cursor.is_some_and(|(line, ..)| line * 2 >= self.engine.size().lines);
         let says = self.engine.is_in_copy_mode().then(|| (self.engine.copy_mode_says(), is_low));
         let (entity, zoom) = (cx.entity(), self.zoom);
+        let (input, focus) = (entity.clone(), self.focus.clone());
         let find = self.render_find(theme, cx);
         let together = (self.together > 1).then(|| {
             div()
@@ -653,6 +833,7 @@ impl Render for Terminal {
             .track_focus(&self.focus)
             .on_key_down(cx.listener(|this, event, _, cx| this.key_down(event, cx)))
             .on_action(cx.listener(|this, _: &Copy, _, cx| this.copy(cx)))
+            .on_action(cx.listener(|this, _: &CopyColored, window, cx| this.copy_colored(window, cx)))
             .on_action(cx.listener(|this, _: &Paste, window, cx| this.paste(window, cx)))
             .on_action(cx.listener(|this, _: &crate::keys::SelectAll, _, cx| {
                 this.engine.select_all();
@@ -665,8 +846,19 @@ impl Render for Terminal {
             .relative()
             .on_mouse_down(MouseButton::Left, cx.listener(Self::mouse_down))
             .on_mouse_move(cx.listener(|this, event, _, cx| this.mouse_move(event, cx)))
-            .on_mouse_up(MouseButton::Left, cx.listener(|this, _, _, cx| this.mouse_up(cx)))
-            .on_mouse_up_out(MouseButton::Left, cx.listener(|this, _, _, cx| this.mouse_up(cx)))
+            .on_mouse_down(MouseButton::Right, cx.listener(Self::other_button))
+            .on_mouse_down(MouseButton::Middle, cx.listener(Self::other_button))
+            .on_mouse_up(MouseButton::Left, cx.listener(|this, event, _, cx| this.mouse_up(event, cx)))
+            .on_mouse_up(MouseButton::Right, cx.listener(|this, event, _, cx| this.mouse_up(event, cx)))
+            .on_mouse_up(MouseButton::Middle, cx.listener(|this, event, _, cx| this.mouse_up(event, cx)))
+            .on_mouse_up_out(
+                MouseButton::Left,
+                cx.listener(|this, event, _, cx| {
+                    if this.selecting {
+                        this.mouse_up(event, cx);
+                    }
+                }),
+            )
             .on_scroll(cx.listener(|this, event, _, cx| this.scroll(event, cx)))
             .child(
                 canvas(
@@ -686,7 +878,8 @@ impl Render for Terminal {
                         (cell, size)
                     },
                     move |bounds, (cell, size), window, cx| {
-                        draw(&screen, &pictures, bounds, cell, size, zoom, focused, &theme, window, cx)
+                        window.handle_input(&focus, gpui::ElementInputHandler::new(bounds, input), cx);
+                        draw(&screen, &pictures, &composing, bounds, cell, size, zoom, focused, &theme, window, cx)
                     },
                 )
                 .size_full(),
@@ -714,6 +907,7 @@ impl Render for Terminal {
 fn draw(
     screen: &Screen,
     pictures: &[Option<Arc<RenderImage>>],
+    composing: &str,
     bounds: Bounds<Pixels>,
     cell: Pixels,
     text: f32,
@@ -773,6 +967,22 @@ fn draw(
         let text = SharedString::from(run.text.clone());
         let line = window.text_system().shape_line(text, text_size, &[style], Some(cell));
         line.paint(at(run.line, run.column), height, TextAlign::Left, None, window, cx).ok();
+    }
+    // Where it will be typed, underlined as everywhere.
+    if let Some((line, column, _)) = screen.cursor.filter(|_| !composing.is_empty()) {
+        let color = paint(Ink::Text, theme, look.as_ref());
+        let style = TextRun {
+            len: composing.len(),
+            font: font(family.clone()),
+            color,
+            background_color: None,
+            underline: Some(UnderlineStyle { color: Some(color), thickness: px(1.), wavy: false }),
+            strikethrough: None,
+        };
+        let shaped = window.text_system().shape_line(composing.to_owned().into(), text_size, &[style], None);
+        let back = Bounds::new(at(line, column), size(shaped.width, height));
+        window.paint_quad(fill(back, paint(Ink::Canvas, theme, look.as_ref())));
+        shaped.paint(at(line, column), height, TextAlign::Left, None, window, cx).ok();
     }
     window.with_content_mask(Some(gpui::ContentMask { bounds }), |window| {
         for (one, picture) in screen.pictures.iter().zip(pictures) {
@@ -1425,6 +1635,7 @@ impl Workspace {
                     cx,
                 ),
             },
+            Some("copied") if command["plain"] == true => this.show_toast("Copied, without colours".into(), cx),
             Some("copied") => this.show_toast("Copied".into(), cx),
             Some("problem") => {
                 this.show_toast(command["text"].as_str().unwrap_or_default().to_owned(), cx);

@@ -67,6 +67,11 @@ pub fn sidebar_glass(_: &mut Window, _: &mut App) -> Option<NativeView> {
     None
 }
 
+/// The clipboard here only takes text.
+pub fn copy_html(_: &str, _: &str) -> bool {
+    false
+}
+
 pub fn tick() {}
 
 /// Text fields are ours here, so all keys come by us anyway.

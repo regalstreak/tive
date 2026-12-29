@@ -64,6 +64,8 @@ pub struct Prefs {
     pub terminal_blinks: bool,
     /// What is selected in it is copied at once.
     pub terminal_selects: bool,
+    /// Option is Alt in it, instead of typing other letters.
+    pub terminal_alt: bool,
     /// Typing goes to the block that the mouse is over.
     pub focus_follows: bool,
     pub sidebar_width: f32,
@@ -111,6 +113,7 @@ impl Default for Prefs {
             terminal_cursor: String::new(),
             terminal_blinks: false,
             terminal_selects: false,
+            terminal_alt: !cfg!(target_os = "macos"),
             focus_follows: false,
             sidebar_width: crate::sidebar::WIDTH,
             changes_width: crate::panel::WIDTH,

@@ -239,6 +239,7 @@ const GROUPS: [(&str, &[&str]); 5] = [
             "copy-mode",
             "clear-terminal",
             "reset-terminal",
+            "copy-colored",
             "type-in-all",
             "terminal-larger",
             "terminal-smaller",
@@ -461,6 +462,14 @@ impl Workspace {
             )
             .into_any_element(),
             ui::setting(
+                if cfg!(mac) { "Option is Alt" } else { "Alt goes to programs" },
+                Some(if cfg!(mac) { "Instead of typing letters such as å" } else { "As in ⌥B, a word back" }.into()),
+                ui::toggle("terminal-alt", prefs.terminal_alt, &theme)
+                    .on_click(|_, _, cx| Prefs::change(cx, |p| p.terminal_alt = !p.terminal_alt)),
+                &theme,
+            )
+            .into_any_element(),
+            ui::setting(
                 "Programs in the terminal may copy",
                 Some("Also those on other computers, and files made to do it when shown".into()),
                 ui::toggle("terminals-copy", prefs.terminals_copy, &theme)
@@ -478,8 +487,49 @@ impl Workspace {
             )
             .into_any_element(),
         ];
+        let usual = &replica.usual_terminal;
+        let asks = |id: &'static str, says: String, kind: crate::palette::Kind| {
+            let ask = cx.listener(move |this: &mut Self, _: &gpui::ClickEvent, window, cx| {
+                this.show_palette(kind.clone(), window, cx);
+            });
+            ui::button(id, says, &theme).max_w(px(260.)).on_click(ask)
+        };
+        let shell = if usual.program.is_empty() { "The usual one".into() } else { usual.program.clone() };
+        let env = match &usual.env[..] {
+            [] => "Nothing".to_owned(),
+            [(name, _)] => name.clone(),
+            [(name, _), more @ ..] => format!("{name} and {} more", more.len()),
+        };
+        let follows = usual.follows;
+        let starts = [
+            ui::setting(
+                "Shell",
+                Some("For new terminals, also of agents".into()),
+                asks("terminal-shell", shell, crate::palette::Kind::TerminalShell),
+                &theme,
+            )
+            .into_any_element(),
+            ui::setting(
+                "Set for what runs there",
+                Some("Not for keys: every device of yours can read it".into()),
+                asks("terminal-env", env, crate::palette::Kind::TerminalEnv),
+                &theme,
+            )
+            .into_any_element(),
+            ui::setting(
+                "Begin where the last one is",
+                Some("Instead of in the folder of the project".into()),
+                ui::toggle("terminal-follows", follows, &theme).on_click(cx.listener(move |this, _, _, cx| {
+                    this.request(json!({"type": "settings_set", "terminals": {"follows": !follows}}), cx);
+                })),
+                &theme,
+            )
+            .into_any_element(),
+        ];
         ui::page("Terminal", &theme)
             .child(ui::card(looks, &theme))
+            .child(div().h(px(14.)))
+            .child(ui::card(starts, &theme))
             .child(div().h(px(14.)))
             .child(ui::card(uses, &theme))
     }
