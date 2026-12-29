@@ -74,6 +74,10 @@ impl Settled {
         Ok(())
     }
 
+    fn is_there(&self, folder: &Path, sid: &str) -> bool {
+        self.count == 0 || std::fs::metadata(self.path(folder, sid)).is_ok_and(|file| file.len() >= self.bytes)
+    }
+
     /// None if not all of it is there.
     fn read(&self, folder: &Path, sid: &str) -> Option<Vec<ChatMessage>> {
         if self.count == 0 {
@@ -123,6 +127,10 @@ impl Messages {
     pub fn state(&mut self, folder: &Path, sid: &str) -> std::io::Result<Value> {
         let unsettled = self.list.len().saturating_sub(UNSETTLED);
         let calm = self.list.iter().take(unsettled).position(|m| m.is_streaming).unwrap_or(unsettled);
+        // It goes with the end of each turn, and the next one starts it anew.
+        if !self.settled.is_there(folder, sid) {
+            self.settled.count = 0;
+        }
         let from = self.settled.count;
         if calm >= from + PIECE {
             self.settled.add(folder, sid, &self.list[from..calm])?;
@@ -510,6 +518,11 @@ mod tests {
         assert!(back(&last).is_some() && back(&next).is_none());
         drop_settled(&folder, "s", None);
         assert_eq!(std::fs::read_dir(&folder).unwrap().count(), 0);
+
+        // That was the end of a turn, and the chat goes on: all of it is there again.
+        (400..500).for_each(|ix| drop(m.upsert(message(ix))));
+        let again = m.state(&folder, "s").unwrap();
+        assert_eq!(back(&again).unwrap(), m.all());
         std::fs::remove_dir_all(folder).unwrap();
     }
 
