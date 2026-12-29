@@ -264,14 +264,34 @@ private struct Beside: View {
                 if align == "end" { Spacer(minLength: 0) }
                 ForEach(all) { child in
                     let wide = child.part.grow || child.part.grows || ["search", "input"].contains(child.part.type)
-                    PartView(part: child.part, at: child.at)
-                        .frame(maxWidth: wide ? .infinity : nil, maxHeight: child.part.grows ? .infinity : nil, alignment: .leading)
-                        // Texts give way to what is beside them, rather than push that out.
-                        .layoutPriority(child.part.type == "text" || child.part.type == "column" ? 0 : wide || child.part.type == "space" ? -1 : 1)
+                    // A `Spacer` that is not right in the row takes all of the height as well.
+                    if child.part.type == "space" { Color.clear.frame(maxWidth: .infinity).frame(height: 0).layoutPriority(-1) } else {
+                        let snug = !wide && ["choice", "tabs"].contains(child.part.type)
+                        Snug(is: snug) { PartView(part: child.part, at: child.at) }
+                            .frame(maxWidth: wide ? .infinity : nil, maxHeight: child.part.grows ? .infinity : nil, alignment: .leading)
+                            // Texts give way to what is beside them, rather than push that out.
+                            .layoutPriority(child.part.type == "text" || child.part.type == "column" ? 0 : wide ? -1 : 1)
+                    }
                     if align == "between" && child.id != all.last?.id { Spacer(minLength: 0) }
                 }
             }.frame(maxWidth: .infinity, alignment: align == "center" ? .center : .leading)
         }
+    }
+}
+
+/// No wider than what is in it. What scrolls to its side would take all there is, and leave nothing for the text beside it.
+private struct Snug: Layout {
+    let `is`: Bool
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        guard let one = subviews.first else { return .zero }
+        if !self.is { return one.sizeThatFits(proposal) }
+        let own = one.sizeThatFits(.unspecified)
+        return CGSize(width: min(own.width, proposal.width ?? .infinity), height: own.height)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        subviews.first?.place(at: bounds.origin, proposal: self.is ? ProposedViewSize(bounds.size) : proposal)
     }
 }
 

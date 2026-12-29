@@ -29,8 +29,14 @@ fun RosterPage(store: Store, nav: Navigator, onBack: () -> Unit, onOpened: () ->
             val here = store.sessions.associateBy { it.sid }
             val there = store.others.map { computer -> computer to computer.sessions.associateBy { it.sid } }
             List(4) { at ->
-                store.roster.getOrNull(at).orEmpty().mapNotNull { here[it] }.map { Agented(it, null) } +
+                val all = store.roster.getOrNull(at).orEmpty().mapNotNull { here[it] }.map { Agented(it, null) } +
                     there.flatMap { (computer, rows) -> computer.roster?.getOrNull(at).orEmpty().mapNotNull { rows[it] }.map { Agented(it, computer) } }
+                // As the core sorts those of one computer.
+                when (at) {
+                    0 -> all.sortedBy { it.session.mtime }
+                    1 -> all.sortedByDescending { it.session.since }
+                    else -> all.sortedByDescending { it.session.mtime }
+                }
             }
         }
     }

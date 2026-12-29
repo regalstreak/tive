@@ -47,9 +47,11 @@ struct RosterPage: View {
         let here = Dictionary(store.sessions.map { ($0.sid, $0) }) { first, _ in first }
         return (0..<4).map { at in
             let ours = (store.roster.indices.contains(at) ? store.roster[at] : []).compactMap { here[$0] }.map { Agented(session: $0, computer: nil) }
-            return ours + store.others.flatMap { computer in
+            let all = ours + store.others.flatMap { computer in
                 (computer.roster.indices.contains(at) ? computer.roster[at] : []).compactMap { sid in computer.sessions.first { $0.sid == sid } }.map { Agented(session: $0, computer: computer) }
             }
+            // As the core sorts those of one computer.
+            return all.sorted { a, b in at == 0 ? a.session.mtime < b.session.mtime : at == 1 ? a.session.since > b.session.since : a.session.mtime > b.session.mtime }
         }
     }
 }
