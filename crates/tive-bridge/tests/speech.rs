@@ -142,6 +142,16 @@ fn what_is_said_becomes_text() {
     let terms = asked.lock().unwrap().last().unwrap().1["keyterms"].clone();
     assert_eq!((&terms[0], &terms[1]), (&json!("Zoë"), &json!("Kubernetes")), "those of the user first: {terms}");
 
+    // One device can have another one, but no file that was not offered.
+    let mut own = |model: &str| {
+        let from = app.mark();
+        app.send(json!({"type": "transcribe", "id": "o", "sid": sid, "mime": "audio/wav", "data": recording(0.5), "model": model}));
+        app.wait_type(from, "transcribed")
+    };
+    assert_eq!(text(&own("gemini"), "text"), "删除 the last function");
+    assert!(own("file:/etc/passwd")["problem"].is_string());
+    assert_eq!(text(&say(&mut app, 0.5), "text"), "by another way", "the others keep theirs");
+
     // No file but those that were offered.
     let from = app.mark();
     app.send(json!({"type": "speech_set", "model": "file:/etc/passwd"}));

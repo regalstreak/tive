@@ -50,6 +50,9 @@ enum Mark: Int { case blocked, working, unseen }
     var steers = true
     /// What all devices tell, and from when to when they tell nothing, in minutes after midnight.
     private(set) var tellsNeeds = true
+    /// Which devices tell of it: all, computers, phones or none.
+    private(set) var doneOn = "all"
+    private(set) var needsOn = "all"
     private(set) var tellsDone = true
     private(set) var oneDevice = true
     private(set) var quiet: [Int]?
@@ -247,7 +250,7 @@ enum Mark: Int { case blocked, working, unseen }
         case "settings":
             let now = u["steers"].flag, dark = Look(u["lookDark"]), light = Look(u["lookLight"])
             let one = u["oneDevice"].flag, needs = u["tellsNeeds"].flag, done = u["tellsDone"].flag, hours = u["quiet"].isThere ? u["quiet"].list.map(\.int) : nil
-            return { [self] in (steers, lookDark, lookLight) = (now, dark, light); (tellsNeeds, tellsDone, quiet, oneDevice) = (needs, done, hours, one) }
+            return { [self] in (steers, lookDark, lookLight) = (now, dark, light); (tellsNeeds, tellsDone, quiet, oneDevice) = (needs, done, hours, one); (doneOn, needsOn) = (u["doneOn"].str, u["needsOn"].str) }
         case "report":
             let text = u["text"].str
             return { [self] in UIPasteboard.general.string = text; toast = "Copied. Read it before you send it to someone" }
@@ -1012,6 +1015,8 @@ enum Mark: Int { case blocked, working, unseen }
     /// The keyboard corrects what is written to an agent, comes by itself, and stays once something was sent.
     var corrects: Bool { didSet { stored.set(corrects, forKey: "corrects") } }
     var keyboardOpens: Bool { didSet { stored.set(keyboardOpens, forKey: "keyboard opens") } }
+    /// The model that listens to this phone alone, if it is not that of all devices.
+    var ownModel: String? { didSet { stored.set(ownModel, forKey: "own model") } }
     var keyboardStays: Bool { didSet { stored.set(keyboardStays, forKey: "keyboard stays") } }
     /// The text of terminals: a font by its name, the usual one if empty; its size; how far lines are apart; `block`, `beam` or `line`.
     var terminalFont: String { didSet { stored.set(terminalFont, forKey: "terminal font") } }
@@ -1039,6 +1044,7 @@ enum Mark: Int { case blocked, working, unseen }
         programsCopy = stored.bool(forKey: "programsCopy")
         corrects = stored.object(forKey: "corrects") as? Bool ?? true
         keyboardOpens = stored.bool(forKey: "keyboard opens")
+        ownModel = stored.string(forKey: "own model")
         keyboardStays = stored.object(forKey: "keyboard stays") as? Bool ?? true
         terminalFont = stored.string(forKey: "terminal font") ?? ""
         terminalText = stored.object(forKey: "terminal text") as? Double ?? 12.5

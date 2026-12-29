@@ -122,7 +122,7 @@ Env: `PORT`, `PI_TOKEN` (comma-separated allowlist), `PI_CWD`, `PI_BIN`,
   the settings of all apps. Keys, the name of the user and what projects are called are taken out.
 - **Addresses**: `docs/NETWORK.md` has all that Tive talks to. `tests/network.rs` fails if one in the code is not there.
 - **Notices**: `settings` says for all devices whether to tell that an agent needs the user (`tellsNeeds`) and that one is done
-  (`tellsDone`), and the `quiet` in minutes after midnight. The bridge wakes phones by it (`tell_phones`), the desktop shows its
+  (`tellsDone`), on which devices (`needsOn`, `doneOn`: all, computers, phones or none), and the `quiet` in minutes after midnight. The bridge wakes phones by it (`tell_phones`), the desktop shows its
   own by it, and counts the chats that wait on its icon in the Dock.
 - **Keys in a file** (`key_file.rs` on the desktop): `~/.tivecode/keys.conf`, a line for each, several keys in a row, `in terminal`, or
   `none`. Read again when it changes; mistakes are told with their line under Shortcuts. After the first of several keys, what
@@ -984,6 +984,7 @@ bridge writes it down, so there is one choice of model for all devices, and one 
   16 kHz that models want.
 - `TIVE_MIC=/file.wav` speaks for the microphone in the app for computers. A debug build on Android
   takes `files/mic.m4a`, the iPhone's simulator `Documents/mic.m4a`.
+- **One device can have a model of its own:** it keeps which, and says it with `transcribe {model}`.
 - **Talking back and forth** (`talk.rs` in the core, action `talk`, "Talk" on phones). `Talk::next` is asked every 200 ms with how loud it
   is, whether the agent works and what it last said, and answers with what comes next: send what was said after 1.7 s of quiet, read
   the answer (`markdown::spoken`, at most 1,500 bytes of it) or the agent's question, listen again, or end when nobody speaks for 25 s. The

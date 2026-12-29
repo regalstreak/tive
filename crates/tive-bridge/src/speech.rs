@@ -471,7 +471,12 @@ impl Speech {
     pub async fn transcribe(&self, command: &Value, project: Option<(PathBuf, bool)>) -> Result<String> {
         let audio = BASE64_STANDARD.decode(command["data"].as_str().unwrap_or_default())?;
         let kind = command["mime"].as_str().unwrap_or_default().to_owned();
-        let model = self.in_use().await;
+        // One device may have another one, such as a phone that is spoken to outside.
+        let own = command["model"].as_str().filter(|own| !own.is_empty()).map(str::to_owned);
+        let model = match own {
+            Some(own) => own,
+            None => self.in_use().await,
+        };
         ensure!(!model.is_empty(), "Choose in the settings how Tive should listen");
         let words = tokio::task::spawn_blocking(move || project.map(|(folder, trusted)| words_of(&folder, trusted)));
         let mut own = self.lock().settings.words.clone();

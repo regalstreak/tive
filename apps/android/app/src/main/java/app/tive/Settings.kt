@@ -92,9 +92,9 @@ fun SettingsPage(store: Store, nav: Navigator, askToNotify: () -> Unit, onBack: 
         Card(Modifier.fillMaxWidth()) {
             Column {
                 fun set(key: String, value: kotlinx.serialization.json.JsonElement) = store.request("settings_set", key to value)
-                Line("When an agent needs me") { Toggle(store.tellsNeeds, "When an agent needs me") { set("tellsNeeds", JsonPrimitive(!store.tellsNeeds)) } }
+                Where("When an agent needs me", store.needsOn) { set("needsOn", JsonPrimitive(it)) }
                 Rule(16.dp)
-                Line("When an agent is done") { Toggle(store.tellsDone, "When an agent is done") { set("tellsDone", JsonPrimitive(!store.tellsDone)) } }
+                Where("When an agent is done", store.doneOn) { set("doneOn", JsonPrimitive(it)) }
                 Rule(16.dp)
                 Line("Only the device I am at", "Phones hear of it three minutes later, if you have not looked by then") {
                     Toggle(store.oneDevice, "Only the device I am at") { set("oneDevice", JsonPrimitive(!store.oneDevice)) }
@@ -115,10 +115,10 @@ fun SettingsPage(store: Store, nav: Navigator, askToNotify: () -> Unit, onBack: 
         Card(Modifier.fillMaxWidth()) {
             LaunchedEffect(store.connected) { if (store.connected) store.request("speech") }
             val speech = store.speech
-            val model = speech?.models?.firstOrNull { it.id == speech.model }
+            val model = speech?.models?.firstOrNull { it.id == (store.prefs.ownModel ?: speech.model) }
             val (name, detail) = when {
                 store.prefs.ownDictation -> "This phone's own" to "One language at a time, the one of your phone"
-                model != null -> model.name to "${model.place}, for all your devices"
+                model != null -> model.name to "${model.place}, for ${if (store.prefs.ownModel != null) "this phone" else "all your devices"}"
                 else -> "Not chosen yet" to "What turns your words into text"
             }
             Line(name, detail, "mic", onTap = { nav.sheet = Sheet.Dictation }) { Icon("right", size = 15.dp, color = colors.faint) }
@@ -259,4 +259,12 @@ private fun Computers(store: Store, nav: Navigator) {
             Line("Connect another computer", icon = "plus", onTap = { nav.place = Place.Pair })
         }
     }
+}
+
+/** Which devices tell of something. */
+@Composable
+private fun Where(title: String, on: String, choose: (String) -> Unit) = Column(Modifier.padding(horizontal = 16.dp, vertical = 12.dp), Arrangement.spacedBy(9.dp)) {
+    val places = listOf("all" to "All", "computers" to "Computers", "phones" to "Phones", "none" to "None")
+    Txt(title, size = 16.sp)
+    Choices(places.map { it.second }, places.indexOfFirst { it.first == on }.coerceAtLeast(0)) { choose(places[it].first) }
 }

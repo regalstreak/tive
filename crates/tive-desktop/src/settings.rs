@@ -772,20 +772,31 @@ impl Workspace {
                 },
             ))
         };
+        let on_devices = |id: &'static str, key: &'static str, now: &str| {
+            let places = [("Everywhere", "all"), ("Computers", "computers"), ("Phones", "phones"), ("Nowhere", "none")];
+            let places = places.into_iter().enumerate().map(|(at, (name, on))| {
+                ui::tab((id, at), tr(name), on == now, &theme)
+                    .when(on == now, |d| d.glass(Glass::Chosen, 8., &theme))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.request(json!({"type": "settings_set", key: on}), cx);
+                    }))
+            });
+            div().flex_none().p(px(2.)).flex().glass(Glass::Card, 10., &theme).children(places)
+        };
         let sounds = crate::sound::ALL;
         let chosen = |name: &str| sounds.iter().find(|(_, each)| *each == name).map_or("", |(_, each)| *each);
         let notices = [
             ui::setting(
                 "Tell me when an agent needs me",
-                Some("On this computer when you look elsewhere, and on your phones".into()),
-                tells("tells-needs", "tellsNeeds", !replica.mutes_needs),
+                Some("On this computer only when you look elsewhere".into()),
+                on_devices("needs-on", "needsOn", &replica.needs_on),
                 &theme,
             )
             .into_any_element(),
             ui::setting(
                 "Tell me when an agent is done",
                 None,
-                tells("tells-done", "tellsDone", !replica.mutes_done),
+                on_devices("done-on", "doneOn", &replica.done_on),
                 &theme,
             )
             .into_any_element(),

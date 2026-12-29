@@ -175,6 +175,9 @@ class Store(val context: Context) {
     var steers by mutableStateOf(true)
     /** What all devices tell, and from when to when they tell nothing, in minutes after midnight. */
     var tellsNeeds by mutableStateOf(true)
+    /** Which devices tell of it: all, computers, phones or none. */
+    var doneOn by mutableStateOf("all")
+    var needsOn by mutableStateOf("all")
     var tellsDone by mutableStateOf(true)
     var oneDevice by mutableStateOf(true)
     var quiet by mutableStateOf<List<Int>?>(null)
@@ -317,8 +320,9 @@ class Store(val context: Context) {
         "settings" -> {
             val (needs, done, hours) = Triple(update.flag("tellsNeeds"), update.flag("tellsDone"), update.read<List<Int>>("quiet"))
             val one = update.flag("oneDevice")
+            val places = update.text("doneOn").orEmpty() to update.text("needsOn").orEmpty()
             val (now, dark, light) = Triple(update.flag("steers"), update.read<TerminalLook>("lookDark"), update.read<TerminalLook>("lookLight"));
-            { steers = now; lookDark = dark; lookLight = light; tellsNeeds = needs; tellsDone = done; quiet = hours; oneDevice = one }
+            { steers = now; lookDark = dark; lookLight = light; tellsNeeds = needs; tellsDone = done; quiet = hours; oneDevice = one; doneOn = places.first; needsOn = places.second }
         }
         "report" -> {
             val text = update.text("text").orEmpty();
@@ -1485,6 +1489,15 @@ class Prefs(context: Context) {
         set(value) {
             lockState = value
             stored.edit { putBoolean("lock", value) }
+        }
+
+    /** The model that listens to this phone alone, if it is not that of all devices. */
+    private var ownModelState by mutableStateOf(stored.getString("ownModel", null))
+    var ownModel: String?
+        get() = ownModelState
+        set(value) {
+            ownModelState = value
+            stored.edit { putString("ownModel", value) }
         }
 
     /** Dictation by the phone rather than by the computer. */

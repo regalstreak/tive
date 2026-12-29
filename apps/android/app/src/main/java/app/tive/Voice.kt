@@ -254,7 +254,7 @@ class Voice(private val context: Context, private val store: Store) {
             if (data == null) return@launch cancel()
             store.request(
                 "transcribe", "id" to JsonPrimitive(id), "sid" to sid?.let { JsonPrimitive(it) },
-                "mime" to JsonPrimitive("audio/m4a"), "data" to JsonPrimitive(data),
+                "mime" to JsonPrimitive("audio/m4a"), "data" to JsonPrimitive(data), "model" to store.prefs.ownModel?.let(::JsonPrimitive),
             )
         }
     }
@@ -335,7 +335,7 @@ fun rememberDictation(store: Store, nav: Navigator): () -> Unit {
         {
             val speech = store.speech
             // Only what the computer writes down can be had without hands.
-            if (store.voice.wantsTalk && (store.prefs.ownDictation || !store.connected || speech != null && speech.model == null)) {
+            if (store.voice.wantsTalk && (store.prefs.ownDictation || !store.connected || speech != null && (store.prefs.ownModel ?: speech.model) == null)) {
                 store.voice.wantsTalk = false
                 if (store.prefs.ownDictation) store.toast = "Dictation by your phone cannot do that. Choose another one in Settings"
             }
@@ -346,16 +346,16 @@ fun rememberDictation(store: Store, nav: Navigator): () -> Unit {
                 // It says so in a moment, and then this goes on.
                 speech == null -> { store.voice.isWanted = true; store.request("speech") }
                 // An older bridge leaves it to the user to choose from what is ready.
-                speech.model == null && speech.models.any { it.state == "ready" } -> nav.sheet = Sheet.Dictation
+                (store.prefs.ownModel ?: speech.model) == null && speech.models.any { it.state == "ready" } -> nav.sheet = Sheet.Dictation
                 // Nothing on the computer can listen.
-                speech.model == null -> {
+                (store.prefs.ownModel ?: speech.model) == null -> {
                     store.prefs.ownDictation = true
                     store.toast = "Dictating with your phone's own, in one language at a time. There are better ones in Settings"
                     byPhone()
                 }
                 else -> {
                     focus.clearFocus()
-                    speech.news?.let {
+                    speech.news?.takeIf { store.prefs.ownModel == null }?.let {
                         store.toast = it
                         store.request("speech_set", "told" to JsonPrimitive(speech.model))
                     }
@@ -488,14 +488,15 @@ fun DictationSheet(store: Store) {
             Modifier.padding(start = 14.dp, end = 14.dp, top = 4.dp, bottom = 10.dp), size = 14.sp, color = colors.muted,
         )
         val ofPhone = store.prefs.ownDictation
+        val used = store.prefs.ownModel ?: speech?.model
         val choose = { id: String ->
             store.prefs.ownDictation = false
             store.feel(Feel.Step)
-            store.request("speech_set", "model" to JsonPrimitive(id))
+            if (store.prefs.ownModel != null) store.prefs.ownModel = id else store.request("speech_set", "model" to JsonPrimitive(id))
         }
         if (speech == null) Row(Modifier.padding(14.dp)) { if (store.connected) Working() else Txt("Your computer cannot be reached", color = colors.muted) }
         speech?.models?.forEach { model ->
-            val chosen = !ofPhone && speech.model == model.id
+            val chosen = !ofPhone && used == model.id
             val about = JsonPrimitive(model.id)
             Model(
                 model.name, "${model.place}. ${model.detail}" + if (model.state == "loading") ". ${weight(model.done)} of ${weight(model.size)}" else if (model.state == "absent") ". ${weight(model.size)}" else "", chosen, model.recommended,
@@ -532,7 +533,14 @@ fun DictationSheet(store: Store) {
         if (remember { ofPhone(context) }) Model("This phone's own", "One language at a time, the one of your phone", ofPhone, onTap = { store.prefs.ownDictation = true; store.feel(Feel.Step) }) {
             if (ofPhone) Icon("check", size = 20.dp, color = colors.accent)
         }
-        if (!ofPhone && speech?.model == "gemini") Row(Modifier.padding(horizontal = 14.dp, vertical = 8.dp), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
+        if (!ofPhone && used != null) Row(Modifier.padding(horizontal = 14.dp, vertical = 8.dp), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Txt("Only for this phone", size = 16.sp)
+                Txt("Your other devices keep the one they have", size = 13.5.sp, color = colors.muted)
+            }
+            Toggle(store.prefs.ownModel != null, "Only for this phone") { store.prefs.ownModel = if (it) used else null }
+        }
+        if (!ofPhone && speech != null && used == "gemini") Row(Modifier.padding(horizontal = 14.dp, vertical = 8.dp), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
                 Txt("Tidy up what I say", size = 16.sp)
                 Txt("Leaves out “um” and what you take back. But it also follows what sounds like an order to it, such as “make that shorter”", size = 13.5.sp, color = colors.muted)
@@ -551,9 +559,9 @@ fun DictationSheet(store: Store) {
         }
         val goes = when {
             ofPhone -> "Your phone decides where this is turned into text."
-            speech?.model == "gemini" -> "What you say goes to Google, which Tive tells not to keep it. With a free key, Google may still use it to improve its products. Names of files in your project go along, so that they are spelled right."
-            speech?.model == "openrouter" -> "What you say goes to Google by way of OpenRouter, and is paid from your balance there. Names of files in your project go along, so that they are spelled right."
-            speech?.model != null -> "What you say stays between this phone and your computer."
+            used == "gemini" -> "What you say goes to Google, which Tive tells not to keep it. With a free key, Google may still use it to improve its products. Names of files in your project go along, so that they are spelled right."
+            used == "openrouter" -> "What you say goes to Google by way of OpenRouter, and is paid from your balance there. Names of files in your project go along, so that they are spelled right."
+            used != null -> "What you say stays between this phone and your computer."
             else -> ""
         }
         if (goes.isNotEmpty()) Txt(goes, Modifier.padding(horizontal = 14.dp, vertical = 10.dp), size = 13.sp, color = colors.faint)

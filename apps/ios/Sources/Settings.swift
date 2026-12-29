@@ -83,9 +83,9 @@ struct SettingsPage: View {
                     Card {
                         let hours = store.quiet ?? [22 * 60, 7 * 60]
                         let clock = { (at: Int) in String(format: "%d:%02d", at / 60, at % 60) }
-                        Switch(title: "When an agent needs me", detail: "It asks something, or waits for a yes", on: Binding { store.tellsNeeds } set: { store.request("settings_set", ["tellsNeeds": $0]) })
+                        Where(title: "When an agent needs me", on: store.needsOn) { store.request("settings_set", ["needsOn": $0]) }
                         Rule(inset: 16)
-                        Switch(title: "When an agent is done", detail: "With what it came to", on: Binding { store.tellsDone } set: { store.request("settings_set", ["tellsDone": $0]) })
+                        Where(title: "When an agent is done", on: store.doneOn) { store.request("settings_set", ["doneOn": $0]) }
                         Rule(inset: 16)
                         Switch(title: "Only the device I am at", detail: "Phones hear of it three minutes later, if you have not looked by then", on: Binding { store.oneDevice } set: { store.request("settings_set", ["oneDevice": $0]) })
                         Rule(inset: 16)
@@ -93,8 +93,8 @@ struct SettingsPage: View {
                     }
                     Heading(text: "Dictation")
                     Card {
-                        let speech = store.speech, model = speech?.models.first { $0.id == speech?.model }
-                        Line(title: model?.name ?? "Not chosen yet", detail: model.map { "\($0.place), for all your devices" } ?? "What turns your words into text", icon: "mic", onTap: { nav.sheet = .dictation }) { Icon("right", 15, .faint) }
+                        let speech = store.speech, model = speech?.models.first { $0.id == (prefs.ownModel ?? speech?.model) }
+                        Line(title: model?.name ?? "Not chosen yet", detail: model.map { "\($0.place), for \(prefs.ownModel == nil ? "all your devices" : "this phone")" } ?? "What turns your words into text", icon: "mic", onTap: { nav.sheet = .dictation }) { Icon("right", 15, .faint) }
                     }.onChange(of: store.connected, initial: true) { if store.connected { store.request("speech") } }
                     if !store.plugins.isEmpty {
                         Heading(text: "Blocks of your own")
@@ -183,5 +183,18 @@ private struct KeyboardSettings: View {
             Rule(inset: 16)
             Switch(title: "Programs may copy", detail: "Lets what runs in a terminal change your clipboard. Otherwise Tive shows it and you decide.", on: $prefs.programsCopy)
         }
+    }
+}
+
+/// Which devices tell of something.
+private struct Where: View {
+    let title: String, on: String, choose: (String) -> Void
+    private let places = [("all", "All"), ("computers", "Computers"), ("phones", "Phones"), ("none", "None")]
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 9) {
+            Text(title).type(16)
+            Choices(names: places.map(\.1), chosen: places.firstIndex { $0.0 == on } ?? 0) { choose(places[$0].0) }
+        }.padding(.horizontal, 16).padding(.vertical, 12).frame(maxWidth: .infinity, alignment: .leading)
     }
 }

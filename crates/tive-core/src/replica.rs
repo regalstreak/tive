@@ -1361,6 +1361,9 @@ pub struct Replica {
     pub look_light: Option<Look>,
     /// The user does not want to be told that an agent is done, or that one needs them, and nothing in the quiet.
     pub mutes_done: bool,
+    /// Which devices tell of it: all, computers, phones or none.
+    pub done_on: String,
+    pub needs_on: String,
     /// Every device makes a noise, also those the user is not at.
     pub all_devices: bool,
     pub mutes_needs: bool,
@@ -1946,6 +1949,12 @@ impl Replica {
                 let look = |key: &str| parse::<Option<Look>>(&frame[key]).filter(|look| look.ansi.len() == 16);
                 (self.look_dark, self.look_light) = (look("lookDark"), look("lookLight"));
                 (self.mutes_done, self.mutes_needs) = (frame["tellsDone"] == false, frame["tellsNeeds"] == false);
+                let on = |key: &str, mutes: bool| match frame[key].as_str() {
+                    Some(on) => on.to_owned(),
+                    // An older bridge only knows yes and no.
+                    None => if mutes { "none" } else { "all" }.to_owned(),
+                };
+                (self.done_on, self.needs_on) = (on("doneOn", self.mutes_done), on("needsOn", self.mutes_needs));
                 self.quiet = parse(&frame["quiet"]);
                 self.all_devices = frame["oneDevice"] == false;
                 self.programs_tell = parse(&frame["programsTell"]);

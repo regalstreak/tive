@@ -718,8 +718,8 @@ impl Workspace {
     ) {
         let replica = &self.transcript.read(cx).replica;
         let now = chrono::Timelike::num_seconds_from_midnight(&chrono::Local::now()) / 60;
-        let mutes = if needs { replica.mutes_needs } else { replica.mutes_done };
-        if mutes || tive_core::replica::is_quiet(replica.quiet, now as u16) {
+        let on = if needs { &replica.needs_on } else { &replica.done_on };
+        if matches!(&**on, "phones" | "none") || tive_core::replica::is_quiet(replica.quiet, now as u16) {
             return;
         }
         let prefs = cx.global::<Prefs>();

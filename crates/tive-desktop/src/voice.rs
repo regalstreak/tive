@@ -55,6 +55,12 @@ pub struct KeyField {
     _events: gpui::Subscription,
 }
 
+/// The model that listens on this computer alone, if it is not that of all devices.
+fn own_model(cx: &gpui::App) -> Option<String> {
+    let chosen = &cx.global::<Prefs>().dictation;
+    (!chosen.is_empty() && chosen != OF_SYSTEM).then(|| chosen.clone())
+}
+
 impl Voice {
     /// How loud it was for so long, if it listens, and whether it is being written down.
     pub fn hears(&self, lately: Duration) -> (Option<f32>, bool) {
@@ -114,7 +120,10 @@ impl Workspace {
             self.wants_voice = true;
             return self.request(json!({"type": "speech"}), cx);
         };
-        let (model, news) = (speech.model.clone(), speech.news.clone());
+        let own = own_model(cx);
+        // Whoever chose one for this computer knows where it is.
+        let news = speech.news.clone().filter(|_| own.is_none());
+        let model = own.or_else(|| speech.model.clone());
         // An older bridge leaves it to the user to choose from what is ready.
         let none_ready = speech.models.iter().all(|model| model.state != "ready");
         if model.is_none() && none_ready && cfg!(mac) {
@@ -172,7 +181,7 @@ impl Workspace {
     fn write_down(&mut self, cx: &mut Context<Self>) {
         let Some(Voice { sid, id, stage: Stage::Writing { audio, .. }, .. }) = &self.voice else { return };
         let command = json!({"type": "transcribe", "id": id, "sid": sid, "mime": "audio/wav",
-            "data": BASE64_STANDARD.encode(audio)});
+            "data": BASE64_STANDARD.encode(audio), "model": own_model(cx)});
         self.request(command, cx);
         cx.notify();
     }
@@ -421,7 +430,9 @@ impl Workspace {
             return page.child(ui::working("speech", &theme));
         };
         let of_system = cfg!(mac) && cx.global::<Prefs>().dictation == OF_SYSTEM;
-        let chosen = speech.model.clone().filter(|_| !of_system);
+        let own = own_model(cx);
+        let is_own = own.is_some();
+        let chosen = own.or_else(|| speech.model.clone()).filter(|_| !of_system);
         let mut rows: Vec<_> = Vec::new();
         for model in &speech.models {
             let is_chosen = chosen.as_ref() == Some(&model.id);
@@ -470,6 +481,21 @@ impl Workspace {
             let row = ui::setting("Tidy up what I say", Some(detail.into()), toggle, &theme);
             div().mt(px(14.)).child(ui::card([row.into_any_element()], &theme))
         });
+        let alone = chosen.clone().map(|model| {
+            let toggle = ui::toggle("speech-own", is_own, &theme).aria_label(tr("Only for this computer")).on_click(
+                move |_, _, cx| {
+                    let model = if is_own { String::new() } else { model.clone() };
+                    Prefs::change(cx, |prefs| prefs.dictation = model);
+                },
+            );
+            let row = ui::setting(
+                "Only for this computer",
+                Some("Your other devices keep the one they have".into()),
+                toggle,
+                &theme,
+            );
+            div().mt(px(14.)).child(ui::card([row.into_any_element()], &theme))
+        });
         let words = match &speech.words[..] {
             [] => "Add some".to_owned(),
             [one] => one.clone(),
@@ -486,6 +512,7 @@ impl Workspace {
         page.child(ui::card(rows, &theme))
             .children(words)
             .children(tidies)
+            .children(alone)
             .child(div().mt(px(12.)).px(px(4.)).text_size(ui::words(12.)).text_color(theme.faint).child(where_it_goes))
     }
 
@@ -534,6 +561,9 @@ impl Workspace {
             _ => {
                 let choose = used(is_chosen, &model.id, &theme).on_click(cx.listener(move |this, _, window, cx| {
                     this.focus_main(window, cx);
+                    if own_model(cx).is_some() {
+                        return Prefs::change(cx, |prefs| prefs.dictation.clone_from(&id));
+                    }
                     Prefs::change(cx, |prefs| prefs.dictation.clear());
                     this.request(json!({"type": "speech_set", "model": id}), cx);
                 }));

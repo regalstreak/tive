@@ -136,6 +136,14 @@ fn only_the_device_in_use_is_told_and_phones_later_if_nobody_looked() {
     assert!(woken.recv_timeout(soon).is_err(), "too early");
     woken.recv_timeout(Duration::from_secs(5)).expect("the phone is told of the one that still waits");
     assert!(woken.recv_timeout(soon).is_err(), "but not of the one that was answered");
+    // Of this only computers are to tell.
+    app.send(json!({"type": "settings_set", "needsOn": "computers", "oneDevice": false}));
+    ask(&mut app);
+    assert!(woken.recv_timeout(soon).is_err(), "not for phones");
+    app.send(json!({"type": "settings_set", "needsOn": "phones"}));
+    ask(&mut app);
+    woken.recv_timeout(Duration::from_secs(5)).expect("for phones only");
+    app.send(json!({"type": "settings_set", "tellsNeeds": true, "oneDevice": true}));
     // On the phone, the computer keeps quiet.
     let mut held = bridge.connect();
     held.send(json!({"type": "used", "phone": true}));

@@ -72,13 +72,13 @@ private let talk = "talk"
     func start(_ nav: Navigator) {
         guard stage == nil, talks == nil else { return }
         // It takes something that can listen.
-        if !store.connected || store.speech.map({ $0.model == nil }) == true { wantsTalk = false }
+        if !store.connected || store.speech.map({ (store.prefs.ownModel ?? $0.model) == nil }) == true { wantsTalk = false }
         if !store.connected { store.toast = "Your computer writes down what you say, and cannot be reached"; return }
         // It says so in a moment, and then this goes on.
         guard let speech = store.speech else { isWanted = true; store.request("speech"); return }
-        if speech.model == nil { nav.sheet = .dictation; return }
+        if (store.prefs.ownModel ?? speech.model) == nil { nav.sheet = .dictation; return }
         putKeyboardAway()
-        if let news = speech.news {
+        if let news = speech.news, store.prefs.ownModel == nil {
             store.toast = news
             store.request("speech_set", ["told": speech.model])
         }
@@ -206,7 +206,7 @@ private let talk = "talk"
     func writeDown() {
         (stage, last) = (.writing, .now)
         guard let data = try? Data(contentsOf: played ?? file) else { return cancel() }
-        store.request("transcribe", ["id": id, "sid": sid, "mime": "audio/m4a", "data": data.base64EncodedString()])
+        store.request("transcribe", ["id": id, "sid": sid, "mime": "audio/m4a", "data": data.base64EncodedString(), "model": store.prefs.ownModel])
     }
 
     func cancel() {
@@ -327,17 +327,23 @@ struct DictationSheet: View {
     @State private var words = ""
 
     var body: some View {
-        let speech = store.speech
+        let speech = store.speech, used = store.prefs.ownModel ?? speech?.model
         VStack(alignment: .leading, spacing: 0) {
             Text("Dictation").type(20, .ink, .semibold).padding(.horizontal, 14).accessibilityAddTraits(.isHeader)
             Text("What turns your words into text, in any language. Your computer does it, so this counts for all your devices.")
                 .type(14, .muted).padding(EdgeInsets(top: 5, leading: 14, bottom: 10, trailing: 14))
             if let speech {
                 ForEach(speech.models) { model in
-                    row(model, chosen: speech.model == model.id)
+                    row(model, chosen: used == model.id)
                     if model.id == "gemini" && key != nil { typing }
                 }
-                if speech.model == "gemini" {
+                if let used { Toggle(isOn: Binding { store.prefs.ownModel != nil } set: { store.prefs.ownModel = $0 ? used : nil }) {
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text("Only for this phone").type(16)
+                        Text("Your other devices keep the one they have").type(13.5, .muted)
+                    }
+                }.tint(.accent).padding(.horizontal, 14).padding(.vertical, 10) }
+                if used == "gemini" {
                     Toggle(isOn: Binding { speech.tidy } set: { store.request("speech_set", ["tidy": $0]) }) {
                         VStack(alignment: .leading, spacing: 1) {
                             Text("Tidy up what I say").type(16)
@@ -351,7 +357,7 @@ struct DictationSheet: View {
                     Field(value: $words, hint: "Kubernetes, Zoë")
                     if words != speech.words.joined(separator: ", ") { Pill("Save", primary: true, height: 36) { store.request("speech_set", ["words": words]) } }
                 }.padding(.horizontal, 14).padding(.vertical, 10).onChange(of: speech.words, initial: true) { words = speech.words.joined(separator: ", ") }
-                if let goes = goes(speech.model) { Text(goes).type(13, .faint).padding(.horizontal, 14).padding(.vertical, 10) }
+                if let goes = goes(used) { Text(goes).type(13, .faint).padding(.horizontal, 14).padding(.vertical, 10) }
             } else if store.connected { Working().padding(14) } else { Text("Your computer cannot be reached").type(15, .muted).padding(14) }
         }
         .padding(.horizontal, 8).frame(maxWidth: .infinity, alignment: .leading)
@@ -387,7 +393,7 @@ struct DictationSheet: View {
             }
         }.padding(.horizontal, 14).padding(.vertical, 9).frame(minHeight: 60)
         if model.state == "ready" {
-            line.press(14) { store.feel(.step); store.request("speech_set", ["model": model.id]) }.accessibilityAddTraits(chosen ? .isSelected : [])
+            line.press(14) { store.feel(.step); if store.prefs.ownModel != nil { store.prefs.ownModel = model.id } else { store.request("speech_set", ["model": model.id]) } }.accessibilityAddTraits(chosen ? .isSelected : [])
         } else { line }
     }
 
