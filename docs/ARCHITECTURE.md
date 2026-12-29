@@ -569,6 +569,13 @@ shell command, it falls under whatever the agent has to ask for before it runs o
 - **Pages** cannot change what an agent reads: scripts of ours run in a world of their own.
   Only `eval` runs in that of the page.
 
+## 5w. Skills, and agents that Tive did not start (`kit.rs`)
+
+`skill_set {name, agents[]}` has exactly these agents use a skill: there is one folder of it and links to that. If the
+agent it lies with is to lose it, the folder moves to one that keeps it; the last one never goes. `tive setup add` gives
+agents a skill `tive` in the same way, for those started outside; `status` says whether it is of this version. It is
+refused to agents, as commands of `tive` are otherwise run without a question.
+
 ## 5v. Several accounts of an agent (`hub/accounts.rs`)
 
 Claude Code and Codex keep all of theirs in one folder, which a variable names (`CLAUDE_CONFIG_DIR`, `CODEX_HOME`). A

@@ -549,6 +549,32 @@ pub async fn usage(mut bridge: Bridge, mut words: Words, out: &Out) -> anyhow::R
     Ok(())
 }
 
+/// `tive setup`: tells agents of `tive` that were not started here.
+pub async fn setup(mut bridge: Bridge, mut words: Words, out: &Out) -> anyhow::Result<()> {
+    let on = match words.0.first().map(String::as_str) {
+        None => None,
+        Some("add") => Some(true),
+        Some("remove") => Some(false),
+        Some("status") => None,
+        Some(other) => return Err(help::no_such("setup", other)),
+    };
+    let agents: Vec<_> = words.0.drain(..).skip(1).collect();
+    let said = bridge.ask("setup", json!({"agents": agents, "on": on})).await?;
+    let all = said["agents"].as_array().cloned().unwrap_or_default();
+    out.value(&json!({"agents": all}));
+    let rows = all.iter().map(|one| {
+        let (state, ink) = match one["state"].as_str().unwrap_or_default() {
+            "ready" => ("knows of it", Ink::Good),
+            "old" => ("knows of an older one: tive setup add", Ink::Warn),
+            "other" => ("has a skill of yours with that name", Ink::Dim),
+            _ => ("does not know of it: tive setup add", Ink::Dim),
+        };
+        vec![Cell::new(one["agent"].as_str().unwrap_or_default()), Cell { text: state.into(), ink }]
+    });
+    out.table(&rows.collect::<Vec<_>>(), 1);
+    Ok(())
+}
+
 /// `tive logs`: what the bridge itself wrote down.
 pub async fn logs(mut bridge: Bridge, mut words: Words, out: &Out) -> anyhow::Result<()> {
     let lines = words.number("--lines")?.unwrap_or(40);

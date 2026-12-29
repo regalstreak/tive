@@ -717,7 +717,7 @@ pub fn is_ours(line: &str) -> bool {
         return false;
     }
     let mut words = words.iter().filter(|word| !word.is_empty());
-    let free = ["help", "show", "list", "read", "wait", "agent", "tell", "close"];
+    let free = ["help", "show", "list", "read", "wait", "agent", "agents", "tell", "close"];
     quote.is_none()
         && words.next().is_some_and(|word| word == "tive")
         && words.next().is_some_and(|word| free.contains(&&**word))

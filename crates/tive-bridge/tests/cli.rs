@@ -323,3 +323,30 @@ fn all_agents_are_told_with_what_they_need() {
     let (_, said, _) = tive_in(&bridge, &bridge.project("a"), "", &["agents"]);
     assert!(said.contains("waiting") && said.contains("ASK"), "{said}");
 }
+
+#[cfg(unix)]
+#[test]
+fn agents_elsewhere_are_told_of_tive_by_the_user_alone() {
+    let home = std::env::temp_dir().join(format!("tive-home-{}", uuid::Uuid::new_v4()));
+    std::fs::create_dir_all(&home).unwrap();
+    let bridge = Bridge::start_with_acp(&[("TIVE_KIT_HOME", home.to_str().unwrap())]);
+    let config = json!({"port": bridge.port(), "token": support::TOKEN}).to_string();
+    std::fs::write(bridge.dir.join("state/config.json"), config).unwrap();
+    let project = bridge.project("a");
+    let states = |words: &[&str]| -> Vec<String> {
+        let (code, said, why) = tive(&bridge, &project, words);
+        assert_eq!(code, 0, "{why}");
+        let told: Value = serde_json::from_str(said.trim()).unwrap();
+        told["agents"].as_array().unwrap().iter().map(|one| text(one, "state").to_owned()).collect()
+    };
+    assert_eq!(states(&["setup", "--json"]), ["none", "none"]);
+    assert_eq!(states(&["setup", "add", "--json"]), ["ready", "ready"]);
+    let skill = std::fs::read_to_string(home.join(".pi/agent/skills/tive/SKILL.md")).unwrap();
+    assert!(skill.starts_with("---\nname: tive\ndescription: ") && skill.contains("/bin/tive"), "{skill}");
+    assert_eq!(states(&["setup", "remove", "pi", "--json"]), ["ready", "none"]);
+    let mut app = bridge.connect();
+    let (sid, _) = app.new_chat(&project);
+    let (code, _, why) = tive_in(&bridge, &project, &sid, &["setup", "add"]);
+    assert!(code == 4 && why.contains("only the user"), "{code} {why}");
+    std::fs::remove_dir_all(home).unwrap();
+}

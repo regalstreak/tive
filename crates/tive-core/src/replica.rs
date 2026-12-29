@@ -561,6 +561,9 @@ pub struct Kit {
     pub skills: Vec<Skill>,
     /// Agents whose servers can be changed.
     pub can: Vec<String>,
+    /// And those that skills can be given to.
+    #[serde(rename = "canSkills")]
+    pub can_skills: Vec<String>,
     /// Why those of others cannot, by agent.
     pub problems: std::collections::BTreeMap<String, String>,
     /// For which agents the last change did not work, and why.

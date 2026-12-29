@@ -282,6 +282,117 @@ fn skills(home: &Path) -> Vec<Value> {
     shown.collect()
 }
 
+/// Where an agent looks for skills of its own.
+fn skill_folder(home: &Path, agent: &str) -> Option<PathBuf> {
+    SKILLS.iter().find(|(of, _)| *of == agent && !agent.is_empty()).map(|(_, folder)| home.join(folder))
+}
+
+fn link(from: &Path, to: &Path) -> Outcome<()> {
+    if let Some(folder) = to.parent() {
+        std::fs::create_dir_all(folder).map_err(|error| error.to_string())?;
+    }
+    #[cfg(unix)]
+    let made = std::os::unix::fs::symlink(from, to);
+    #[cfg(windows)]
+    let made = std::os::windows::fs::symlink_dir(from, to);
+    made.map_err(|error| format!("could not link it: {error}"))
+}
+
+/// Has exactly these agents use a skill. There is one folder of it, and links to that, so that a
+/// change is one for all. The folder itself is never deleted: it moves to one that keeps it.
+pub fn set_skill(home: &Path, installed: &[String], name: &str, agents: &[String]) -> Outcome<()> {
+    // Dots as well, but not a way to somewhere else.
+    let is_fine = !name.starts_with('.') && !name.contains(['/', '\\']) && !name.is_empty();
+    if !is_fine {
+        return Err("there is no such skill".into());
+    }
+    let places = SKILLS.iter().filter(|(agent, _)| agent.is_empty() || installed.iter().any(|one| one == agent));
+    let places: Vec<_> = places.map(|(agent, folder)| (*agent, home.join(folder).join(name))).collect();
+    let is_link = |path: &Path| path.symlink_metadata().is_ok_and(|meta| meta.is_symlink());
+    let there = |path: &Path| path.join("SKILL.md").is_file();
+    let mut kept = places
+        .iter()
+        .find(|(_, path)| there(path) && !is_link(path))
+        .or_else(|| places.iter().find(|(_, path)| there(path)))
+        .map(|(agent, path)| (*agent, crate::config::real(path).unwrap_or_else(|_| path.clone())))
+        .ok_or("there is no such skill")?;
+    let wants = |agent: &str| agents.iter().any(|one| one == agent);
+    let own = |agent: &str| places.iter().find(|(of, _)| *of == agent).map(|(_, path)| path.clone());
+    // It lies with one that is not to have it any more.
+    let lies_there = own(kept.0).is_some_and(|path| !is_link(&path));
+    if lies_there && !kept.0.is_empty() && !wants(kept.0) {
+        let next = places.iter().find(|(agent, _)| wants(agent));
+        let (agent, path) =
+            next.ok_or("nobody else has it, so it would be lost; delete its folder if you want that")?;
+        if is_link(path) {
+            std::fs::remove_file(path).map_err(|error| error.to_string())?;
+        } else if path.exists() {
+            return Err(format!("{agent} has another one with this name"));
+        }
+        std::fs::create_dir_all(path.parent().unwrap_or(path)).map_err(|error| error.to_string())?;
+        std::fs::rename(&kept.1, path).map_err(|error| format!("could not move it: {error}"))?;
+        kept = (agent, path.clone());
+    }
+    for (agent, path) in places.iter().filter(|(agent, _)| !agent.is_empty()) {
+        // Also one that led to where it was before.
+        if is_link(path) && (!wants(agent) || !path.exists()) {
+            std::fs::remove_file(path).map_err(|error| error.to_string())?;
+        }
+        if wants(agent) && !path.exists() {
+            link(&kept.1, path)?;
+        }
+    }
+    Ok(())
+}
+
+/// What `tive setup` gives agents that were not started here.
+pub const OURS: &str = "tive";
+
+/// The folder of our own skill, one for all agents.
+fn our_skill(state: &Path) -> PathBuf {
+    state.join("skill").join(OURS)
+}
+
+/// Which agents have our skill, and whether it is the one of this version.
+pub fn setup(home: &Path, installed: &[String], state: &Path, text: &str) -> Vec<Value> {
+    let agents = installed.iter().filter_map(|agent| Some((agent, skill_folder(home, agent)?.join(OURS))));
+    let told = agents.map(|(agent, path)| {
+        let ours = path.symlink_metadata().is_ok_and(|meta| meta.is_symlink())
+            && std::fs::read_link(&path).is_ok_and(|to| to == our_skill(state));
+        let how = match () {
+            () if ours && std::fs::read_to_string(path.join("SKILL.md")).is_ok_and(|has| has == text) => "ready",
+            () if ours => "old",
+            () if path.symlink_metadata().is_ok() => "other",
+            () => "none",
+        };
+        json!({"agent": agent, "state": how, "path": path})
+    });
+    told.collect()
+}
+
+/// Gives our skill to these agents, or takes it back. One of the user with that name stays.
+pub fn set_up(home: &Path, state: &Path, text: &str, agents: &[String], on: bool) -> Outcome<()> {
+    let ours = our_skill(state);
+    if on {
+        std::fs::create_dir_all(&ours).map_err(|error| error.to_string())?;
+        crate::config::write_private(&ours.join("SKILL.md"), text.as_bytes()).map_err(|error| error.to_string())?;
+    }
+    for agent in agents {
+        let path =
+            skill_folder(home, agent).ok_or(format!("Tive does not know where {agent} keeps its skills"))?.join(OURS);
+        let is_ours = std::fs::read_link(&path).is_ok_and(|to| to == ours);
+        match (on, is_ours) {
+            (true, false) if path.symlink_metadata().is_ok() => {
+                return Err(format!("{} is there already, and not from Tive", path.display()));
+            }
+            (true, false) => link(&ours, &path)?,
+            (false, true) => std::fs::remove_file(&path).map_err(|error| error.to_string())?,
+            _ => {}
+        }
+    }
+    Ok(())
+}
+
 /// Everything, for the apps. `agents` are those installed here.
 pub fn wire(home: &Path, agents: &[&str]) -> Value {
     let mut all: BTreeMap<String, (String, Vec<&str>)> = BTreeMap::new();
@@ -300,7 +411,8 @@ pub fn wire(home: &Path, agents: &[&str]) -> Value {
         }
     }
     let servers = all.into_iter().map(|(name, (says, agents))| json!({"name": name, "says": says, "agents": agents}));
-    json!({"type": "kit", "servers": servers.collect::<Vec<_>>(), "skills": skills(home), "can": can, "problems": problems})
+    json!({"type": "kit", "servers": servers.collect::<Vec<_>>(), "skills": skills(home), "can": can,
+        "canSkills": agents.iter().filter(|agent| skill_folder(home, agent).is_some()).collect::<Vec<_>>(), "problems": problems})
 }
 
 /// Gives a server to agents or takes it from them, so that exactly `agents` have it. `at` is where a
@@ -401,6 +513,45 @@ mod tests {
         assert!(set(&home, &agents, "--scope", Some("https://a.dev"), &["cursor".into()]).is_err());
         assert!(set(&home, &agents, "new", None, &["cursor".into()]).is_err());
         assert!(wire(&home, &["pi"])["problems"]["pi"].is_string());
+        std::fs::remove_dir_all(home).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_skill_is_one_folder_that_agents_share_and_never_lose() {
+        let home = home();
+        let own = |agent: &str| skill_folder(&home, agent).unwrap().join("review");
+        std::fs::create_dir_all(own("claude")).unwrap();
+        std::fs::write(own("claude").join("SKILL.md"), "one").unwrap();
+        let installed = ["claude", "codex", "pi"].map(str::to_owned);
+        let give = |agents: &[&str]| {
+            set_skill(&home, &installed, "review", &agents.iter().map(|one| (*one).to_owned()).collect::<Vec<_>>())
+        };
+        let read = |agent: &str| std::fs::read_to_string(own(agent).join("SKILL.md")).ok();
+        give(&["claude", "codex", "pi"]).unwrap();
+        std::fs::write(own("pi").join("SKILL.md"), "two").unwrap();
+        assert_eq!((read("claude").as_deref(), read("codex").as_deref()), (Some("two"), Some("two")));
+        // The one that had it goes without, and the others keep it.
+        give(&["codex", "pi"]).unwrap();
+        assert_eq!((read("claude"), read("codex").as_deref(), read("pi").as_deref()), (None, Some("two"), Some("two")));
+        assert!(own("codex").symlink_metadata().unwrap().is_dir());
+        assert!(give(&[]).unwrap_err().contains("would be lost") && read("codex").is_some());
+        for name in ["../x", "", ".x", "a/b", "none"] {
+            assert!(set_skill(&home, &installed, name, &installed).is_err(), "{name}");
+        }
+        // Ours leaves one of the user alone.
+        let state = home.join("state");
+        std::fs::create_dir_all(skill_folder(&home, "pi").unwrap().join(OURS)).unwrap();
+        assert!(set_up(&home, &state, "v1", &installed, true).unwrap_err().contains("not from Tive"));
+        let how = |text: &str| {
+            setup(&home, &installed, &state, text).iter().map(|one| one["state"].clone()).collect::<Vec<_>>()
+        };
+        assert_eq!(
+            (how("v1"), how("v2")[0].clone()),
+            (vec![json!("ready"), json!("ready"), json!("other")], json!("old"))
+        );
+        set_up(&home, &state, "v1", &installed, false).unwrap();
+        assert_eq!(how("v1"), [json!("none"), json!("none"), json!("other")]);
         std::fs::remove_dir_all(home).unwrap();
     }
 

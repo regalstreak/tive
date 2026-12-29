@@ -482,6 +482,15 @@ pub const COMMANDS: &[Command] = &[
         actions: &[],
     },
     Command {
+        tool: "setup",
+        group: "This computer",
+        about: "Tells agents of tive that were not started in Tive, by a skill of theirs.",
+        usage: &["setup status", "setup add [AGENT...]", "setup remove [AGENT...]"],
+        example: "tive setup add claude codex",
+        more: &["Agents started in Tive know of it anyway. For the user, not for agents."],
+        actions: &["status", "add", "remove"],
+    },
+    Command {
         tool: "logs",
         group: "This computer",
         about: "What the bridge itself wrote down, latest last.",

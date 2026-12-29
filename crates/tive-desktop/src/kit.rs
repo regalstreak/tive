@@ -163,8 +163,40 @@ impl Workspace {
         let skills = kit.skills.iter().take(shown).map(|skill| {
             let who = match skill.shared {
                 true => "Shared".to_owned(),
-                false => skill.agents.iter().map(|id| name_of(id)).collect::<Vec<_>>().join(", "),
+                false => String::new(),
             };
+            let marks = agents.iter().filter(|(id, _)| kit.can_skills.contains(id)).map(|(id, name)| {
+                let has = skill.agents.contains(id);
+                let (one, agent) = (skill.clone(), id.clone());
+                let tip =
+                    if has { format!("{name} has it. Click to take it away") } else { format!("Give it to {name}") };
+                div()
+                    .id(SharedString::from(format!("skill {} {id}", skill.name)))
+                    .reachable(&theme)
+                    .size(px(28.))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .rounded(px(8.))
+                    .cursor_pointer()
+                    .when(has, |d| d.glass(Glass::Row, 8., &theme))
+                    .hover(move |s| s.bg(theme.hover))
+                    .tooltip(ui::tip_of(tip))
+                    .child(ui::agent_icon(id, &theme).size(px(15.)).text_color(if has {
+                        theme.text
+                    } else {
+                        theme.faint
+                    }))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        let mut agents = one.agents.clone();
+                        match agents.iter().position(|id| *id == agent) {
+                            Some(at) => drop(agents.remove(at)),
+                            None => agents.push(agent.clone()),
+                        }
+                        this.request(json!({"type": "skill_set", "name": one.name, "agents": agents}), cx);
+                    }))
+            });
+            let marks: Vec<_> = marks.collect();
             div()
                 .px(px(14.))
                 .py(px(9.))
@@ -175,6 +207,7 @@ impl Workspace {
                 .child(
                     div().flex_none().max_w(px(180.)).truncate().text_size(px(12.)).text_color(theme.faint).child(who),
                 )
+                .child(div().flex_none().flex().gap(px(4.)).children(marks))
                 .into_any_element()
         });
         let skills: Vec<_> = skills.collect();
