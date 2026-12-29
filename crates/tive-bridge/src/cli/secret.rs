@@ -2,7 +2,8 @@
 
 use std::time::{Duration, Instant};
 
-use anyhow::Context as _;
+use anyhow::{Context as _, ensure};
+use base64::Engine as _;
 use serde_json::{Value, json};
 
 use super::bridge::{Bridge, plain};
@@ -87,6 +88,7 @@ async fn request(mut bridge: Bridge, mut words: Words, out: &Out) -> anyhow::Res
         let (name, value) = line.split_once(':').context("a header is written as in --header 'Accept: text/plain'")?;
         headers.insert(name.trim().to_owned(), value.trim().into());
     }
+    let output = words.option("--output")?;
     let mut body = words.option("--data")?;
     if let Some(file) = body.as_deref().and_then(|body| body.strip_prefix('@')) {
         body = Some(std::fs::read_to_string(file).with_context(|| format!("no file {file}"))?);
@@ -102,21 +104,35 @@ async fn request(mut bridge: Bridge, mut words: Words, out: &Out) -> anyhow::Res
     if is_json && !headers.keys().any(|name| name.eq_ignore_ascii_case("content-type")) {
         headers.insert("content-type".into(), "application/json".into());
     }
-    let fields = json!({"name": name, "method": method, "url": url, "headers": headers, "body": body});
+    let fields =
+        json!({"name": name, "method": method, "url": url, "headers": headers, "body": body, "file": output.is_some()});
     let mut said = bridge.ask("secret_request", fields).await?;
     if let Some(said) = said.as_object_mut() {
         ["type", "id"].iter().for_each(|key| drop(said.remove(*key)));
     }
-    out.value(&said);
     let status = said["status"].as_u64().unwrap_or(0);
+    let is_good = (200..300).contains(&status);
+    // What went wrong is to be read, not kept.
+    if let Some(file) = output.filter(|_| is_good) {
+        ensure!(said["cut"] != true, "it is larger than Tive takes for a file, so nothing was saved");
+        let bytes = match said["base64"].as_str() {
+            Some(packed) => base64::prelude::BASE64_STANDARD.decode(packed)?,
+            None => said["body"].as_str().unwrap_or_default().as_bytes().to_vec(),
+        };
+        std::fs::write(&file, &bytes).with_context(|| format!("cannot write {file}"))?;
+        out.value(&json!({"status": status, "headers": said["headers"], "file": file, "size": bytes.len()}));
+        out.line(format!("Saved {} bytes to {file}. For the user: tive show {file}", bytes.len()));
+        return Ok(());
+    }
+    out.value(&said);
     match said["body"].as_str() {
         Some(body) => out.line(plain(body)),
-        None => out.line("(not text; --json gives it as base64)"),
+        None => out.line("(not text; --output FILE saves it)"),
     }
     if said["cut"] == true && !out.json {
         eprintln!("tive: this is only the first part of it");
     }
-    if !(200..300).contains(&status) {
+    if !is_good {
         if !out.json {
             eprintln!("tive: the server answered {status}");
         }

@@ -251,6 +251,7 @@ pub const COMMANDS: &[Command] = &[
         usage: &[
             "secret ask NAME --host HOST [--as bearer|basic:USER|header:NAME] [--why TEXT]   the user types it on a card",
             "secret request NAME [METHOD] URL [--header 'NAME: VALUE'] [--data TEXT|@FILE]    Tive makes the request with it",
+            "secret request NAME URL --output FILE   saves what comes back, such as a picture or a sound",
             "secret list                             which there are for this project",
             "secret forget NAME",
         ],

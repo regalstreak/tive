@@ -23,6 +23,8 @@ type Outcome<T> = Result<T, String>;
 const PATIENCE: Duration = Duration::from_secs(60);
 /// More of an answer is no use to an agent.
 const MOST: usize = 1024 * 1024;
+/// But a picture or a piece of music goes into a file.
+const MOST_FOR_FILES: usize = 24 * 1024 * 1024;
 /// What is shorter shows up in any text by chance, so it could not be hidden in one.
 const SHORTEST: usize = 8;
 const LONGEST: usize = 8 * 1024;
@@ -173,6 +175,7 @@ pub struct Ask {
     url: reqwest::Url,
     headers: HeaderMap,
     body: String,
+    most: usize,
 }
 
 impl Ask {
@@ -209,7 +212,8 @@ impl Ask {
         if !body.is_empty() && matches!(method.as_str(), "GET" | "HEAD") {
             return Err("a request with a body has another method, such as POST".into());
         }
-        Ok(Self { method, url, headers, body })
+        let most = if command["file"] == true { MOST_FOR_FILES } else { MOST };
+        Ok(Self { method, url, headers, body, most })
     }
 
     /// Whether it may change something there.
@@ -265,10 +269,11 @@ impl Ask {
             .map(|(header, value)| (header, String::from_utf8_lossy(&cover(&value, &forms, name)).into()))
             .collect();
         let mut body = Vec::new();
+        let most = self.most;
         let mut is_cut = false;
         while let Some(piece) = answer.chunk().await.map_err(plain)? {
             body.extend_from_slice(&piece);
-            if body.len() > MOST {
+            if body.len() > most {
                 is_cut = true;
                 break;
             }

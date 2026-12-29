@@ -12,6 +12,8 @@ use base64::Engine as _;
 use serde_json::{Value, json};
 use support::{Bridge, Client, text};
 
+/// Not text, and more than is shown.
+const SOUND: [u8; 3_000_000] = [0xff; 3_000_000];
 const VALUE: &str = "sk-test/4242+plum&quince";
 
 /// Says what it was asked, in all the ways a careless server might.
@@ -31,6 +33,11 @@ fn server() -> (String, mpsc::Receiver<String>) {
             let head = String::from_utf8_lossy(&read).into_owned();
             sender.send(head.clone()).ok();
             let packed = base64::prelude::BASE64_STANDARD.encode(format!("me:{VALUE}"));
+            if head.contains("/sound") {
+                let head = format!("HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", SOUND.len());
+                stream.write_all(&[head.as_bytes(), &SOUND[..]].concat()).ok();
+                continue;
+            }
             let body = json!({"head": head, "raw": VALUE, "packed": packed}).to_string();
             let (status, more) = match head.contains("/away") {
                 true => {
@@ -120,6 +127,12 @@ fn an_agent_uses_a_secret_that_nobody_can_read_anywhere() {
     let head = asked.recv().unwrap();
     assert!(head.to_lowercase().contains(&format!("authorization: bearer {VALUE}").to_lowercase()), "{head}");
     assert!(said.contains("‹KEY›") && !said.contains(VALUE) && !said.contains("plum"), "{said}");
+    let sound = bench.bridge.project("a").join("a.mp3");
+    let words = ["secret", "request", "KEY", &format!("http://{host}/sound"), "--output", "a.mp3"];
+    let (code, said) = bench.tive(&words).join().unwrap();
+    assert!(code == 0 && said.contains("Saved 3000000 bytes"), "{said}");
+    assert!(std::fs::read(&sound).unwrap() == SOUND);
+    asked.recv().unwrap();
     // The next address is not gone to, and says nothing either.
     let (_, said) = bench.tive(&["secret", "request", "KEY", &format!("http://{host}/away"), "--json"]).join().unwrap();
     assert!(said.contains("302") && said.contains("‹KEY›") && !said.contains("plum"), "{said}");

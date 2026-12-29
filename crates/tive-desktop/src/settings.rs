@@ -1179,7 +1179,7 @@ impl Workspace {
                     )
                     .when(self.has_others(cx), |d| {
                         d.child(
-                            ui::button("update-everywhere", "On all computers", &theme)
+                            ui::button("update-everywhere", "Update everywhere", &theme)
                                 .on_click(cx.listener(|this, _, _, cx| this.update_everywhere(cx))),
                         )
                     })

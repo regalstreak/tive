@@ -308,6 +308,7 @@ Uses a key of the user for a web service, without you or any log seeing it.
 ```
 tive secret ask NAME --host HOST [--as bearer|basic:USER|header:NAME] [--why TEXT]   the user types it on a card
 tive secret request NAME [METHOD] URL [--header 'NAME: VALUE'] [--data TEXT|@FILE]    Tive makes the request with it
+tive secret request NAME URL --output FILE   saves what comes back, such as a picture or a sound
 tive secret list                             which there are for this project
 tive secret forget NAME
 ```

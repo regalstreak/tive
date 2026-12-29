@@ -685,6 +685,8 @@ how, why}`), the user types it on a card (`dialog.method` is `secret`), and the 
 - **Limits.** Agents run as the same user. The memory of the bridge is closed to others on Linux and in release
   builds on a Mac, but one that sets out to attack the computer (reads keys as they are typed, replaces the app)
   is not held off by this. It could also answer the question whether to use a secret, as with any question here.
+`tive secret request --output FILE` saves an answer, so that an agent can have a picture, a voice or music made by a service. The
+command writes the file, not the bridge, so what the agent may write stays what it was.
 
 ## 5p. What happens, as frames (`hub/events.rs`)
 
