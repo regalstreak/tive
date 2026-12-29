@@ -968,6 +968,12 @@ enum Mark: Int { case blocked, working, unseen }
     var terminalText: Double { didSet { stored.set(terminalText, forKey: "terminal text") } }
     var terminalLine: Double { didSet { stored.set(terminalLine, forKey: "terminal line") } }
     var terminalCursor: String { didSet { stored.set(terminalCursor, forKey: "terminal cursor") } }
+    /// How bold, how far apart letters are, how thick a beam is, how well colors of programs have to be read, and ligatures.
+    var terminalWeight: Double { didSet { stored.set(terminalWeight, forKey: "terminal weight") } }
+    var terminalSpacing: Double { didSet { stored.set(terminalSpacing, forKey: "terminal spacing") } }
+    var terminalThick: Double { didSet { stored.set(terminalThick, forKey: "terminal thick") } }
+    var terminalContrast: Double { didSet { stored.set(terminalContrast, forKey: "terminal contrast") } }
+    var terminalLigatures: Bool { didSet { stored.set(terminalLigatures, forKey: "terminal ligatures") } }
     var terminalBlinks: Bool { didSet { stored.set(terminalBlinks, forKey: "terminal blinks") } }
     private(set) var folded: Set<String>
     private(set) var colors: [String: Int]
@@ -988,6 +994,11 @@ enum Mark: Int { case blocked, working, unseen }
         terminalText = stored.object(forKey: "terminal text") as? Double ?? 12.5
         terminalLine = stored.object(forKey: "terminal line") as? Double ?? 1.32
         terminalCursor = stored.string(forKey: "terminal cursor") ?? ""
+        terminalWeight = stored.object(forKey: "terminal weight") as? Double ?? 400
+        terminalSpacing = stored.object(forKey: "terminal spacing") as? Double ?? 0
+        terminalThick = stored.object(forKey: "terminal thick") as? Double ?? 2
+        terminalContrast = stored.object(forKey: "terminal contrast") as? Double ?? 3
+        terminalLigatures = stored.object(forKey: "terminal ligatures") as? Bool ?? true
         terminalBlinks = stored.bool(forKey: "terminal blinks")
         folded = Set(stored.stringArray(forKey: "folded") ?? [])
         colors = stored.dictionary(forKey: "colors") as? [String: Int] ?? [:]

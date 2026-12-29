@@ -80,6 +80,8 @@ struct State {
     behind: bool,
     open: Value,
     viewed: Option<Viewed>,
+    /// How terminals are to be read; None as they are.
+    clear: Option<tools::Clear>,
     tunnels: Option<Tunnels>,
     /// By the port on the computer.
     forwards: HashMap<u16, Forward>,
@@ -587,6 +589,13 @@ impl App {
             | "terminal_lead" => return self.touch(&call).to_string(),
             // The row of keys, as it is or once it is changed.
             "keys" => return keys::Bar::load(&self.folder).change(&call["change"]).to_string(),
+            "terminal_clear" => {
+                let mut state = self.lock();
+                state.clear = Some(tools::Clear::read(&call));
+                let screen = state.screen();
+                drop(state);
+                self.tell(screen.into_iter().collect());
+            }
             "terminal_text" => return Value::from(self.terminal_text()).to_string(),
             "forward" => {
                 let port = call["port"].as_u64().and_then(|port| u16::try_from(port).ok());

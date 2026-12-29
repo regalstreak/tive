@@ -1312,6 +1312,47 @@ class Prefs(context: Context) {
             stored.edit { putString("terminal cursor", value) }
         }
 
+    /** How bold, how far apart letters are, how thick a beam is, and how well colors of programs have to be read. */
+    private var terminalWeightState by mutableFloatStateOf(stored.getFloat("terminal weight", 400f))
+    var terminalWeight: Float
+        get() = terminalWeightState
+        set(value) {
+            terminalWeightState = value.coerceIn(300f, 700f)
+            stored.edit { putFloat("terminal weight", terminalWeightState) }
+        }
+
+    private var terminalSpacingState by mutableFloatStateOf(stored.getFloat("terminal spacing", 0f))
+    var terminalSpacing: Float
+        get() = terminalSpacingState
+        set(value) {
+            terminalSpacingState = value.coerceIn(-1f, 3f)
+            stored.edit { putFloat("terminal spacing", terminalSpacingState) }
+        }
+
+    private var terminalThickState by mutableFloatStateOf(stored.getFloat("terminal thick", 2f))
+    var terminalThick: Float
+        get() = terminalThickState
+        set(value) {
+            terminalThickState = value.coerceIn(1f, 5f)
+            stored.edit { putFloat("terminal thick", terminalThickState) }
+        }
+
+    private var terminalContrastState by mutableFloatStateOf(stored.getFloat("terminal contrast", 3f))
+    var terminalContrast: Float
+        get() = terminalContrastState
+        set(value) {
+            terminalContrastState = value.coerceIn(1f, 10f)
+            stored.edit { putFloat("terminal contrast", terminalContrastState) }
+        }
+
+    private var terminalLigaturesState by mutableStateOf(stored.getBoolean("terminal ligatures", true))
+    var terminalLigatures: Boolean
+        get() = terminalLigaturesState
+        set(value) {
+            terminalLigaturesState = value
+            stored.edit { putBoolean("terminal ligatures", terminalLigaturesState) }
+        }
+
     private var blinksState by mutableStateOf(stored.getBoolean("terminal blinks", false))
     var terminalBlinks: Boolean
         get() = blinksState

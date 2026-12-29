@@ -1,9 +1,12 @@
 //! What is next to a chat: its terminals, files, and the servers it started.
 
+use std::ops::Range;
+
 use alacritty_terminal::grid::Scroll;
 use serde_json::{Value, json};
 use tive_core::gate::{Gate, Way};
 use tive_core::links::Lead;
+use tive_core::look;
 use tive_core::terminal::{Cursor, Ink, Key, Screen, Size, Terminal, input};
 use tokio::task::JoinHandle;
 
@@ -50,8 +53,37 @@ fn number(ink: Ink) -> i64 {
     }
 }
 
-fn screen(id: &str, terminal: &Terminal) -> Value {
-    let Screen { runs, fills, cursor, .. } = terminal.screen();
+/// How well a color that a program chose itself has to be read, and on which background.
+#[derive(Clone, Copy, Debug)]
+pub struct Clear {
+    paper: u32,
+    least: f32,
+}
+
+impl Clear {
+    pub fn read(call: &Value) -> Self {
+        let paper = call["paper"].as_i64().unwrap_or(0) as u32 & 0xff_ffff;
+        Self { paper, least: call["least"].as_f64().unwrap_or(1.) as f32 }
+    }
+
+    /// The colors of the sixteen were put right already.
+    fn ink(self, ink: Ink, line: usize, column: usize, fills: &[(usize, Range<usize>, Ink)]) -> Ink {
+        let Ink::Rgb(color) = ink else { return ink };
+        let behind = fills.iter().find(|(at, columns, _)| *at == line && columns.contains(&column));
+        match behind.map(|(.., ink)| *ink) {
+            None | Some(Ink::Canvas) => Ink::Rgb(look::apart(color, self.paper, self.least)),
+            Some(Ink::Rgb(behind)) => Ink::Rgb(look::apart(color, behind, self.least)),
+            // What these look like is up to the app.
+            Some(_) => ink,
+        }
+    }
+}
+
+fn screen(id: &str, terminal: &Terminal, clear: Option<Clear>) -> Value {
+    let Screen { mut runs, fills, cursor, .. } = terminal.screen();
+    if let Some(clear) = clear.filter(|clear| clear.least > 1.) {
+        runs.iter_mut().for_each(|run| run.ink = clear.ink(run.ink, run.line, run.column, &fills));
+    }
     let runs = runs.into_iter().map(|run| {
         let looks = [(run.bold, 1), (run.italic, 2), (run.underlined, 4), (run.dim, 8)];
         let looks: u8 = looks.into_iter().filter(|(on, _)| *on).map(|(_, bit)| bit).sum();
@@ -94,7 +126,7 @@ impl State {
     }
 
     pub fn screen(&self) -> Option<Value> {
-        self.viewed.as_ref().map(|viewed| screen(&viewed.id, &viewed.engine))
+        self.viewed.as_ref().map(|viewed| screen(&viewed.id, &viewed.engine, self.clear))
     }
 
     /// After a new connection, which knows nothing of who looks at what.
@@ -316,4 +348,22 @@ pub fn file(mut frame: Value) -> Value {
         frame["lines"] = lines;
     }
     frame
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn colors_that_programs_choose_can_be_read_on_what_is_behind_them() {
+        let clear = Clear::read(&json!({"paper": -1, "least": 4.5}));
+        assert_eq!(clear.paper, 0xff_ffff, "as Android has it, with a sign");
+        let fills = [(0, 5..9, Ink::Rgb(0x10_1010)), (1, 0..9, Ink::Named(4))];
+        let ink = |line, column| clear.ink(Ink::Rgb(0xf0_f0f0), line, column, &fills);
+        let Ink::Rgb(on_paper) = ink(0, 0) else { panic!() };
+        assert!(look::contrast(on_paper, 0xff_ffff) >= 4.5);
+        assert_eq!(ink(0, 6), Ink::Rgb(0xf0_f0f0), "on its own dark ground it is fine");
+        assert_eq!(ink(1, 2), Ink::Rgb(0xf0_f0f0));
+        assert_eq!(clear.ink(Ink::Text, 0, 0, &fills), Ink::Text);
+    }
 }

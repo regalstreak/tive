@@ -66,11 +66,17 @@ final class TerminalView: UIView, UIKeyInput, UITextInputTraits {
     var family = "" { didSet { if family != oldValue { measure() } } }
     var spread: CGFloat = 1.32 { didSet { if spread != oldValue { measure() } } }
 
+    var weight = 400.0 { didSet { if weight != oldValue { measure() } } }
+    /// Between letters, in points.
+    var spacing: CGFloat = 0 { didSet { if spacing != oldValue { measure() } } }
+    var thick: CGFloat = 2 { didSet { if thick != oldValue { setNeedsDisplay() } } }
+    var ligatures = true { didSet { if ligatures != oldValue { setNeedsDisplay() } } }
+
     private func measure() {
-        font = terminalFont(family, size)
+        font = terminalFont(family, size, weight)
         bold = font.fontDescriptor.withSymbolicTraits(.traitBold).map { UIFont(descriptor: $0, size: size) } ?? font
         if family.isEmpty { bold = .monospacedSystemFont(ofSize: size, weight: .bold) }
-        cell = Self.wide(font)
+        cell = max(Self.wide(font) + spacing, 2)
         line = (size * spread).rounded()
         setNeedsLayout()
         setNeedsDisplay()
@@ -222,14 +228,14 @@ final class TerminalView: UIView, UIKeyInput, UITextInputTraits {
         if let cursor = screen.cursor, !isDark || !isFirstResponder {
             let shape = ["block": 0, "beam": 1, "line": 2][self.cursor] ?? cursor.shape
             var spot = box(cursor.line, cursor.column, cursor.column + 1)
-            if shape == 1 { spot.size.width = 2 } else if shape == 2 { spot = CGRect(x: spot.minX, y: spot.maxY - 2, width: spot.width, height: 2) }
+            if shape == 1 { spot.size.width = thick } else if shape == 2 { spot = CGRect(x: spot.minX, y: spot.maxY - thick, width: spot.width, height: thick) }
             canvas.setFillColor(UIColor(.accent).resolvedColor(with: traitCollection).withAlphaComponent(isFirstResponder ? 1 : 0.43).cgColor)
             canvas.fill(spot)
         }
         let up = (line - font.lineHeight) / 2
         for run in screen.runs {
             var looks: [NSAttributedString.Key: Any] = [
-                .font: run.looks & 1 != 0 ? bold : font, .foregroundColor: color(run.ink).withAlphaComponent(run.looks & 8 != 0 ? 0.6 : 1), .ligature: 0,
+                .font: run.looks & 1 != 0 ? bold : font, .foregroundColor: color(run.ink).withAlphaComponent(run.looks & 8 != 0 ? 0.6 : 1), .ligature: ligatures ? 1 : 0, .kern: spacing,
             ]
             if run.looks & 2 != 0 { looks[.obliqueness] = 0.2 }
             if run.looks & 4 != 0 { looks[.underlineStyle] = NSUnderlineStyle.single.rawValue }
@@ -358,6 +364,7 @@ struct TerminalPage: View {
                         view.onKey = { name, text, flags in key(name, text, control: flags.contains(.control), shift: flags.contains(.shift), alt: flags.contains(.alternate)) }
                         view.onText = { store.terminal("key", ["key": "", "text": $0]) }
                         (view.family, view.spread, view.cursor, view.blinks) = (prefs.terminalFont, prefs.terminalLine, prefs.terminalCursor, prefs.terminalBlinks)
+                        (view.weight, view.spacing, view.thick, view.ligatures) = (prefs.terminalWeight, prefs.terminalSpacing, prefs.terminalThick, prefs.terminalLigatures)
                         (view.wait, view.every) = (store.bar.wait, store.bar.every)
                         view.size = prefs.terminalText
                         view.onPinched = { prefs.terminalText = $0 }
@@ -387,6 +394,7 @@ struct TerminalPage: View {
         .onChange(of: [shell?.id ?? "", room.description], initial: true) {
             if let id = store.shell?.id, room.count == 2 { store.terminal("view", ["terminal": id, "columns": room[0], "lines": room[1]]) }
         }
+        .onChange(of: [Double(look?.background ?? (scheme == .dark ? 0 : 0xFFFFFF)), prefs.terminalContrast], initial: true) { _, now in store.terminal("clear", ["paper": Int(now[0]), "least": now[1]]) }
         .onDisappear { store.terminal("leave") }
     }
 

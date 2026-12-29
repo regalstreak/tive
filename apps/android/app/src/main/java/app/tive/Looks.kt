@@ -48,11 +48,15 @@ fun TerminalTextSheet(store: Store) {
     val ink = look?.let { solid(it.foreground) } ?: colors.text
     Column(Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 8.dp)) {
         SheetTitle("Text in terminals")
-        val face = remember(prefs.terminalFont) { FontFamily(terminalFont(context, prefs.terminalFont)) }
+        val face = remember(prefs.terminalFont, prefs.terminalWeight) { FontFamily(android.graphics.Typeface.create(terminalFont(context, prefs.terminalFont), prefs.terminalWeight.toInt(), false)) }
         // As it will be.
+        val sample = androidx.compose.ui.text.buildAnnotatedString {
+            pushStyle(androidx.compose.ui.text.SpanStyle(letterSpacing = prefs.terminalSpacing.sp))
+            append("$ cargo test\nrunning 12 tests\n0O 1lI {} => ok ")
+        }
         Box(Modifier.padding(6.dp).fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(back).padding(14.dp)) {
             Row(verticalAlignment = Alignment.Bottom) {
-                Txt("$ cargo test\nrunning 12 tests\n0O 1lI {} => ok ", size = prefs.terminalText.sp, family = face, color = ink, height = prefs.terminalLine.em)
+                Txt(sample, size = prefs.terminalText.sp, family = face, color = ink, height = prefs.terminalLine.em)
                 CursorMark(prefs.terminalCursor, prefs.terminalBlinks, prefs.terminalText, look?.let { solid(it.cursor) } ?: colors.accent)
             }
         }
@@ -66,14 +70,30 @@ fun TerminalTextSheet(store: Store) {
         fun sized(by: Float) { prefs.terminalText = (prefs.terminalText + by).coerceIn(7f, 24f) }
         step("Size", prefs.terminalText.toString().removeSuffix(".0"), { sized(-0.5f) }) { sized(0.5f) }
         step("Between lines", "%.2f".format(prefs.terminalLine), { prefs.terminalLine -= 0.06f }) { prefs.terminalLine += 0.06f }
+        step("Between letters", "%.1f".format(prefs.terminalSpacing), { prefs.terminalSpacing -= 0.2f }) { prefs.terminalSpacing += 0.2f }
+        val weights = listOf(300f, 400f, 500f, 700f)
+        Column(Modifier.padding(horizontal = 14.dp, vertical = 8.dp), Arrangement.spacedBy(8.dp)) {
+            Txt("Weight", size = 16.sp)
+            Choices(listOf("Light", "Usual", "Medium", "Bold"), weights.indexOf(prefs.terminalWeight).coerceAtLeast(0)) { prefs.terminalWeight = weights[it] }
+        }
         val shapes = listOf("", "block", "beam", "line")
         Column(Modifier.padding(horizontal = 14.dp, vertical = 8.dp), Arrangement.spacedBy(8.dp)) {
             Txt("Cursor", size = 16.sp)
             Choices(listOf("As it asks", "Block", "Beam", "Line"), shapes.indexOf(prefs.terminalCursor).coerceAtLeast(0)) { prefs.terminalCursor = shapes[it] }
         }
+        step("Thickness of a beam", "%.1f".format(prefs.terminalThick), { prefs.terminalThick -= 0.5f }) { prefs.terminalThick += 0.5f }
         Row(Modifier.padding(start = 14.dp, end = 8.dp).heightIn(min = 52.dp), verticalAlignment = Alignment.CenterVertically) {
             Txt("The cursor blinks", Modifier.weight(1f), size = 16.sp)
             Toggle(prefs.terminalBlinks, "The cursor blinks") { prefs.terminalBlinks = it }
+        }
+        val clear = listOf(1f, 3f, 4.5f, 7f)
+        Column(Modifier.padding(horizontal = 14.dp, vertical = 8.dp), Arrangement.spacedBy(8.dp)) {
+            Txt("Colours that programs choose", size = 16.sp)
+            Choices(listOf("As they are", "Readable", "Clear", "Strong"), clear.indexOf(prefs.terminalContrast).coerceAtLeast(0)) { prefs.terminalContrast = clear[it] }
+        }
+        Row(Modifier.padding(start = 14.dp, end = 8.dp).heightIn(min = 52.dp), verticalAlignment = Alignment.CenterVertically) {
+            Txt("Ligatures, if the font has some", Modifier.weight(1f), size = 16.sp)
+            Toggle(prefs.terminalLigatures, "Ligatures") { prefs.terminalLigatures = it }
         }
         Heading("Font")
         fonts.forEach { (id, name) ->

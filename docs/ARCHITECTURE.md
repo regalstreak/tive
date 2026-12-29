@@ -406,7 +406,8 @@ goes to everyone, and content ops go to that session's viewers.
   need the user, work or have news. An answer on a notification goes to the computer it came from.
 - **Terminals by hand** (`hand.rs` in the core, `keys.rs` in `tive-mobile`). Holding picks a word and its two ends can be
   pulled; `terminal_seek` marks what is found; `terminal_lead` says where a tap leads. The row of keys is kept by the
-  phone in `keys.json`: order, own keys, signs, how fast held ones go on. Font, size, lines and cursor are each phone's own.
+  phone in `keys.json`: order, own keys, signs, how fast held ones go on. Font, size, weight, spacing, lines and cursor are each phone's own.
+  `terminal_clear` tells the core the background and the contrast wanted, and colors that programs chose are put right there (`Clear`).
 - **From other apps.** Android takes any files (`Share.kt`), and offers the last chats in the system's share sheet unless Tive
   is locked. On an iPhone an extension (`Share/`) keeps them in the folder of the app group until Tive opens. What an
   agent cannot be shown is put on the computer, and the message names where.

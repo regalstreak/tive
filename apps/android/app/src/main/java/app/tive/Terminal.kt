@@ -99,16 +99,35 @@ private class TerminalView(context: Context) : View(context) {
     }
 
     var typeface: Typeface = Typeface.MONOSPACE
-        set(value) { if (value != field) { field = value; paint.typeface = value; measure() } }
+        set(value) { if (value != field) { field = value; face() } }
 
     /** How far lines are apart, by the size of the text. */
     var spread = 1.32f
         set(value) { if (value != field) { field = value; measure() } }
 
+    var weight = 400f
+        set(value) { if (value != field) { field = value; face() } }
+
+    /** Between letters, in dp. */
+    var spacing = 0f
+        set(value) { if (value != field) { field = value; measure() } }
+    var thick = 2f
+        set(value) { if (value != field) { field = value; invalidate() } }
+    var ligatures = true
+        set(value) { if (value != field) { field = value; paint.fontFeatureSettings = if (value) null else "'liga' 0, 'calt' 0"; invalidate() } }
+
+    private fun face() {
+        paint.typeface = if (weight == 400f) typeface else Typeface.create(typeface, weight.toInt(), false)
+        measure()
+    }
+
     private fun measure() {
         @Suppress("DEPRECATION")
         paint.textSize = size * resources.displayMetrics.scaledDensity
-        cell = paint.measureText("m")
+        paint.letterSpacing = 0f
+        cell = paint.measureText("m") + spacing * density
+        // Of the size of the text, as Android wants it.
+        paint.letterSpacing = spacing * density / paint.textSize
         line = spread * paint.textSize
         if (width > 0) fit()
         invalidate()
@@ -295,8 +314,8 @@ private class TerminalView(context: Context) : View(context) {
             if (!hasFocus()) paint.alpha = 110
             val top = at * line
             when (shape) {
-                1 -> canvas.drawRect(x(column), top, x(column) + 2 * density, top + line, paint)
-                2 -> canvas.drawRect(x(column), top + line - 2 * density, x(column + 1), top + line, paint)
+                1 -> canvas.drawRect(x(column), top, x(column) + thick * density, top + line, paint)
+                2 -> canvas.drawRect(x(column), top + line - thick * density, x(column + 1), top + line, paint)
                 else -> canvas.drawRect(x(column), top, x(column + 1), top + line, paint)
             }
         }
@@ -479,6 +498,8 @@ fun TerminalPage(store: Store, nav: Navigator) = Column(Modifier.fillMaxSize()) 
     val screen = store.screen?.takeIf { it.terminal == shell?.id }
     val id = shell?.id
     if (finding) SeekBar(store) { finding = false }
+    val behind = (look?.background ?: theme.canvas.toArgb()) and 0xffffff
+    LaunchedEffect(behind, store.prefs.terminalContrast) { store.terminal("clear", "paper" to JsonPrimitive(behind), "least" to JsonPrimitive(store.prefs.terminalContrast)) }
     // Told again when it shows another one.
     var room by remember { mutableStateOf<Pair<Int, Int>?>(null) }
     LaunchedEffect(id, room) {
@@ -500,6 +521,10 @@ fun TerminalPage(store: Store, nav: Navigator) = Column(Modifier.fillMaxSize()) 
         accent = look?.cursor?.or(0xff shl 24) ?: theme.accent.toArgb()
         size = store.prefs.terminalText
         typeface = face
+        weight = store.prefs.terminalWeight
+        spacing = store.prefs.terminalSpacing
+        thick = store.prefs.terminalThick
+        ligatures = store.prefs.terminalLigatures
         spread = store.prefs.terminalLine
         cursor = store.prefs.terminalCursor
         blinks = store.prefs.terminalBlinks

@@ -30,9 +30,14 @@ private func fontName(_ file: URL) -> String? {
     return all?.first.flatMap { CTFontDescriptorCopyAttribute($0, kCTFontNameAttribute) as? String }
 }
 
-func terminalFont(_ name: String, _ size: CGFloat) -> UIFont {
+func terminalFont(_ name: String, _ size: CGFloat, _ weight: Double = 400) -> UIFont {
     _ = fontFolder
-    return (name.isEmpty ? nil : UIFont(name: name, size: size)) ?? .monospacedSystemFont(ofSize: size, weight: .regular)
+    let heavy: UIFont.Weight = weight < 400 ? .light : weight < 500 ? .regular : weight < 700 ? .medium : .bold
+    guard !name.isEmpty, let font = UIFont(name: name, size: size) else { return .monospacedSystemFont(ofSize: size, weight: heavy) }
+    if weight == 400 { return font }
+    // The nearest one that the family has.
+    let wanted = font.fontDescriptor.addingAttributes([.traits: [UIFontDescriptor.TraitKey.weight: heavy]])
+    return UIFont(descriptor: UIFontDescriptor(fontAttributes: [.family: font.familyName, .traits: wanted.object(forKey: .traits) ?? [:]]), size: size)
 }
 
 /// What the text of terminals looks like on this phone, and what it is written with.
@@ -50,23 +55,26 @@ struct TerminalTextSheet: View {
                 SheetTitle("Text in terminals")
                 // As it will be.
                 HStack(alignment: .bottom, spacing: 0) {
-                    Text("$ cargo test\nrunning 12 tests\n0O 1lI {} => ok ").font(Font(terminalFont(prefs.terminalFont, prefs.terminalText))).lineSpacing(prefs.terminalText * (prefs.terminalLine - 1.2))
+                    Text("$ cargo test\nrunning 12 tests\n0O 1lI {} => ok ").font(Font(terminalFont(prefs.terminalFont, prefs.terminalText, prefs.terminalWeight))).tracking(prefs.terminalSpacing).lineSpacing(prefs.terminalText * (prefs.terminalLine - 1.2))
                         .foregroundStyle(look.map { Color($0.foreground) } ?? .ink)
                     let shape = prefs.terminalCursor
                     TimelineView(.periodic(from: .now, by: 0.56)) { time in
                         Rectangle().fill(look.map { Color($0.cursor) } ?? .accent)
-                            .frame(width: shape == "beam" ? 2 : prefs.terminalText * 0.6, height: shape == "line" ? 2 : prefs.terminalText * 1.3)
+                            .frame(width: shape == "beam" ? prefs.terminalThick : prefs.terminalText * 0.6, height: shape == "line" ? prefs.terminalThick : prefs.terminalText * 1.3)
                             .opacity(prefs.terminalBlinks && Int(time.date.timeIntervalSinceReferenceDate / 0.56) % 2 == 0 ? 0 : 1)
                     }
                     Spacer()
                 }.padding(14).background(look.map { Color($0.background) } ?? .code, in: RoundedRectangle(cornerRadius: 14, style: .continuous)).padding(6)
                 step("Size", prefs.terminalText.formatted(), 7, 24, 0.5, $prefs.terminalText)
                 step("Between lines", String(format: "%.2f", prefs.terminalLine), 1, 2, 0.06, $prefs.terminalLine)
+                step("Between letters", String(format: "%.1f", prefs.terminalSpacing), -1, 3, 0.2, $prefs.terminalSpacing)
+                TerminalClarity()
                 VStack(alignment: .leading, spacing: 8) {
                     Text("Cursor").type(16)
                     let shapes = ["", "block", "beam", "line"]
                     Choices(names: ["As it asks", "Block", "Beam", "Line"], chosen: shapes.firstIndex(of: prefs.terminalCursor) ?? 0) { prefs.terminalCursor = shapes[$0] }
                 }.frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 14).padding(.vertical, 8)
+                step("Thickness of a beam", String(format: "%.1f", prefs.terminalThick), 1, 5, 0.5, $prefs.terminalThick)
                 Toggle(isOn: $prefs.terminalBlinks) { Text("The cursor blinks").type(16) }.tint(.accent).padding(.horizontal, 14).frame(minHeight: 52)
                 ForEach([("", "The usual one"), ("Menlo-Regular", "Menlo"), ("CourierNewPSMT", "Courier New")], id: \.0) { id, name in
                     Option(name, chosen: prefs.terminalFont == id) { prefs.terminalFont = id }
@@ -114,6 +122,22 @@ struct TerminalTextSheet: View {
             Text(value).type(15, .soft).frame(minWidth: 42)
             RoundButton("plus", "\(title), more", size: 36, glyph: 15, lit: .quiet) { to.wrappedValue = min(to.wrappedValue + by, most) }
         }.padding(.leading, 14).frame(minHeight: 52)
+    }
+}
+
+private struct TerminalClarity: View {
+    @Environment(Store.self) private var store
+
+    var body: some View {
+        @Bindable var prefs = store.prefs
+        let weights = [300.0, 400, 500, 700], clear = [1, 3, 4.5, 7.0]
+        VStack(alignment: .leading, spacing: 8) {
+            Text("Weight").type(16)
+            Choices(names: ["Light", "Usual", "Medium", "Bold"], chosen: weights.firstIndex(of: prefs.terminalWeight) ?? 1) { prefs.terminalWeight = weights[$0] }
+            Text("Colours that programs choose").type(16).padding(.top, 8)
+            Choices(names: ["As they are", "Readable", "Clear", "Strong"], chosen: clear.firstIndex(of: prefs.terminalContrast) ?? 1) { prefs.terminalContrast = clear[$0] }
+            Toggle(isOn: $prefs.terminalLigatures) { Text("Ligatures, if the font has some").type(16) }.tint(.accent).frame(minHeight: 44)
+        }.frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 14).padding(.vertical, 8)
     }
 }
 
