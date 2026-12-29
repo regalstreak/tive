@@ -206,6 +206,15 @@ impl Workspace {
         self.computer.is_none()
     }
 
+    /// Something would be cut off, or not be seen, if the app ended now.
+    pub fn is_at_work(&self, cx: &App) -> bool {
+        let chats = |column: &crate::beside::Column| {
+            let replica = &column.transcript.read(cx).replica;
+            replica.meta.busy || replica.sessions.iter().any(|row| row.busy)
+        };
+        self.columns.iter().any(chats) || self.voice.is_some()
+    }
+
     pub fn is_by_ssh(&self, cx: &App) -> bool {
         cx.global::<Computers>().find(self.computer.as_deref()).is_some_and(|computer| computer.ssh().is_some())
     }

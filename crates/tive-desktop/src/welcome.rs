@@ -58,8 +58,8 @@ impl Workspace {
     pub fn update_bridge(&mut self, cx: &mut Context<Self>) {
         let working = self.transcript.read(cx).replica.sessions.iter().any(|session| session.busy);
         let ours = self.is_our_bridge() && std::env::var_os("TIVE_BACKGROUND").is_none();
-        // Terminals end with the bridge, whatever runs in them.
-        if working || self.has_terminals(cx) || !ours || self.checked_bridge {
+        // Agents and terminals go on without it; see `holder.rs`.
+        if working || !ours || self.checked_bridge {
             return;
         }
         self.checked_bridge = true;

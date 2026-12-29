@@ -63,6 +63,17 @@ pub fn run(mut words: Words, out: &Out) -> anyhow::Result<()> {
     Ok(())
 }
 
+/// After its program was replaced. Agents and terminals go on meanwhile.
+pub fn start_newer() -> anyhow::Result<&'static str> {
+    let service = Service::of_this_mac();
+    if service.is_installed() {
+        service.restart().map_err(|why| Failure::new(Code::Failed, why))?;
+        return Ok("It runs now");
+    }
+    let_go();
+    Ok("It runs from the next connection on")
+}
+
 /// One that was started because someone connected makes way for a newer one, which
 /// the next connection starts. What works goes on meanwhile; see `holder.rs`.
 fn let_go() {

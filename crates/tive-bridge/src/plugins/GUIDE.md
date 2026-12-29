@@ -233,8 +233,7 @@ Up to 5000 shapes stay quick. A drawing is seen on phones as well: make what is 
 
 **Other blocks in yours:** `ui.block("terminal:ID", {title, height})`, or `draw.block("view:ID", {x, y, w, h, drag, resize})` in a drawing.
 They are alive: one types in the terminal and presses the buttons, also when the drawing is zoomed. `view.blocks()` says which there are,
-`view.openView(.., {show: false})` makes one for it, and a chat or a web page shows what it is called and opens when pressed. On a phone only
-views are alive in there; a terminal opens when it is tapped. Which of
+`view.openView(.., {show: false})` makes one for it, and a chat or a web page shows what it is called and opens when pressed. Which of
 them lie where is best shared, so that every device shows the same.
 
 **On this screen only:** which tab is chosen need not go through your program, nor to the other devices.

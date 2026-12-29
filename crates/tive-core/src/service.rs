@@ -372,22 +372,6 @@ fn hidden(program: &str) -> Command {
     command
 }
 
-/// A newer version, and where to get it, if the app was built to look for one.
-pub fn newer_version() -> Option<(String, String)> {
-    let feed = option_env!("TIVE_UPDATES")?;
-    let answer = Command::new("curl").args(["-fsSL", "--max-time", "10", feed]).output().ok()?;
-    let latest: Value = serde_json::from_slice(&answer.stdout).ok()?;
-    let version = latest["version"].as_str()?;
-    let base = feed.rsplit_once('/')?.0;
-    is_newer(version, env!("CARGO_PKG_VERSION"))
-        .then(|| (version.to_owned(), format!("{base}/{}", latest["file"].as_str().unwrap_or_default())))
-}
-
-fn is_newer(version: &str, than: &str) -> bool {
-    let parts = |version: &str| version.split('.').map(|part| part.parse().unwrap_or(0)).collect::<Vec<u32>>();
-    parts(version) > parts(than)
-}
-
 /// The bridge inside the app, next to its own program.
 pub fn bundled() -> Option<PathBuf> {
     let path = std::env::current_exe().ok()?.with_file_name(PROGRAM);
@@ -466,11 +450,6 @@ mod tests {
         assert!(first["token"].as_str().unwrap().len() >= 64);
         assert_eq!(service.config().metadata().unwrap().permissions().mode() & 0o777, 0o600);
         std::fs::remove_dir_all(&service.home).unwrap();
-    }
-
-    #[test]
-    fn versions_compare_as_numbers() {
-        assert!(is_newer("3.10.0", "3.9.1") && !is_newer("3.0.0", "3.0.0") && !is_newer("2.9", "3.0.0"));
     }
 
     #[test]

@@ -34,7 +34,7 @@ struct Part {
         case "column": grow || children.contains(where: \.grows)
         // In a row, a column that grows does so sideways.
         case "row": children.contains { $0.type == "column" ? $0.children.contains(where: \.grows) : $0.grows }
-        case "list", "table", "code", "diff", "picture", "drawing", "block": grow
+        case "list", "table", "code", "diff", "picture": grow
         default: false
         }
     }
@@ -151,8 +151,6 @@ struct PartView: View {
         case "list": Things(part: part, at: key)
         case "table": PartTable(part: part, at: key)
         case "board": Board(part: part)
-        case "drawing": DrawingPart(part: part)
-        case "block": HeldInside(of: part).frame(height: part.grow ? nil : part["height"].number.map { CGFloat($0) } ?? 260).frame(maxWidth: .infinity).lit(.card, 16).clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
         // From a newer kit, or a mistake that is in the log.
         default: EmptyView()
         }

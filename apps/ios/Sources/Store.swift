@@ -763,19 +763,8 @@ enum Mark: Int { case blocked, working, unseen }
     func watch(_ view: String?, instead: String? = nil) {
         if instead != nil && watched != instead { return }
         watched = view
-        look()
+        Core.call("look", ["view": view])
     }
-
-    /// Views that lie in the one looked at, and how often.
-    @ObservationIgnored private var inside: [String: Int] = [:]
-
-    func watchInside(_ view: String, _ on: Bool) {
-        let times = (inside[view] ?? 0) + (on ? 1 : -1)
-        inside[view] = times > 0 ? times : nil
-        look()
-    }
-
-    private func look() { Core.call("look", ["view": watched, "also": Array(inside.keys)]) }
 
     func want(_ view: String, _ list: String, _ from: Int, _ to: Int) { Core.call("want", ["view": view, "list": list, "from": from, "to": to]) }
 

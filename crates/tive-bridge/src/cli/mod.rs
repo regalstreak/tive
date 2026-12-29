@@ -27,6 +27,7 @@ mod secret;
 mod service;
 mod setup;
 mod terminal;
+mod update;
 mod words;
 
 pub use bridge::{known, state};
@@ -254,6 +255,7 @@ async fn command(mut words: Words, out: &Out) -> anyhow::Result<()> {
         "costs" => commands::costs(Bridge::connect().await?, words, out).await,
         "returns" => returns::run(Bridge::connect().await?, words, out).await,
         "again" => returns::again(Bridge::connect().await?, words, out).await,
+        "update" => update::run(words, out).await,
         "service" => service::run(words, out),
         "run" => commands::start(Bridge::connect().await?, words, out).await,
         "agent" => commands::agent(Bridge::connect().await?, words, out).await,

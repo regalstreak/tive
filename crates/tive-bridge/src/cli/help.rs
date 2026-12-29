@@ -465,6 +465,20 @@ pub const COMMANDS: &[Command] = &[
         actions: &[],
     },
     Command {
+        tool: "update",
+        group: "This computer",
+        about: "Puts a newer Tive in place, where there is no app that does.",
+        usage: &["update [--check] [--preview]", "update --back"],
+        example: "tive update --check",
+        more: &[
+            "--check only says whether there is one.",
+            "--preview gets what comes next, with more mistakes in it.",
+            "--back puts the one before in place again.",
+            "It takes only what is signed by a key that this one knows. Agents and terminals go on meanwhile.",
+        ],
+        actions: &[],
+    },
+    Command {
         tool: "service",
         group: "This computer",
         about: "Whether Tive runs here by itself, for a computer without the app.",

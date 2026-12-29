@@ -341,6 +341,10 @@ goes to everyone, and content ops go to that session's viewers.
   one; the app names them (`also`) to the computers it is paired with, and they go when it is removed there.
 - **`tive pair`** (`cli/device.rs`) shows the code in a terminal, for a computer without a screen; `tive device` lists and removes
   who may connect. Never for an agent. `packaging/docker/Dockerfile` is such a computer.
+- **Updates** (`update.rs` in the core, `updates.rs` in the app, `tive update` for a computer without one). A build that was given an
+  address and keys reads a signed list there, checks what it gets by its sum, and puts it in place while the app is not looked at and
+  no agent works, or when it is quit. The one before is kept (`updates/before`). Any of the keys built in will do, so that one can be
+  replaced: `crates/tive-core/examples/versions.rs` makes keys and lists. Linux from a `.deb` and Windows only tell.
 - **Links of another computer** open in the browser of this one (`follow_there`): its own ports are made ports here first, and so
   is the port that a sign-in is told to come back to (`links::returns_to`).
 - **`tive computer setup user@host`** (`cli/setup.rs`) puts the bridge there with one ssh and a small shell script, and makes it a service

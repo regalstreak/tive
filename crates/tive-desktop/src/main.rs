@@ -58,6 +58,7 @@ mod terminal;
 mod theme;
 mod transcript;
 mod ui;
+mod updates;
 mod voice;
 mod waiting;
 mod welcome;
@@ -240,6 +241,7 @@ fn main() {
         let computer = computers.current();
         cx.set_global(computers);
         ssh_asks::listen(cx);
+        updates::start(cx);
         key_file::follow(cx);
         outside::follow(asked, cx);
         if let Err(why) = quick::listen(cx) {

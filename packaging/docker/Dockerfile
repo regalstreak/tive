@@ -9,6 +9,8 @@
 FROM rust:1-bookworm AS build
 RUN apt-get update -qq && apt-get install -y -qq clang cmake pkg-config >/dev/null
 WORKDIR /tive
+# Both compilers of the same kind, or whisper.cpp asks the one for what the other knows.
+ENV CC=clang CXX=clang++
 COPY . .
 # `dev` builds in a third of the time, to try something.
 ARG PROFILE=release

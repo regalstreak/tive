@@ -188,6 +188,22 @@ fn until_stopped(mut command: Command) -> (std::process::Child, String) {
     (child, first)
 }
 
+/// Gives the files of a folder to whoever asks for them.
+fn serve(folder: PathBuf) -> String {
+    let server = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = format!("http://{}", server.local_addr().unwrap());
+    std::thread::spawn(move || {
+        for mut stream in server.incoming().flatten() {
+            let mut line = String::new();
+            std::io::BufReader::new(&stream).read_line(&mut line).unwrap();
+            let body = std::fs::read(folder.join(line.split(' ').nth(1).unwrap().trim_start_matches('/'))).unwrap();
+            write!(stream, "HTTP/1.1 200 OK\r\ncontent-length: {}\r\nconnection: close\r\n\r\n", body.len()).ok();
+            stream.write_all(&body).ok();
+        }
+    });
+    address
+}
+
 /// Says back what it is told, until that ends.
 fn echo() -> u16 {
     let server = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
@@ -344,6 +360,33 @@ fn tive_is_put_on_a_bare_computer_and_starts_when_someone_comes() {
     assert_eq!(lock()["pid"], first["pid"]);
     laptop.works(&["computer", "setup", "bare", "--no-service"]);
     assert_ne!(lock()["pid"], first["pid"]);
+    // Without the app, it gets a newer one by itself.
+    let there = |words: &str| {
+        let mut ran = Command::new("ssh");
+        ran.args(["-F", sshd.dir.join("ssh_config").to_str().unwrap(), "bare", words]);
+        laptop.ran(ran)
+    };
+    let feed = dir.join("feed");
+    std::fs::create_dir_all(&feed).unwrap();
+    // Another file, and still a program that says that it runs.
+    let script = "#!/bin/sh\n[ \"$1\" = help ]\n";
+    std::fs::write(feed.join("newer"), script).unwrap();
+    let sum = Command::new("shasum").args(["-a", "256"]).arg(feed.join("newer")).output().unwrap().stdout;
+    let sha256 = String::from_utf8(sum).unwrap().split(' ').next().unwrap().to_owned();
+    let file = tive_core::update::File { file: "newer".into(), sha256 };
+    let files = [(tive_core::update::kind(true), file)].into();
+    let latest = tive_core::update::Latest { version: "99.0.0".into(), news: "All new".into(), files };
+    std::fs::write(feed.join("latest.json"), tive_core::update::sign(&latest, &[[7; 32]])).unwrap();
+    let key = tive_core::remote::public(&[7; 32]);
+    let address = serve(feed);
+    let update = format!("TIVE_UPDATES={address} TIVE_UPDATE_KEYS={key} .tivecode/bin/tive update");
+    let (code, said, why) = there(&format!("{update} --check"));
+    assert!(code == 0 && said.contains("99.0.0 is there"), "{said} {why}");
+    let (code, said, why) = there(&update);
+    assert!(code == 0 && said.contains("99.0.0 is in place"), "{said} {why}");
+    let installed = home.join(".tivecode/bin/tive-bridge");
+    assert_eq!(std::fs::read_to_string(&installed).unwrap(), script);
+    assert!(home.join(".tivecode/updates/before/tive-bridge").metadata().unwrap().len() > 1_000_000);
     let holder = std::fs::read(home.join(".tivecode/holder.json")).unwrap_or_default();
     let holder: serde_json::Value = serde_json::from_slice(&holder).unwrap_or_default();
     for pid in [&lock()["pid"], &holder["pid"]].into_iter().filter_map(serde_json::Value::as_u64) {

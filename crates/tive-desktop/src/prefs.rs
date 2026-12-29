@@ -104,6 +104,9 @@ pub struct Prefs {
     pub sidebar_peeks: bool,
     /// Before something ends that still works.
     pub asks_to_close: bool,
+    /// What happens with newer versions of the app, and which are meant.
+    pub updates: tive_core::update::How,
+    pub update_channel: tive_core::update::Channel,
     /// Of the app, in the Dock: `usual`, `light` or `colour`.
     pub app_icon: String,
     /// What is selected in it is copied at once.
@@ -186,6 +189,8 @@ impl Default for Prefs {
             sidebar_right: false,
             sidebar_peeks: true,
             asks_to_close: true,
+            updates: Default::default(),
+            update_channel: Default::default(),
             app_icon: "usual".into(),
             terminal_selects: false,
             terminal_alt: !cfg!(target_os = "macos"),

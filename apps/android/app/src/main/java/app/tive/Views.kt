@@ -50,9 +50,6 @@ private fun One(store: Store, nav: Navigator, id: String) {
     Column(Modifier.fillMaxSize()) {
         view?.problem?.let { Problem(store, nav, view, it) }
         val tree = store.trees[id]
-        val menu = tree?.parts("menu").orEmpty()
-        // What it offers as a whole.
-        if (menu.isNotEmpty()) RoundButton("more", "What it offers", Modifier.align(Alignment.End).padding(end = 6.dp), size = 34.dp, glyph = 17.dp) { held.menu(view?.title.orEmpty(), menu) }
         Box(Modifier.weight(1f).fillMaxWidth()) {
             if (tree != null) ViewTree(held, tree)
             else if (!store.connected) Offline(store, Modifier.align(Alignment.Center))

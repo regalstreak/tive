@@ -14,7 +14,7 @@ The agents you use talk to their own services; that is between you and them, and
 | `generativelanguage.googleapis.com`, `openrouter.ai` | You dictate, after you chose such a model and gave your key | What you said, as sound | Choose a model that runs on your computer |
 | GitHub, through your own `gh` | You look at a pull request or at issues, or watch one | What `gh` asks for, as you | Do not use them |
 | The one server a secret is for, such as `api.stripe.com` | You typed a key on the card an agent asked for, and allowed the chat to use it | The request of the agent, with your key in one header | Say no on the card, or `tive secret forget` |
-| Where the app was built to look for a newer version | The app is open; only in builds that were given an address | A request for the version | Use a build without it |
+| Where the app was built to look for a newer version | A few times a day while the app is open, or on `tive update`; only in builds that were given an address | A request for the list of versions, and for the newer one | Settings, About, New versions: Never |
 
 Between your devices everything is encrypted from end to end, whichever way it takes. A browser in Tive is a browser: pages
 load what they load. `localhost` addresses are not listed; they never leave your computer.

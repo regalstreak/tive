@@ -138,8 +138,6 @@ pub struct Workspace {
     /// The bridge was compared with the one in the app.
     pub checked_bridge: bool,
     /// While the first start is on screen.
-    /// A newer version of the app, and where to get it.
-    pub newer: Option<(String, String)>,
     pub terminals: Terminals,
     /// The earlier message being written again.
     /// Stopping the bridge was asked for once.
@@ -367,7 +365,6 @@ impl Workspace {
             lost_since: None,
             bridge_stopped: false,
             checked_bridge: false,
-            newer: None,
             terminals: Terminals::default(),
             stopping_bridge: false,
             all_blocks: false,
@@ -453,16 +450,6 @@ impl Workspace {
         if this.is_first && std::env::var_os("TIVE_BACKGROUND").is_none() {
             this.says_when_used(window, cx);
         }
-        let looking = cx.background_executor().spawn(async { crate::service::newer_version() });
-        cx.spawn(async move |this, cx| {
-            let newer = looking.await;
-            this.update(cx, |this, cx| {
-                this.newer = newer;
-                cx.notify();
-            })
-            .ok();
-        })
-        .detach();
         this
     }
 

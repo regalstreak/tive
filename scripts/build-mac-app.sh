@@ -1,7 +1,10 @@
 #!/bin/bash
 # Builds the Rust Mac app and installs it as /Applications/Tive.app.
 #
-# With --release it makes dist/Tive-<version>.zip and dist/latest.json instead.
+# With --release it makes dist/Tive-<version>.zip instead, and with the file of a key
+# in TIVE_UPDATE_KEY the signed dist/latest.json by which apps find it; see
+# crates/tive-core/examples/versions.rs. TIVE_UPDATE_KEYS are the names of the keys
+# that the app then believes.
 # For others to open that without warnings, set TIVE_SIGN_IDENTITY to a
 # "Developer ID Application: …" certificate and TIVE_NOTARY_PROFILE to a profile
 # made with `xcrun notarytool store-credentials`. TIVE_UPDATES is the address
@@ -77,9 +80,15 @@ if [ "${1:-}" = "--release" ]; then
   else
     echo "Not notarized: macOS will warn whoever opens this."
   fi
-  printf '{"version": "%s", "file": "Tive-%s.zip", "sha256": "%s"}\n' \
-    "$version" "$version" "$(shasum -a 256 "$zip" | cut -d' ' -f1)" > dist/latest.json
-  echo "Made $zip and dist/latest.json"
+  echo "Made $zip"
+  if [ -n "${TIVE_UPDATE_KEY:-}" ]; then
+    kind="macos-$(uname -m | sed 's/arm64/aarch64/')"
+    bridge="dist/tive-bridge-$version-$kind"
+    cp "$app/Contents/MacOS/tive-bridge" "$bridge"
+    cargo run -q --release -p tive-core --features ssh --example versions -- sign "$TIVE_UPDATE_KEY" "$version" \
+      "${TIVE_NEWS:-}" "$kind=$zip" "$kind-bridge=$bridge" > dist/latest.json
+    echo "Made dist/latest.json, for this kind of Mac alone"
+  fi
   exit
 fi
 

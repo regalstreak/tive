@@ -30,3 +30,5 @@ pub mod stream;
 pub mod terminal;
 mod terminal_input;
 pub mod trail;
+#[cfg(feature = "ssh")]
+pub mod update;

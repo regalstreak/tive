@@ -1293,11 +1293,6 @@ impl Workspace {
         cx.notify();
     }
 
-    /// Whether any is open, in any project, or it is not known yet.
-    pub fn has_terminals(&self, cx: &Context<Self>) -> bool {
-        !self.terminals.listed || !self.transcript.read(cx).replica.terminals.is_empty()
-    }
-
     fn shows_terminal(&self) -> bool {
         self.shows_tool(Tool::Terminal)
     }

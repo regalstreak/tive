@@ -323,6 +323,7 @@ impl Workspace {
                 }))
                 .child(ui::icon(icon, &theme).text_color(color))
                 .child(label)
+                .children((tab == SettingsTab::About && self.has_update(cx)).then(|| ui::dot(theme.accent)))
         });
         let page_shown = self.page;
         let back = div()
@@ -1407,27 +1408,15 @@ impl Workspace {
         cx.refresh_windows();
     }
 
-    fn render_about(&self, theme: Theme, cx: &Context<Self>) -> gpui::Div {
-        let head = div()
-            .pt_4()
-            .pb_6()
-            .flex()
-            .items_center()
-            .gap_4()
-            .child(gpui::img(ui::app_icon()).size(px(64.)))
-            .child(
+    fn render_about(&self, theme: Theme, cx: &mut Context<Self>) -> gpui::Div {
+        let head =
+            div().pt_4().pb_6().flex().items_center().gap_4().child(gpui::img(ui::app_icon()).size(px(64.))).child(
                 div()
                     .child(
                         div().text_size(px(20.)).line_height(px(28.)).font_weight(FontWeight::SEMIBOLD).child("Tive"),
                     )
                     .child(div().text_color(theme.muted).child(concat!("Version ", env!("CARGO_PKG_VERSION")))),
-            )
-            .children(self.newer.clone().map(|(version, address)| {
-                div().flex_1().flex().justify_end().child(
-                    ui::primary("update", format!("Get {version}"), &theme)
-                        .on_click(move |_, _, cx| cx.open_url(&address)),
-                )
-            }));
+            );
         let rows = [
             ui::setting(
                 "Something is wrong",
@@ -1445,6 +1434,7 @@ impl Workspace {
             )
             .into_any_element(),
         ];
+        let rows = self.render_updates(theme, cx).into_iter().chain(rows);
         ui::column(&theme).child(head).child(ui::card(rows, &theme))
     }
 
