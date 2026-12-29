@@ -142,7 +142,8 @@ pub fn read(root: &Path, number: Option<u64>) -> Outcome<Value> {
     Ok(json!({"number": number, "title": seen["title"], "url": seen["url"], "state": state, "base": base,
         "head": seen["headRefName"], "additions": seen["additions"], "deletions": seen["deletions"],
         "files": seen["changedFiles"], "checks": checks, "failed": failed, "running": running, "review": review,
-        "commit": seen["headRefOid"], "by": seen["author"]["login"], "comments": comments, "earlier": earlier, "blocks": blocks,
+        "commit": text_of(&seen, "headRefOid"),
+        "by": string(&seen["author"], "login").unwrap_or("someone"), "comments": comments, "earlier": earlier, "blocks": blocks,
         "conflicts": seen["mergeable"] == "CONFLICTING"}))
 }
 
@@ -244,8 +245,10 @@ pub fn list(root: &Path) -> Outcome<Vec<Value>> {
                 "REVIEW_REQUIRED" => "waiting",
                 _ => "none",
             };
-            json!({"number": one["number"], "title": one["title"], "by": one["author"]["login"], "head": one["headRefName"],
-                "draft": one["isDraft"], "checks": checks, "review": review, "at": at.map(|at| at.timestamp_millis())})
+            // Whoever left GitHub has no name there any more, and one gap must not hide them all.
+            let by = string(&one["author"], "login").unwrap_or("someone");
+            json!({"number": one["number"], "title": text_of(one, "title"), "by": by, "head": text_of(one, "headRefName"),
+                "draft": one["isDraft"] == true, "checks": checks, "review": review, "at": at.map(|at| at.timestamp_millis())})
         })
         .collect();
     all.sort_by_key(|one| std::cmp::Reverse(one["at"].as_i64()));

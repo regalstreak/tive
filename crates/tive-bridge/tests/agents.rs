@@ -849,7 +849,7 @@ END
 "api "*) echo '[{"user":{"login":"bob"},"body":"This leaks","path":"src/a.rs","line":4,"created_at":"2026-12-01T11:00:00Z"}]' ;;
 "issue list") echo '[{"number":3,"title":"Slow","author":{"login":"eve"},"labels":[],"url":"https://g/3","updatedAt":"2026-12-01T10:00:00Z","body":"Very"},{"number":4,"title":"It crashes","author":{"login":"ann"},"labels":[{"name":"bug"}],"url":"https://g/4","updatedAt":"2026-12-02T10:00:00Z","body":""}]' ;;
 "repo view") echo SQUASH ;;
-"pr list") echo '[{"number":7,"title":"A login page","author":{"login":"me"},"headRefName":"login","updatedAt":"2026-12-01T10:00:00Z","statusCheckRollup":[{"name":"x","conclusion":"FAILURE"}]},{"number":9,"title":"Dark mode","author":{"login":"eve"},"headRefName":"dark","isDraft":true,"updatedAt":"2026-12-03T10:00:00Z","reviewDecision":"APPROVED","statusCheckRollup":[]}]' ;;
+"pr list") echo '[{"number":7,"title":"A login page","author":{"login":"me"},"headRefName":"login","updatedAt":"2026-12-01T10:00:00Z","statusCheckRollup":[{"name":"x","conclusion":"FAILURE"}]},{"number":9,"title":"Dark mode","author":null,"headRefName":"dark","isDraft":true,"updatedAt":"2026-12-03T10:00:00Z","reviewDecision":"APPROVED","statusCheckRollup":[]}]' ;;
 "pr review") printf '%s|' "$@" > "$0.review" ;;
 "pr merge") echo "$@" > "$0.merged" ;;
 esac
@@ -900,6 +900,8 @@ esac
     let row = |at: usize, key: &str| pulls["pulls"][at][key].clone();
     assert_eq!((row(0, "number"), row(0, "review"), row(1, "checks")), (json!(9), json!("approved"), json!("failed")));
     assert_eq!(pulls["how"], "squash");
+    let all: Vec<tive_core::replica::PullRow> = serde_json::from_value(pulls["pulls"].clone()).unwrap();
+    assert_eq!((&*all[0].by, all[0].draft, all[1].draft), ("someone", true, false), "gaps are filled");
     let wrote = |what: &str| std::fs::read_to_string(gh.with_extension(what)).unwrap();
     // In the words of the user, none of which is taken for an option.
     let mut say =
