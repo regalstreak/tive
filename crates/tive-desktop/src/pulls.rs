@@ -3,7 +3,7 @@
 
 use gpui::{AnyElement, Context, FontWeight, SharedString, div, prelude::*, px};
 use serde_json::json;
-use tive_core::replica::{Check, Comment, DEVICE, Pull};
+use tive_core::replica::{Check, Comment, DEVICE, Pull, PullRow};
 
 use crate::changes::{Changes, counts};
 use crate::glass::{Glass, Material as _};
@@ -31,17 +31,80 @@ impl Workspace {
 
     pub fn show_pull(&mut self, cx: &mut Context<Self>) {
         let Some(changes) = self.changes_here() else { return };
-        changes.pulls = true;
+        (changes.pulls, changes.pull_other) = (true, None);
         changes.confirming = None;
         self.ask_pull(cx);
+        self.command("pulls", json!({}), cx);
         cx.notify();
     }
 
     fn ask_pull(&mut self, cx: &mut Context<Self>) {
-        if let Some(changes) = self.changes_here() {
-            changes.pull_loading = true;
+        let Some(changes) = self.changes_here() else { return };
+        changes.pull_loading = true;
+        let number = changes.pull_other;
+        self.command("pull", json!({"number": number}), cx);
+    }
+
+    /// Looks at another one than that of the branch, or at that again.
+    fn look_at_pull(&mut self, number: Option<u64>, cx: &mut Context<Self>) {
+        let Some(changes) = self.changes_here() else { return };
+        (changes.pull_other, changes.pull, changes.pull_problem, changes.confirming) = (number, None, None, None);
+        self.ask_pull(cx);
+        cx.notify();
+    }
+
+    /// What the user says about it, on GitHub and as themselves.
+    fn review_pull(&mut self, number: u64, verdict: &'static str, cx: &mut Context<Self>) {
+        let Some(changes) = self.changes_here().filter(|changes| !changes.working) else { return };
+        // It is for everyone to see, so once more.
+        if changes.confirming.as_deref() != Some(verdict) {
+            changes.confirming = Some(verdict.into());
+            return cx.notify();
         }
-        self.command("pull", json!({}), cx);
+        (changes.confirming, changes.working) = (None, true);
+        let (text, asked) = (changes.pull_words.read(cx).text().to_owned(), changes.pull_other);
+        self.command("pull_review", json!({"number": number, "asked": asked, "verdict": verdict, "text": text}), cx);
+        cx.notify();
+    }
+
+    /// The other open ones of the project.
+    fn render_pull_rows(&self, theme: Theme, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let changes = self.changes.as_ref()?;
+        let shown = changes.pull.as_ref().map(|pull| pull.number);
+        let rows: Vec<_> = changes.pull_rows.iter().filter(|row| Some(row.number) != shown).collect();
+        if rows.is_empty() {
+            return None;
+        }
+        let says = if rows.len() == 1 { "1 open".to_owned() } else { format!("{} open", rows.len()) };
+        let rows = rows.into_iter().map(|row| {
+            let number = row.number;
+            render_row(row, &theme).on_click(cx.listener(move |this, _, _, cx| this.look_at_pull(Some(number), cx)))
+        });
+        Some(section("Others", says, &theme).children(rows.collect::<Vec<_>>()).into_any_element())
+    }
+
+    fn render_review(&self, pull: &Pull, agent: &str, theme: Theme, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let changes = self.changes.as_ref()?;
+        let sure = |verdict: &str| changes.confirming.as_deref() == Some(verdict);
+        let number = pull.number;
+        let button = |verdict: &'static str, label: &'static str| {
+            let label = if sure(verdict) { "Click again to post it" } else { label };
+            ui::button(verdict, label, &theme)
+                .when(changes.working, |d| d.opacity(0.5))
+                .on_click(cx.listener(move |this, _, _, cx| this.review_pull(number, verdict, cx)))
+        };
+        let buttons = div()
+            .flex()
+            .flex_wrap()
+            .gap(px(6.))
+            .child(button("approve", "Approve"))
+            .child(button("changes", "Ask for changes"))
+            .child(button("comment", "Comment"));
+        let asks = ui::button("pull-review", format!("Have {agent} look at it"), &theme)
+            .on_click(cx.listener(|this, _, _, cx| this.pull_task("review", cx)));
+        let field = ui::field(&changes.pull_words, &theme);
+        let page = section("Your review", String::new(), &theme).gap(px(8.)).child(field).child(buttons);
+        Some(page.child(div().flex().child(asks)).into_any_element())
     }
 
     /// Asks again while it is looked at and something still runs.
@@ -76,6 +139,14 @@ impl Workspace {
         let Some(pull) = &changes.pull else { return self.render_no_pull(theme, cx) };
         let agent = self.transcript.read(cx).replica.current_agent().map_or("the agent", |a| &a.name).to_owned();
         let url = pull.url.clone();
+        // The agent works on another branch, so what is wrong with this one is not for it to fix.
+        let is_own = changes.pull_other.is_none();
+        let back = (!is_own).then(|| {
+            ui::icon_button("pull-back", "back", &theme)
+                .size(px(26.))
+                .tooltip(ui::tip_of("That of this branch"))
+                .on_click(cx.listener(|this, _, _, cx| this.look_at_pull(None, cx)))
+        });
         let (state, color) = match &*pull.state {
             "merged" => ("Merged", theme.accent),
             "closed" => ("Closed", theme.removed),
@@ -91,6 +162,7 @@ impl Workspace {
                     .flex()
                     .items_start()
                     .gap(px(10.))
+                    .children(back)
                     .child(
                         div()
                             .flex_1()
@@ -124,7 +196,7 @@ impl Workspace {
         let checks = (!pull.checks.is_empty()).then(|| {
             let rows = pull.checks.iter().enumerate().map(|(ix, check)| render_check(ix, check, &theme));
             section("Checks", pull.checks_say(), &theme).children(rows.collect::<Vec<_>>()).when(
-                is_open && pull.failed > 0,
+                is_open && is_own && pull.failed > 0,
                 |d| {
                     d.child(
                         div().mt(px(8.)).child(
@@ -143,7 +215,7 @@ impl Workspace {
                 d.child(div().py(px(4.)).text_size(px(12.)).text_color(theme.faint).child(more))
             })
             .children(comments.collect::<Vec<_>>())
-            .when(is_open && !pull.comments.is_empty(), |d| {
+            .when(is_open && is_own && !pull.comments.is_empty(), |d| {
                 d.child(
                     div().mt(px(8.)).child(
                         ui::button("pull-comments", format!("Let {agent} go through them"), &theme)
@@ -153,7 +225,9 @@ impl Workspace {
                 )
             });
         let watches = self.transcript.read(cx).replica.meta.watches_pull;
-        let watch = is_open.then(|| {
+        let review = is_open.then(|| self.render_review(pull, &agent, theme, cx)).flatten();
+        let others = self.render_pull_rows(theme, cx);
+        let watch = (is_open && is_own).then(|| {
             let what = format!("{agent} fixes checks that fail, looks at what your team says, and resolves conflicts");
             let toggle = ui::toggle("pull-watch", watches, &theme).on_click(cx.listener(move |this, _, _, cx| {
                 this.command("pull_watch", json!({"on": !watches}), cx);
@@ -194,7 +268,9 @@ impl Workspace {
                     .child(head)
                     .children(watch)
                     .children(checks)
-                    .child(talk),
+                    .child(talk)
+                    .children(review)
+                    .children(others),
             )
             .children(is_open.then(|| self.render_merge(pull, &agent, theme, cx)))
             .into_any_element()
@@ -203,9 +279,25 @@ impl Workspace {
     fn render_merge(&self, pull: &Pull, agent: &str, theme: Theme, cx: &mut Context<Self>) -> AnyElement {
         let changes = self.changes.as_ref();
         let (working, sure) = changes.map_or((false, false), |c| (c.working, c.confirming.as_deref() == Some("merge")));
-        let number = pull.number;
+        let (number, commit) = (pull.number, pull.commit.clone());
+        let how = changes.map_or("merge", |changes| &*changes.pull_how).to_owned();
+        let asked = changes.and_then(|changes| changes.pull_other);
+        // One after the other with each click, beginning with what the project usually does.
+        let (way, next) = match &*how {
+            "squash" => ("As one commit", "rebase"),
+            "rebase" => ("Commit by commit", "merge"),
+            _ => ("With a merge commit", "squash"),
+        };
+        let way = ui::button("pull-how", way, &theme).tooltip(ui::tip_of("How it is merged")).on_click(cx.listener(
+            move |this, _, _, cx| {
+                if let Some(changes) = this.changes_here() {
+                    (changes.pull_how, changes.confirming) = (next.to_owned(), None);
+                }
+                cx.notify();
+            },
+        ));
         let label = match (working, sure) {
-            (true, _) => "Merging…".to_owned(),
+            (true, _) => "Working…".to_owned(),
             (_, true) => format!("Click again to merge into {}", pull.base),
             _ => format!("Merge into {}", pull.base),
         };
@@ -218,7 +310,8 @@ impl Workspace {
                     return cx.notify();
                 }
                 (changes.confirming, changes.working) = (None, true);
-                this.command("pull_merge", json!({"number": number}), cx);
+                let merge = json!({"number": number, "asked": asked, "how": how, "commit": commit});
+                this.command("pull_merge", merge, cx);
                 cx.notify();
             }))
         });
@@ -234,7 +327,8 @@ impl Workspace {
             .text_size(px(12.5))
             .text_color(theme.muted)
             .child(div().flex_1().min_w_0().truncate().children(pull.blocks.clone()))
-            .when(pull.conflicts, |d| {
+            .when(can, |d| d.child(way))
+            .when(pull.conflicts && asked.is_none(), |d| {
                 d.child(
                     ui::button("pull-conflicts", format!("Let {agent} resolve it"), &theme)
                         .on_click(cx.listener(|this, _, _, cx| this.pull_task("conflicts", cx))),
@@ -258,7 +352,8 @@ impl Workspace {
             None => ("No pull request yet", "Commit and push this branch, and create one below".to_owned()),
         };
         let can = changes.pull_problem.is_none() && changes.can_propose();
-        middle
+        let others = self.render_pull_rows(theme, cx);
+        let middle = middle
             .child(div().font_weight(FontWeight::MEDIUM).text_color(theme.soft).child(title))
             .child(div().text_size(px(12.5)).text_color(theme.faint).child(detail))
             .when(can, |d| {
@@ -268,8 +363,10 @@ impl Workspace {
                             .on_click(cx.listener(|this, _, _, cx| this.pull_request(cx))),
                     ),
                 )
-            })
-            .into_any_element()
+            });
+        let Some(others) = others else { return middle.into_any_element() };
+        let page = div().id("no-pull").flex_1().min_h_0().overflow_y_scroll().flex().flex_col();
+        page.child(middle.flex_none().py(px(28.))).child(div().px(px(16.)).pb(px(16.)).child(others)).into_any_element()
     }
 }
 
@@ -282,6 +379,47 @@ fn section(title: &'static str, says: String, theme: &Theme) -> gpui::Div {
         .child(div().font_weight(FontWeight::MEDIUM).text_color(theme.text).child(title))
         .child(div().text_size(px(12.)).text_color(theme.muted).child(says));
     div().flex().flex_col().child(head)
+}
+
+fn render_row(row: &PullRow, theme: &Theme) -> gpui::Stateful<gpui::Div> {
+    let hover = theme.hover;
+    let review = match &*row.review {
+        "approved" => "approved",
+        "changes" => "changes asked for",
+        _ if row.draft => "draft",
+        _ => "",
+    };
+    let about =
+        [format!("#{} by {}", row.number, row.by), review.to_owned()].into_iter().filter(|part| !part.is_empty());
+    let checks = (!row.checks.is_empty()).then(|| mark(&row.checks, theme));
+    div()
+        .id(("pull-row", row.number as usize))
+        .mx(px(-8.))
+        .px(px(8.))
+        .py(px(5.))
+        .flex()
+        .items_center()
+        .gap(px(9.))
+        .rounded(px(7.))
+        .cursor_pointer()
+        .hover(move |s| s.bg(hover))
+        .child(div().w(px(20.)).flex_none().flex().justify_center().children(checks))
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .child(div().truncate().text_size(px(13.)).text_color(theme.text).child(row.title.clone()))
+                .child(
+                    div()
+                        .truncate()
+                        .text_size(px(12.))
+                        .text_color(theme.faint)
+                        .child(about.collect::<Vec<_>>().join(" · ")),
+                ),
+        )
+        .children(row.at.map(|at| {
+            div().flex_none().text_size(px(12.)).text_color(theme.faint).child(crate::sidebar::ago(at as f64))
+        }))
 }
 
 fn render_check(ix: usize, check: &Check, theme: &Theme) -> AnyElement {

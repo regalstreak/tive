@@ -145,7 +145,7 @@ impl State {
         let (hub, sid, cwd) = (self.hub.clone(), sid.to_owned(), session.cwd.clone());
         tokio::task::spawn_blocking(move || {
             // Without a network there is nothing new; the next look is soon.
-            let Ok(pull) = crate::pulls::read(cwd.as_ref()) else { return };
+            let Ok(pull) = crate::pulls::read(cwd.as_ref(), None) else { return };
             let me = crate::pulls::gh(cwd.as_ref(), &["api", "user", "-q", ".login"]).unwrap_or_default();
             hub.send(Msg::PullSeen { sid, pull, me });
         });

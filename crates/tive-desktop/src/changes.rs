@@ -16,7 +16,7 @@ use serde_json::{Value, json};
 use tive_core::diff::{self, Kind, Line};
 use tive_core::highlight::{Token, highlight};
 use tive_core::kind;
-use tive_core::replica::{LineComment as Comment, Pull};
+use tive_core::replica::{LineComment as Comment, Pull, PullRow};
 
 use crate::glass::{Glass, Material as _};
 use crate::history::Past;
@@ -163,6 +163,13 @@ pub struct Changes {
     /// The page about the pull request is shown, rather than files.
     pub pulls: bool,
     pub pull: Option<Pull>,
+    /// One of others that is looked at instead, by its number.
+    pub pull_other: Option<u64>,
+    /// The open ones of the project, and how it usually merges.
+    pub pull_rows: Vec<PullRow>,
+    pub pull_how: String,
+    /// What is said in a review.
+    pub pull_words: Entity<TextInput>,
     /// It was asked for, and has not been told yet.
     pub pull_loading: bool,
     /// Why it cannot be told.
@@ -277,7 +284,12 @@ impl Changes {
 
     /// The keyboard is in the commit message.
     pub fn is_typing(&self, window: &Window, cx: &gpui::App) -> bool {
-        let fields = [Some(&self.message), self.branch.as_ref(), self.writing.as_ref().map(|writing| &writing.field)];
+        let fields = [
+            Some(&self.message),
+            self.branch.as_ref(),
+            self.writing.as_ref().map(|writing| &writing.field),
+            Some(&self.pull_words),
+        ];
         fields.into_iter().flatten().any(|field| gpui::Focusable::focus_handle(field.read(cx), cx).is_focused(window))
     }
 
@@ -338,6 +350,10 @@ impl Workspace {
             working: false,
             pulls: false,
             pull: None,
+            pull_other: None,
+            pull_rows: Vec::new(),
+            pull_how: String::new(),
+            pull_words: cx.new(|cx| TextInput::new("What do you say to it?", "", cx)),
             pull_loading: false,
             pull_problem: None,
             _typed: typed,
@@ -357,6 +373,8 @@ impl Workspace {
             changes.working = false;
             changes.confirming = None;
             (changes.pulls, changes.pull, changes.pull_problem) = (false, None, None);
+            changes.pull_other = None;
+            changes.pull_rows.clear();
             changes.past = None;
             changes.standing = Standing::default();
             changes.open.clear();
@@ -451,8 +469,17 @@ impl Workspace {
                 changes.rebuild();
             }
             Some("git_log" | "commit_files") => return self.past_told(frame, cx),
+            Some("pulls") => {
+                changes.pull_rows = Deserialize::deserialize(&frame["pulls"]).unwrap_or_default();
+                changes.pull_how = frame["how"].as_str().unwrap_or("merge").to_owned();
+            }
+            // Of another one than is looked at by now.
+            Some("pull") if frame["number"].as_u64() != changes.pull_other => {}
             Some("pull") => {
                 (changes.working, changes.pull_loading, changes.pull_problem) = (false, false, None);
+                if frame["note"].is_string() {
+                    changes.pull_words.update(cx, |words, cx| words.set_text("", cx));
+                }
                 changes.pull = serde_json::from_value(frame["pull"].clone()).ok();
                 if let Some(note) = frame["note"].as_str() {
                     self.show_toast(note.to_owned(), cx);

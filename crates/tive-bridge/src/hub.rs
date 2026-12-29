@@ -4936,7 +4936,9 @@ impl State {
 }
 
 /// Commands about git that came after the first ones; see `run_git`.
-const GIT_PARTS: [&str; 10] = [
+const GIT_PARTS: [&str; 12] = [
+    "pulls",
+    "pull_review",
     "stage",
     "git_log",
     "commit_files",
@@ -5030,7 +5032,21 @@ fn run_git(cwd: &Path, sid: &str, kind: &str, command: &Value) -> Result<Value, 
             repo.push()?;
             note = "Pushed".into();
         }
-        "pull" => return Ok(json!({"type": "pull", "pull": crate::pulls::read(repo.root())?})),
+        "pull" => {
+            let number = command["number"].as_u64();
+            let pull = crate::pulls::read(repo.root(), number)?;
+            return Ok(json!({"type": "pull", "pull": pull, "number": number}));
+        }
+        "pulls" => {
+            let all = crate::pulls::list(repo.root())?;
+            return Ok(json!({"type": "pulls", "pulls": all, "how": crate::pulls::usual_way(repo.root())}));
+        }
+        "pull_review" => {
+            let number = command["number"].as_u64().ok_or("which one?")?;
+            crate::pulls::review(repo.root(), number, text_of(command, "verdict"), text_of(command, "text"))?;
+            let pull = crate::pulls::read(repo.root(), Some(number)).unwrap_or_default();
+            return Ok(json!({"type": "pull", "pull": pull, "number": command["asked"], "note": "It is on GitHub"}));
+        }
         "issues" => {
             return Ok(match crate::pulls::issues(repo.root()) {
                 Ok(issues) => json!({"type": "issues", "issues": issues}),
@@ -5038,9 +5054,10 @@ fn run_git(cwd: &Path, sid: &str, kind: &str, command: &Value) -> Result<Value, 
             });
         }
         "pull_merge" => {
-            crate::pulls::merge(repo.root(), command["number"].as_u64().ok_or("which one?")?)?;
-            let pull = crate::pulls::read(repo.root()).unwrap_or_default();
-            return Ok(json!({"type": "pull", "pull": pull, "note": "Merged"}));
+            let number = command["number"].as_u64().ok_or("which one?")?;
+            crate::pulls::merge(repo.root(), number, string(command, "how"), string(command, "commit"))?;
+            let pull = crate::pulls::read(repo.root(), Some(number)).unwrap_or_default();
+            return Ok(json!({"type": "pull", "pull": pull, "number": command["asked"], "note": "Merged"}));
         }
         "pull_request" => {
             repo.push()?;

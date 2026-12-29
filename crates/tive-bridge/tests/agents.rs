@@ -830,7 +830,7 @@ fn a_prompt_said_in_another_way_leads_to_what_came_of_the_first() {
 #[cfg(unix)]
 fn a_pull_request_is_read_handed_to_the_agent_and_merged() {
     use std::os::unix::fs::PermissionsExt as _;
-    let bridge = {
+    let (bridge, gh) = {
         let folder = std::env::temp_dir().join(format!("tive-gh-{}", uuid::Uuid::new_v4().simple()));
         std::fs::create_dir_all(&folder).unwrap();
         let gh = folder.join("gh");
@@ -840,7 +840,7 @@ case "$1 $2" in
 "pr view") [ -f "$0.merged" ] && state=MERGED || state=OPEN
   cat <<END
 {"number":7,"title":"A login page","url":"https://github.com/o/r/pull/7","state":"$state","isDraft":false,"baseRefName":"main",
-"headRefName":"login","additions":12,"deletions":3,"changedFiles":2,"mergeable":"MERGEABLE","mergeStateStatus":"BLOCKED",
+"headRefName":"login","headRefOid":"abc1234","author":{"login":"me"},"additions":12,"deletions":3,"changedFiles":2,"mergeable":"MERGEABLE","mergeStateStatus":"BLOCKED",
 "reviewDecision":"CHANGES_REQUESTED","comments":[{"author":{"login":"ann"},"body":"Nice!","createdAt":"2026-12-01T10:00:00Z"}],
 "reviews":[{"author":{"login":"bob"},"body":"","submittedAt":"2026-12-01T11:00:00Z"}],
 "statusCheckRollup":[{"name":"lint","conclusion":"SUCCESS"},{"name":"test","workflowName":"CI","conclusion":"FAILURE","detailsUrl":"https://ci/1"}]}
@@ -849,12 +849,15 @@ END
 "api "*) echo '[{"user":{"login":"bob"},"body":"This leaks","path":"src/a.rs","line":4,"created_at":"2026-12-01T11:00:00Z"}]' ;;
 "issue list") echo '[{"number":3,"title":"Slow","author":{"login":"eve"},"labels":[],"url":"https://g/3","updatedAt":"2026-12-01T10:00:00Z","body":"Very"},{"number":4,"title":"It crashes","author":{"login":"ann"},"labels":[{"name":"bug"}],"url":"https://g/4","updatedAt":"2026-12-02T10:00:00Z","body":""}]' ;;
 "repo view") echo SQUASH ;;
+"pr list") echo '[{"number":7,"title":"A login page","author":{"login":"me"},"headRefName":"login","updatedAt":"2026-12-01T10:00:00Z","statusCheckRollup":[{"name":"x","conclusion":"FAILURE"}]},{"number":9,"title":"Dark mode","author":{"login":"eve"},"headRefName":"dark","isDraft":true,"updatedAt":"2026-12-03T10:00:00Z","reviewDecision":"APPROVED","statusCheckRollup":[]}]' ;;
+"pr review") printf '%s|' "$@" > "$0.review" ;;
 "pr merge") echo "$@" > "$0.merged" ;;
 esac
 "#;
         std::fs::write(&gh, script).unwrap();
         std::fs::set_permissions(&gh, std::fs::Permissions::from_mode(0o755)).unwrap();
-        Bridge::start_with_acp(&[("TIVE_GH_BIN", gh.to_str().unwrap()), ("TIVE_WATCH_MS", "200")])
+        let bridge = Bridge::start_with_acp(&[("TIVE_GH_BIN", gh.to_str().unwrap()), ("TIVE_WATCH_MS", "200")]);
+        (bridge, gh)
     };
     let project = bridge.project("a");
     assert!(std::process::Command::new("git").arg("-C").arg(&project).args(["init", "-q"]).status().unwrap().success());
@@ -893,7 +896,23 @@ esac
     let about = asked.iter().filter(|text| text.starts_with("These checks of pull request #7 fail")).count();
     assert_eq!(about, 1, "{asked:?}");
 
-    let merged = back(&mut app, json!({"type": "pull_merge", "sid": sid, "number": 7}), "pull");
+    let pulls = back(&mut app, json!({"type": "pulls", "sid": sid}), "pulls");
+    let row = |at: usize, key: &str| pulls["pulls"][at][key].clone();
+    assert_eq!((row(0, "number"), row(0, "review"), row(1, "checks")), (json!(9), json!("approved"), json!("failed")));
+    assert_eq!(pulls["how"], "squash");
+    let wrote = |what: &str| std::fs::read_to_string(gh.with_extension(what)).unwrap();
+    // In the words of the user, none of which is taken for an option.
+    let mut say =
+        json!({"type": "pull_review", "sid": sid, "number": 9, "asked": 9, "verdict": "changes", "text": "--approve"});
+    assert_eq!(back(&mut app, say.clone(), "pull")["number"], 9);
+    assert_eq!(wrote("review"), "pr|review|9|--request-changes|--body=--approve|");
+    say["text"] = " ".into();
+    assert!(text(&back(&mut app, say, "error"), "message").contains("say what should change"));
+    let wrong = json!({"type": "pull_merge", "sid": sid, "number": 7, "commit": "--admin"});
+    assert!(text(&back(&mut app, wrong, "error"), "message").contains("no commit"));
+    let merge = json!({"type": "pull_merge", "sid": sid, "number": 7, "how": "rebase", "commit": pull["commit"]});
+    let merged = back(&mut app, merge, "pull");
+    assert_eq!(wrote("merged").trim(), "pr merge 7 --rebase --match-head-commit abc1234", "only what was looked at");
     assert_eq!((&merged["note"], &merged["pull"]["state"]), (&json!("Merged"), &json!("merged")));
 }
 

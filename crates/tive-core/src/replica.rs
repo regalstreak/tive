@@ -448,6 +448,24 @@ pub struct Pull {
     /// Why it cannot be merged.
     pub blocks: Option<String>,
     pub conflicts: bool,
+    pub by: String,
+    /// The last commit in it, as it was looked at.
+    pub commit: String,
+}
+
+/// An open pull request of the project, in a list.
+#[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq)]
+#[serde(default)]
+pub struct PullRow {
+    pub number: u64,
+    pub title: String,
+    pub by: String,
+    pub head: String,
+    pub draft: bool,
+    /// `failed`, `running`, `passed`, or nothing.
+    pub checks: String,
+    pub review: String,
+    pub at: Option<i64>,
 }
 
 #[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq)]
@@ -2093,7 +2111,7 @@ impl Replica {
             }],
             "matches" if ours => vec![Change::Matches { query: parse(&frame["query"]), at: parse(&frame["at"]) }],
             "files" if ours => vec![Change::Files { query: parse(&frame["query"]), files: parse(&frame["files"]) }],
-            "changes" | "diff" | "pull_request" | "pull" | "merged" | "git_log" | "commit_files" if ours => {
+            "changes" | "diff" | "pull_request" | "pull" | "pulls" | "merged" | "git_log" | "commit_files" if ours => {
                 vec![Change::Git(frame)]
             }
             "agent_registry" => vec![Change::Registry(parse(&frame["agents"]), parse(&frame["problem"]))],
@@ -2109,6 +2127,7 @@ impl Replica {
                             | "push"
                             | "pull_request"
                             | "pull"
+                            | "pull_review"
                             | "pull_merge"
                             | "undo_turn"
                             | "merge"
