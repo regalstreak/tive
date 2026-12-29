@@ -855,6 +855,11 @@ impl Layout {
         }
     }
 
+    /// The same for any of the tabs, only to look at.
+    pub fn places_of(&self, at: usize, room: Rect) -> Vec<Placed> {
+        self.tabs.get(at).map(|tab| tab.places(room).0).unwrap_or_default()
+    }
+
     /// Everything that shows, from the back to the front, and what can be dragged.
     pub fn places(&self, room: Rect) -> (Vec<Placed>, Vec<Edge>) {
         self.tab().places(room)
@@ -912,10 +917,20 @@ impl Layout {
         if twice {
             return Self::default();
         }
-        for tab in &mut self.tabs {
+        // One that someone just opened is empty, and stays. One that lost all it had goes.
+        let mut kept = Vec::with_capacity(self.tabs.len());
+        let mut active = 0;
+        for (at, mut tab) in std::mem::take(&mut self.tabs).into_iter().enumerate() {
+            let was_empty = tab.is_empty();
             tab.mend(&exists);
+            if was_empty || !tab.is_empty() {
+                kept.push(tab);
+            }
+            if at == self.active {
+                active = kept.len().saturating_sub(1);
+            }
         }
-        self.tabs.retain(|tab| !tab.is_empty());
+        (self.tabs, self.active) = (kept, active);
         if self.tabs.is_empty() {
             self.tabs.push(Tab::default());
         }
@@ -940,6 +955,17 @@ mod tests {
     use super::*;
 
     const ROOM: Rect = Rect { x: 0., y: 0., w: 1201., h: 801. };
+
+    #[test]
+    fn mending_keeps_a_new_tab_and_the_one_that_is_looked_at() {
+        let mut layout = of(&[("gone", Spot::Edge(Side::Left))]);
+        layout.add_tab("");
+        layout.place("here", &Spot::Edge(Side::Left));
+        layout.add_tab("");
+        let mended = layout.mended(|block| block != "gone");
+        assert_eq!((mended.tabs().len(), mended.active()), (2, 1));
+        assert!(mended.tab().is_empty() && mended.tabs()[0].has("here"));
+    }
 
     fn of(spots: &[(&str, Spot)]) -> Layout {
         let mut layout = Layout::default();

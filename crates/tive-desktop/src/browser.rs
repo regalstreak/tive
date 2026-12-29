@@ -765,6 +765,16 @@ impl Workspace {
         browser.all().map(one).collect::<Vec<_>>().join("; ")
     }
 
+    pub fn stop_glancing(&self) {
+        let pages = self.browser.iter().flat_map(Browser::all).filter_map(|tab| tab.web.as_ref());
+        pages.for_each(|web| web.stop_glancing());
+    }
+
+    /// What a page looked like last, which is asked for if nobody has yet.
+    pub fn still_of(&self, key: &str) -> Option<std::sync::Arc<gpui::RenderImage>> {
+        self.browser.as_ref()?.by_key(key)?.web.as_ref()?.glance()
+    }
+
     pub fn page_name(&self, key: &str) -> String {
         let tab = self.browser.as_ref().and_then(|browser| browser.by_key(key));
         tab.map_or_else(|| "Page".into(), Tab::name)

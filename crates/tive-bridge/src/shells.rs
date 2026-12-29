@@ -1017,6 +1017,14 @@ impl Shells {
     }
 
     /// The last app to say so decides; there is only one size.
+    /// How large one is, for someone who does not change that.
+    pub fn size_for(&self, id: &str, conn: u64) -> Outgoing {
+        let size = self.all.get(id).map(|shell| shell.size);
+        let frame = size
+            .map(|size| json!({"type": "terminal_size", "terminal": id, "columns": size.columns, "lines": size.lines}));
+        frame.map(|frame| (conn, frame)).into_iter().collect()
+    }
+
     pub fn resize(&mut self, id: &str, command: &Value) -> Outgoing {
         let mut size = size(command);
         let Some(shell) = self.all.get_mut(id) else { return Vec::new() };

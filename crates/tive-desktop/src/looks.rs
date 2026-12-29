@@ -360,12 +360,41 @@ impl Workspace {
                 toggle("heads-hide", prefs.block_heads_hide, |p| p.block_heads_hide = !p.block_heads_hide),
             ),
         ];
+        let sides = [("Top", "top"), ("Bottom", "bottom"), ("Left", "left"), ("Right", "right")];
+        let bars = [
+            row(
+                "Tabs of a project",
+                "Where they are, once there are several",
+                choices("tabs-at", &sides, one_of(&sides, &prefs.tabs_at), theme, |v, p| p.tabs_at = v.to_owned())
+                    .into_any_element(),
+            ),
+            row(
+                "Hide the tabs",
+                "They come while the mouse is at that edge",
+                toggle("tabs-hide", prefs.tabs_hide, |p| p.tabs_hide = !p.tabs_hide),
+            ),
+            row(
+                "List of chats",
+                "It can also be a block among others: “List of chats as a block”",
+                choices("sidebar-right", &[("Left", false), ("Right", true)], prefs.sidebar_right, theme, |v, p| {
+                    p.sidebar_right = v;
+                })
+                .into_any_element(),
+            ),
+            row(
+                "Bring it when it is hidden",
+                "While the mouse is at its edge",
+                toggle("sidebar-peeks", prefs.sidebar_peeks, |p| p.sidebar_peeks = !p.sidebar_peeks),
+            ),
+        ];
         let making = self.making.as_ref().map(|making| self.render_making(making, theme, cx));
         ui::page("Looks", &theme)
             .child(ui::card(first, &theme))
             .child(div().h(px(14.)))
             .child(ui::card(colors, &theme))
             .children(making.map(|making| div().pt(px(14.)).child(making)))
+            .child(div().h(px(14.)))
+            .child(ui::card(bars, &theme))
             .child(div().h(px(14.)))
             .child(ui::card(blocks, &theme))
             .children((glass.is_some() || icon.is_some()).then(|| {

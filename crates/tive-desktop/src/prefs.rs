@@ -90,6 +90,16 @@ pub struct Prefs {
     pub block_dim: f32,
     /// The head of a block only shows while the mouse is there.
     pub block_heads_hide: bool,
+    /// Where the tabs of a project are: `top`, `bottom`, `left` or `right`.
+    pub tabs_at: String,
+    /// They only show while the mouse is at that edge.
+    pub tabs_hide: bool,
+    /// The list of chats is at the right.
+    pub sidebar_right: bool,
+    /// Hidden, it comes while the mouse is at its edge.
+    pub sidebar_peeks: bool,
+    /// Before something ends that still works.
+    pub asks_to_close: bool,
     /// Of the app, in the Dock: `usual`, `light` or `colour`.
     pub app_icon: String,
     /// What is selected in it is copied at once.
@@ -163,6 +173,11 @@ impl Default for Prefs {
             block_gap: 0.,
             block_dim: 0.,
             block_heads_hide: false,
+            tabs_at: "top".into(),
+            tabs_hide: false,
+            sidebar_right: false,
+            sidebar_peeks: true,
+            asks_to_close: true,
             app_icon: "usual".into(),
             terminal_selects: false,
             terminal_alt: !cfg!(target_os = "macos"),

@@ -56,6 +56,9 @@ actions!(
         ChooseFolder,
         ShowIssues,
         CopyMode,
+        SeeAllTabs,
+        FullScreen,
+        ListAsBlock,
         ClearTerminal,
         CopyColored,
         ResetTerminal,
@@ -185,6 +188,9 @@ shortcuts! {
     "terminal-larger", "Larger text in the terminal", "", None, LargerText;
     "terminal-smaller", "Smaller text in the terminal", "", None, SmallerText;
     "terminal-usual", "Usual text size in the terminal", "", None, UsualText;
+    "overview", "See all tabs at once", "cmd-shift-\\", None, SeeAllTabs;
+    "full-screen", "Full screen", "ctrl-cmd-f", None, FullScreen;
+    "list-block", "List of chats as a block", "", None, ListAsBlock;
     "issues", "Work on an issue", "", Some("issues"), ShowIssues;
     "attach", "Attach files", "cmd-u", None, AttachFiles;
     "computer", "Switch computer", "", Some("computer"), ChooseComputer;
@@ -357,6 +363,8 @@ impl Shortcut {
             "sidebar" => "sidebar",
             "schedules" => "clock",
             "settings" => "settings",
+            "overview" | "full-screen" => "grow",
+            "list-block" => "sidebar",
             _ => "command",
         }
     }
@@ -525,6 +533,8 @@ pub fn apply(cx: &mut App) {
         Menu::new("View").items([
             MenuItem::action("Show or Hide Sidebar", ToggleSidebar),
             MenuItem::action("Show or Hide Side Panel", TogglePanel),
+            MenuItem::action("See All Tabs", SeeAllTabs),
+            MenuItem::action("Full Screen", FullScreen),
             MenuItem::separator(),
             MenuItem::action("Changes", ToggleChanges),
             MenuItem::action("Files", ShowFiles),

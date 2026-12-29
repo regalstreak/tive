@@ -448,6 +448,13 @@ with the bridge, and are the same on every device. The bridge keeps the last
   that very letter, but for signs that draw something. A program that fills the terminal has its colour up to the edge.
   Movement and contrast follow the system as well (`mac::wants_stillness`). Room between blocks is taken from each of them in
   `Blocks::arrange`, so the layout itself knows nothing of it.
+- **All tabs at once** (`overview.rs`, ⇧⌘\ or a pinch): each tab small, as it is right now. The terminals are the real ones, drawn with
+  a `zoom`, and `glanced_at` keeps them from telling the bridge a size: `terminal_view` without `columns` only looks. Nothing else is
+  drawn meanwhile, so none has two sizes. Pages show a picture, chats their last words. The card of a tab is there as well.
+- **The hand anywhere in the window** (`Workspace::listen_to_hand`): the background of the window takes the mouse from what is below it, and
+  the window itself is that, so moves, pinches and swipes are listened to from a canvas, before anyone else.
+- **Bars** (`Workspace::bar`, `mind_edges`): the tabs can be at any side, and hide until the mouse is at that edge, as the list of chats does.
+  The list is also a block, `chats` in the layout; then nothing is beside the page.
 - **From command to command.** Where a shell says that output begins (`OSC 133;C`, as fish does by itself), the core marks the line
   above in the grid, so the mark moves and folds with it. `go_to_command` scrolls there: ⌘↑ and ⌘↓.
 - **Where a shell is** (`at` in `terminals`, from `OSC 7`), if that is not where it began. The tab is called so, and a terminal opened

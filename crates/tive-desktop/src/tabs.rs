@@ -6,7 +6,7 @@ use std::time::{Duration, Instant};
 
 use gpui::{AnimationExt as _, Context, MouseButton, Render, Window, div, prelude::*, px};
 use serde_json::{Value, json};
-use tive_core::layout::{Layout, Side, Spot};
+use tive_core::layout::{Layout, Rect, Side, Spot};
 
 use crate::blocks::Block;
 use crate::glass::Material as _;
@@ -21,7 +21,18 @@ use crate::workspace::{Page, Workspace};
 
 /// The strip with the tabs, which is only there when there are several.
 pub const BAR: f32 = 38.;
+/// The same where they are below each other.
+const COLUMN: f32 = 176.;
+/// So close to an edge, the mouse brings what hides there.
+const NEAR: f32 = 4.;
 const MOST_UNDO: usize = 20;
+
+/// What came because the mouse is at its edge.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Peek {
+    List,
+    Tabs,
+}
 
 /// The layout of the bridge that this window follows.
 #[derive(Default)]
@@ -402,8 +413,11 @@ impl Workspace {
 
     pub fn render_tabs(&self, beside_buttons: f32, theme: Theme, cx: &mut Context<Self>) -> gpui::AnyElement {
         let layout = &self.blocks.layout;
+        let side = cx.global::<Prefs>().tabs_at.clone();
+        let is_column = matches!(&*side, "left" | "right");
         let tabs = (0..layout.tabs().len()).map(|at| {
             let (title, icon) = self.tab_says(at, cx);
+            let card = self.tab_card(at, cx);
             let mark = match self.tab_stands(at, cx) {
                 Some("working") => Some(ui::working(("tab-works", at), &theme).into_any_element()),
                 Some("waiting") => Some(ui::dot(theme.working).into_any_element()),
@@ -417,6 +431,8 @@ impl Workspace {
             });
             let held = HeldTab { at, title: title.clone() };
             ui::project_tab(("tab-of-project", at), (icon, title), at == layout.active(), mark, close, &theme)
+                .when(is_column, |d| d.w_full().max_w_full())
+                .tooltip(card)
                 .when(is_picked, |d| d.border_1().border_color(theme.accent.opacity(0.7)))
                 .on_mouse_down(
                     MouseButton::Right,
@@ -460,14 +476,21 @@ impl Workspace {
         let tabs: Vec<_> = tabs.collect();
         div()
             .size_full()
-            .pl(px(6. + beside_buttons))
-            .pr(px(6.))
             .flex()
-            .items_center()
             .gap(px(2.))
             .text_size(px(12.5))
-            .border_b_1()
             .border_color(theme.hairline)
+            .map(|d| match is_column {
+                // Below the buttons of the window, if those are here.
+                true => d.flex_col().px(px(6.)).pt(px(if beside_buttons > 0. { 46. } else { 6. })),
+                false => d.items_center().pl(px(6. + beside_buttons)).pr(px(6.)),
+            })
+            .map(|d| match &*side {
+                "bottom" => d.border_t_1(),
+                "left" => d.border_r_1(),
+                "right" => d.border_l_1(),
+                _ => d.border_b_1(),
+            })
             .on_mouse_down(MouseButton::Left, crate::sidebar::drag_window)
             .children(tabs)
             .child(
@@ -795,8 +818,75 @@ impl Workspace {
         cx.notify();
     }
 
-    /// The room above the blocks for the tabs.
-    pub fn bar(&self) -> f32 {
-        if self.page == Page::Chat && self.blocks.layout.tabs().len() > 1 { BAR } else { 0. }
+    /// Where the tabs of the project are in this frame, and what is left for the blocks.
+    pub fn bar(&self, page: Rect, prefs: &Prefs) -> (Option<Rect>, Rect) {
+        if self.page != Page::Chat || self.blocks.layout.tabs().len() < 2 {
+            return (None, page);
+        }
+        let Rect { x, y, w, h } = page;
+        let (bar, rest) = match &*prefs.tabs_at {
+            "bottom" => (Rect::new(x, y + h - BAR, w, BAR), Rect::new(x, y, w, h - BAR)),
+            "left" => (Rect::new(x, y, COLUMN, h), Rect::new(x + COLUMN, y, w - COLUMN, h)),
+            "right" => (Rect::new(x + w - COLUMN, y, COLUMN, h), Rect::new(x, y, w - COLUMN, h)),
+            _ => (Rect::new(x, y, w, BAR), Rect::new(x, y + BAR, w, h - BAR)),
+        };
+        match (prefs.tabs_hide, self.peeks == Some(Peek::Tabs)) {
+            (false, _) => (Some(bar), rest),
+            // Over the blocks, which stay as they are.
+            (true, true) => (Some(bar), page),
+            (true, false) => (None, page),
+        }
+    }
+
+    /// The mouse went to an edge behind which something hides, or away from what came.
+    pub fn mind_edges(&mut self, at: gpui::Point<gpui::Pixels>, window: &Window, cx: &mut Context<Self>) {
+        let prefs = cx.global::<Prefs>();
+        let size = window.viewport_size();
+        let (x, y) = (f32::from(at.x), f32::from(at.y));
+        let (w, h) = (f32::from(size.width), f32::from(size.height));
+        let from_list = if prefs.sidebar_right { w - x } else { x };
+        let from_tabs = match &*prefs.tabs_at {
+            "bottom" => h - y,
+            "left" => x - self.page_at.0,
+            "right" => w - x,
+            _ => y,
+        };
+        let deep = if matches!(&*prefs.tabs_at, "left" | "right") { COLUMN } else { BAR };
+        let hides_list = prefs.sidebar_hidden && prefs.sidebar_peeks && !self.has_list_block();
+        let hides_tabs = prefs.tabs_hide && self.blocks.layout.tabs().len() > 1 && self.overview.is_none();
+        let now = match self.peeks {
+            _ if self.page != Page::Chat => None,
+            Some(Peek::List) if hides_list && from_list < prefs.sidebar_width + 24. => Some(Peek::List),
+            Some(Peek::Tabs) if hides_tabs && from_tabs < deep + 24. => Some(Peek::Tabs),
+            _ if hides_list && from_list < NEAR => Some(Peek::List),
+            // The page begins a little inside of the window.
+            _ if hides_tabs && (0. ..NEAR + 8.).contains(&from_tabs) => Some(Peek::Tabs),
+            _ => None,
+        };
+        if std::mem::replace(&mut self.peeks, now) != now {
+            cx.notify();
+        }
+    }
+
+    /// The list of chats has a place among the blocks of this tab.
+    pub fn has_list_block(&self) -> bool {
+        self.blocks.layout.tab().has(&Block::List.id())
+    }
+
+    pub fn toggle_list_block(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.page = Page::Chat;
+        let id = Block::List.id();
+        if self.has_list_block() {
+            self.blocks.layout.remove(&id);
+            self.leave_empty(cx);
+        } else {
+            let side = if cx.global::<Prefs>().sidebar_right { Side::Right } else { Side::Left };
+            self.blocks.layout.place(&id, &Spot::Edge(side));
+            let share = cx.global::<Prefs>().sidebar_width / self.blocks.room().w.max(1.);
+            self.blocks.layout.give(&id, share.clamp(0.1, 0.5));
+        }
+        self.keep_layout(cx);
+        self.tools_shown(window, cx);
+        cx.notify();
     }
 }

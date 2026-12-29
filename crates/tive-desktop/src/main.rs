@@ -28,6 +28,7 @@ mod looks;
 mod mac;
 mod mic;
 mod motion;
+mod overview;
 mod palette;
 mod panel;
 #[cfg_attr(not(mac), path = "portable_panes.rs")]

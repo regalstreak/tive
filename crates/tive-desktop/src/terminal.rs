@@ -180,6 +180,10 @@ pub struct Terminal {
     /// The field for what is looked for.
     finding: Option<Entity<TextInput>>,
     slides: Rc<RefCell<Slides>>,
+    /// It is only looked at, among others and small, and keeps its size.
+    glanced_at: bool,
+    /// The bridge sends what is in it.
+    is_known: bool,
     /// How many get what is typed here, if it is more than this one.
     together: usize,
 }
@@ -212,6 +216,8 @@ impl Terminal {
             pixels: (0, 0),
             pieces: 0,
             finding: None,
+            glanced_at: false,
+            is_known: false,
             slides: Rc::new(RefCell::new([Glide::calm(0.), Glide::calm(0.)])),
             together: 0,
         }
@@ -377,6 +383,12 @@ impl Terminal {
     fn fit(&mut self, bounds: Bounds<Pixels>, cell: Pixels, cx: &mut Context<Self>) {
         self.origin = bounds.origin;
         self.cell = cell;
+        if self.glanced_at {
+            if !std::mem::replace(&mut self.is_known, true) {
+                cx.emit(Say(json!({"type": "terminal_view", "terminal": self.id})));
+            }
+            return;
+        }
         // It has the size it will have, however small it is drawn.
         if self.zoom != 1. && self.room.is_some() {
             return;
@@ -389,6 +401,7 @@ impl Terminal {
         if self.room != Some(room) {
             let kind = if self.room.is_none() { "terminal_view" } else { "terminal_resize" };
             self.room = Some(room);
+            self.is_known = true;
             self.claim(kind, cx);
         }
     }
@@ -1411,6 +1424,20 @@ impl Workspace {
         self.terminals.all.get(id).cloned()
     }
 
+    /// It is drawn small for a while, whether or not it was looked at before.
+    pub fn glance_at_terminal(&mut self, id: &str, zoom: f32, window: &Window, cx: &mut Context<Self>) {
+        self.know_terminal(id, window, cx);
+        if let Some(terminal) = self.terminals.all.get(id) {
+            terminal.update(cx, |terminal, _| (terminal.zoom, terminal.glanced_at) = (zoom, true));
+        }
+    }
+
+    pub fn whole_terminals(&mut self, cx: &mut Context<Self>) {
+        for terminal in self.terminals.all.values() {
+            terminal.update(cx, |terminal, _| (terminal.zoom, terminal.glanced_at) = (1., false));
+        }
+    }
+
     /// It gets the keyboard, now or once it is there.
     pub fn focus_shell(&mut self, id: String) {
         self.terminals.wants_shell = Some(id);
@@ -1668,7 +1695,42 @@ impl Workspace {
         self.choose_terminal(folder, id.to_owned(), cx);
     }
 
-    pub fn end_terminal(&mut self, id: &str, cx: &mut Context<Self>) {
+    /// What would be lost with a terminal: a program that is at work, or serves.
+    fn runs_in(&self, id: &str, cx: &gpui::App) -> Option<String> {
+        let shells = &self.transcript.read(cx).replica.terminals;
+        let shell = shells.iter().find(|shell| shell.id == id)?;
+        let works = shell.says.as_ref().is_some_and(|says| matches!(&*says.stand, "working" | "waiting"));
+        let runs = shell.job.as_ref().is_some_and(|job| !job.has_ended);
+        match () {
+            () if !shell.ports.is_empty() => Some(format!("{} listens on port {}", shell.label(), shell.ports[0])),
+            () if works || runs => Some(format!("{} is still working", shell.label())),
+            () => None,
+        }
+    }
+
+    /// Ends terminals as a person does, who is asked first if something still runs there.
+    pub fn close_terminals(&mut self, ids: Vec<String>, window: &mut Window, cx: &mut Context<Self>) {
+        let busy: Vec<_> = ids.iter().filter_map(|id| self.runs_in(id, cx)).collect();
+        if busy.is_empty() || !cx.global::<Prefs>().asks_to_close {
+            return ids.iter().for_each(|id| self.end_terminal(id, cx));
+        }
+        let detail = format!("{}. It ends if you do not bring it back soon.", busy.join("\n"));
+        let answer = window.prompt(
+            gpui::PromptLevel::Warning,
+            if ids.len() > 1 { "Close these terminals?" } else { "Close this terminal?" },
+            Some(&detail),
+            &["Close", "Cancel"],
+            cx,
+        );
+        cx.spawn(async move |this, cx| {
+            if answer.await == Ok(0) {
+                this.update(cx, |this, cx| ids.iter().for_each(|id| this.end_terminal(id, cx))).ok();
+            }
+        })
+        .detach();
+    }
+
+    fn end_terminal(&mut self, id: &str, cx: &mut Context<Self>) {
         self.remember_closed(self.blocks.kept(self.active), Some(id.to_owned()), cx);
         if self.chosen_terminal(cx).as_deref() == Some(id) {
             let tabs = self.terminal_tabs(cx);
@@ -1684,9 +1746,9 @@ impl Workspace {
         self.request(json!({"type": "terminal_close", "terminal": id, "undo": true}), cx);
     }
 
-    pub fn end_this_terminal(&mut self, window: &Window, cx: &mut Context<Self>) {
+    pub fn end_this_terminal(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(id) = self.shell_in_use(window, cx).or_else(|| self.chosen_terminal(cx)) {
-            self.end_terminal(&id, cx);
+            self.close_terminals(vec![id], window, cx);
         }
     }
 
@@ -1790,9 +1852,9 @@ impl Workspace {
             let says = of_tab.filter_map(|shell| shell.says.as_ref()?.message.clone()).next();
             let renamed = first.clone();
             let name_of_tab = name.clone().unwrap_or_default();
-            let close = cx.listener(move |this: &mut Self, _: &gpui::ClickEvent, _, cx| {
+            let close = cx.listener(move |this: &mut Self, _: &gpui::ClickEvent, window, cx| {
                 cx.stop_propagation();
-                ids.iter().for_each(|id| this.end_terminal(id, cx));
+                this.close_terminals(ids.clone(), window, cx);
             });
             let (folder, key) = (folder.clone(), gpui::ElementId::Name(format!("terminal-{first}").into()));
             let shown = if rang { format!("• {name_of_tab}") } else { name_of_tab.clone() };
@@ -1934,7 +1996,9 @@ impl Workspace {
                 .invisible()
                 .group_hover("pane", |s| s.visible())
                 .tooltip(ui::tip_of("End this terminal"))
-                .on_click(cx.listener(move |this, _, _, cx| this.end_terminal(&closed, cx)));
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    this.close_terminals(vec![closed.clone()], window, cx);
+                }));
             let pane = div()
                 .id(gpui::ElementId::Name(format!("pane-{}", placed.id).into()))
                 .group("pane")

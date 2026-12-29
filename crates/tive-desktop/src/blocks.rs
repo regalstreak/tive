@@ -18,6 +18,8 @@ pub enum Block {
     /// By its column.
     Chat(u64),
     Tool(Tool),
+    /// The list of chats, which is beside the page otherwise.
+    List,
     /// Of a plugin.
     View(String),
     /// A single terminal, taken out of the tool.
@@ -25,6 +27,8 @@ pub enum Block {
     /// A single web page, taken out of the browser.
     Page(String),
 }
+
+const LIST: &str = "chats";
 
 const TOOLS: [(Tool, &str); 5] = [
     (Tool::Changes, "changes"),
@@ -36,6 +40,9 @@ const TOOLS: [(Tool, &str); 5] = [
 
 impl Block {
     pub fn parse(id: &str) -> Option<Self> {
+        if id == LIST {
+            return Some(Self::List);
+        }
         if let Some(column) = id.strip_prefix("chat:") {
             return column.parse().ok().map(Self::Chat);
         }
@@ -54,6 +61,7 @@ impl Block {
     pub fn id(&self) -> String {
         match self {
             Self::Chat(column) => format!("chat:{column}"),
+            Self::List => LIST.to_owned(),
             Self::View(view) => format!("view:{view}"),
             Self::Shell(shell) => format!("terminal:{shell}"),
             Self::Page(page) => format!("page:{page}"),
@@ -383,8 +391,8 @@ impl Blocks {
     pub fn restore(&mut self, kept: Option<Layout>, chat: u64) {
         // Views that are gone go once it is known which there are.
         let known = |id: &str| {
-            use Block::{Chat, Page, Shell, Tool, View};
-            matches!(Block::parse(id), Some(Chat(0) | Tool(_) | View(_) | Shell(_) | Page(_)))
+            use Block::{Chat, List, Page, Shell, Tool, View};
+            matches!(Block::parse(id), Some(Chat(0) | List | Tool(_) | View(_) | Shell(_) | Page(_)))
         };
         let mut layout = kept.unwrap_or_default().mended(known);
         let id = Block::Chat(chat).id();
@@ -411,6 +419,7 @@ mod tests {
     fn names_lead_back_to_blocks() {
         for block in [
             Block::Chat(7),
+            Block::List,
             Block::Tool(Tool::Terminal),
             Block::View("v-1".into()),
             Block::Shell("t".into()),

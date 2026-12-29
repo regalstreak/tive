@@ -230,7 +230,7 @@ impl Workspace {
             return self.close_view(&view, window, cx);
         }
         if let Some(Block::Shell(shell)) = Block::parse(id) {
-            return self.end_terminal(&shell, cx);
+            return self.close_terminals(vec![shell], window, cx);
         }
         if let Some(Block::Page(page)) = Block::parse(id) {
             return self.close_page_block(&page, window, cx);
@@ -253,6 +253,7 @@ impl Workspace {
                 (name.to_owned(), icon)
             }
             Some(Block::Chat(column)) => (self.title_of(column, cx), "chat"),
+            Some(Block::List) => ("Chats".into(), "sidebar"),
             Some(Block::View(id)) => {
                 let Some(view) = self.view(&id, cx) else { return ("Closed".into(), "puzzle") };
                 (view.title, ui::known_icon(&view.icon))

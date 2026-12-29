@@ -3,7 +3,7 @@
 //!
 //! `TIVE_KEYS` is a list of steps: a keystroke for GPUI (`cmd-k`), a keystroke
 //! through AppKit (`!cmd-k`), `=text_to_put` in the composer, `+/file/to/attach`,
-//! `scroll@x,y,by`, `click@x,y` (or `,twice` or `,right`), `drag@x,y,to_x`, `visit@address`, `link@of_another_computer`, `echo@40` and `draw@40` to measure the terminal and the window, `js@script_for_the_page()`, `tap@x,y` and `type@some_text` by way of the system, `edit@text_of_the_open_file`, `page@/file.png` for a picture of the web page, `wait`, or with the `pictures` feature `shot@/file.png`.
+//! `scroll@x,y,by`, `rest@x,y`, `pinch@x,y,by`, `swipe@x,y,by`, `click@x,y` (or `,twice` or `,right`), `drag@x,y,to_x`, `visit@address`, `link@of_another_computer`, `echo@40` and `draw@40` to measure the terminal and the window, `js@script_for_the_page()`, `tap@x,y` and `type@some_text` by way of the system, `edit@text_of_the_open_file`, `page@/file.png` for a picture of the web page, `wait`, or with the `pictures` feature `shot@/file.png`.
 
 use std::path::PathBuf;
 use std::time::Duration;
@@ -54,6 +54,30 @@ pub fn press_keys(workspace: Entity<Workspace>, window: &Window, cx: &mut App) {
                             ..Default::default()
                         };
                         cx.update(|window, cx| window.dispatch_event(PlatformInput::Scroll(event), cx)).ok();
+                    }
+                    // The mouse without a button, two fingers apart or together, and to the side.
+                    _ if ["rest@", "pinch@", "swipe@"].iter().any(|kind| step.starts_with(kind)) => {
+                        let (kind, at) = step.split_once('@').unwrap_or_default();
+                        let mut at = at.split(',').filter_map(|n| n.parse::<f32>().ok());
+                        let mut next = || at.next().unwrap_or(0.);
+                        let (position, by) = (point(px(next()), px(next())), next());
+                        let phase = gpui::TouchPhase::Started;
+                        let event = match kind {
+                            "rest" => PlatformInput::MouseMove(MouseMoveEvent { position, ..Default::default() }),
+                            "pinch" => PlatformInput::Pinch(gpui::PinchEvent {
+                                position,
+                                delta: by,
+                                modifiers: Default::default(),
+                                phase,
+                            }),
+                            _ => PlatformInput::Scroll(ScrollEvent {
+                                position,
+                                delta: ScrollDelta::Pixels(point(px(by), px(0.))),
+                                touch_phase: phase,
+                                ..Default::default()
+                            }),
+                        };
+                        cx.update(|window, cx| window.dispatch_event(event, cx)).ok();
                     }
                     #[cfg(feature = "pictures")]
                     _ if step.starts_with("shot@") => {

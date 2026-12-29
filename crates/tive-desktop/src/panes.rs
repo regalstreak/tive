@@ -701,6 +701,9 @@ pub struct Web {
     /// Something of ours is over it, and what it looked like when that came.
     is_covered: Cell<bool>,
     still: Rc<RefCell<Option<Arc<gpui::RenderImage>>>>,
+    /// The same for when all tabs are shown, which the page needs not be in sight for.
+    glanced: Rc<RefCell<Option<Arc<gpui::RenderImage>>>>,
+    glances: Cell<bool>,
     /// Where scripts for agents run. Without it here, WebKit forgets what they
     /// left for the next one.
     world: Retained<WKContentWorld>,
@@ -757,6 +760,8 @@ impl Web {
             scale: Cell::new(1.),
             is_covered: Cell::new(false),
             still: Rc::default(),
+            glanced: Rc::default(),
+            glances: Cell::new(false),
             // SAFETY: On the main thread.
             world: unsafe { WKContentWorld::worldWithName(&NSString::from_str("tive"), main_thread()) },
             _opener: opener,
@@ -925,6 +930,25 @@ impl Web {
     pub fn set_visible(&self, visible: bool) {
         // It goes once its picture is there, so that nothing blinks.
         self.pane.set_visible(visible && !(self.is_covered.get() && self.still.borrow().is_some()));
+    }
+
+    /// Its picture, taken now if there is none.
+    pub fn glance(&self) -> Option<Arc<gpui::RenderImage>> {
+        let known = self.glanced.borrow().clone();
+        if self.glances.replace(true) {
+            return known;
+        }
+        let (glanced, wishes) = (self.glanced.clone(), self._opener.ivars().wishes.clone());
+        self.picture(move |png| {
+            glanced.replace(crate::transcript::picture_of(&png, (1200., 1200.)));
+            wishes.unbounded_send(Wish::Draw).ok();
+        });
+        known
+    }
+
+    /// The next look at all tabs wants a new one.
+    pub fn stop_glancing(&self) {
+        self.glances.set(false);
     }
 
     pub fn set_covered(&self, covered: bool) {

@@ -4170,7 +4170,11 @@ impl State {
                 let mut frames = Vec::new();
                 match kind {
                     "terminal_view" => {
-                        frames = self.shells.resize(terminal, &command);
+                        // One that only glances at it leaves it as large as it is.
+                        frames = match command["columns"].is_u64() {
+                            true => self.shells.resize(terminal, &command),
+                            false => self.shells.size_for(terminal, conn),
+                        };
                         frames.extend(self.shells.view(terminal, conn));
                     }
                     "terminal_leave" => self.shells.leave(terminal, conn),

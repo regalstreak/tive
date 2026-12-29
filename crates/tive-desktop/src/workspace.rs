@@ -60,6 +60,9 @@ pub const RADIUS: f32 = 12.;
 /// The line at the top of the page.
 pub const TITLE: f32 = 36.;
 const LONGEST_TITLE: f32 = 340.;
+/// How far fingers go until it counts.
+const PINCH: f32 = 0.3;
+const SWIPE: f32 = 130.;
 /// What the buttons of the window and ours take up when there is no sidebar.
 const BUTTONS: f32 = LIGHTS + 66.;
 /// Below the composer.
@@ -190,6 +193,13 @@ pub struct Workspace {
     pub recording: Option<&'static str>,
     /// Keys of the file that are on until escape.
     pub mode: Option<String>,
+    /// All tabs are shown, small, and which of them would be opened.
+    pub overview: Option<usize>,
+    /// What hides, but shows as long as the mouse is there.
+    pub peeks: Option<crate::tabs::Peek>,
+    /// How far two fingers went apart, or to the side, since they were put down.
+    pinched: f32,
+    swiped: f32,
     /// Only chats that work, or only those that wait.
     pub filter: Option<Mark>,
     pub show_archived: bool,
@@ -313,6 +323,7 @@ impl Workspace {
             }
             this.update(cx, |this, cx| {
                 this.key_of_mode(&event.keystroke, window, cx);
+                this.key_of_overview(&event.keystroke, window, cx);
                 this.record(&event.keystroke, cx);
             })
             .ok();
@@ -385,6 +396,10 @@ impl Workspace {
             removing_phone: None,
             recording: None,
             mode: None,
+            overview: None,
+            peeks: None,
+            pinched: 0.,
+            swiped: 0.,
             filter: None,
             show_archived: false,
             show_later: false,
@@ -1574,13 +1589,98 @@ impl Workspace {
         }
     }
 
+    /// What the hand does anywhere in the window, whatever lies on top there. The background
+    /// takes such events from the elements below it, which the window itself is one of.
+    fn listen_to_hand(cx: &Context<Self>) -> impl IntoElement + use<> {
+        let this = cx.entity().downgrade();
+        let listen = move |_, (), window: &mut Window, _: &mut gpui::App| {
+            let (moves, pinches, swipes) = (this.clone(), this.clone(), this.clone());
+            window.on_mouse_event(move |event: &gpui::MouseMoveEvent, phase, window, cx| {
+                if phase == gpui::DispatchPhase::Capture && event.pressed_button.is_none() {
+                    let heard = |this: &mut Self, cx: &mut Context<Self>| {
+                        this.mind_edges(event.position, window, cx);
+                        this.follow_mouse(event.position, window, cx);
+                    };
+                    moves.update(cx, heard).ok();
+                }
+            });
+            window.on_mouse_event(move |event: &gpui::PinchEvent, phase, window, cx| {
+                if phase == gpui::DispatchPhase::Capture {
+                    pinches.update(cx, |this, cx| this.pinch(event, window, cx)).ok();
+                }
+            });
+            window.on_mouse_event(move |event: &gpui::ScrollEvent, phase, window, cx| {
+                if phase == gpui::DispatchPhase::Capture {
+                    swipes.update(cx, |this, cx| this.swipe(event, window, cx)).ok();
+                }
+            });
+        };
+        gpui::canvas(|_, _, _| (), listen).absolute().size_0()
+    }
+
+    /// Two fingers apart fill the window with the block under them, and together again put it
+    /// back. Together once more, all tabs are shown.
+    fn pinch(&mut self, event: &gpui::PinchEvent, window: &mut Window, cx: &mut Context<Self>) {
+        if event.phase == gpui::TouchPhase::Started {
+            self.pinched = 0.;
+        }
+        // Until they are lifted, one pinch does one thing.
+        if self.page != Page::Chat || !self.pinched.is_finite() {
+            return;
+        }
+        self.pinched += event.delta;
+        if self.pinched.abs() < PINCH {
+            return;
+        }
+        let apart = self.pinched > 0.;
+        self.pinched = f32::NAN;
+        let (x, y) = self.on_page(event.position);
+        let placed = self.blocks.layout.places(self.blocks.room()).0;
+        let under = placed.iter().rev().find(|stack| stack.bounds.has(x, y)).map(|stack| stack.shown().to_owned());
+        match (apart, self.overview, self.blocks.layout.is_zoomed()) {
+            (true, Some(at), _) => self.leave_overview(Some(at), window, cx),
+            (true, None, false) => {
+                if let Some(id) = under.filter(|_| placed.len() > 1) {
+                    self.blocks.layout.toggle_zoom(&id);
+                    self.keep_layout(cx);
+                    self.go_to_block(&id, window, cx);
+                }
+            }
+            (false, None, true) => {
+                self.blocks.layout.unzoom();
+                self.keep_layout(cx);
+                self.tools_shown(window, cx);
+            }
+            (false, None, false) => self.toggle_overview(window, cx),
+            _ => {}
+        }
+        cx.notify();
+    }
+
+    /// Two fingers to the side bring the list of chats, or put it away.
+    fn swipe(&mut self, event: &gpui::ScrollEvent, _: &mut Window, cx: &mut Context<Self>) {
+        let gpui::ScrollDelta::Pixels(delta) = event.delta else { return };
+        let (x, y) = (f32::from(delta.x), f32::from(delta.y));
+        if event.touch_phase == gpui::TouchPhase::Started {
+            self.swiped = 0.;
+        }
+        if !self.swiped.is_finite() || x.abs() < y.abs() * 2. || self.page != Page::Chat || self.overview.is_some() {
+            return;
+        }
+        self.swiped += x;
+        if self.swiped.abs() < SWIPE || self.has_list_block() {
+            return;
+        }
+        let prefs = cx.global::<Prefs>();
+        let shows = (self.swiped > 0.) != prefs.sidebar_right;
+        self.swiped = f32::NAN;
+        if prefs.sidebar_hidden == shows {
+            Prefs::change(cx, |prefs| prefs.sidebar_hidden = !shows);
+        }
+    }
+
     fn with_actions(&self, root: gpui::Div, cx: &mut Context<Self>) -> gpui::Div {
         root.on_action(cx.listener(|this, _: &NewChat, window, cx| this.new_chat(None, window, cx)))
-            .on_mouse_move(cx.listener(|this, event: &gpui::MouseMoveEvent, window, cx| {
-                if event.pressed_button.is_none() {
-                    this.follow_mouse(event.position, window, cx);
-                }
-            }))
             .on_action(cx.listener(|this, _: &SearchChats, window, cx| this.search_chats(window, cx)))
             .on_action(cx.listener(|this, _: &CommandPalette, window, cx| {
                 this.show_palette(Kind::Commands, window, cx);
@@ -1630,6 +1730,9 @@ impl Workspace {
             .on_action(cx.listener(|this, _: &ShowPlugins, window, cx| this.toggle_tool(Tool::Plugins, window, cx)))
             .on_action(cx.listener(|this, _: &TogglePanel, window, cx| this.toggle_panel(window, cx)))
             .on_action(cx.listener(|this, told: &crate::actions::Told, window, cx| this.do_told(told, window, cx)))
+            .on_action(cx.listener(|this, _: &SeeAllTabs, window, cx| this.toggle_overview(window, cx)))
+            .on_action(|_: &FullScreen, window, _| window.toggle_fullscreen())
+            .on_action(cx.listener(|this, _: &ListAsBlock, window, cx| this.toggle_list_block(window, cx)))
             .on_action(cx.listener(|this, _: &SaveFile, _, cx| this.save_file(cx)))
             .on_action(cx.listener(|this, _: &ChooseModel, window, cx| this.show_palette(Kind::Models, window, cx)))
             .on_action(cx.listener(|this, _: &ChooseThinking, window, cx| {
@@ -1707,6 +1810,10 @@ impl Workspace {
                 if this.files.as_ref().and_then(|files| files.editor()).is_some_and(|editor| editor.has_keyboard()) {
                     return this.save_file(cx);
                 }
+                if this.has_list_block() {
+                    return this.toggle_list_block(window, cx);
+                }
+                this.peeks = None;
                 Prefs::change(cx, |prefs| prefs.sidebar_hidden = !prefs.sidebar_hidden);
             }))
             .on_action(cx.listener(|this, _: &OpenSchedules, window, cx| this.show_page(Page::Schedules, window, cx)))
@@ -1732,25 +1839,31 @@ impl Render for Workspace {
         let prefs = cx.global::<Prefs>();
         let (page_through, dims, heads_hide) = (prefs.page_see_through, prefs.block_dim, prefs.block_heads_hide);
         let gap = prefs.block_gap;
+        let at_right = prefs.sidebar_right;
+        let prefs = prefs.clone();
+        let is_list_block = self.page == Page::Chat && self.has_list_block();
+        let peeks_list = self.peeks == Some(crate::tabs::Peek::List);
         let (sidebar_hidden, return_sends) = (prefs.sidebar_hidden, !prefs.send_with_command);
         let viewport = window.viewport_size();
         let sidebar_width = sidebar::fitting(self.resizing.unwrap_or(prefs.sidebar_width), viewport.width);
         // How much of the sidebar shows; 0 or 1 except while it moves.
         // The settings have a list of their own there.
         let settings = self.page == Page::Settings;
-        let shown = self.sidebar_shown.to(if sidebar_hidden && !settings { 0. } else { 1. }, window, cx);
+        let shown =
+            self.sidebar_shown.to(if (sidebar_hidden || is_list_block) && !settings { 0. } else { 1. }, window, cx);
         // The page is a card, with a border, set into the window's frame.
-        let card_left = between(GAP, sidebar_width, shown);
+        let beside_list = between(GAP, sidebar_width, shown);
+        let (card_left, card_right) = if at_right { (GAP, beside_list) } else { (beside_list, GAP) };
         let has_strip = crate::frame::is_ours(window);
         let card_top = if has_strip { crate::frame::ROOM } else { GAP };
         // Without the sidebar, the title makes room for the buttons of the window.
-        let beside_buttons = between(BUTTONS, 0., shown);
+        let beside_buttons = if at_right { LIGHTS + 66. * (1. - shown) } else { between(BUTTONS, 0., shown) };
         let page_left = card_left + 1.;
-        let room = f32::from(viewport.width) - page_left - GAP - 1.;
+        let room = f32::from(viewport.width) - page_left - card_right - 1.;
         self.mind_voice(window, cx);
         let is_chat = self.page == Page::Chat;
-        let bar = self.bar();
-        let whole = Rect::new(0., bar, room, f32::from(viewport.height) - card_top - GAP - 2. - bar);
+        let page_room = Rect::new(0., 0., room, f32::from(viewport.height) - card_top - GAP - 2.);
+        let (bar, whole) = self.bar(page_room, &prefs);
         self.page_at = (page_left, card_top + 1.);
         let drawn = self.blocks.arrange(whole, gap, window, cx);
         let has_cards = is_chat && gap > 0. && drawn.iter().filter(|one| one.stack.layer.is_none()).count() > 1;
@@ -1761,7 +1874,9 @@ impl Render for Workspace {
         let (place, now) = at.map_or((whole, whole), |one| (one.stack.bounds, one.now));
         let has_head = at.is_some_and(|one| one.stack.blocks.len() > 1 || one.stack.layer.is_some());
         let is_held = cx.has_active_drag();
-        let has_composer = at.is_some_and(|one| !one.covered) && !is_held;
+        // What came over the page for a moment would lie below the views of the system.
+        let is_over = self.overview.is_some() || self.peeks.is_some() && (peeks_list || prefs.tabs_at != "top");
+        let has_composer = at.is_some_and(|one| !one.covered) && !is_held && !is_over;
         let column_width = place.w;
         // Its text lines up with the messages above.
         let width = (column_width - 48.).min(COLUMN + 34.);
@@ -1780,7 +1895,7 @@ impl Render for Workspace {
         self.prepare_pages(window, cx);
         // Views of the system are above all of ours, so they make way.
         let covered = self.palette.is_some() || self.row_menu.is_some() || self.icon_panel.is_some() || self.usage_open;
-        let covered = covered || self.tab_menu.is_some() || is_held || !self.ssh_asked.is_empty();
+        let covered = covered || is_over || self.tab_menu.is_some() || is_held || !self.ssh_asked.is_empty();
         // A page can leave its picture there.
         let under = covered;
         let covered = covered || !is_chat;
@@ -1963,7 +2078,16 @@ impl Render for Workspace {
                 }
             };
             let left = px(sidebar_width * (shown - 1.));
-            div().absolute().top_0().bottom_0().left(left).opacity(shown).child(sidebar)
+            let place = div().absolute().top_0().bottom_0().opacity(shown);
+            if at_right { place.right(left) } else { place.left(left) }.child(sidebar)
+        });
+        // Over the page, for as long as the mouse is there.
+        let peeking = (peeks_list && shown == 0. && !is_list_block).then(|| {
+            self.sidebar.update(cx, |sidebar, _| sidebar.fit(sidebar_width, theme));
+            let list = div().w(px(sidebar_width)).h_full().child(self.sidebar.clone());
+            let place = div().absolute().top_0().bottom_0().occlude().bg(theme.frame.alpha(1.)).shadow_xl();
+            let place = if at_right { place.right_0() } else { place.left_0() };
+            place.child(list).with_animation("peek", motion::fade(), |d, t| d.opacity(t))
         });
         let top_bar = (shown < 1. && !settings).then(|| {
             div()
@@ -1983,7 +2107,8 @@ impl Render for Workspace {
         });
         // Of the chats at the top, the one at the right has the button of the panel.
         let chats = drawn.iter().filter(|one| one.stack.shown().starts_with("chat:") && one.stack.layer.is_none());
-        let last = chats.filter(|one| one.stack.bounds.y < bar + gap + 1.).max_by(|a, b| a.now.x.total_cmp(&b.now.x));
+        let last =
+            chats.filter(|one| one.stack.bounds.y < whole.y + gap + 1.).max_by(|a, b| a.now.x.total_cmp(&b.now.x));
         let last = last.map(|one| one.stack.shown().to_owned());
         let is_corner =
             |one: &Drawn| one.stack.layer.is_none() && one.stack.bounds.x < gap + 1. && one.stack.bounds.y < gap + 1.;
@@ -2033,6 +2158,13 @@ impl Render for Workspace {
                 Some(Block::Chat(id)) => {
                     let is_last = last.as_deref() == Some(one.stack.shown());
                     self.render_column(id, has_head, beside, is_last, theme, cx)
+                }
+                Some(Block::List) => {
+                    let width = one.stack.bounds.w;
+                    self.sidebar.update(cx, |sidebar, _| sidebar.fit(width, theme));
+                    let room = StyleRefinement::default().w(px(width)).h_full();
+                    let body = div().flex_1().min_h_0().relative().overflow_hidden().bg(theme.code);
+                    Some(body.child(self.sidebar.clone().cached(room)).into_any_element())
                 }
                 Some(Block::Tool(tool)) => {
                     let body = self.render_tool(tool, one.stack.bounds.w, theme, window, cx);
@@ -2096,16 +2228,23 @@ impl Render for Workspace {
         if is_chat && drawn.is_empty() {
             stacks.push(placed(whole).id("empty").child(self.render_empty_tab(theme, cx)));
         }
-        if bar > 0. {
-            let at = Rect::new(0., 0., room, bar);
-            stacks.push(placed(at).id("tabs-of-project").child(self.render_tabs(beside_buttons, theme, cx)));
+        if let Some(at) = bar {
+            let beside = if at.x == 0. && at.y == 0. { beside_buttons } else { 0. };
+            let tabs = placed(at).id("tabs-of-project").child(self.render_tabs(beside, theme, cx));
+            // Over the blocks if it hides otherwise.
+            stacks.push(tabs.when(prefs.tabs_hide, |d| d.occlude().bg(theme.popover).shadow_xl()));
+        }
+        if is_chat && let Some(all) = self.render_overview(theme, page_room, window, cx) {
+            // Nothing below is drawn, so that no terminal has two sizes at once.
+            stacks.clear();
+            stacks.push(div().id("all-tabs").child(all));
         }
         let frame = if is_chat { self.render_frame(&drawn, theme, cx) } else { Vec::new() };
         let main = div()
             .absolute()
             .left(px(card_left))
             .top(px(card_top))
-            .right(px(GAP))
+            .right(px(card_right))
             .bottom(px(GAP))
             .flex()
             .flex_col()
@@ -2144,6 +2283,8 @@ impl Render for Workspace {
             .children(sidebar)
             .child(main)
             .children(top_bar)
+            .child(Self::listen_to_hand(cx))
+            .children(peeking)
             .children(composer)
             .children(voice)
             .children((shown == 1.).then(|| self.render_edge(sidebar_width, cx)))

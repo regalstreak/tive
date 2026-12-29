@@ -460,6 +460,8 @@ impl Workspace {
             self.filter = None;
         }
         let (rows, height) = self.placed_rows(cx);
+        let in_block = self.has_list_block();
+        let at_right = cx.global::<Prefs>().sidebar_right;
         let searching = !self.search.read(cx).text().trim().is_empty();
         self.listed.update(&rows, searching);
         let replica = &self.transcript.read(cx).replica;
@@ -515,19 +517,20 @@ impl Workspace {
             .flex_col()
             .text_size(px(13.))
             .text_color(theme.text)
-            .child(
+            .children((!in_block).then(|| {
                 div()
                     .flex_none()
                     .h(px(HEADER))
-                    .pl(px(LIGHTS))
+                    .pl(px(if at_right { 10. } else { LIGHTS }))
                     .flex()
                     .items_center()
                     .pr(px(10.))
                     .child(self.render_toggle(theme, cx))
                     .child(div().flex_1().h_full().window_control_area(gpui::WindowControlArea::Drag))
                     .child(self.render_new_chat(theme, cx))
-                    .on_mouse_down(MouseButton::Left, drag_window),
-            )
+                    .on_mouse_down(MouseButton::Left, drag_window)
+            }))
+            .when(in_block, |d| d.pt(px(8.)))
             .child(self.render_search(theme, cx))
             .children(self.render_filters(theme, cx))
             .child(
@@ -604,12 +607,13 @@ impl Workspace {
 
     /// The sidebar's edge, which can be dragged. A double click puts it back.
     pub fn render_edge(&self, width: f32, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let at_right = cx.global::<Prefs>().sidebar_right;
         let handle = div()
             .id("sidebar-edge")
             .absolute()
             .top_0()
             .bottom_0()
-            .left(px(width - 5.))
+            .map(|d| if at_right { d.right(px(width - 5.)) } else { d.left(px(width - 5.)) })
             .w(px(8.))
             .occlude()
             .cursor(CursorStyle::ResizeLeftRight)
@@ -630,9 +634,12 @@ impl Workspace {
         // The pointer runs ahead of the edge, so all of the window listens.
         handle
             .left_0()
+            .right_0()
             .w_full()
-            .on_mouse_move(cx.listener(|this, event: &MouseMoveEvent, window, cx| {
-                this.resizing = Some(fitting(event.position.x.into(), window.viewport_size().width));
+            .on_mouse_move(cx.listener(move |this, event: &MouseMoveEvent, window, cx| {
+                let all = window.viewport_size().width;
+                let width = if at_right { all - event.position.x } else { event.position.x };
+                this.resizing = Some(fitting(width.into(), all));
                 cx.notify();
             }))
             .on_mouse_up(

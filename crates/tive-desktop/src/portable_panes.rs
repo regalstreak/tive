@@ -396,6 +396,13 @@ impl Web {
     }
 
     /// It is a picture anyway, which everything can lie on.
+    /// What it looked like last.
+    pub fn glance(&self) -> Option<Arc<RenderImage>> {
+        self.picture.borrow().clone()
+    }
+
+    pub fn stop_glancing(&self) {}
+
     pub fn set_covered(&self, _: bool) {}
 
     pub fn has_keyboard(&self) -> bool {
