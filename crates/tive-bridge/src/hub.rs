@@ -1507,19 +1507,20 @@ impl State {
             });
             (mtime, row)
         }));
-        // New chats the agent has not written a file for yet.
+        // New chats the agent has not written a file for yet, or only just now: the look at the
+        // folder is a moment behind, and a chat must not be gone from the lists meanwhile.
         let drafts = self.sessions.iter().filter(|(sid, s)| {
             !self.index.contains_key(*sid)
                 && self.chats.get(sid).is_none()
                 && !self.hidden.contains(*sid)
-                && !s.has_file()
+                && (!s.has_file() || !s.messages.all().is_empty())
         });
         rows.extend(drafts.map(|(sid, s)| {
             let (blocked, activity) = s.doing();
             let row = json!({
                 "blocked": blocked, "activity": activity,
                 "sid": sid, "path": null, "name": s.name, "preview": s.preview, "mtime": s.mtime,
-                "cwd": s.cwd, "busy": s.busy, "origin": s.origin, "draft": true, "agent": s.kind.id,
+                "cwd": s.cwd, "busy": s.busy, "origin": s.origin, "draft": !s.has_file(), "agent": s.kind.id,
             });
             (s.mtime, row)
         }));
