@@ -1953,6 +1953,7 @@ impl Workspace {
 impl Render for Workspace {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.note_place(cx);
+        self.follow_everywhere(cx);
         let theme = Theme::new(window.appearance());
         let prefs = cx.global::<Prefs>();
         let (page_through, dims, heads_hide) = (prefs.page_see_through, prefs.block_dim, prefs.block_heads_hide);

@@ -3,9 +3,11 @@
 
 use gpui::{AnyElement, ClickEvent, Context, FontWeight, SharedString, div, prelude::*, px};
 use serde_json::json;
-use tive_core::replica::{SessionRow, roster};
+use tive_core::replica::{SessionRow, roster_of};
 
 use crate::changes::counts;
+use crate::computers::{Computers, own_name};
+use crate::everywhere::Everywhere;
 use crate::glass::{Glass, Material as _};
 use crate::lang::tr;
 use crate::palette::tidy_title;
@@ -20,7 +22,12 @@ const MOST: usize = 60;
 impl Workspace {
     pub fn render_roster(&self, theme: Theme, cx: &mut Context<Self>) -> AnyElement {
         let sessions = self.transcript.read(cx).replica.sessions.clone();
-        let columns = roster(&sessions);
+        // Those of the other computers too, as far as they can be reached without a question.
+        let everywhere = cx.try_global::<Everywhere>();
+        let there: Vec<_> = everywhere.into_iter().flat_map(|all| all.followed(&self.computer)).collect();
+        let there: Vec<_> = there.into_iter().map(|(computer, row)| (computer.clone(), row.clone())).collect();
+        let here = sessions.iter().map(|row| (None, row));
+        let columns = roster_of(here.chain(there.iter().map(|(computer, row)| (Some(computer), row))));
         let is_empty = columns.iter().all(Vec::is_empty);
         let heads = [
             ("Needs you", theme.working, "Nobody waits for you"),
@@ -35,7 +42,7 @@ impl Workspace {
             .map(|(at, (rows, (name, color, nothing)))| {
                 let count = rows.len();
                 let cards: Vec<_> =
-                    rows.into_iter().take(MOST).map(|row| self.render_roster_card(row, at, theme, cx)).collect();
+                    rows.into_iter().take(MOST).map(|(computer, row)| self.render_roster_card(row, computer, at, theme, cx)).collect();
                 let head = div()
                     .flex_none()
                     .h(ui::row(34.))
@@ -99,7 +106,15 @@ impl Workspace {
         .into_any_element()
     }
 
-    fn render_roster_card(&self, row: &SessionRow, column: usize, theme: Theme, cx: &mut Context<Self>) -> AnyElement {
+    /// `there` is the computer it is on, if that is not the one looked at.
+    fn render_roster_card(
+        &self,
+        row: &SessionRow,
+        there: Option<&Option<String>>,
+        column: usize,
+        theme: Theme,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let sid = row.sid.clone();
         let id = |what: &str| SharedString::from(format!("roster {what} {sid}"));
         let when = match row.since {
@@ -108,11 +123,19 @@ impl Workspace {
         };
         // Whoever started it says best what it is for.
         let sessions = &self.transcript.read(cx).replica.sessions;
-        let by = row.by.as_ref().and_then(|by| sessions.iter().find(|one| one.sid == *by));
+        let by = row.by.as_ref().filter(|_| there.is_none()).and_then(|by| sessions.iter().find(|one| one.sid == *by));
         let place = match by {
             Some(by) => format!("for “{}”", tidy_title(by.title())),
             None => project(folder_of(row)).to_owned(),
         };
+        let place = match there {
+            Some(computer) => {
+                let known = cx.global::<Computers>().find(computer.as_deref()).map(|one| one.name.clone());
+                format!("{} · {place}", known.unwrap_or_else(own_name))
+            }
+            None => place,
+        };
+        let there = there.cloned();
         let asked = row.dialog.as_ref().filter(|_| row.blocked);
         let is_command = asked.is_some_and(|dialog| dialog.title.starts_with("Run this"));
         let says = match (column, asked) {
@@ -147,9 +170,14 @@ impl Workspace {
                     true => answer["confirmed"] = (at == 0).into(),
                     false => answer["value"] = option.clone().into(),
                 }
+                let there = there.clone();
                 button(id(&format!("answer {at}")), option, &theme).on_click(cx.listener(move |this, _, _, cx| {
                     cx.stop_propagation();
-                    this.request(answer.clone(), cx);
+                    match &there {
+                        None => this.request(answer.clone(), cx),
+                        Some(computer) if cx.global::<Everywhere>().say(computer, answer.clone()) => {}
+                        Some(_) => this.show_toast("That computer cannot be reached right now".into(), cx),
+                    }
                 }))
             });
             div().pt(px(2.)).flex().flex_wrap().gap(px(6.)).children(buttons.collect::<Vec<_>>())
@@ -184,9 +212,15 @@ impl Workspace {
             })
             .children(answers)
             .child(foot)
-            .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| match event.modifiers().platform {
-                true => this.open_beside(Some(&opens), window, cx),
-                false => this.open(&opens, window, cx),
+            .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
+                if let Some(computer) = &there {
+                    this.look_at_computer(computer.clone(), window, cx);
+                    return this.want(opens.clone());
+                }
+                match event.modifiers().platform {
+                    true => this.open_beside(Some(&opens), window, cx),
+                    false => this.open(&opens, window, cx),
+                }
             }))
             .into_any_element()
     }

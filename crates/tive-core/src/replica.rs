@@ -261,8 +261,13 @@ pub struct Found {
 /// Chats that matter now, whichever project they are of: those that need the user or broke off,
 /// those that work, those that are done and were not read, and those that were put away.
 pub fn roster(rows: &[SessionRow]) -> [Vec<&SessionRow>; 4] {
-    let mut columns: [Vec<&SessionRow>; 4] = Default::default();
-    for row in rows.iter().filter(|row| !row.archived) {
+    roster_of(rows.iter().map(|row| ((), row))).map(|column| column.into_iter().map(|((), row)| row).collect())
+}
+
+/// The same for those of several places, each with where it is.
+pub fn roster_of<'a, T>(rows: impl IntoIterator<Item = (T, &'a SessionRow)>) -> [Vec<(T, &'a SessionRow)>; 4] {
+    let mut columns: [Vec<(T, &SessionRow)>; 4] = Default::default();
+    for (place, row) in rows.into_iter().filter(|(_, row)| !row.archived) {
         let at = match () {
             () if row.blocked => 0,
             () if row.busy => 1,
@@ -270,12 +275,12 @@ pub fn roster(rows: &[SessionRow]) -> [Vec<&SessionRow>; 4] {
             () if row.unread => usize::from(!row.failed) * 2,
             () => continue,
         };
-        columns[at].push(row);
+        columns[at].push((place, row));
     }
     // Whoever waits longest comes first, and what is newest where nobody waits.
-    columns[0].sort_by(|a, b| a.mtime.total_cmp(&b.mtime));
-    columns[1].sort_by_key(|row| std::cmp::Reverse(row.since));
-    columns[2].sort_by(|a, b| b.mtime.total_cmp(&a.mtime));
+    columns[0].sort_by(|(_, a), (_, b)| a.mtime.total_cmp(&b.mtime));
+    columns[1].sort_by_key(|(_, row)| std::cmp::Reverse(row.since));
+    columns[2].sort_by(|(_, a), (_, b)| b.mtime.total_cmp(&a.mtime));
     columns
 }
 

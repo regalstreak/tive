@@ -640,6 +640,9 @@ desktop shows it as a page (⌘⇧I) on which questions are answered in place; `
 its own project only. Phones have it too (`Roster.kt`, `Roster.swift`), with the other computers of the phone in the same
 lists: the core tells `roster`, the ids of each list, so that all apps sort alike, and an answer there goes the way of one
 in a notification, which only counts for the question it was meant for. Rows and `status` carry `since`, `dialog`, `changes` and `outcome` for every chat for this.
+its own project only. Rows and `status` carry `since`, `dialog`, `changes` and `outcome` for every chat for this.
+On the desktop it has those of the other computers too (`everywhere.rs`): while the page is open there is a connection to
+each that can be reached without a question, and answers go over that. When it closes, so do they.
 
 ## 5s. Being heard while an agent writes
 
