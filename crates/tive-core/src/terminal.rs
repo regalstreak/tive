@@ -15,6 +15,7 @@ use base64::prelude::BASE64_STANDARD;
 use serde_json::{Value, json};
 
 use crate::copy_mode::CopyMode;
+use crate::find_in_terminal::Finding;
 use crate::links::{self, Lead};
 
 /// What a shell prints before the output of a command, and what marks the line of that command.
@@ -59,6 +60,9 @@ pub enum Ink {
     Text,
     Canvas,
     Selection,
+    /// A place with what is looked for, and the one of them that is shown.
+    Hit,
+    Shown,
     /// One of the sixteen.
     Named(u8),
     Rgb(u32),
@@ -99,19 +103,28 @@ pub struct Terminal {
     copied: Copied,
     size: Size,
     pub(crate) copy_mode: CopyMode,
+    pub(crate) finding: Finding,
 }
 
 impl Terminal {
     pub fn new(size: Size) -> Self {
         let copied = Copied::default();
         let term = Term::new(Config::default(), &size, copied.clone());
-        Self { term, parser: Processor::new(), copied, size, copy_mode: CopyMode::default() }
+        Self {
+            term,
+            parser: Processor::new(),
+            copied,
+            size,
+            copy_mode: CopyMode::default(),
+            finding: Finding::default(),
+        }
     }
 
     /// Takes a `terminal_output`. Returns what a program put on the clipboard.
     pub fn output(&mut self, frame: &Value) -> Option<String> {
         if frame["reset"] == true {
-            *self = Self::new(self.size);
+            let finding = std::mem::take(&mut self.finding);
+            *self = Self { finding, ..Self::new(self.size) };
         }
         let bytes = BASE64_STANDARD.decode(frame["data"].as_str()?).ok()?;
         self.advance(&bytes);
@@ -128,6 +141,7 @@ impl Terminal {
     /// the command, and is marked in the grid itself, so that it is found however the
     /// lines move or fold later.
     fn advance(&mut self, bytes: &[u8]) {
+        self.finding.is_stale = true;
         let mut rest = bytes;
         while let Some(at) = rest.windows(OUTPUT.len()).position(|part| part == OUTPUT) {
             let (before, after) = rest.split_at(at + OUTPUT.len());
@@ -212,6 +226,7 @@ impl Terminal {
     pub fn resize(&mut self, size: Size) {
         if self.size != size {
             self.size = size;
+            self.finding.is_stale = true;
             self.term.resize(size);
         }
     }
@@ -287,6 +302,15 @@ impl Terminal {
             match screen.runs.last_mut() {
                 Some(run) if wide == 1 && run.goes_on_with(&next) => run.text.push_str(&next.text),
                 _ => screen.runs.push(next),
+            }
+        }
+        // Over other backgrounds, and seen through.
+        for (start, end, is_shown) in self.found_between(Line(-offset), Line(self.size.lines as i32 - 1 - offset)) {
+            for line in start.line.0.max(-offset)..=end.line.0.min(self.size.lines as i32 - 1 - offset) {
+                let from = if line == start.line.0 { start.column.0 } else { 0 };
+                let to = if line == end.line.0 { end.column.0 + 1 } else { self.size.columns };
+                let ink = if is_shown { Ink::Shown } else { Ink::Hit };
+                screen.fills.push(((line + offset) as usize, from..to, ink));
             }
         }
         let cursor = content.cursor;

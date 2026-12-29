@@ -39,7 +39,7 @@ fn size(call: &Value) -> Size {
 /// from `0x1000000` on a color of its own.
 fn number(ink: Ink) -> i64 {
     match ink {
-        Ink::Text | Ink::Selection => -1,
+        Ink::Text | Ink::Selection | Ink::Hit | Ink::Shown => -1,
         Ink::Canvas => -2,
         Ink::Named(index) => index.into(),
         Ink::Rgb(color) => 0x1_000_000 + i64::from(color),

@@ -245,6 +245,14 @@ pub const METHODS: &[Method] = &[
         asks: true,
     },
     Method {
+        name: "terminal_clear",
+        about: "Takes away what a terminal showed, on all devices, but for the line one types in.",
+        params: &[("terminal", "its id"), ("reset", "also the mode that a program left it in")],
+        answer: "terminal_cleared",
+        example: r#"{"terminal": "1a2b3c4d"}"#,
+        asks: false,
+    },
+    Method {
         name: "terminal_close",
         about: "Closes a terminal and ends what runs in it, or puts it away for a minute.",
         params: &[("terminal", "its id"), ("undo", "go on for a minute, so `undo` can bring it back")],

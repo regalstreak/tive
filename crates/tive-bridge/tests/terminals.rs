@@ -379,3 +379,40 @@ fn a_large_paste_arrives_whole() {
     let arrived = std::fs::read_to_string(std::path::Path::new(&project).join("big")).unwrap();
     assert!(arrived == format!("{lines}END\r").replace('\r', "\n"), "{} of {} bytes", arrived.len(), lines.len() + 4);
 }
+
+#[test]
+fn a_terminal_is_cleared_for_all_but_for_the_line_one_types_in() {
+    let bridge = Bridge::start();
+    let project = bridge.project("clear");
+    let mut app = bridge.connect();
+    let (sid, _) = app.new_chat(&project);
+    let from = app.mark();
+    let line = "seq 1 200; printf 'name? '; read a; echo got-$a; printf '\\033[?1049hfull'; read b; sleep 9";
+    app.send(json!({"type": "terminal_new", "sid": sid, "run": line}));
+    let terminal = text(&app.wait_type(from, "terminal_started"), "terminal").to_owned();
+    view(&mut app, &terminal);
+    read_until(&mut app, &terminal, from, "name? ");
+    let text_of = |app: &mut Client| {
+        let from = app.mark();
+        app.send(json!({"type": "terminal_text", "terminal": terminal, "id": "t", "lines": 0}));
+        text(&app.wait_type(from, "terminal_text"), "text").to_owned()
+    };
+    assert!(text_of(&mut app).contains("200\n"));
+    let from = app.mark();
+    app.send(json!({"type": "terminal_clear", "terminal": terminal}));
+    app.wait_type(from, "terminal_cleared");
+    assert_eq!(text_of(&mut app).trim(), "name?");
+    // The app that saw it all gets no more than what is left, and one that comes later only that.
+    assert!(read_until(&mut app, &terminal, from, "name?").contains("\x1b[3J"));
+    let mut later = bridge.connect();
+    view(&mut later, &terminal);
+    assert!(!read_until(&mut later, &terminal, 0, "name?").contains("199"));
+    // It goes on where it was.
+    let from = app.mark();
+    run(&mut app, &terminal, "me");
+    read_until(&mut app, &terminal, from, "full");
+    app.send(json!({"type": "terminal_clear", "terminal": terminal}));
+    assert!(text_of(&mut app).contains("full"), "what has the whole window is left alone");
+    app.send(json!({"type": "terminal_clear", "terminal": terminal, "reset": true}));
+    assert_eq!(text_of(&mut app).trim(), "");
+}

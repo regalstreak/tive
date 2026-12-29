@@ -1041,6 +1041,7 @@ impl Workspace {
             || self.files.as_ref().is_some_and(|files| files.is_typing(window, cx))
             || self.browser.as_ref().is_some_and(|browser| browser.is_typing(window, cx))
             || self.page_in_use(window, cx).is_some()
+            || self.is_finding_in_terminal(window, cx)
             || self.is_typing_in_view(window, cx)
             || self.transcript.read(cx).answer_field().is_some()
     }
@@ -1507,6 +1508,7 @@ impl Workspace {
                 }
             }))
             .on_action(cx.listener(|this, _: &SplitRight, window, cx| this.split_terminal(false, window, cx)))
+            .on_action(cx.listener(|this, _: &keys::TypeInAll, window, cx| this.type_in_all(window, cx)))
             .on_action(cx.listener(|this, _: &SplitDown, window, cx| this.split_terminal(true, window, cx)))
             .on_action(cx.listener(|this, _: &NewTab, window, cx| this.new_tab(window, cx)))
             .on_action(cx.listener(|this, _: &ToggleTerminal, window, cx| this.toggle_terminal(window, cx)))

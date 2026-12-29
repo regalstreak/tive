@@ -55,7 +55,7 @@ impl Showing {
 
 /// What a terminal shows, as it was asked for.
 pub fn render<A: EventListener + Send + 'static>(term: &Term<A>, showing: &Showing) -> String {
-    let rows = runs(term);
+    let rows = runs(term, term.grid().topmost_line(), term.grid().bottommost_line());
     let lines: Vec<Vec<Run>> = match showing.unwrap {
         // Joined again where the terminal broke a long line.
         true => rows.into_iter().fold(Vec::new(), |mut lines: Vec<Vec<Run>>, row| {
@@ -96,10 +96,26 @@ struct Run {
     wraps: bool,
 }
 
-/// All that it shows, line by line.
-fn runs<A: EventListener + Send + 'static>(term: &Term<A>) -> Vec<Vec<Run>> {
+/// The line with the cursor, over all rows it takes, and where in it the cursor is: what a
+/// shell asks with, as a terminal would draw it again.
+pub fn at_cursor<A: EventListener + Send + 'static>(term: &Term<A>) -> String {
+    let (grid, cursor) = (term.grid(), term.grid().cursor.point);
+    let goes_on = |line: Line| grid[line][grid.last_column()].flags.contains(Flags::WRAPLINE);
+    let (mut first, mut last) = (cursor.line, cursor.line);
+    while first.0 > 0 && goes_on(first - 1i32) {
+        first -= 1i32;
+    }
+    while last < grid.bottommost_line() && goes_on(last) {
+        last += 1i32;
+    }
+    let showing = Showing { format: Format::Ansi, ..Showing::default() };
+    let rows: String = runs(term, first, last).iter().map(|row| line_of(row, &showing)).collect();
+    format!("{rows}\x1b[{};{}H", cursor.line.0 - first.0 + 1, cursor.column.0 + 1)
+}
+
+/// What it shows from one line to another, line by line.
+fn runs<A: EventListener + Send + 'static>(term: &Term<A>, first: Line, last: Line) -> Vec<Vec<Run>> {
     let grid = term.grid();
-    let (first, last) = (grid.topmost_line(), grid.bottommost_line());
     let mut all = Vec::with_capacity((last.0 - first.0 + 1).max(0) as usize);
     for at in first.0..=last.0 {
         let row = &grid[Line(at)];

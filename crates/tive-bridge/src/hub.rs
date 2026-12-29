@@ -3952,7 +3952,7 @@ impl State {
             }
             "terminal_view" | "terminal_leave" | "terminal_got" | "terminal_input" | "terminal_resize"
             | "terminal_close" | "terminal_reopen" | "terminal_split" | "terminal_rename" | "terminal_text"
-            | "terminal_type" => {
+            | "terminal_type" | "terminal_clear" => {
                 let terminal = text_of(&command, "terminal");
                 let mut frames = Vec::new();
                 match kind {
@@ -3983,6 +3983,13 @@ impl State {
                             return self.send(conn, &error("there is no such terminal"));
                         };
                         return self.send(conn, &json!({"type": "terminal_text", "id": id, "text": text}));
+                    }
+                    "terminal_clear" => {
+                        let Some(shown) = self.shells.clear(terminal, command["reset"] == true) else {
+                            return self.send(conn, &error("there is no such terminal"));
+                        };
+                        self.send(conn, &json!({"type": "terminal_cleared", "id": id, "terminal": terminal}));
+                        frames = shown;
                     }
                     "terminal_type" => {
                         if !self.shells.write(terminal, text_of(&command, "text").as_bytes()) {

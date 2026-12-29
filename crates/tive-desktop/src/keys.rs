@@ -55,6 +55,9 @@ actions!(
         ChooseFolder,
         ShowIssues,
         CopyMode,
+        ClearTerminal,
+        ResetTerminal,
+        TypeInAll,
         GoAnywhere,
         SaveLayout,
         UseLayout,
@@ -146,7 +149,7 @@ shortcuts! {
     "chat-right", "Go to what is at the right", "alt-cmd-right", None, ChatRight;
     "chat-left", "Go to what is at the left", "alt-cmd-left", None, ChatLeft;
     "search", "Search chats", "cmd-k", Some("resume"), SearchChats;
-    "find", "Find in chat", "cmd-f", Some("find"), FindInChat;
+    "find", "Find in the chat or terminal", "cmd-f", Some("find"), FindInChat;
     "waiting", "Next chat that needs you", "cmd-j", Some("next"), NextWaiting;
     "anywhere", "Go to anything", "cmd-p", Some("go"), GoAnywhere;
     "commands", "All commands", "cmd-shift-p", None, CommandPalette;
@@ -160,6 +163,9 @@ shortcuts! {
     "save-layout", "Save this tab as a layout", "", None, SaveLayout;
     "use-layout", "Open a saved layout", "", None, UseLayout;
     "copy-mode", "Select in the terminal by keyboard", "cmd-shift-c", None, CopyMode;
+    "clear-terminal", "Clear the terminal", "cmd-shift-k", None, ClearTerminal;
+    "reset-terminal", "Reset the terminal", "", None, ResetTerminal;
+    "type-in-all", "Type in all terminals of this tab", "alt-cmd-i", None, TypeInAll;
     "terminal-larger", "Larger text in the terminal", "", None, LargerText;
     "terminal-smaller", "Smaller text in the terminal", "", None, SmallerText;
     "terminal-usual", "Usual text size in the terminal", "", None, UsualText;

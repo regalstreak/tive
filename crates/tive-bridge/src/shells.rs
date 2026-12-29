@@ -12,7 +12,7 @@ use std::time::{Duration, Instant};
 use alacritty_terminal::event::{Event, EventListener};
 use alacritty_terminal::grid::Dimensions;
 use alacritty_terminal::index::{Column, Point};
-use alacritty_terminal::term::{Config, Term};
+use alacritty_terminal::term::{Config, Term, TermMode};
 use alacritty_terminal::vte::ansi::Processor;
 use base64::Engine as _;
 use base64::prelude::BASE64_STANDARD;
@@ -699,6 +699,23 @@ impl Shells {
             shell.next(id, conn, &mut out);
         }
         out
+    }
+
+    /// Takes away what it showed, on all devices, but for the line one types in. With `reset` also
+    /// whatever mode a program left it in. A program that has all of the window draws it itself,
+    /// so that is only taken from it by a reset.
+    pub fn clear(&mut self, id: &str, reset: bool) -> Option<Outgoing> {
+        let shell = self.all.get_mut(id)?;
+        let is_full = shell.term.mode().contains(TermMode::ALT_SCREEN);
+        if is_full && !reset {
+            return Some(Vec::new());
+        }
+        let line = if is_full { String::new() } else { crate::term_text::at_cursor(&shell.term) };
+        let how = if reset { "\x1bc" } else { "\x1b[0m\x1b[2J\x1b[3J\x1b[H" };
+        shell.start += shell.kept.len() as u64;
+        shell.kept.clear();
+        // Apps that saw all of it get this and nothing else; one that is behind starts over.
+        Some(self.show(id, format!("{how}{line}").as_bytes()))
     }
 
     /// Whether what it printed sounds as if something can be reached now.

@@ -124,6 +124,11 @@ pub async fn run(mut bridge: Bridge, mut words: Words, out: &Out) -> anyhow::Res
                 tokio::time::sleep(std::time::Duration::from_millis(250)).await;
             }
         }
+        "clear" => {
+            let reset = words.flag("--reset");
+            bridge.ask("terminal_clear", json!({"terminal": id, "reset": reset})).await?;
+            out.value(&json!({"id": id, "cleared": true}));
+        }
         "close" => {
             let undo = words.flag("--undo");
             bridge.ask("terminal_close", json!({"terminal": id, "undo": undo})).await?;

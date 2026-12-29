@@ -147,6 +147,7 @@ pub const COMMANDS: &[Command] = &[
             "terminal key ID KEY                               enter, tab, escape, up, down, left, right, backspace, ctrl-c, ...",
             "terminal read ID [--lines N | --all]              the last lines (100); --format text|ansi|html, --unwrap, --trim",
             "terminal wait ID TEXT [--seconds N]               until TEXT shows up (30)",
+            "terminal clear ID [--reset]                       takes away what it showed; --reset also the mode it is in",
             "terminal close ID                                 ends what runs in it",
         ],
         example: "tive terminal new",

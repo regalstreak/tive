@@ -360,6 +360,21 @@ tive api terminal_type '{"terminal": "1a2b3c4d", "text": "ls\r"}'
 
 May ask the user first: it acts for them.
 
+## `terminal_clear`
+
+Takes away what a terminal showed, on all devices, but for the line one types in.
+
+| What | Which |
+|---|---|
+| `terminal` | its id |
+| `reset` | also the mode that a program left it in |
+
+Answers: terminal_cleared.
+
+```bash
+tive api terminal_clear '{"terminal": "1a2b3c4d"}'
+```
+
 ## `terminal_close`
 
 Closes a terminal and ends what runs in it, or puts it away for a minute.

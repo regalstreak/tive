@@ -409,6 +409,10 @@ with the bridge, and are the same on every device. The bridge keeps the last
   opens another app are asked about first, in terminals, chats and plugins. The phones do the same in `Ask.kt` and `Ask.swift`.
 - **Copy mode** (`copy_mode.rs` in the core): going through a terminal by keyboard as in vi, to select, search and copy.
   It uses the vi cursor of the engine; `copy_mode_key` takes every key while it is on, and `copy_mode_says` is the line at the foot.
+- **Finding** (`find_in_terminal.rs` in the core): ⌘F in a terminal marks every place, also over lines that were broken.
+- **Clear and reset.** `terminal_clear {terminal, reset?}` drops what was kept and prints the line with the cursor anew, so a shell
+  goes on where it was, on every device. With `reset` a mode that a program left behind goes as well.
+- **Typing in all terminals of a tab** is up to the desktop app: it sends what is typed in one to each (`type_together`).
 - **Undo close.** `terminal_close` with `undo` (what the apps send) takes a terminal out of sight
   and lets it go on for a minute; the app that closed it gets `terminal_closed {terminal, name}`
   and offers `terminal_reopen`, which puts it back in its tab and its split. Without `undo`, as

@@ -24,7 +24,8 @@ use tive_core::terminal::{self, Cursor, Ink, Key, Screen, Size};
 
 use crate::blocks::Block;
 use crate::glass::{Glass, Material as _};
-use crate::keys::{Copy, FocusDown, FocusLeft, FocusRight, FocusUp, Paste};
+use crate::input::{InputEvent, TextInput};
+use crate::keys::{ClearTerminal, Copy, FindInChat, FocusDown, FocusLeft, FocusRight, FocusUp, Paste, ResetTerminal};
 use crate::motion::{Glide, between};
 use crate::palette::Kind;
 use crate::panel::{EDGE, Held, Tool};
@@ -160,6 +161,10 @@ pub struct Terminal {
     blinks: bool,
     /// Pieces of output so far, for measuring.
     pub pieces: usize,
+    /// The field for what is looked for.
+    finding: Option<Entity<TextInput>>,
+    /// How many get what is typed here, if it is more than this one.
+    together: usize,
 }
 
 /// Something for the bridge.
@@ -184,6 +189,8 @@ impl Terminal {
             is_dark: false,
             blinks: false,
             pieces: 0,
+            finding: None,
+            together: 0,
         }
     }
 
@@ -209,6 +216,102 @@ impl Terminal {
 
     fn write(&self, bytes: &[u8], cx: &mut Context<Self>) {
         cx.emit(Say(terminal::input(&self.id, bytes)));
+    }
+
+    /// What is typed, which others may get as well.
+    fn type_in(&self, bytes: &[u8], cx: &mut Context<Self>) {
+        let mut say = terminal::input(&self.id, bytes);
+        say["typed"] = true.into();
+        cx.emit(Say(say));
+    }
+
+    fn paste_in(&self, text: &str, cx: &mut Context<Self>) {
+        let mut say = terminal::input(&self.id, &self.engine.pasted(text));
+        // Another one may want it marked in another way.
+        say["pasted"] = text.into();
+        cx.emit(Say(say));
+    }
+
+    fn is_finding(&self, window: &Window, cx: &App) -> bool {
+        self.finding.as_ref().is_some_and(|field| field.read(cx).focus_handle(cx).is_focused(window))
+    }
+
+    fn has_keyboard(&self, window: &Window, cx: &App) -> bool {
+        self.focus.is_focused(window) || self.is_finding(window, cx)
+    }
+
+    fn show_find(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let field = self.finding.get_or_insert_with(|| {
+            let field = cx.new(|cx| TextInput::new("Find in terminal", "", cx));
+            cx.subscribe_in(&field, window, |this, field, event, window, cx| {
+                match event {
+                    InputEvent::Changed => {
+                        let words = field.read(cx).text().to_owned();
+                        this.engine.find(&words);
+                    }
+                    // It starts at the latest, so that goes on to earlier ones.
+                    InputEvent::Submit | InputEvent::Up => this.engine.step_found(-1),
+                    InputEvent::Down => this.engine.step_found(1),
+                    InputEvent::Cancel => this.close_find(window, cx),
+                    InputEvent::Tab => {}
+                }
+                cx.notify();
+            })
+            .detach();
+            field
+        });
+        window.focus(&field.read(cx).focus_handle(cx), cx);
+        cx.notify();
+    }
+
+    fn close_find(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.finding = None;
+        self.engine.find("");
+        window.focus(&self.focus, cx);
+        cx.notify();
+    }
+
+    fn render_find(&self, theme: Theme, cx: &mut Context<Self>) -> Option<impl IntoElement + use<>> {
+        let field = self.finding.clone()?;
+        let step = |id: &'static str, icon: &'static str, by: isize, cx: &mut Context<Self>| {
+            ui::icon_button(id, icon, &theme).size(px(22.)).on_click(cx.listener(move |this, _, _, cx| {
+                this.engine.step_found(by);
+                cx.notify();
+            }))
+        };
+        let bar =
+            div().absolute().top(px(6.)).right(px(10.)).w(px(270.)).max_w_full().h(px(32.)).pl(px(10.)).pr(px(4.));
+        let bar = bar
+            .flex()
+            .items_center()
+            .gap(px(2.))
+            .occlude()
+            .glass(Glass::Menu, 10., &theme)
+            .text_size(px(12.5))
+            .line_height(px(18.))
+            .text_color(theme.text)
+            .child(ui::icon("search", &theme).size(px(12.)))
+            .child(div().flex_1().min_w_0().px(px(5.)).child(field))
+            .child(
+                div()
+                    .flex_none()
+                    .pr(px(3.))
+                    .text_size(px(11.5))
+                    .text_color(theme.faint)
+                    .child(self.engine.found_says()),
+            )
+            .child(step("found-up", "up", -1, cx))
+            .child(step("found-down", "down", 1, cx))
+            .child(
+                ui::icon_button("found-close", "close", &theme)
+                    .size(px(22.))
+                    .on_click(cx.listener(|this, _, window, cx| this.close_find(window, cx))),
+            );
+        Some(bar)
+    }
+
+    fn clear(&self, reset: bool, cx: &mut Context<Self>) {
+        cx.emit(Say(json!({"type": "terminal_clear", "terminal": self.id, "reset": reset})));
     }
 
     fn fit(&mut self, bounds: Bounds<Pixels>, cell: Pixels, cx: &mut Context<Self>) {
@@ -352,7 +455,7 @@ impl Terminal {
         let lines = text.trim_end_matches(['\r', '\n']).lines().count();
         let runs = !self.engine.marks_pastes() && (lines > 1 || text.ends_with('\n'));
         if !runs && text.len() < A_LOT {
-            return self.write(&self.engine.pasted(&text), cx);
+            return self.paste_in(&text, cx);
         }
         let question = match runs {
             true if lines > 1 => format!("Paste {lines} lines? Each one runs at once"),
@@ -370,7 +473,7 @@ impl Terminal {
         );
         cx.spawn(async move |this, cx| {
             if answer.await == Ok(0) {
-                this.update(cx, |this, cx| this.write(&this.engine.pasted(&text), cx)).ok();
+                this.update(cx, |this, cx| this.paste_in(&text, cx)).ok();
             }
         })
         .detach();
@@ -388,7 +491,7 @@ impl Terminal {
                 false => path.into_owned(),
             });
             let paths = quoted.collect::<Vec<_>>().join(" ");
-            return self.write(&self.engine.pasted(&paths), cx);
+            return self.paste_in(&paths, cx);
         }
         if let Some(text) = item.text().filter(|text| !text.is_empty()) {
             return self.paste_text(text, window, cx);
@@ -450,7 +553,7 @@ impl Terminal {
             }
             self.engine.term.selection = None;
             self.engine.term.scroll_display(Scroll::Bottom);
-            self.write(&bytes, cx);
+            self.type_in(&bytes, cx);
             cx.stop_propagation();
             cx.notify();
         }
@@ -466,6 +569,9 @@ impl Focusable for Terminal {
 impl Render for Terminal {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = Theme::new(window.appearance());
+        if self.finding.is_some() {
+            self.engine.look_again();
+        }
         let mut screen = self.engine.screen();
         self.blink(window, cx);
         if self.is_dark {
@@ -475,7 +581,20 @@ impl Render for Terminal {
         let is_low = screen.cursor.is_some_and(|(line, ..)| line * 2 >= self.engine.size().lines);
         let says = self.engine.is_in_copy_mode().then(|| (self.engine.copy_mode_says(), is_low));
         let (entity, zoom) = (cx.entity(), self.zoom);
-        div()
+        let find = self.render_find(theme, cx);
+        let together = (self.together > 1).then(|| {
+            div()
+                .absolute()
+                .bottom(px(8.))
+                .right(px(10.))
+                .px(px(9.))
+                .py(px(3.))
+                .glass(Glass::Menu, 9., &theme)
+                .text_size(px(12.))
+                .text_color(theme.accent)
+                .child(format!("Typing in {} terminals", self.together))
+        });
+        let screen_of = div()
             .size_full()
             .overflow_hidden()
             .px(px(PADDING * zoom))
@@ -525,7 +644,17 @@ impl Render for Terminal {
                 let hint = hint.text_size(px(12.)).text_color(theme.soft).child(says);
                 // Never on the line that is looked at.
                 if is_low { hint.top(px(6.)) } else { hint.bottom(px(8.)) }
-            }))
+            }));
+        // What is typed into the field is not for the terminal.
+        div()
+            .size_full()
+            .relative()
+            .on_action(cx.listener(|this, _: &FindInChat, window, cx| this.show_find(window, cx)))
+            .on_action(cx.listener(|this, _: &ClearTerminal, _, cx| this.clear(false, cx)))
+            .on_action(cx.listener(|this, _: &ResetTerminal, _, cx| this.clear(true, cx)))
+            .child(screen_of)
+            .children(together)
+            .children(find)
     }
 }
 
@@ -613,6 +742,8 @@ impl Looks {
 fn paint(ink: Ink, theme: &Theme, look: Option<&Look>) -> Hsla {
     if let Some(look) = look {
         let color = match ink {
+            Ink::Hit => return gpui::Hsla::from(rgb(look.ansi[3])).opacity(0.35),
+            Ink::Shown => return gpui::Hsla::from(rgb(look.ansi[3])).opacity(0.6),
             Ink::Text => look.foreground,
             Ink::Canvas => look.background,
             Ink::Selection => look.selection,
@@ -634,6 +765,8 @@ fn paint(ink: Ink, theme: &Theme, look: Option<&Look>) -> Hsla {
         Ink::Text => theme.text,
         Ink::Canvas => theme.canvas,
         Ink::Selection => theme.selection,
+        Ink::Hit => paint(Ink::Named(3), theme, None).opacity(0.3),
+        Ink::Shown => paint(Ink::Named(3), theme, None).opacity(0.55),
         Ink::Named(index) => rgb(if theme.dark { DARK } else { LIGHT }[usize::from(index & 15)]).into(),
         Ink::Rgb(color) => rgb(color).into(),
     }
@@ -673,6 +806,8 @@ pub struct Terminals {
     /// All of the room, as it was drawn.
     room: Rc<Slot<Bounds<Pixels>>>,
     dragging: Option<Edge>,
+    /// What is typed in one of these goes to all of them.
+    together: Vec<String>,
 }
 
 impl Terminals {
@@ -754,6 +889,13 @@ impl Workspace {
         let typing = |(id, t): (&String, &Entity<Terminal>)| gone(id) && t.read(cx).focus.is_focused(window);
         self.terminals.wants_keyboard |= self.terminals.all.iter().any(typing);
         self.terminals.all.retain(|id, _| replica.terminals.iter().any(|shell| shell.id == *id));
+        let here = &self.terminals.all;
+        self.terminals.together.retain(|id| here.contains_key(id));
+        if self.terminals.together.len() == 1 {
+            self.terminals.together.clear();
+        }
+        self.mark_together(cx);
+        let replica = &self.transcript.read(cx).replica;
         // The last one is gone when someone types `exit`.
         let left: Vec<_> = replica.terminals.iter().map(|shell| shell.id.clone()).collect();
         let ended = self.terminals.all.len() < before && self.tool_shells(cx).is_empty();
@@ -847,7 +989,7 @@ impl Workspace {
 
     /// The terminal with the keyboard, if it is a block of its own.
     pub fn shell_in_use(&self, window: &Window, cx: &Context<Self>) -> Option<String> {
-        let has_keys = |id: &&String| self.terminals.all.get(*id).is_some_and(|t| t.read(cx).focus.is_focused(window));
+        let has_keys = |id: &&String| self.terminals.all.get(*id).is_some_and(|t| t.read(cx).has_keyboard(window, cx));
         let blocks = self.blocks.layout.tab().blocks();
         let shells = blocks.iter().filter_map(|id| match Block::parse(id) {
             Some(Block::Shell(shell)) => Some(shell),
@@ -1009,8 +1151,13 @@ impl Workspace {
         self.terminals.all.get(&self.chosen_terminal(cx)?).cloned()
     }
 
+    /// The keyboard is in the search of one.
+    pub fn is_finding_in_terminal(&self, window: &Window, cx: &Context<Self>) -> bool {
+        self.terminals.all.values().any(|terminal| terminal.read(cx).is_finding(window, cx))
+    }
+
     pub fn has_terminal_focus(&self, window: &Window, cx: &Context<Self>) -> bool {
-        let has_keys = |terminal: Entity<Terminal>| terminal.read(cx).focus.is_focused(window);
+        let has_keys = |terminal: Entity<Terminal>| terminal.read(cx).has_keyboard(window, cx);
         self.terminal(cx).is_some_and(has_keys) || self.shell_in_use(window, cx).is_some()
     }
 
@@ -1022,6 +1169,55 @@ impl Workspace {
         self.terminals.choose(folder, id);
         self.terminals.wants_keyboard = true;
         cx.notify();
+    }
+
+    /// All terminals in sight get what is typed in one, until this is done again.
+    pub fn type_in_all(&mut self, window: &Window, cx: &mut Context<Self>) {
+        if !self.terminals.together.is_empty() {
+            self.terminals.together.clear();
+            return self.mark_together(cx);
+        }
+        let mut shells: Vec<_> = match self.shows_terminal() {
+            true => self.terminals.placed.iter().map(|placed| placed.id.clone()).collect(),
+            false => Vec::new(),
+        };
+        shells.extend(self.blocks.layout.tab().blocks().iter().filter_map(|id| match Block::parse(id) {
+            Some(Block::Shell(shell)) => Some(shell),
+            _ => None,
+        }));
+        if shells.len() < 2 {
+            return self.show_toast("There is only one terminal in this tab".into(), cx);
+        }
+        if !self.has_terminal_focus(window, cx) {
+            self.terminals.wants_shell = shells.first().cloned();
+        }
+        self.terminals.together = shells;
+        self.mark_together(cx);
+    }
+
+    fn mark_together(&mut self, cx: &mut Context<Self>) {
+        let together = &self.terminals.together;
+        for (id, terminal) in &self.terminals.all {
+            let count = if together.contains(id) { together.len() } else { 0 };
+            terminal.update(cx, |terminal, _| terminal.together = count);
+        }
+        cx.notify();
+    }
+
+    fn type_together(&mut self, command: &Value, cx: &mut Context<Self>) {
+        let together = &self.terminals.together;
+        let is_typed = command["typed"] == true || command["pasted"].is_string();
+        if !is_typed || !together.iter().any(|id| command["terminal"] == **id) {
+            return;
+        }
+        for id in together.clone().iter().filter(|id| command["terminal"] != ***id) {
+            let mut same = command.clone();
+            same["terminal"] = id.as_str().into();
+            if let Some((text, terminal)) = command["pasted"].as_str().zip(self.terminals.all.get(id)) {
+                same = terminal::input(id, &terminal.read(cx).engine.pasted(text));
+            }
+            self.request_home(same);
+        }
     }
 
     pub fn step_terminal(&mut self, by: isize, cx: &mut Context<Self>) {
@@ -1122,7 +1318,10 @@ impl Workspace {
             Some("problem") => {
                 this.show_toast(command["text"].as_str().unwrap_or_default().to_owned(), cx);
             }
-            _ => this.request_home(command.clone()),
+            _ => {
+                this.type_together(command, cx);
+                this.request_home(command.clone());
+            }
         })
         .detach();
         self.terminals.all.insert(id, terminal);
