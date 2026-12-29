@@ -1098,6 +1098,30 @@ impl Workspace {
         .detach();
     }
 
+    /// What is dragged out of another block goes into the message.
+    fn takes_drops(chat: gpui::Div, theme: Theme, cx: &mut Context<Self>) -> gpui::Div {
+        let tint = theme.accent.opacity(0.08);
+        chat.drag_over::<crate::parts::DraggedFile>(move |s, _, _, _| s.bg(tint))
+            .drag_over::<crate::dragging::DraggedText>(move |s, _, _, _| s.bg(tint))
+            // The agent is on the same computer as the file.
+            .on_drop(cx.listener(|this, file: &crate::parts::DraggedFile, window, cx| {
+                // A picture is shown to it, as the file may be a passing one.
+                if crate::dragging::is_picture(&file.path) && file.path.is_file() {
+                    return this.attach(std::slice::from_ref(&file.path), cx);
+                }
+                this.compose(&format!("@{} ", file.path.display()), window, cx);
+            }))
+            .on_drop(cx.listener(|this, code: &crate::dragging::DraggedText, window, cx| {
+                this.compose(&format!("```{}\n{}\n```\n", code.language, code.text.trim_end()), window, cx);
+            }))
+    }
+
+    /// For the steps that test the app.
+    pub fn describe_message(&self) -> String {
+        let text = self.composer.as_ref().map(|composer| composer.text()).unwrap_or_default();
+        format!("{text:?} with {} attached", self.attachments.len())
+    }
+
     pub fn attach(&mut self, paths: &[PathBuf], cx: &mut Context<Self>) {
         for path in paths {
             match read_attachment(path) {
@@ -2400,6 +2424,8 @@ impl Render for Workspace {
             let to = one.stack.bounds;
             // It is laid out as large as it will be, and shows as much as there is room for.
             let inner = div().w(px(to.w)).h(px(to.h)).flex().flex_col().children(head).children(content).children(foot);
+            let takes = Block::parse(one.stack.shown()) == Some(Block::Chat(self.active));
+            let inner = inner.when(takes, |d| Self::takes_drops(d, theme, cx));
             let inner = inner.relative().children(over).when(is_dim, |d| d.opacity(1. - dims));
             let stack =
                 placed(one.now).id(("stack", ix)).overflow_hidden().text_size(ui::words(13.)).text_color(theme.text);
@@ -2449,6 +2475,8 @@ impl Render for Workspace {
             .when(!has_cards, |d| {
                 d.bg(theme.canvas.opacity(1. - page_through)).border_1().border_color(theme.hairline).overflow_hidden()
             })
+            // On the page and not on the root, which is covered by what lies on the glass.
+            .on_drop(cx.listener(|this, paths: &ExternalPaths, _, cx| this.attach(paths.paths(), cx)))
             .children(stacks)
             .children(frame)
             .children(self.render_lost(theme, cx))
@@ -2460,12 +2488,7 @@ impl Render for Workspace {
             .font_family(crate::theme::SANS)
             .key_context("Workspace")
             .track_focus(&self.focus)
-            .on_key_down(cx.listener(Self::key_down))
-            .on_drop(cx.listener(|this, paths: &ExternalPaths, _, cx| this.attach(paths.paths(), cx)))
-            // Out of a list of a plugin: the agent is on the same computer as the file.
-            .on_drop(cx.listener(|this, file: &crate::parts::DraggedFile, window, cx| {
-                this.compose(&format!("@{} ", file.path.display()), window, cx);
-            }));
+            .on_key_down(cx.listener(Self::key_down));
         // On a Mac it is a view of the system, above the window.
         #[cfg(mac)]
         let composer = None::<gpui::AnyElement>;

@@ -17,6 +17,7 @@ mod browser;
 mod changes;
 mod clock;
 mod computers;
+mod dragging;
 mod drive;
 mod everywhere;
 mod files;

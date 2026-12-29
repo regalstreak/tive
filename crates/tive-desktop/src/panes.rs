@@ -5,6 +5,7 @@
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::sync::{Arc, OnceLock};
+use std::time::{Duration, Instant};
 
 use block2::{DynBlock, RcBlock};
 use futures::channel::mpsc::UnboundedSender;
@@ -407,6 +408,9 @@ fn site_of(page: &WKWebView) -> String {
     unsafe { page.URL() }.and_then(|url| url.host()).map(|host| host.to_string()).unwrap_or_default()
 }
 
+/// A page that stopped working this long ago may do so again without being given up.
+const CALM: Duration = Duration::from_secs(60);
+
 /// What a tab wants, and what the user was asked because of it.
 struct Asked {
     wishes: UnboundedSender<Wish>,
@@ -414,6 +418,8 @@ struct Asked {
     asking: Rc<Cell<bool>>,
     /// The site whose files may be saved.
     saves_from: Rc<RefCell<String>>,
+    /// When it stopped working first, and how often since.
+    crashes: Cell<Option<(Instant, u32)>>,
 }
 
 define_class!(
@@ -544,8 +550,21 @@ define_class!(
 
         #[unsafe(method(webViewWebContentProcessDidTerminate:))]
         fn crashed(&self, page: &WKWebView) {
+            let Asked { wishes, crashes, .. } = self.ivars();
+            let (last, count) = crashes.get().filter(|(at, _)| at.elapsed() < CALM).unwrap_or((Instant::now(), 0));
+            crashes.set(Some((last, count + 1)));
+            // One that cannot help it would do so without end.
+            if count >= 2 {
+                let why = "It stopped working again and again".to_owned();
+                wishes.unbounded_send(Wish::Failed(page.retain(), why)).ok();
+                return;
+            }
             // SAFETY: As above.
             unsafe { page.reload() };
+            // The system ends those out of sight when it wants their memory, which is nobody's concern.
+            if !page.isHiddenOrHasHiddenAncestor() {
+                self.say("The page stopped working, and was loaded again".into());
+            }
         }
     }
 
@@ -757,8 +776,12 @@ impl Web {
 
     /// Puts a page that another one opened into the window.
     pub fn of(page: Retained<WKWebView>, wishes: UnboundedSender<Wish>, window: &Window) -> Option<Self> {
-        let opener =
-            Opener::alloc(main_thread()).set_ivars(Asked { wishes, asking: Rc::default(), saves_from: Rc::default() });
+        let opener = Opener::alloc(main_thread()).set_ivars(Asked {
+            wishes,
+            asking: Rc::default(),
+            saves_from: Rc::default(),
+            crashes: Cell::default(),
+        });
         // SAFETY: `NSObject` has this initializer.
         let opener: Retained<Opener> = unsafe { msg_send![super(opener), init] };
         // SAFETY: On the main thread, and it lives as long as the page is here.
@@ -809,6 +832,17 @@ impl Web {
                 loading: self.page.isLoading(),
                 can_go_back: self.page.canGoBack(),
                 can_go_forward: self.page.canGoForward(),
+            }
+        }
+    }
+
+    /// Ends the process that shows it, as a crash would, for tests.
+    #[cfg(feature = "pictures")]
+    pub fn crash(&self) {
+        // SAFETY: WebKit has had this for its own tests for years; it takes and gives nothing.
+        unsafe {
+            if msg_send![&*self.page, respondsToSelector: objc2::sel!(_killWebContentProcess)] {
+                let () = msg_send![&*self.page, _killWebContentProcess];
             }
         }
     }

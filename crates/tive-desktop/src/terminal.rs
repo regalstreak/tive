@@ -24,6 +24,7 @@ use tive_core::replica::Pane;
 use tive_core::terminal::{self, Cursor, Ink, Key, Mouse, Press, Screen, Size};
 
 use crate::blocks::Block;
+use crate::dragging::DraggedText;
 use crate::glass::{Glass, Material as _};
 use crate::input::{InputEvent, TextInput};
 use crate::keys::{
@@ -1016,6 +1017,13 @@ impl Render for Terminal {
             .on_action(cx.listener(|this, _: &FindInChat, window, cx| this.show_find(window, cx)))
             .drag_over::<gpui::ExternalPaths>(move |s, _, _, _| s.bg(theme.accent.opacity(0.1)))
             .drag_over::<DraggedFile>(move |s, _, _, _| s.bg(theme.accent.opacity(0.1)))
+            .drag_over::<DraggedText>(move |s, _, _, _| s.bg(theme.accent.opacity(0.1)))
+            .on_drop(cx.listener(|this, code: &DraggedText, window, cx| {
+                cx.stop_propagation();
+                // It is run by the user, so without the return at its end.
+                this.paste_text(code.text.trim_end().to_owned(), window, cx);
+                window.focus(&this.focus, cx);
+            }))
             .on_drop(cx.listener(|this, paths: &gpui::ExternalPaths, window, cx| {
                 cx.stop_propagation();
                 this.paste_in(&format!("{} ", quoted(paths.paths())), cx);

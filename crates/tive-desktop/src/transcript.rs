@@ -21,11 +21,13 @@ use tive_core::replica::{Change, Replica};
 use tive_core::stream::{Live, Stream, seconds};
 use tive_proto::Role;
 
+use crate::dragging::{self, DraggedText};
 use crate::glass::{Glass, Material as _};
 use crate::input::{InputEvent, TextInput};
 use crate::keys::{Copy, SelectAll};
 use crate::lang::tr;
 use crate::motion::{self, Glide};
+use crate::parts::DraggedFile;
 use crate::prefs::Prefs;
 use crate::theme::{COLUMN, MONO, Theme};
 use crate::ui::{self, Hinted as _, Reachable as _};
@@ -527,7 +529,14 @@ impl Transcript {
                 let (id, small) = (gpui::ElementId::Name(format!("picture {blob}").into()), image.clone());
                 let picture = img(image.clone()).w(width).h(height).rounded(px(12.));
                 let picture = frame.w(width).id(id).cursor_pointer().child(picture);
+                let dragged = image.clone();
+                let of = format!("{}-{blob}", self.replica.open.as_deref().unwrap_or_default());
                 picture
+                    .on_drag(DraggedFile::new(dragging::place_of(&of, &name)), move |file, _, _, cx| {
+                        dragging::write(&dragged, &file.path);
+                        cx.new(|_| file.clone())
+                    })
+                    .external_drag_payload(|file: &DraggedFile, _, _| file.payload())
                     .on_click(cx.listener(move |this, _, _, cx| {
                         cx.stop_propagation();
                         this.large = Some(crate::large::Large { blob: blob.clone(), image: Some(small.clone()) });
@@ -823,6 +832,7 @@ impl Transcript {
                 });
                 let code = self.selectable(fragment, text, styles.collect(), theme);
                 let copied = text.clone();
+                let dragged = DraggedText { text: text.clone(), language: language.clone() };
                 let copy = div()
                     .id(("copy", fragment.0 * 4096 + fragment.1))
                     .cursor_pointer()
@@ -831,6 +841,7 @@ impl Transcript {
                         cx.write_to_clipboard(ClipboardItem::new_string(copied.clone()));
                         cx.emit(Asked::Copied);
                     }))
+                    .on_drag(dragged, |text, _, _, cx| cx.new(|_| text.clone()))
                     .child(tr("Copy"));
                 let labelled = !language.is_empty();
                 div()

@@ -261,6 +261,18 @@ pub fn press_keys(workspace: Entity<Workspace>, window: &Window, cx: &mut App) {
                         })
                         .ok();
                     }
+                    #[cfg(all(mac, feature = "pictures"))]
+                    _ if step == "crash" => workspace.update(cx, |w, _| {
+                        let pages =
+                            w.browser.iter().flat_map(|browser| browser.tabs.values()).flat_map(|tabs| &tabs.all);
+                        pages
+                            .filter(|tab| tab.is_seen.get())
+                            .filter_map(|tab| tab.web.as_ref())
+                            .for_each(|web| web.crash());
+                    }),
+                    _ if step == "message" => {
+                        workspace.update(cx, |w, _| eprintln!("message {}", w.describe_message()));
+                    }
                     _ if step == "pages" => {
                         workspace.update(cx, |w, _| eprintln!("pages {}", w.describe_pages()));
                     }

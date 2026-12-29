@@ -25,6 +25,7 @@ use crate::lang::tr;
 use crate::motion::{self, Glide};
 use crate::palette::tidy_title;
 use crate::panel::{EDGE, Tool};
+use crate::parts::DraggedFile;
 use crate::prefs::Prefs;
 use crate::theme::{MONO, Theme};
 use crate::ui::{self, Hinted as _, Reachable as _};
@@ -886,8 +887,11 @@ impl Workspace {
                     Some(old) => format!("{} → {name}", old.rsplit('/').next().unwrap_or(old)),
                     None => name.to_owned(),
                 };
+                let whole = changes.standing.root.join(&file.path);
                 let line = div()
                     .id(("file", at))
+                    .on_drag(DraggedFile::new(whole), |file, _, _, cx| cx.new(|_| file.clone()))
+                    .external_drag_payload(|file: &DraggedFile, _, _| file.payload())
                     .reachable(&theme)
                     .aria_label(format!("{}, {} added, {} removed", file.path, file.additions, file.deletions))
                     .group("file")
