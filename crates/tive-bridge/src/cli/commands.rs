@@ -110,7 +110,9 @@ pub async fn open(mut bridge: Bridge, mut words: Words, out: &Out) -> anyhow::Re
     let with = words.option("--with")?;
     let wanted = words.next("which file, folder or address")?;
     words.nothing_left("open")?;
-    if tive_proto::address::of(&wanted).is_some() {
+    let is_address =
+        wanted.starts_with("http://") || wanted.starts_with("https://") || wanted.starts_with("localhost:");
+    if is_address && !std::path::Path::new(&wanted).exists() {
         let opened = bridge.ask("browser", json!({"action": "open", "address": wanted})).await?["answer"].take();
         out.value(&json!({"address": wanted, "shown": "browser"}));
         out.line(plain(opened["address"].as_str().unwrap_or(&wanted)));
