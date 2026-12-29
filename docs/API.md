@@ -904,6 +904,7 @@ Has the bridge make a request with a secret, which is not in what comes back.
 | `url` | the whole address, at the host of the secret |
 | `headers` | more of them, by name |
 | `body` | text to send |
+| `file` | true if the answer goes into a file, and so may be up to 24 MB instead of 1 |
 
 Answers: status, headers, body or base64, and whether it was cut.
 
