@@ -223,9 +223,12 @@ pub fn merge(root: &Path, number: u64, how: Option<&str>, commit: Option<&str>) 
 }
 
 /// The open ones of the repository, those with news first.
-pub fn list(root: &Path) -> Outcome<Vec<Value>> {
-    const FIELDS: &str = "number,title,author,headRefName,isDraft,updatedAt,reviewDecision,statusCheckRollup";
-    let seen = gh(root, &["pr", "list", "--limit", "60", "--json", FIELDS])?;
+///
+/// Their checks take GitHub a while, five seconds for 60 of them in a large repository.
+pub fn list(root: &Path, with_checks: bool) -> Outcome<Vec<Value>> {
+    const FIELDS: &str = "number,title,author,headRefName,isDraft,updatedAt,reviewDecision";
+    let fields = if with_checks { &format!("{FIELDS},statusCheckRollup") } else { FIELDS };
+    let seen = gh(root, &["pr", "list", "--limit", "60", "--json", fields])?;
     let seen: Vec<Value> = serde_json::from_str(&seen).map_err(|error| error.to_string())?;
     let mut all: Vec<_> = seen
         .iter()

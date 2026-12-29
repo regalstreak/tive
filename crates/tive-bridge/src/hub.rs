@@ -2750,6 +2750,15 @@ impl State {
         tokio::task::spawn_blocking(move || {
             let kind = text_of(&command, "type").to_owned();
             let id = command["id"].clone();
+            // Whoever looks at the list sees it at once, and how the checks are a moment later.
+            // One that waits for an answer by its number gets only the whole.
+            if kind == "pulls"
+                && id.is_null()
+                && let Some(all) = Repo::find(&cwd).and_then(|repo| crate::pulls::list(repo.root(), false).ok())
+            {
+                let frame = json!({"type": "pulls", "sid": sid, "pulls": all, "soon": true});
+                hub.send(Msg::Reply { conn, frame });
+            }
             let outcome = run_git(&cwd, &sid, &kind, &command);
             let frame = match outcome {
                 Ok(mut frame) => {
@@ -5114,7 +5123,7 @@ fn run_git(cwd: &Path, sid: &str, kind: &str, command: &Value) -> Result<Value, 
             return Ok(json!({"type": "pull", "pull": pull, "number": number}));
         }
         "pulls" => {
-            let all = crate::pulls::list(repo.root())?;
+            let all = crate::pulls::list(repo.root(), true)?;
             return Ok(json!({"type": "pulls", "pulls": all, "how": crate::pulls::usual_way(repo.root())}));
         }
         "pull_review" => {

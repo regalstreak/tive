@@ -899,7 +899,10 @@ esac
     // The same as a block, in the words that every kind has.
     let read = json!({"type": "block_call", "sid": sid, "block": "pull", "method": "read", "params": {"number": 9}});
     assert_eq!(back(&mut app, read, "pull")["number"], 9);
-    let pulls = back(&mut app, json!({"type": "pulls", "sid": sid}), "pulls");
+    let from = app.mark();
+    let first = back(&mut app, json!({"type": "pulls", "sid": sid}), "pulls");
+    assert!(first["soon"] == true && first["pulls"][0]["title"] == "Dark mode", "at once, without waiting for checks");
+    let pulls = app.wait(from, "the checks", |f| f["type"] == "pulls" && f["soon"].is_null());
     let row = |at: usize, key: &str| pulls["pulls"][at][key].clone();
     assert_eq!((row(0, "number"), row(0, "review"), row(1, "checks")), (json!(9), json!("approved"), json!("failed")));
     assert_eq!(pulls["how"], "squash");

@@ -545,7 +545,9 @@ impl Workspace {
             Some("git_log" | "commit_files") => return self.past_told(frame, cx),
             Some("pulls") => {
                 changes.pull_rows = Deserialize::deserialize(&frame["pulls"]).unwrap_or_default();
-                changes.pull_how = frame["how"].as_str().unwrap_or("merge").to_owned();
+                if let Some(how) = frame["how"].as_str() {
+                    changes.pull_how = how.to_owned();
+                }
             }
             // Of another one than is looked at by now.
             Some("pull") if frame["number"].as_u64() != changes.pull_other => {}
