@@ -207,6 +207,9 @@ pub struct Workspace {
     /// Chat, totals and whether it was busy when they were last asked for.
     changes_seen: (Option<String>, Option<Totals>, bool),
     pub icon_panel: Option<IconPanel>,
+    /// What was closed a moment ago, and is still going.
+    gone: Closing,
+    pub palette_gone: Option<(Palette, std::time::Instant)>,
     pub logos: Logos,
     pub form: Option<ScheduleForm>,
     /// The schedule whose Delete was clicked once.
@@ -456,6 +459,8 @@ impl Workspace {
             gate: None,
             changes_seen: Default::default(),
             icon_panel: None,
+            gone: Closing::default(),
+            palette_gone: None,
             logos: Logos::default(),
             form: None,
             deleting: None,
@@ -2024,6 +2029,60 @@ impl Workspace {
     }
 }
 
+#[derive(Default)]
+struct Closing {
+    row: motion::Gone<RowMenu>,
+    tab: motion::Gone<(usize, gpui::Point<gpui::Pixels>)>,
+    block: motion::Gone<(String, gpui::Point<gpui::Pixels>)>,
+    message: motion::Gone<(String, gpui::Point<gpui::Pixels>)>,
+    icon: motion::Gone<IconPanel>,
+    usage: motion::Gone<bool>,
+}
+
+/// Draws a menu, or for a moment what it was when it has just been closed.
+macro_rules! menu {
+    ($this:ident, $open:ident, $gone:ident, $window:ident, $cx:ident, $draw:expr) => {{
+        match $this.gone.$gone.after($this.$open.as_ref(), $window, $cx) {
+            None => $draw.map(IntoElement::into_any_element),
+            Some((last, left)) => {
+                $this.$open = Some(last);
+                let drawn = $draw.map(|menu| div().absolute().inset_0().opacity(left).child(menu).into_any_element());
+                $this.$open = None;
+                drawn
+            }
+        }
+    }};
+}
+
+impl Workspace {
+    /// The palette, or for a moment the one that was just closed.
+    fn draw_palette(&mut self, theme: Theme, window: &Window, cx: &mut Context<Self>) -> Option<gpui::AnyElement> {
+        let long = motion::FADE.as_secs_f32() * 0.8;
+        let left = self.palette_gone.as_ref().map_or(0., |(_, since)| 1. - since.elapsed().as_secs_f32() / long);
+        if self.palette.is_some() || left <= 0. || cx.reduce_motion() {
+            self.palette_gone = None;
+            return self.render_palette(theme, window, cx);
+        }
+        let (last, since) = self.palette_gone.take()?;
+        self.palette = Some(last);
+        let drawn = self.render_palette(theme, window, cx);
+        self.palette_gone = self.palette.take().map(|last| (last, since));
+        window.request_animation_frame();
+        drawn.map(|menu| div().absolute().inset_0().opacity(left).child(menu).into_any_element())
+    }
+
+    fn draw_usage(&mut self, theme: Theme, window: &Window, cx: &mut Context<Self>) -> Option<gpui::AnyElement> {
+        let open = self.usage_open.then_some(true);
+        let Some((_, left)) = self.gone.usage.after(open.as_ref(), window, cx) else {
+            return self.render_usage(theme, cx);
+        };
+        self.usage_open = true;
+        let drawn = self.render_usage(theme, cx);
+        self.usage_open = false;
+        drawn.map(|card| div().absolute().inset_0().opacity(left).child(card).into_any_element())
+    }
+}
+
 impl Render for Workspace {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.note_place(cx);
@@ -2373,7 +2432,7 @@ impl Render for Workspace {
             .relative()
             .children(header)
             .child(div().flex_1().min_h_0().opacity(if is_chat { chat_phase } else { 1. }).child(page))
-            .children(self.render_usage(theme, cx))
+            .children(self.draw_usage(theme, window, cx))
             .children(self.render_find(theme, cx))
             .into_any_element();
         let (page_phase, _) = self.page_turn.to(&(self.page as usize).to_string(), 0, window, cx);
@@ -2556,6 +2615,12 @@ impl Render for Workspace {
         #[cfg(not(mac))]
         let composer = self.composer.as_ref().and_then(|composer| composer.element(&theme, window, cx));
         let voice = self.render_voice(theme, window, cx);
+        let palette = self.draw_palette(theme, window, cx);
+        let row_menu = menu!(self, row_menu, row, window, cx, self.render_row_menu(theme, window, cx));
+        let tab_menu = menu!(self, tab_menu, tab, window, cx, self.render_tab_menu(theme, window, cx));
+        let block_menu = menu!(self, block_menu, block, window, cx, self.render_block_menu(theme, window, cx));
+        let message_menu = menu!(self, message_menu, message, window, cx, self.render_message_menu(theme, window, cx));
+        let icon_panel = menu!(self, icon_panel, icon, window, cx, self.render_icon_panel(theme, window, cx));
         self.with_actions(root, cx)
             .children(glass)
             // The glass would otherwise swallow scrolling.
@@ -2568,14 +2633,14 @@ impl Render for Workspace {
             .children(composer)
             .children(voice)
             .children((shown == 1.).then(|| self.render_edge(sidebar_width, cx)))
-            .children(self.render_palette(theme, window, cx))
+            .children(palette)
             .children(self.render_ssh_question(theme, cx))
-            .children(self.render_row_menu(theme, window, cx))
-            .children(self.render_tab_menu(theme, window, cx))
-            .children(self.render_block_menu(theme, window, cx))
-            .children(self.render_message_menu(theme, window, cx))
+            .children(row_menu)
+            .children(tab_menu)
+            .children(block_menu)
+            .children(message_menu)
             .children(self.render_large(theme, window, cx))
-            .children(self.render_icon_panel(theme, window, cx))
+            .children(icon_panel)
             .children(has_strip.then(|| crate::frame::strip(card_left, &theme)))
             .children(toast)
             .children(crate::frame::edges(window))

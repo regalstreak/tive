@@ -341,7 +341,8 @@ impl Workspace {
         if matches!(self.palette.as_ref().map(|palette| &palette.kind), Some(Kind::RenameTerminal(_))) {
             self.return_to_terminal();
         }
-        if self.palette.take().is_some() {
+        self.palette_gone = self.palette.take().map(|palette| (palette, std::time::Instant::now()));
+        if self.palette_gone.is_some() {
             self.focus_main(window, cx);
         }
         cx.notify();
@@ -1360,7 +1361,9 @@ impl Workspace {
             "palette",
             count,
             cx.processor(move |this: &mut Self, range: std::ops::Range<usize>, _, cx| {
-                let Some(palette) = &this.palette else { return Vec::new() };
+                // One that fades still has its rows.
+                let gone = || this.palette_gone.as_ref().map(|(palette, _)| palette);
+                let Some(palette) = this.palette.as_ref().or_else(gone) else { return Vec::new() };
                 let rows: Vec<_> = range
                     .filter_map(|ix| Some((ix, palette.items[*palette.shown.get(ix)?].clone())))
                     .map(|(ix, item)| {

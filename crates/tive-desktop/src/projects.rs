@@ -140,11 +140,12 @@ pub struct Logo {
 pub struct Logos(HashMap<String, Option<Logo>>);
 
 /// Changes the icon of one project.
+#[derive(Clone)]
 pub struct IconPanel {
     path: String,
     at: Point<Pixels>,
     text: Entity<TextInput>,
-    _typed: Subscription,
+    _typed: std::rc::Rc<Subscription>,
 }
 
 /// What a project goes by in the settings.
@@ -439,7 +440,7 @@ impl Workspace {
         }
         window.focus(&gpui::Focusable::focus_handle(text.read(cx), cx), cx);
         self.row_menu = None;
-        self.icon_panel = Some(IconPanel { path, at, text, _typed: subscription });
+        self.icon_panel = Some(IconPanel { path, at, text, _typed: subscription.into() });
         cx.notify();
     }
 

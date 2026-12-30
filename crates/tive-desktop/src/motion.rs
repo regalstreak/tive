@@ -153,6 +153,37 @@ pub fn opens<E: gpui::IntoElement + gpui::Styled + 'static>(id: impl Into<Elemen
     menu.with_animation(id, fade(), |d, t| d.opacity(t).mt(px(-6. * (1. - t)))).into_any_element()
 }
 
+/// What was just closed, which is drawn a moment longer while it fades.
+pub struct Gone<T> {
+    last: Option<T>,
+    since: Option<Instant>,
+}
+
+impl<T> Default for Gone<T> {
+    fn default() -> Self {
+        Self { last: None, since: None }
+    }
+}
+
+impl<T: Clone> Gone<T> {
+    /// Told what is open in each frame. Once that is nothing: what it was, and how much of it still shows.
+    pub fn after(&mut self, open: Option<&T>, window: &Window, cx: &App) -> Option<(T, f32)> {
+        if open.is_some() {
+            *self = Self { last: open.cloned(), since: None };
+            return None;
+        }
+        let last = self.last.as_ref()?;
+        let since = *self.since.get_or_insert_with(Instant::now);
+        let left = 1. - since.elapsed().as_secs_f32() / (FADE.as_secs_f32() * 0.8 / pace());
+        if left <= 0. || cx.reduce_motion() {
+            *self = Self::default();
+            return None;
+        }
+        window.request_animation_frame();
+        Some((last.clone(), left))
+    }
+}
+
 /// Far from zero, as at the end of a long answer, numbers are too coarse to get
 /// any closer than this.
 fn has_arrived(state: SpringState, target: f32, near: f32) -> bool {

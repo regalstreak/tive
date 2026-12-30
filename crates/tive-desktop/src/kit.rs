@@ -229,12 +229,14 @@ impl Workspace {
                 })
                 .when(!skills.is_empty(), |d| d.child(heading("Skills")).child(ui::card(skills, &theme)))
                 .when(more > 0, |d| {
-                    d.child(ui::button("all-skills", format!("Show {more} more"), &theme).mt(px(8.)).on_click(
-                        cx.listener(|this, _, _, cx| {
-                            this.all_skills = true;
-                            cx.notify();
-                        }),
-                    ))
+                    d.child(
+                        ui::button("all-skills", format!("Show {more} more"), &theme).self_start().mt(px(8.)).on_click(
+                            cx.listener(|this, _, _, cx| {
+                                this.all_skills = true;
+                                cx.notify();
+                            }),
+                        ),
+                    )
                 }),
         )
     }

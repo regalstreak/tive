@@ -165,6 +165,7 @@ impl Listed {
     }
 }
 
+#[derive(Clone)]
 pub struct RowMenu {
     sid: String,
     at: Point<Pixels>,

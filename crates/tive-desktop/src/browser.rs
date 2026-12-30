@@ -160,6 +160,8 @@ pub struct Browser {
     folder: String,
     next_id: usize,
     servers: Vec<Server>,
+    /// It was told which there are.
+    knows_servers: bool,
     /// Where the servers of another computer are here.
     pub forwards: Forwards,
     pub wishes: UnboundedSender<Wish>,
@@ -360,6 +362,7 @@ impl Workspace {
                 folder: String::new(),
                 next_id: 0,
                 servers: Vec::new(),
+                knows_servers: false,
                 forwards: self.forwards.clone(),
                 wishes,
                 out: HashSet::new(),
@@ -446,6 +449,7 @@ impl Workspace {
         if browser.folder != folder {
             browser.folder = folder;
             browser.servers.clear();
+            browser.knows_servers = false;
         }
         self.command("servers", json!({}), cx);
         self.pages_listed(cx);
@@ -454,6 +458,7 @@ impl Workspace {
     pub fn servers_found(&mut self, frame: &Value, window: &mut Window, cx: &mut Context<Self>) {
         let Some(browser) = &mut self.browser else { return };
         browser.servers = Vec::deserialize(&frame["servers"]).unwrap_or_default();
+        browser.knows_servers = true;
         // The pages of a project ask its other servers for things, by their ports.
         // Those of others stay where they are until someone goes there.
         let ours: Vec<_> = browser.servers.iter().filter(|server| server.ours).map(|server| server.port).collect();
@@ -1459,6 +1464,9 @@ impl Workspace {
     /// Instead of an empty page: what runs here.
     fn render_servers(&self, id: usize, browser: &Browser, theme: Theme, cx: &Context<Self>) -> AnyElement {
         let page = div().flex_1().flex().flex_col().items_center().justify_center().gap(px(4.)).p_6();
+        if !browser.knows_servers {
+            return page.into_any_element();
+        }
         if browser.servers.is_empty() {
             return page
                 .child(div().font_weight(FontWeight::MEDIUM).text_color(theme.soft).child(tr("Nothing is running yet")))
