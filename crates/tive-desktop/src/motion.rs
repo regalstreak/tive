@@ -109,6 +109,50 @@ impl Glide {
     }
 }
 
+/// What is shown in one place, one after another: the next one comes in from the
+/// side it is at, and fades in.
+#[derive(Default)]
+pub struct Turn {
+    shown: Option<(String, usize)>,
+    way: f32,
+    phase: Glide,
+}
+
+/// So far away it starts.
+const AWAY: f32 = 26.;
+
+impl Turn {
+    /// How much of it is there, from 0 to 1, and how far from its place it is. `rank` is where it
+    /// is among the others.
+    pub fn to(&mut self, shown: &str, rank: usize, window: &Window, cx: &App) -> (f32, f32) {
+        if self.shown.as_ref().is_none_or(|(last, _)| last != shown) {
+            if let Some((_, last)) = self.shown.replace((shown.to_owned(), rank)) {
+                self.way = (rank as f32 - last as f32).clamp(-1., 1.);
+                self.phase = Glide { near: 0.004, ..Glide::from(0.) };
+            }
+        }
+        let phase = self.phase.to(1., window, cx).clamp(0., 1.);
+        (phase, self.way * AWAY * (1. - phase))
+    }
+
+    /// It is the same under another name, as a terminal that has started.
+    pub fn renamed(&mut self, shown: &str) {
+        if let Some((last, _)) = &mut self.shown {
+            shown.clone_into(last);
+        }
+    }
+
+    pub fn shown(&self) -> Option<&str> {
+        self.shown.as_ref().map(|(shown, _)| shown.as_str())
+    }
+}
+
+/// A menu or a card that opens: it fades in and comes down a little.
+pub fn opens<E: gpui::IntoElement + gpui::Styled + 'static>(id: impl Into<ElementId>, menu: E) -> AnyElement {
+    use gpui::{AnimationExt as _, IntoElement as _};
+    menu.with_animation(id, fade(), |d, t| d.opacity(t).mt(px(-6. * (1. - t)))).into_any_element()
+}
+
 /// Far from zero, as at the end of a long answer, numbers are too coarse to get
 /// any closer than this.
 fn has_arrived(state: SpringState, target: f32, near: f32) -> bool {

@@ -179,7 +179,7 @@ impl Workspace {
                 this.block_menu = None;
                 cx.notify();
             }));
-        Some(menu.children(items).into_any_element())
+        Some(crate::motion::opens(gpui::ElementId::Name(format!("menu {id}").into()), menu.children(items)))
     }
 
     /// The keys that work in a block, as far as there is room. Only said in the one in use, but

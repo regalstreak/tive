@@ -243,7 +243,7 @@ impl Workspace {
         let all = crate::lang::all().into_iter().enumerate().map(|(ix, name)| {
             let is_now = name == now || now.is_empty() && name == "English";
             ui::tab(("language", ix), name.clone(), is_now, &theme)
-                .when(is_now, |d| d.glass(Glass::Chosen, 8., &theme))
+                .when(is_now, |d| d.relative().child(ui::chosen_here("language")))
                 .on_click(move |_, _, cx| choose(name.clone(), cx))
         });
         let more = ui::icon_button("own-language", "plus", &theme)
@@ -252,7 +252,9 @@ impl Workspace {
                 Ok(path) => crate::changes::open_file(&path, None, cx),
                 Err(error) => this.show_toast(format!("Could not make the file: {error}"), cx),
             }));
-        div().flex().items_center().gap(px(4.)).children(all.collect::<Vec<_>>()).child(more)
+        let all =
+            div().relative().flex().gap(px(4.)).child(ui::gliding("language", Glass::Chosen, 8., &theme)).children(all);
+        div().flex().items_center().gap(px(4.)).child(all).child(more)
     }
 
     pub fn render_looks(&self, theme: Theme, window: &mut Window, cx: &mut Context<Self>) -> gpui::Div {

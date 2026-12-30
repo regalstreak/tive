@@ -4,7 +4,6 @@
 use gpui::{AnyElement, Context, FontWeight, div, prelude::*, px};
 use serde_json::json;
 
-use crate::glass::{Glass, Material as _};
 use crate::theme::Theme;
 use crate::ui;
 use crate::workspace::Workspace;
@@ -16,7 +15,9 @@ impl Workspace {
         let ways = [("All that may", "all"), ("Nothing by itself", "still"), ("Start empty", "none")];
         let ways = ways.into_iter().map(|(label, how)| {
             ui::tab(("returns", how.len()), label, returns.how == how, &theme)
-                .when(returns.how == how, |d| d.glass(Glass::Chosen, 8., &theme).font_weight(FontWeight::MEDIUM))
+                .when(returns.how == how, |d| {
+                    d.relative().child(ui::chosen_here("returns")).font_weight(FontWeight::MEDIUM)
+                })
                 .on_click(cx.listener(move |this, _, _, cx| {
                     this.request(json!({"type": "returns_set", "how": how}), cx);
                 }))
@@ -28,13 +29,8 @@ impl Workspace {
             _ => "Shells where they were, and programs that say how they start again",
         };
         let mut rows = vec![
-            ui::setting(
-                "What comes back",
-                Some(about.into()),
-                div().flex_none().p(px(2.)).flex().glass(Glass::Card, 10., &theme).children(ways),
-                &theme,
-            )
-            .into_any_element(),
+            ui::setting("What comes back", Some(about.into()), ui::choices("returns", &theme).children(ways), &theme)
+                .into_any_element(),
         ];
         if returns.how == "all" {
             rows.push(

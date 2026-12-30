@@ -104,6 +104,10 @@ pub fn more_below(list: &UniformListScrollHandle, theme: &Theme) -> gpui::Div {
 
 /// Paints a rim whose light falls off from `top` to `side` on its way down.
 fn paint_rim(bounds: Bounds<Pixels>, radius: Pixels, (top, side): (Hsla, Hsla), window: &mut Window) {
+    // Most of a long page is out of sight.
+    if !window.content_mask().bounds.intersects(&bounds) {
+        return;
+    }
     let height = f32::from(bounds.size.height);
     // A border has one color, so it is painted in slices, each a little darker.
     // They meet between two pixels of the screen: in the middle of one, both

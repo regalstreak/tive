@@ -190,6 +190,9 @@ pub struct Workspace {
     pub pointed: Option<String>,
     /// The corner of the page in the window.
     pub page_at: (f32, f32),
+    /// Chats, settings and the other pages, one after another, and those of the settings.
+    page_turn: motion::Turn,
+    settings_turn: motion::Turn,
     pub changes: Option<Changes>,
     pub files: Option<Files>,
     pub browser: Option<Browser>,
@@ -440,6 +443,8 @@ impl Workspace {
             trail: Default::default(),
             pointed: None,
             page_at: (0., 0.),
+            page_turn: Default::default(),
+            settings_turn: Default::default(),
             changes: None,
             files: None,
             browser: None,
@@ -2224,7 +2229,12 @@ impl Render for Workspace {
                     .child(floating)
                     .into_any_element()
             }
-            Page::Settings => self.render_settings(theme, window, cx).into_any_element(),
+            Page::Settings => {
+                let tab = self.settings_tab as usize;
+                let (phase, off) = self.settings_turn.to(&tab.to_string(), tab, window, cx);
+                let settings = self.render_settings(theme, window, cx);
+                div().relative().size_full().opacity(phase).top(px(off)).child(settings).into_any_element()
+            }
             Page::Schedules => self.render_schedules(theme, cx).into_any_element(),
             Page::Agents => self.render_roster(theme, cx),
             Page::Welcome => self.render_welcome(theme, cx),
@@ -2361,10 +2371,14 @@ impl Render for Workspace {
             .children(self.render_usage(theme, cx))
             .children(self.render_find(theme, cx))
             .into_any_element();
+        let (page_phase, _) = self.page_turn.to(&(self.page as usize).to_string(), 0, window, cx);
+        let layout = &self.blocks.layout;
+        let tab_at = layout.active();
+        let (tab_phase, tab_off) = self.blocks.tab_turn.to(&tab_at.to_string(), tab_at, window, cx);
         let mut looked = Some(looked);
         let mut stacks = Vec::new();
         if !is_chat {
-            stacks.push(placed(whole).id("page").flex().flex_col().children(looked.take()));
+            stacks.push(placed(whole).id("page").flex().flex_col().opacity(page_phase).children(looked.take()));
         }
         let mut edges = Some(if is_chat { self.render_edges(&drawn, false, theme, cx) } else { Vec::new() });
         for (ix, one) in drawn.iter().enumerate().filter(|_| is_chat) {
@@ -2376,6 +2390,7 @@ impl Render for Workspace {
             let block = Block::parse(one.stack.shown());
             let is_tool = !matches!(block, Some(Block::Chat(_)) | None);
             let has_head = is_tool || one.stack.blocks.len() > 1 || one.stack.layer.is_some();
+            let (turned, off_side) = self.turned(one, window, cx);
             let head = has_head.then(|| self.render_head(one, beside, theme, window, cx));
             let is_tool_block = matches!(block, Some(Block::Tool(_)));
             let content = match block {
@@ -2458,11 +2473,21 @@ impl Render for Workspace {
                 .flex()
                 .flex_col()
                 .children(head)
-                .children(content)
+                .children(content.map(|content| match is_tool {
+                    true => {
+                        let content = div().relative().size_full().flex().flex_col().left(px(off_side)).child(content);
+                        div().flex_1().min_h_0().overflow_hidden().opacity(turned).child(content).into_any_element()
+                    }
+                    false => content,
+                }))
                 .children(foot);
             let takes = Block::parse(one.stack.shown()) == Some(Block::Chat(self.active));
             let inner = inner.when(takes, |d| Self::takes_drops(d, theme, cx));
-            let inner = inner.relative().children(over).when(is_dim, |d| d.opacity(1. - dims));
+            // The message box is a view of the system, so a chat stays where it is.
+            let side = if is_chat_block { 0. } else { tab_off };
+            let shine = page_phase * tab_phase * if is_dim { 1. - dims } else { 1. };
+            let inner = inner.relative().children(over).when(shine < 1., |d| d.opacity(shine));
+            let inner = div().relative().size_full().left(px(side)).child(inner);
             let stack =
                 placed(one.now).id(("stack", ix)).overflow_hidden().text_size(ui::words(13.)).text_color(theme.text);
             let stack = stack.when(has_cards && one.stack.layer.is_none(), |d| {

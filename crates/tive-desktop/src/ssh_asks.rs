@@ -152,7 +152,7 @@ impl Workspace {
             .child(field)
             .child(buttons);
         let page = div().absolute().inset_0().occlude().flex().justify_center().items_start().pt(px(130.));
-        Some(page.bg(gpui::black().opacity(0.25)).child(card))
+        Some(page.bg(gpui::black().opacity(0.25)).child(crate::motion::opens("ssh-question", card)))
     }
 }
 

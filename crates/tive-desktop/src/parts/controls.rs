@@ -145,6 +145,7 @@ impl Parts {
         let action = part["do"].clone();
         let letters: usize = options.iter().map(|(_, title)| title.chars().count() + 3).sum();
         let control = if options.len() <= 4 && letters < 34 {
+            let mark = gpui::SharedString::from(format!("choice {:?} {key}", cx.entity_id()));
             let buttons = options.into_iter().enumerate().map(|(ix, (id, title))| {
                 let is_chosen = id == value;
                 let (action, field, hover) = (action.clone(), key.to_owned(), theme.hover);
@@ -158,12 +159,19 @@ impl Parts {
                     .items_center()
                     .rounded(px(7.))
                     .text_color(if is_chosen { theme.text } else { theme.muted })
-                    .map(|d| if is_chosen { d.glass(Glass::Chosen, 7., theme) } else { d.hover(move |s| s.bg(hover)) })
+                    .map(|d| {
+                        if is_chosen {
+                            d.relative().child(ui::chosen_here(mark.clone()))
+                        } else {
+                            d.hover(move |s| s.bg(hover))
+                        }
+                    })
                     .on_click(cx.listener(move |this, _, _, cx| this.choose(&field, form, &action, id.clone(), cx)))
                     .child(title)
             });
             let buttons: Vec<_> = buttons.collect();
             let well = div().flex_none().p(px(2.)).flex().gap(px(1.)).glass(Glass::Well { typing: false }, 9., theme);
+            let well = well.relative().child(ui::gliding(mark, Glass::Chosen, 7., theme));
             well.text_size(ui::words(12.)).children(buttons).into_any_element()
         } else {
             let chosen = options.iter().find(|(id, _)| *id == value).map_or("Choose", |(_, title)| title).to_owned();

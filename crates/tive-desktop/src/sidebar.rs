@@ -1164,7 +1164,15 @@ impl Workspace {
                         this.archive(&put_away, !archived, window, cx);
                         cx.notify();
                     },
-                ))),
+                )))
+                .map(|menu| {
+                    crate::motion::opens(
+                        ElementId::Name(
+                            format!("row-menu {}", self.row_menu.as_ref().map_or("", |menu| &menu.sid)).into(),
+                        ),
+                        menu,
+                    )
+                }),
         )
     }
 

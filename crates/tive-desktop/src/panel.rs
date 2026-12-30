@@ -387,6 +387,26 @@ impl Workspace {
         holds && stack.layer.is_none() && (self.blocks.offers(stack.shown()) || self.blocks.leaves(stack.shown()))
     }
 
+    /// How far what a stack shows has come in, from the side its tab is at.
+    pub fn turned(&self, drawn: &Drawn, window: &Window, cx: &gpui::App) -> (f32, f32) {
+        let stack = &drawn.stack;
+        let (shown, tool) = (stack.shown(), group_of(stack.shown()));
+        let own = match Block::parse(shown) {
+            Some(Block::Tool(tool)) => Some(tool),
+            _ => tool,
+        };
+        let is_tool = own.filter(|_| self.is_panel(stack));
+        let rank = is_tool.map_or(100, |tool| TOOLS.iter().position(|(one, ..)| *one == tool).unwrap_or(9));
+        let slide = self.blocks.slide(shown);
+        let mut turn = slide.turn.borrow_mut();
+        // A terminal or a page takes the place of the tool once it is there.
+        let starts = tool.map(|tool| Block::Tool(tool).id());
+        if starts.is_some() && turn.shown() == starts.as_deref() {
+            turn.renamed(shown);
+        }
+        turn.to(shown, rank * 1000 + stack.chosen, window, cx)
+    }
+
     /// The terminals or pages behind one tab of the panel, and those of the project that are nowhere.
     fn within(&self, tool: Tool, stack: &[String], cx: &gpui::App) -> Vec<String> {
         let mut all: Vec<_> = stack.iter().filter(|id| group_of(id) == Some(tool)).cloned().collect();
@@ -418,9 +438,8 @@ impl Workspace {
             _ => {}
         }
         let id = Block::Tool(tool).id();
-        if !self.blocks.layout.has(&id) {
-            self.blocks.layout.place(&id, &Spot::With(anchor.to_owned()));
-        }
+        // Wherever it was: whoever clicks here wants it here.
+        self.blocks.layout.place(&id, &Spot::With(anchor.to_owned()));
         self.choose_block(&id, window, cx);
     }
 
@@ -452,6 +471,7 @@ impl Workspace {
         let rang: Vec<_> =
             shells.iter().filter(|shell| shell.rang).map(|shell| Block::Shell(shell.id.clone()).id()).collect();
         let theme = *theme;
+        let mark = gpui::SharedString::from(format!("within {tool:?}"));
         let tabs = self.within(tool, stack, cx).into_iter().map(|id| {
             let (title, icon) = self.name_of(&id, cx);
             let chosen = id == shown;
@@ -483,7 +503,7 @@ impl Workspace {
                 .cursor_pointer()
                 .text_color(if chosen { theme.text } else { theme.muted })
                 .hover(move |s| s.text_color(theme.text))
-                .when(chosen, |d| d.bg(theme.raised))
+                .when(chosen, |d| d.relative().child(ui::chosen_here(mark.clone())))
                 .on_hover(|over, window, _| crate::mac::hold_window(window, *over))
                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                 .on_mouse_down(
@@ -531,7 +551,15 @@ impl Workspace {
             .gap(px(2.))
             .text_size(ui::words(12.5))
             .child(
-                div().id("tabs-within").min_w_0().overflow_x_scroll().flex().items_center().gap(px(2.)).children(tabs),
+                div().id("tabs-within").min_w_0().overflow_x_scroll().child(
+                    div()
+                        .relative()
+                        .flex()
+                        .items_center()
+                        .gap(px(2.))
+                        .child(ui::gliding(mark.clone(), Glass::Quiet, 7., &theme))
+                        .children(tabs),
+                ),
             )
             .child(add.flex_none())
             .child(div().flex_1())

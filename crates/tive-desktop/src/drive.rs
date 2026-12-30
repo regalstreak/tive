@@ -3,7 +3,7 @@
 //!
 //! `TIVE_KEYS` is a list of steps: a keystroke for GPUI (`cmd-k`), a keystroke
 //! through AppKit (`!cmd-k`), `=text_to_put` in the composer, `+/file/to/attach`,
-//! `scroll@x,y,by`, `rest@x,y`, `pinch@x,y,by`, `swipe@x,y,by`, `wheel@x,y,steps`, `click@x,y` (or `,twice` or `,right`), `drag@x,y,to_x`, `glide@x,y,to_x,60` to measure one, `visit@address`, `link@of_another_computer`, `echo@40` and `draw@40` to measure the terminal and the window, `chats@20` to measure opening them, `drop@x,y,/file`, `js@script_for_the_page()`, `tap@x,y` and `type@some_text` by way of the system, `edit@text_of_the_open_file`, `page@/file.png` for a picture of the web page, `wait`, or with the `pictures` feature `shot@/file.png`.
+//! `scroll@x,y,by`, `rest@x,y`, `pinch@x,y,by`, `swipe@x,y,by`, `wheel@x,y,steps`, `click@x,y` (or `,twice` or `,right`), `drag@x,y,to_x`, `glide@x,y,to_x,60` to measure one, `visit@address`, `link@of_another_computer`, `echo@40` and `draw@40` to measure the terminal and the window, `scrolls@x,y,120` to measure a page that is scrolled, `chats@20` to measure opening them, `drop@x,y,/file`, `js@script_for_the_page()`, `tap@x,y` and `type@some_text` by way of the system, `edit@text_of_the_open_file`, `page@/file.png` for a picture of the web page, `wait`, or with the `pictures` feature `shot@/file.png`.
 
 use std::path::PathBuf;
 use std::time::Duration;
@@ -105,6 +105,43 @@ pub fn press_keys(workspace: Entity<Workspace>, window: &Window, cx: &mut App) {
                         took.sort_by(f32::total_cmp);
                         let at = |part: f32| took.get((took.len() as f32 * part) as usize).copied().unwrap_or(0.);
                         eprintln!("{step}: half in {:.1} ms, nearly all in {:.1} ms", at(0.5), at(0.95));
+                    }
+                    // How long a frame takes while a page is scrolled up and down: `scrolls@x,y,120`.
+                    #[cfg(feature = "pictures")]
+                    _ if step.starts_with("scrolls@") => {
+                        let at: Vec<f32> = step["scrolls@".len()..].split(',').filter_map(|n| n.parse().ok()).collect();
+                        let [x, y, count] = at[..] else { continue };
+                        let position = point(px(x), px(y));
+                        let mut took = Vec::new();
+                        for ix in 0..count as usize {
+                            cx.background_executor().timer(Duration::from_millis(7)).await;
+                            let by = if ix % 80 < 40 { -12. } else { 12. };
+                            let delta = ScrollDelta::Pixels(point(px(0.), px(by)));
+                            let event = ScrollEvent { position, delta, ..Default::default() };
+                            let since = std::time::Instant::now();
+                            cx.update(|window, cx| window.dispatch_event(PlatformInput::Scroll(event), cx)).ok();
+                            cx.update(|window, cx| window.draw(cx).clear(cx)).ok();
+                            took.push(since.elapsed().as_secs_f32() * 1000.);
+                        }
+                        took.sort_by(f32::total_cmp);
+                        let at = |part: f32| took.get((took.len() as f32 * part) as usize).copied().unwrap_or(0.);
+                        eprintln!("{step}: half in {:.1} ms, nearly all in {:.1} ms", at(0.5), at(0.95));
+                    }
+                    // The same for the graphics chip, with the picture brought back: `paints@20`.
+                    #[cfg(feature = "pictures")]
+                    _ if step.starts_with("paints@") => {
+                        let mut took = Vec::new();
+                        for _ in 0..step["paints@".len()..].parse().unwrap_or(20) {
+                            cx.update(|window, cx| {
+                                window.draw(cx).clear(cx);
+                                let since = std::time::Instant::now();
+                                window.render_to_image().ok();
+                                took.push(since.elapsed().as_secs_f32() * 1000.);
+                            })
+                            .ok();
+                        }
+                        took.sort_by(f32::total_cmp);
+                        eprintln!("{step}: half in {:.1} ms", took.get(took.len() / 2).copied().unwrap_or(0.));
                     }
                     // The wheel of a mouse, by so many steps.
                     _ if step.starts_with("wheel@") => {

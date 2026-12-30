@@ -351,7 +351,7 @@ impl Workspace {
                 .child(div().min_w_0().truncate().child(tr(label)))
                 .on_click(cx.listener(move |this, _, window, cx| this.do_to_tab(at, &does, window, cx)))
         });
-        Some(menu.children(items).into_any_element())
+        Some(crate::motion::opens(("tab-menu-in", at), menu.children(items)))
     }
 
     /// The same by keyboard, for the tab that is looked at.
@@ -518,7 +518,16 @@ impl Workspace {
                 _ => d.border_b_1(),
             })
             .on_mouse_down(MouseButton::Left, crate::sidebar::drag_window)
-            .children(tabs)
+            .child(
+                div()
+                    .relative()
+                    .min_w_0()
+                    .flex()
+                    .gap(px(2.))
+                    .when(is_column, |d| d.flex_col())
+                    .child(ui::gliding("project-tabs", crate::glass::Glass::Row, 7., &theme))
+                    .children(tabs),
+            )
             .child(
                 ui::icon_button("add-tab", "plus", &theme)
                     .size(px(24.))

@@ -149,6 +149,8 @@ pub struct Blocks {
     pub target: Option<(Spot, Rect)>,
     /// The mark behind the chosen tab of each stack, by what is in front.
     slides: std::cell::RefCell<HashMap<String, std::rc::Rc<crate::ui::Slide>>>,
+    /// The tabs of the project, one after another.
+    pub tab_turn: crate::motion::Turn,
 }
 
 /// Where something new comes from: the side of the window it is at, as if it had
@@ -191,18 +193,26 @@ impl Blocks {
     /// Whether the stack of a block is where other tools can be opened: the first
     /// that has any, and one with only terminals if there is no other.
     pub fn offers(&self, id: &str) -> bool {
-        self.with_tools(&self.layout.blocks()).is_some_and(|first| self.stack_of(id).contains(&first))
+        self.with_tools(&self.layout.tab().blocks()).is_some_and(|first| self.stack_of(id).contains(&first))
     }
 
     /// Of these, the one whose stack tools belong to.
     fn with_tools(&self, blocks: &[String]) -> Option<String> {
         let find = |is_one: &dyn Fn(&Block) -> bool| {
-            blocks.iter().find(|id| Block::parse(id).is_some_and(|block| is_one(&block))).cloned()
+            blocks.iter().rev().find(|id| Block::parse(id).is_some_and(|block| is_one(&block))).cloned()
         };
         // Tools of here do not belong with those of another computer.
         let is_other = |block: &Block| matches!(block, Block::Chat(_) | Block::List | Block::There(..));
-        find(&|block| !is_other(block) && !matches!(block, Block::Shell(_) | Block::Tool(Tool::Terminal)))
-            .or_else(|| find(&|block| !is_other(block)))
+        // A page or a view that was taken to the top does not make that the panel.
+        find(&|block| matches!(block, Block::Tool(Tool::Changes | Tool::Files)))
+            .or_else(|| {
+                find(&|block| !is_other(block) && !matches!(block, Block::Shell(_) | Block::Tool(Tool::Terminal)))
+            })
+            // Of terminals alone, the one that was there first.
+            .or_else(|| {
+                let is_own = |id: &&String| Block::parse(id).is_some_and(|block| !is_other(&block));
+                blocks.iter().find(is_own).cloned()
+            })
     }
 
     /// The same one for all blocks of a stack, so that it glides between them.
@@ -302,8 +312,14 @@ impl Blocks {
         let drawn = placed.into_iter().zip(covered).map(|(stack, covered)| {
             let to = stack.bounds;
             let mut now = to;
+            // One that joins others is where they are: only what is in the stack changes.
+            let others = stack.blocks.iter().find_map(|block| self.slid.get(block));
+            let others = others.map(|slid| slid.0.each_ref().map(Glide::now));
             for (ix, block) in stack.blocks.iter().enumerate() {
                 let from = || {
+                    if let Some([x, y, w, h]) = others {
+                        return Slid::from(Rect::new(x, y, w, h));
+                    }
                     let near = |at: &&[f32; 4]| (at[0] + at[2] - to.x - to.w).abs() < 2. && (at[1] - to.y).abs() < 2.;
                     match gone.iter().find(near) {
                         Some([x, y, w, h]) => Slid::from(Rect::new(*x, *y, *w, *h)),
@@ -384,7 +400,9 @@ impl Blocks {
 
     pub fn show(&mut self, id: String, chat: u64, share: f32) {
         self.layout.keep_zoom(&id);
-        if self.layout.has(&id) {
+        // There is only one of each tool: from another tab of the project it comes here.
+        let comes = matches!(Block::parse(&id), Some(Block::Tool(_))) && !self.layout.tab().has(&id);
+        if self.layout.has(&id) && !comes {
             return self.layout.choose(&id);
         }
         let spot = match self.with_tools(&self.layout.tab().blocks()) {
@@ -535,6 +553,27 @@ mod tests {
         blocks.show_tool(Tool::Files, 3, 0.4);
         assert_eq!(blocks.layout.tab().blocks(), ["terminal:a", "files", "terminal:b"]);
         assert_eq!(blocks.layout.tabs()[0].blocks(), ["chat:3"]);
+    }
+
+    #[test]
+    fn a_tool_that_is_in_another_tab_comes_here() {
+        let mut blocks = blocks();
+        blocks.show_tool(Tool::Files, 3, 0.4);
+        blocks.layout.add_tab("");
+        blocks.show_shell("a", None, Side::Right, 3);
+        blocks.show_tool(Tool::Files, 3, 0.4);
+        assert_eq!(blocks.layout.tab().blocks(), ["terminal:a", "files"]);
+        assert_eq!(blocks.layout.tabs()[0].blocks(), ["chat:3"]);
+    }
+
+    #[test]
+    fn a_page_at_the_top_is_not_the_panel() {
+        let mut blocks = blocks();
+        blocks.show_tool(Tool::Changes, 3, 0.4);
+        blocks.layout.place("page:a", &Spot::Beside("chat:3".into(), Side::Top));
+        assert!(blocks.offers("changes") && !blocks.offers("page:a"));
+        blocks.show_tool(Tool::Files, 3, 0.4);
+        assert_eq!(blocks.stack_of("changes"), ["changes", "files"]);
     }
 
     #[test]

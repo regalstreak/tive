@@ -573,7 +573,8 @@ impl Workspace {
                                 cx.notify();
                             },
                         ))),
-                ),
+                )
+                .map(|panel| crate::motion::opens("icon-panel-in", panel)),
         )
     }
 }

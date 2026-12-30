@@ -719,6 +719,7 @@ pub fn project_tab(
     let close = close.hint("Close this tab").on_click(on_close);
     let color = if chosen { theme.text } else { theme.muted };
     tab(id, "", chosen, theme)
+        .when(chosen, |d| d.relative().child(chosen_here("project-tabs")))
         .aria_label(name.clone())
         .pr(px(3.))
         .gap(px(6.))
@@ -732,6 +733,8 @@ pub fn project_tab(
 /// The row they are in is `relative`, and so is each tab.
 #[derive(Default)]
 pub struct Slide {
+    /// What is below the tabs, which comes from the side its tab is at.
+    pub turn: std::cell::RefCell<crate::motion::Turn>,
     mark: std::cell::RefCell<[crate::motion::Glide; 2]>,
     /// Where the chosen tab is in its row, as it was drawn.
     tab: std::rc::Rc<std::cell::Cell<Option<(f32, f32)>>>,
@@ -762,4 +765,76 @@ impl Slide {
         };
         gpui::canvas(measure, |_, (), _, _| {}).absolute().inset_0()
     }
+}
+
+/// Where the chosen one of a few things is, and where the mark behind it is on its way there.
+#[derive(Clone, Default)]
+struct Mark {
+    glides: std::rc::Rc<std::cell::RefCell<[crate::motion::Glide; 4]>>,
+    chosen: std::rc::Rc<std::cell::Cell<Option<[f32; 4]>>>,
+    row: std::rc::Rc<std::cell::Cell<gpui::Bounds<gpui::Pixels>>>,
+}
+
+/// Each window has its own, as rooms differ.
+fn mark_named(key: &SharedString, window: &Window) -> Mark {
+    type Marks = std::collections::HashMap<(gpui::WindowId, SharedString), Mark>;
+    thread_local!(static MARKS: std::cell::RefCell<Marks> = Default::default());
+    let key = (window.window_handle().window_id(), key.clone());
+    MARKS.with_borrow_mut(|marks| marks.entry(key).or_default().clone())
+}
+
+/// The mark that glides to the chosen one of a few things. It goes first into what holds
+/// them, which is `relative`; `chosen_here` of the same name goes into the chosen one.
+pub fn gliding(
+    key: impl Into<SharedString>,
+    glass: Glass,
+    radius: f32,
+    theme: &Theme,
+) -> gpui::Canvas<Option<gpui::AnyElement>> {
+    let (key, theme) = (key.into(), *theme);
+    let place = move |bounds: gpui::Bounds<gpui::Pixels>, window: &mut Window, cx: &mut App| {
+        let mark = mark_named(&key, window);
+        mark.row.set(bounds);
+        let to = mark.chosen.get()?;
+        let mut glides = mark.glides.borrow_mut();
+        let [x, y, w, h] = std::array::from_fn(|ix| glides[ix].to(to[ix], window, cx));
+        let mut drawn = div().w(px(w)).h(px(h)).glass(glass, radius, &theme).into_any_element();
+        let room = gpui::size(px(w).into(), px(h).into());
+        drawn.layout_as_root(room, window, cx);
+        drawn.prepaint_at(bounds.origin + gpui::point(px(x), px(y)), window, cx);
+        Some(drawn)
+    };
+    let paint = |_, drawn: Option<gpui::AnyElement>, window: &mut Window, cx: &mut App| {
+        if let Some(mut drawn) = drawn {
+            drawn.paint(window, cx);
+        }
+    };
+    gpui::canvas(place, paint).absolute().inset_0()
+}
+
+/// Goes into the chosen one, which is `relative`.
+pub fn chosen_here(key: impl Into<SharedString>) -> gpui::Canvas<()> {
+    let key = key.into();
+    let measure = move |bounds: gpui::Bounds<gpui::Pixels>, window: &mut Window, _: &mut App| {
+        let mark = mark_named(&key, window);
+        let from = mark.row.get().origin;
+        let at = [bounds.origin.x - from.x, bounds.origin.y - from.y, bounds.size.width, bounds.size.height];
+        let at = at.map(f32::from);
+        let is_same = |old: [f32; 4]| old.iter().zip(&at).all(|(old, new)| (old - new).abs() < 0.3);
+        if !mark.chosen.get().is_some_and(is_same) {
+            mark.chosen.set(Some(at));
+            window.on_next_frame(|window, _| window.refresh());
+        }
+    };
+    gpui::canvas(measure, |_, (), _, _| {}).absolute().inset_0()
+}
+
+/// Holds a few choices, side by side. Its options are `ui::choice`.
+pub fn choices(key: impl Into<SharedString>, theme: &Theme) -> Div {
+    div().flex_none().p(px(2.)).flex().relative().glass(Glass::Card, 10., theme).child(gliding(
+        key,
+        Glass::Chosen,
+        8.,
+        theme,
+    ))
 }

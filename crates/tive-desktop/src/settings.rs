@@ -54,6 +54,7 @@ pub fn segments<T: Copy + PartialEq + 'static>(
     theme: Theme,
     choose: impl Fn(T, &mut gpui::App) + Clone + 'static,
 ) -> impl IntoElement {
+    let key = id.clone();
     let options = options.iter().enumerate().map(|(ix, (label, value))| {
         let (value, choose) = (*value, choose.clone());
         div()
@@ -69,13 +70,15 @@ pub fn segments<T: Copy + PartialEq + 'static>(
             .rounded(px(7.))
             .text_size(ui::words(12.5))
             .cursor_pointer()
-            .when(value == current, |d| d.glass(Glass::Chosen, 8., &theme).font_weight(FontWeight::MEDIUM))
+            .when(value == current, |d| {
+                d.relative().child(ui::chosen_here(key.clone())).font_weight(FontWeight::MEDIUM)
+            })
             .when(value != current, |d| d.text_color(theme.muted).hover(move |s| s.bg(theme.hover)))
             .active(move |s| s.bg(theme.pressed))
             .on_click(move |_, _, cx| choose(value, cx))
             .child(tr(*label))
     });
-    div().flex_none().p(px(2.)).flex().glass(Glass::Card, 10., &theme).children(options)
+    ui::choices(id.clone(), &theme).children(options)
 }
 
 /// Black on white whatever the theme, as cameras want it.
@@ -317,7 +320,7 @@ impl Workspace {
                 .rounded(px(9.))
                 .cursor_pointer()
                 .text_color(color)
-                .when(chosen, |d| d.glass(Glass::Row, 10., &theme).font_weight(FontWeight::MEDIUM))
+                .when(chosen, |d| d.relative().child(ui::chosen_here("settings-list")).font_weight(FontWeight::MEDIUM))
                 .when(!chosen, |d| d.hover(move |s| s.bg(theme.hover)))
                 .on_click(cx.listener(move |this, _, _, cx| {
                     this.settings_tab = tab;
@@ -382,7 +385,17 @@ impl Workspace {
                     .on_mouse_down(MouseButton::Left, drag_window)
                     .child(back),
             )
-            .child(div().px(px(8.)).pt(px(4.)).flex().flex_col().gap(px(2.)).children(tabs))
+            .child(
+                div().px(px(8.)).pt(px(4.)).child(
+                    div()
+                        .relative()
+                        .flex()
+                        .flex_col()
+                        .gap(px(2.))
+                        .child(ui::gliding("settings-list", Glass::Row, 10., &theme))
+                        .children(tabs),
+                ),
+            )
     }
 
     pub fn render_settings(
@@ -403,7 +416,7 @@ impl Workspace {
             SettingsTab::Bridge => self.render_bridge(theme, cx),
             SettingsTab::About => self.render_about(theme, cx),
         };
-        div().id("settings-page").size_full().overflow_y_scroll().child(page)
+        div().id(("settings-page", self.settings_tab as usize)).size_full().overflow_y_scroll().child(page)
     }
 
     /// Kept by the bridge, so it is the same on all devices.
@@ -421,14 +434,16 @@ impl Workspace {
                 .rounded(px(7.))
                 .text_size(ui::words(12.5))
                 .cursor_pointer()
-                .when(value == waits, |d| d.glass(Glass::Chosen, 8., &theme).font_weight(FontWeight::MEDIUM))
+                .when(value == waits, |d| {
+                    d.relative().child(ui::chosen_here("steering")).font_weight(FontWeight::MEDIUM)
+                })
                 .when(value != waits, |d| d.text_color(theme.muted).hover(move |s| s.bg(theme.hover)))
                 .on_click(cx.listener(move |this, _, _, cx| {
                     this.request(json!({"type": "settings_set", "steers": !value}), cx);
                 }))
                 .child(tr(label))
         });
-        div().flex_none().p(px(2.)).flex().glass(Glass::Card, 10., &theme).children(options)
+        ui::choices("steering", &theme).children(options)
     }
 
     /// So is this.
@@ -437,12 +452,12 @@ impl Workspace {
         let times = [("15 s", 15), ("A minute", 60), ("10 minutes", 600), ("An hour", 3600)];
         let times = times.into_iter().map(|(label, seconds)| {
             ui::tab(("undo-for", seconds as usize), tr(label), seconds == now, &theme)
-                .when(seconds == now, |d| d.glass(Glass::Chosen, 8., &theme))
+                .when(seconds == now, |d| d.relative().child(ui::chosen_here("undo-for")))
                 .on_click(cx.listener(move |this, _, _, cx| {
                     this.request(json!({"type": "settings_set", "undoFor": seconds}), cx);
                 }))
         });
-        div().flex_none().p(px(2.)).flex().glass(Glass::Card, 10., &theme).children(times)
+        ui::choices("undo-for", &theme).children(times)
     }
 
     /// And this.
@@ -452,10 +467,10 @@ impl Workspace {
         let times = [("10 minutes", 10), ("Half an hour", 30), ("2 hours", 120), ("Never", 0)];
         let times = times.into_iter().map(|(label, minutes)| {
             ui::tab(("pages-sleep", minutes as usize), tr(label), minutes == now, &theme)
-                .when(minutes == now, |d| d.glass(Glass::Chosen, 8., &theme))
+                .when(minutes == now, |d| d.relative().child(ui::chosen_here("pages-sleep")))
                 .on_click(move |_, _, cx| Prefs::change(cx, |prefs| prefs.pages_sleep = minutes))
         });
-        div().flex_none().p(px(2.)).flex().glass(Glass::Card, 10., &theme).children(times)
+        ui::choices("pages-sleep", &theme).children(times)
     }
 
     fn render_terminal_settings(&self, theme: Theme, cx: &Context<Self>) -> gpui::Div {
@@ -776,12 +791,12 @@ impl Workspace {
             let places = [("Everywhere", "all"), ("Computers", "computers"), ("Phones", "phones"), ("Nowhere", "none")];
             let places = places.into_iter().enumerate().map(|(at, (name, on))| {
                 ui::tab((id, at), tr(name), on == now, &theme)
-                    .when(on == now, |d| d.glass(Glass::Chosen, 8., &theme))
+                    .when(on == now, |d| d.relative().child(ui::chosen_here(id)))
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.request(json!({"type": "settings_set", key: on}), cx);
                     }))
             });
-            div().flex_none().p(px(2.)).flex().glass(Glass::Card, 10., &theme).children(places)
+            ui::choices(id, &theme).children(places)
         };
         let sounds = crate::sound::ALL;
         let chosen = |name: &str| sounds.iter().find(|(_, each)| *each == name).map_or("", |(_, each)| *each);

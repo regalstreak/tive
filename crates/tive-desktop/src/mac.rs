@@ -413,6 +413,22 @@ define_class!(
             unsafe { msg_send![super(self), keyDown: event] }
         }
 
+        /// The box grows with what is typed, one frame later. Text that went up before that
+        /// would come down again with it, at each new line.
+        #[unsafe(method(scrollRangeToVisible:))]
+        fn scroll_range_to_visible(&self, range: NSRange) {
+            // SAFETY: Both belong to this view and are only used here, on the main thread.
+            let text_system = unsafe { self.layoutManager().zip(self.textContainer()) };
+            let high = text_system.map_or(0., |(layout, container)| {
+                layout.ensureLayoutForTextContainer(&container);
+                layout.usedRectForTextContainer(&container).size.height
+            });
+            if high + 14. + BAR > MAX_HEIGHT {
+                // SAFETY: Overrides a method with this signature.
+                unsafe { msg_send![super(self), scrollRangeToVisible: range] }
+            }
+        }
+
         /// A click that brings the window to the front already counts.
         #[unsafe(method(acceptsFirstMouse:))]
         fn accepts_first_mouse(&self, _: Option<&NSEvent>) -> bool {
@@ -954,8 +970,9 @@ impl Composer {
 
     fn arrange(&self, width: f64, height: f64) {
         let (left, right) = self.beside(width);
-        // With a mouse, the system shows them all the time, and there is no room on one line.
-        self.scroll.setHasVerticalScroller(self.tall.get());
+        // With a mouse, the system shows them all the time. It takes room from the text, which
+        // then breaks elsewhere, so there is only one when not all of the text fits.
+        self.scroll.setHasVerticalScroller(self.tall.get() && height >= MAX_HEIGHT);
         if self.tall.get() {
             self.scroll.setFrame(rect(13., BAR, width - 26., height - BAR - 12.));
         } else {

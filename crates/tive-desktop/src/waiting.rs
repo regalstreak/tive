@@ -262,7 +262,7 @@ impl Workspace {
             .child(item("copy", "Copy", Asked::Copied).on_click(move |_, _, cx| {
                 cx.write_to_clipboard(gpui::ClipboardItem::new_string(text.clone()));
             }));
-        Some(menu.into_any_element())
+        Some(crate::motion::opens("message-menu", menu))
     }
 
     pub fn stop_editing(&mut self, cx: &mut Context<Self>) {
@@ -548,7 +548,9 @@ impl Workspace {
                         .rounded(px(7.))
                         .cursor_pointer()
                         .text_color(if is_shown { theme.text } else { theme.muted })
-                        .when(is_shown, |d| d.bg(theme.active).font_weight(FontWeight::MEDIUM))
+                        .when(is_shown, |d| {
+                            d.relative().child(ui::chosen_here("started")).font_weight(FontWeight::MEDIUM)
+                        })
                         .hover(move |s| s.text_color(theme.text))
                         .child(tr(name))
                         .child(div().font_weight(FontWeight::NORMAL).text_color(theme.faint).child(count.to_string()))
@@ -571,7 +573,14 @@ impl Workspace {
                     .gap(px(3.))
                     .text_size(ui::words(12.))
                     .cursor_pointer()
-                    .children(tabs)
+                    .child(
+                        div()
+                            .relative()
+                            .flex()
+                            .gap(px(3.))
+                            .child(ui::gliding("started", Glass::Row, 7., &theme))
+                            .children(tabs),
+                    )
                     .child(
                         div().flex_1().min_w_0().px(px(6.)).text_right().truncate().text_color(theme.faint).child(says),
                     )
@@ -833,7 +842,7 @@ impl Workspace {
                             this.command("compact", Value::Null, cx);
                         })),
                 )
-                .into_any_element(),
+                .map(|card| crate::motion::opens("usage-in", card)),
         )
     }
 }
