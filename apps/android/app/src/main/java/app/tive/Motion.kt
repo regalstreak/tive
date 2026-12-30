@@ -111,6 +111,21 @@ fun Modifier.appears() = composed {
     graphicsLayer { alpha = at.value; translationY = 10.dp.toPx() * (1f - at.value) }
 }
 
+/** What takes the place of something else comes in from the side its tab is at. */
+fun Modifier.turns(rank: Int) = composed {
+    val phase = remember { Animatable(1f) }
+    val last = remember { intArrayOf(rank, 0) }
+    LaunchedEffect(rank) {
+        if (rank != last[0]) {
+            last[1] = if (rank > last[0]) 1 else -1
+            last[0] = rank
+            phase.snapTo(0f)
+            phase.animateTo(1f, glide())
+        }
+    }
+    graphicsLayer { alpha = phase.value; translationX = 18.dp.toPx() * last[1] * (1f - phase.value) }
+}
+
 /** A keyboard has no business staying up while a list is thrown. */
 fun Modifier.dismissKeyboardOnScroll(list: LazyListState) = composed {
     val focus = LocalFocusManager.current

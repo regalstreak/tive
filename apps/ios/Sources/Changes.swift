@@ -1,7 +1,7 @@
 import SwiftUI
 
 private enum Scope: String, CaseIterable, Identifiable {
-    case all = "Not committed", turn = "Last turn", past = "History", pull = "Pull request"
+    case all = "Uncommitted", turn = "Last turn", past = "History", pull = "Pull request"
     var id: Self { self }
 }
 
@@ -22,6 +22,8 @@ struct ChangesPage: View {
     /// Rather than files, the page about the pull request.
     @State private var pulls = false
     @State private var past = false
+    /// The side the page chosen last came from.
+    @State private var side: CGFloat = 1
     /// The comment that is being written.
     @State private var writing: LineComment?
 
@@ -29,39 +31,48 @@ struct ChangesPage: View {
         let files = pulls || past ? [] : store.standing?.files ?? []
         // Without a remote there is nobody to ask.
         let scopes = store.standing?.remote != nil || pulls ? Scope.allCases : [.all, .turn, .past]
+        let page = pulls ? 3 : past ? 2 : store.turnOnly ? 1 : 0
         VStack(spacing: 0) {
-            TabStrip(all: scopes, chosen: pulls ? .pull : past ? .past : store.turnOnly ? .turn : .all, name: \.rawValue, onChoose: { pulls = $0 == .pull; past = $0 == .past; store.past = nil; if !pulls && !past { store.showScope($0 == .turn) }; opened = []; moving = nil; wanted = nil; sure = nil })
+            TabStrip(all: scopes, chosen: pulls ? .pull : past ? .past : store.turnOnly ? .turn : .all, name: \.rawValue, onChoose: { side = rank($0) < rank(pulls ? .pull : past ? .past : store.turnOnly ? .turn : .all) ? -1 : 1; pulls = $0 == .pull; past = $0 == .past; store.past = nil; if !pulls && !past { store.showScope($0 == .turn) }; opened = []; moving = nil; wanted = nil; sure = nil })
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .overlay(alignment: .trailing) {
                     // The sum of it belongs to what is chosen beside it, if there is room.
                     if !files.isEmpty && scopes.count < 4 { Counts(added: files.reduce(0) { $0 + $1.additions }, removed: files.reduce(0) { $0 + $1.deletions }).padding(.trailing, 20) }
                 }
-            if pulls { PullPage() } else if past { PastPage() } else if files.isEmpty { empty } else {
-                HStack(spacing: 9) {
-                    Text(files.count == 1 ? "1 file" : "\(files.count) files").type(13, .muted, .medium)
-                    if scopes.count > 3 { Counts(added: files.reduce(0) { $0 + $1.additions }, removed: files.reduce(0) { $0 + $1.deletions }) }
-                    Spacer()
-                    if store.turnOnly { Text(sure == "" ? "Tap again to undo all" : "Undo turn").type(13, sure == "" ? .removed : .soft, .medium).padding(10).tap { undo("") } }
-                }.padding(.leading, 20).padding(.trailing, 12).frame(minHeight: 38)
-                ScrollView {
-                    LazyVStack(alignment: .leading, spacing: 0) {
-                        ForEach(files) { file in
-                            row(file)
-                            if moving == file.path {
-                                VStack(alignment: .leading, spacing: 0) { diff(file, most: 56) }.modifier(Unfolded(share: share, most: room))
-                            } else if opened.contains(file.path) {
-                                if wanted == file.path || !file.binary && store.diffs[file.path] == nil { Late { Working().padding(20) } } else { diff(file) }
-                            }
+            ZStack {
+                VStack(spacing: 0) {
+                    if pulls { PullPage() } else if past { PastPage() } else if files.isEmpty { empty } else {
+                        HStack(spacing: 9) {
+                            Text(files.count == 1 ? "1 file" : "\(files.count) files").type(13, .muted, .medium)
+                            if scopes.count > 3 { Counts(added: files.reduce(0) { $0 + $1.additions }, removed: files.reduce(0) { $0 + $1.deletions }) }
+                            Spacer()
+                            if store.turnOnly { Text(sure == "" ? "Tap again to undo all" : "Undo turn").type(13, sure == "" ? .removed : .soft, .medium).padding(10).tap { undo("") } }
+                        }.padding(.leading, 20).padding(.trailing, 12).frame(minHeight: 38)
+                        ScrollView {
+                            LazyVStack(alignment: .leading, spacing: 0) {
+                                ForEach(files) { file in
+                                    row(file)
+                                    if moving == file.path {
+                                        VStack(alignment: .leading, spacing: 0) { diff(file, most: 56) }.modifier(Unfolded(share: share, most: room))
+                                    } else if opened.contains(file.path) {
+                                        if wanted == file.path || !file.binary && store.diffs[file.path] == nil { Late { Working().padding(20) } } else { diff(file) }
+                                    }
+                                }
+                            }.padding(.horizontal, 8).animation(.glide, value: files.map(\.path))
                         }
-                    }.padding(.horizontal, 8).animation(.glide, value: files.map(\.path))
+                        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { room = $0 }
+                        .onChange(of: wanted.map { store.diffs[$0] != nil }) { _, here in if here == true, let path = wanted { move(path, opens: true); wanted = nil } }.scrollDismissesKeyboard(.immediately)
+                    }
+                    if !pulls, writing == nil, !store.comments.isEmpty { CommentBar() }
+                    if let standing = store.standing, standing.isRepo, !pulls, !past, writing == nil {
+                        if !store.turnOnly, standing.unfinished != nil || standing.conflicts > 0 { Unfinished(standing: standing) } else { Foot(standing: standing) }
+                    }
                 }
-                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { room = $0 }
-                .onChange(of: wanted.map { store.diffs[$0] != nil }) { _, here in if here == true, let path = wanted { move(path, opens: true); wanted = nil } }.scrollDismissesKeyboard(.immediately)
+                .id(page)
+                .transition(.asymmetric(insertion: .offset(x: 18 * side).combined(with: .opacity), removal: .opacity))
             }
-            if !pulls, writing == nil, !store.comments.isEmpty { CommentBar() }
-            if let standing = store.standing, standing.isRepo, !pulls, !past, writing == nil {
-                if !store.turnOnly, standing.unfinished != nil || standing.conflicts > 0 { Unfinished(standing: standing) } else { Foot(standing: standing) }
-            }
+            .frame(maxHeight: .infinity)
+            .animation(.glide, value: page)
         }.onAppear(perform: store.refreshChanges)
         .onChange(of: store.open) { pulls = false; past = false; store.past = nil; writing = nil; store.forgetPull() }
         .task(id: store.connected) {
@@ -70,6 +81,8 @@ struct ChangesPage: View {
             if !Task.isCancelled { late = true }
         }
     }
+
+    private func rank(_ scope: Scope) -> Int { Scope.allCases.firstIndex(of: scope) ?? 0 }
 
     private func move(_ path: String, opens: Bool) {
         // Whoever changes their mind halfway goes on from there.

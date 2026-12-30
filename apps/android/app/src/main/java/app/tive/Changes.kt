@@ -81,89 +81,92 @@ fun ChangesPage(store: Store) {
             // Without a remote there is nobody to ask.
             val tabs = if (standing?.remote != null || pulls) listOf(0, 1, 3, 2) else listOf(0, 1, 3)
             val at = if (pulls) 2 else if (past) 3 else if (store.turnOnly) 1 else 0
-            TabStrip(tabs, at, { it }, { listOf("Not committed", "Last turn", "Pull request", "History")[it] }, null, choose, {}, null)
+            TabStrip(tabs, at, { it }, { listOf("Uncommitted", "Last turn", "Pull request", "History")[it] }, null, choose, {}, null)
             Gap()
             // The sum of it belongs to what is chosen beside it.
             if (files.isNotEmpty() && !pulls && !past) Counts(files.sumOf { it.additions }, files.sumOf { it.deletions })
         }
-        if (pulls) return@Column PullPage(store)
-        if (past) return@Column PastPage(store)
-        if (files.isEmpty()) {
-            Empty(store, standing, Modifier.weight(1f))
-        } else {
-            Row(
-                Modifier.heightIn(min = 40.dp).padding(start = 20.dp, end = 10.dp, top = 4.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Txt(if (files.size == 1) "1 file" else "${files.size} files", size = 13.sp, color = colors.muted, weight = FontWeight.Medium)
-                Gap()
-                if (store.turnOnly) {
-                    val asks = sure == ""
-                    val text = if (asks) "Tap again to undo all" else "Undo turn"
-                    Txt(text, Modifier.tap { undo("") }.padding(10.dp), size = 13.sp, color = if (asks) colors.removed else colors.soft, weight = FontWeight.Medium)
-                }
-            }
-            LazyColumn(Modifier.weight(1f).padding(horizontal = 8.dp).dismissKeyboardOnScroll(list), list) {
-                files.forEach { file ->
-                    val isOpen = open[file.path] == true
-                    val lines = store.diffs[file.path]
-                    item(file.path) {
-                        FileRow(
-                            // What a curtain moves must not be late by a spring of its own.
-                            Modifier.animateItem(glide(), if (curtain.path == null) glide() else null, glide()),
-                            file, isOpen, sure == file.path, { undo(file.path) },
-                            if (store.turnOnly) null else store) {
-                            sure = null
-                            if (isOpen) open.remove(file.path) else open[file.path] = true
-                            if (file.path in store.diffs || file.binary) scope.launch { curtain.move(file.path, !isOpen) }
-                            else if (isOpen) wanted = null
-                            else {
-                                wanted = file.path
-                                store.loadDiff(file.path)
-                            }
-                        }
+        val rank = if (pulls) 3 else if (past) 2 else if (store.turnOnly) 1 else 0
+        Column(Modifier.weight(1f).turns(rank)) {
+            if (pulls) return@Column PullPage(store)
+            if (past) return@Column PastPage(store)
+            if (files.isEmpty()) {
+                Empty(store, standing, Modifier.weight(1f))
+            } else {
+                Row(
+                    Modifier.heightIn(min = 40.dp).padding(start = 20.dp, end = 10.dp, top = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Txt(if (files.size == 1) "1 file" else "${files.size} files", size = 13.sp, color = colors.muted, weight = FontWeight.Medium)
+                    Gap()
+                    if (store.turnOnly) {
+                        val asks = sure == ""
+                        val text = if (asks) "Tap again to undo all" else "Undo turn"
+                        Txt(text, Modifier.tap { undo("") }.padding(10.dp), size = 13.sp, color = if (asks) colors.removed else colors.soft, weight = FontWeight.Medium)
                     }
-                    when {
-                        curtain.path == file.path -> item("${file.path} curtain") {
-                            Column(Modifier.fillMaxWidth().unfolded(list.layoutInfo.viewportSize.height) { curtain.share.value }) {
-                                when {
-                                    file.binary -> Note(BINARY, Modifier)
-                                    lines == null -> {}
-                                    lines.isEmpty() -> Note(NO_LINES, Modifier)
-                                    else -> lines.take(FITS).forEach { DiffRow(it, Modifier) }
+                }
+                LazyColumn(Modifier.weight(1f).padding(horizontal = 8.dp).dismissKeyboardOnScroll(list), list) {
+                    files.forEach { file ->
+                        val isOpen = open[file.path] == true
+                        val lines = store.diffs[file.path]
+                        item(file.path) {
+                            FileRow(
+                                // What a curtain moves must not be late by a spring of its own.
+                                Modifier.animateItem(glide(), if (curtain.path == null) glide() else null, glide()),
+                                file, isOpen, sure == file.path, { undo(file.path) },
+                                if (store.turnOnly) null else store) {
+                                sure = null
+                                if (isOpen) open.remove(file.path) else open[file.path] = true
+                                if (file.path in store.diffs || file.binary) scope.launch { curtain.move(file.path, !isOpen) }
+                                else if (isOpen) wanted = null
+                                else {
+                                    wanted = file.path
+                                    store.loadDiff(file.path)
                                 }
                             }
                         }
-                        !isOpen -> {}
-                        file.binary -> item("${file.path} note") { Note(BINARY, Modifier) }
-                        lines == null || wanted == file.path -> item("${file.path} waits") { Late { Box(Modifier.padding(20.dp)) { Working() } } }
-                        lines.isEmpty() -> item("${file.path} note") { Note(NO_LINES, Modifier) }
-                        else -> items(lines.size, { "${file.path} $it" }) { ix ->
-                            val line = lines[ix]
-                            val about = LineComment(file.path, line.number, line.kind == "-", line.text)
-                            val known = store.comments.find { it.isAt(about) }
-                            Column {
-                                val row = if (line.kind == "~") Modifier else Modifier.tap { writing = known ?: about }
-                                DiffRow(line, row)
-                                when {
-                                    line.kind == "~" -> {}
-                                    writing?.isAt(about) == true -> WriteComment(known?.text.orEmpty(), { writing = null }) { text ->
-                                        store.comment(about.copy(text = text))
-                                        writing = null
+                        when {
+                            curtain.path == file.path -> item("${file.path} curtain") {
+                                Column(Modifier.fillMaxWidth().unfolded(list.layoutInfo.viewportSize.height) { curtain.share.value }) {
+                                    when {
+                                        file.binary -> Note(BINARY, Modifier)
+                                        lines == null -> {}
+                                        lines.isEmpty() -> Note(NO_LINES, Modifier)
+                                        else -> lines.take(FITS).forEach { DiffRow(it, Modifier) }
                                     }
-                                    known != null -> Commented(known) { writing = known }
+                                }
+                            }
+                            !isOpen -> {}
+                            file.binary -> item("${file.path} note") { Note(BINARY, Modifier) }
+                            lines == null || wanted == file.path -> item("${file.path} waits") { Late { Box(Modifier.padding(20.dp)) { Working() } } }
+                            lines.isEmpty() -> item("${file.path} note") { Note(NO_LINES, Modifier) }
+                            else -> items(lines.size, { "${file.path} $it" }) { ix ->
+                                val line = lines[ix]
+                                val about = LineComment(file.path, line.number, line.kind == "-", line.text)
+                                val known = store.comments.find { it.isAt(about) }
+                                Column {
+                                    val row = if (line.kind == "~") Modifier else Modifier.tap { writing = known ?: about }
+                                    DiffRow(line, row)
+                                    when {
+                                        line.kind == "~" -> {}
+                                        writing?.isAt(about) == true -> WriteComment(known?.text.orEmpty(), { writing = null }) { text ->
+                                            store.comment(about.copy(text = text))
+                                            writing = null
+                                        }
+                                        known != null -> Commented(known) { writing = known }
+                                    }
                                 }
                             }
                         }
                     }
                 }
             }
+            if (writing == null && store.comments.isNotEmpty()) CommentBar(store)
+            // The keyboard has the room while a comment is written.
+            if (standing != null && !store.turnOnly && writing == null && (standing.unfinished != null || standing.conflicts > 0)) Unfinished(store, standing)
+            else if (standing?.isRepo == true && writing == null) Foot(store, standing)
+            else if (writing != null) Spacer(Modifier.navigationBarsPadding().imePadding())
         }
-        if (writing == null && store.comments.isNotEmpty()) CommentBar(store)
-        // The keyboard has the room while a comment is written.
-        if (standing != null && !store.turnOnly && writing == null && (standing.unfinished != null || standing.conflicts > 0)) Unfinished(store, standing)
-        else if (standing?.isRepo == true && writing == null) Foot(store, standing)
-        else if (writing != null) Spacer(Modifier.navigationBarsPadding().imePadding())
     }
 }
 
