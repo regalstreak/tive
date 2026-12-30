@@ -1132,6 +1132,12 @@ looked at. Columns under 300 points make way for a while.
   the reasons into the program: without one, macOS ends whatever wants the microphone or the calendar. Settings > Bridge shows how
   each stands. macOS keeps an answer over an update only for a program signed with a certificate (`packaging/mac.entitlements`); one
   built here is asked about again.
+- **Whose yes it is** (`hands.rs`). `needs` lists what only the user may say (`App`), what a person may also type (`Person`), what apps do
+  for the hand at the mouse (`NoAgent`), and what is asked about in the chat of an agent (`ItsChat`). A new command that gives leave to something belongs in it.
+  When the first of these comes over a connection of this computer, the program at its other end is looked up by the port, with its file, its
+  environment and what started it (`lsof` and `ps`, `/proc`, or Windows itself), which takes some 70 ms, once for each connection. Paired devices have keys
+  of their own and are not looked at. An app may have been opened by an agent, as after an update: what counts is that it is the app, and that nobody drives it.
+  Test bridges take every yes with `TIVE_HANDS=any` in their environment; `below=PID;NAME` judges, up to that process, with that program as the app.
 - **What an agent may do** is decided for every command: `tests/cli.rs` has the lists (looks, asks, refused), and fails for a
   command that is in none of them. `SECURITY.md` says what Tive holds against, and what not.
 - **Later computers.** iroh agrees on keys with X25519 and ML-KEM-768 at once (`tls-ring-ml-kem`), so that what someone writes down

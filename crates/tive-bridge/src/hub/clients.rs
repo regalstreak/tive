@@ -9,6 +9,7 @@ use serde_json::{Value, json};
 
 use super::{State, string, text_of};
 use crate::guests::{self, Rights};
+use crate::hands::{Hands, Needs};
 
 /// What an app said of itself with `introduce`.
 #[derive(Clone, Debug, Default)]
@@ -228,6 +229,35 @@ impl State {
         }
         frame["guests"] = guests::all(&state).iter().map(guests::Guest::wire).collect();
         Ok(frame)
+    }
+
+    /// Whether this is for the user to say, and it is not the user who says it (`hands.rs`). It is told.
+    pub(super) fn is_not_for(&mut self, conn: u64, command: &mut Value) -> bool {
+        let Some(needs) = crate::hands::needs(command) else { return false };
+        let Some(hands) = self.connections.get(&conn).and_then(|one| one.hands.clone()) else { return false };
+        let mut why = hands.refuses(needs);
+        if let (Needs::ItsChat, Hands::Agent(chat)) = (needs, &hands) {
+            let says_none = text_of(command, "sid").is_empty() && command["native"].is_null();
+            match chat {
+                // Whatever it says: that is the one whose user is asked.
+                Some(chat) => command["sid"] = chat.clone().into(),
+                None if says_none => {
+                    why = Some("an agent has to say in which chat it is, so that the user can be asked")
+                }
+                None => {}
+            }
+        }
+        // It may get one of ours, but only the user allows it.
+        if command["type"] == "plugin_get" && hands != Hands::App {
+            command["asks"] = true.into();
+        }
+        let Some(why) = why else { return false };
+        let kind = text_of(command, "type");
+        crate::log!("conn {conn}: {kind} refused, as it comes from {hands:?}");
+        let frame = json!({"type": "error", "cmd": kind, "id": command["id"], "sid": command["sid"],
+            "localId": command["localId"], "code": "not_allowed", "message": why});
+        self.send(conn, &frame);
+        true
     }
 
     /// Whether one of others asks for something it may not. It is told.

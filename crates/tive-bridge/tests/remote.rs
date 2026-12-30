@@ -35,7 +35,10 @@ fn is(kind: &'static str) -> impl Fn(&Event) -> bool {
 async fn a_phone_pairs_chats_and_is_removed() {
     let pushes = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let address = format!("http://{}", pushes.local_addr().unwrap());
-    let bridge = Bridge::start_with(vec![("TIVE_PUSH_URL".into(), address)]);
+    // Judged as for the user: this program counts as the app, and phones have keys of their own.
+    let me = std::env::current_exe().unwrap().file_name().unwrap().to_string_lossy().into_owned();
+    let hands = format!("below={};{me}", std::process::id());
+    let bridge = Bridge::start_with(vec![("TIVE_PUSH_URL".into(), address), ("TIVE_HANDS".into(), hands)]);
     let mut app = bridge.connect();
     let from = app.mark();
     app.send(json!({"type": "pair"}));

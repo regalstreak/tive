@@ -6,13 +6,15 @@ use std::ffi::c_void;
 
 use windows_sys::Wdk::System::Threading::{NtQueryInformationProcess, ProcessBasicInformation};
 use windows_sys::Win32::Foundation::{CloseHandle, HANDLE, INVALID_HANDLE_VALUE};
+use windows_sys::Win32::NetworkManagement::IpHelper::{GetExtendedTcpTable, TCP_TABLE_OWNER_PID_CONNECTIONS};
+use windows_sys::Win32::Networking::WinSock::AF_INET;
 use windows_sys::Win32::System::Diagnostics::Debug::ReadProcessMemory;
 use windows_sys::Win32::System::Diagnostics::ToolHelp::{
     CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW, Process32NextW, TH32CS_SNAPPROCESS,
 };
 use windows_sys::Win32::System::ProcessStatus::{K32GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS};
 use windows_sys::Win32::System::Threading::{
-    OpenProcess, PROCESS_BASIC_INFORMATION, PROCESS_QUERY_INFORMATION, PROCESS_VM_READ,
+    OpenProcess, PROCESS_BASIC_INFORMATION, PROCESS_QUERY_INFORMATION, PROCESS_VM_READ, QueryFullProcessImageNameW,
 };
 
 /// Where things lie in a process of 64 bits. They have not moved since Windows Vista, and what is
@@ -123,6 +125,11 @@ pub fn programs() -> Vec<(Vec<String>, u64)> {
 }
 
 fn pids() -> Vec<u32> {
+    parents().into_iter().map(|(pid, ..)| pid).collect()
+}
+
+/// Every program: its number, that of the one that started it, and its name.
+pub fn parents() -> Vec<(u32, u32, String)> {
     let mut all = Vec::new();
     // SAFETY: A list as of now, which is ours to close.
     let list = unsafe { CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) };
@@ -136,7 +143,8 @@ fn pids() -> Vec<u32> {
     // SAFETY: Both write into `entry` alone.
     let mut is_there = unsafe { Process32FirstW(list.0, &mut entry) } != 0;
     while is_there {
-        all.push(entry.th32ProcessID);
+        let name = entry.szExeFile.split(|letter| *letter == 0).next().unwrap_or_default();
+        all.push((entry.th32ProcessID, entry.th32ParentProcessID, String::from_utf16_lossy(name)));
         // SAFETY: As above.
         is_there = unsafe { Process32NextW(list.0, &mut entry) } != 0;
     }
@@ -152,6 +160,35 @@ pub fn keep_pipes() {
         // SAFETY: both take any handle, also none, and only change whether it is passed on.
         unsafe { SetHandleInformation(GetStdHandle(which), HANDLE_FLAG_INHERIT, 0) };
     }
+}
+
+/// The file it was started from.
+pub fn program(pid: u32) -> Option<std::path::PathBuf> {
+    let program = Program::open(pid)?;
+    let mut path = vec![0u16; 32 * 1024];
+    let mut size = path.len() as u32;
+    // SAFETY: It writes no more than `size` into `path`, and says how much that was.
+    let is_read = unsafe { QueryFullProcessImageNameW(program.0, 0, path.as_mut_ptr(), &mut size) };
+    (is_read != 0).then(|| String::from_utf16_lossy(&path[..size as usize]).into())
+}
+
+/// Whose a connection within this computer is, by both of its ports.
+pub fn connected(from: u16, to: u16) -> Vec<u32> {
+    let mut size = 0u32;
+    let (family, class) = (u32::from(AF_INET), TCP_TABLE_OWNER_PID_CONNECTIONS);
+    // SAFETY: Without room for it, it only says how much it needs.
+    unsafe { GetExtendedTcpTable(std::ptr::null_mut(), &mut size, 0, family, class, 0) };
+    // Numbers, so that it lies where numbers may; and some more, as others connect meanwhile.
+    let mut table = vec![0u32; size as usize / 4 + 1024];
+    size = (table.len() * 4) as u32;
+    // SAFETY: It writes no more than `size` into `table`.
+    if unsafe { GetExtendedTcpTable(table.as_mut_ptr().cast(), &mut size, 0, family, class, 0) } != 0 {
+        return Vec::new();
+    }
+    // How many, and then six numbers for each: state, address and port here and there, and whose.
+    let rows = table[1..].chunks_exact(6).take(table[0] as usize);
+    let port = |number: u32| u16::from_be(number as u16);
+    rows.filter(|row| port(row[2]) == from && port(row[4]) == to).map(|row| row[5]).collect()
 }
 
 #[cfg(test)]

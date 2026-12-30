@@ -28,6 +28,9 @@ Leave the version alone, in `Cargo.toml` and in `apps/android/app/build.gradle.k
 (`versionName` and `versionCode`), until the user says to raise it. Android installs a
 build over another with the same `versionCode`.
 
+A bridge takes no yes from a script or from what an agent started (`hands.rs`). A test
+bridge does, if it is started with `TIVE_HANDS=any`. Never do that to the user's own.
+
 ## Secrets
 
 This repo is public. Nothing secret belongs in it, nor in the logs of its builds.

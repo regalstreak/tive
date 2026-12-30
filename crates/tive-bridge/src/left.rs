@@ -20,14 +20,14 @@ pub struct Left {
 
 /// A process as the system lists it.
 #[derive(Debug, PartialEq)]
-struct Process<'a> {
-    pid: i32,
-    parent: i32,
-    /// The command, and on a Mac also what is in its environment.
-    text: &'a str,
+pub struct Process<'a> {
+    pub pid: i32,
+    pub parent: i32,
+    /// The command, and what is in its environment.
+    pub text: &'a str,
 }
 
-fn processes(listed: &str) -> impl Iterator<Item = Process<'_>> {
+pub fn processes(listed: &str) -> impl Iterator<Item = Process<'_>> {
     listed.lines().filter_map(|line| {
         let (pid, rest) = line.trim_start().split_once(char::is_whitespace)?;
         let (parent, text) = rest.trim_start().split_once(char::is_whitespace)?;
@@ -45,7 +45,7 @@ fn is_ours(command: &str, agent: &str) -> bool {
 }
 
 #[cfg(target_os = "macos")]
-mod system {
+pub mod system {
     use std::collections::HashMap;
     use std::path::PathBuf;
     use std::process::{Command, Stdio};
@@ -82,7 +82,7 @@ mod system {
 }
 
 #[cfg(target_os = "linux")]
-mod system {
+pub mod system {
     use std::collections::HashMap;
     use std::path::PathBuf;
 
@@ -122,7 +122,7 @@ mod system {
 
 /// Windows does not tell what is in the environment of others.
 #[cfg(not(any(target_os = "macos", target_os = "linux")))]
-mod system {
+pub mod system {
     use std::collections::HashMap;
     use std::path::PathBuf;
 

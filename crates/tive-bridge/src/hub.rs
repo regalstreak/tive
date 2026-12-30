@@ -140,6 +140,11 @@ pub enum Msg {
         conn: u64,
         guest: crate::guests::Guest,
     },
+    /// Which program is at the other end.
+    Hands {
+        conn: u64,
+        hands: crate::hands::Hands,
+    },
     Disconnected {
         conn: u64,
     },
@@ -317,6 +322,8 @@ struct Connection {
     who: Option<clients::Who>,
     /// It is not one of ours, and may do less.
     guest: Option<crate::guests::Guest>,
+    /// Which program is at the other end; none for devices, which have keys of their own.
+    hands: Option<crate::hands::Hands>,
     /// An app with a window, and when that was in front last, as a number that goes up.
     app: u64,
     /// It can make pictures of views.
@@ -1110,6 +1117,7 @@ impl State {
                         has_browser: false,
                         who: None,
                         guest: None,
+                        hands: None,
                         app: 0,
                         draws: false,
                         listed: None,
@@ -1137,7 +1145,16 @@ impl State {
             }
             Msg::IsOfAProject(path, answer) => drop(answer.send(self.is_of_a_project(&path))),
             Msg::Command { conn, command } if self.is_refused(conn, &command) => {}
-            Msg::Command { conn, command } => self.command(conn, command, false),
+            Msg::Hands { conn, hands } => {
+                if let Some(connection) = self.connections.get_mut(&conn) {
+                    connection.hands = Some(hands);
+                }
+            }
+            Msg::Command { conn, mut command } => {
+                if !self.is_not_for(conn, &mut command) {
+                    self.command(conn, command, false);
+                }
+            }
             Msg::Disconnected { conn } => {
                 self.set_viewing(conn, None);
                 let was_known =

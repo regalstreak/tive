@@ -136,6 +136,8 @@ impl Bridge {
                     .map(|id| (format!("TIVE_{id}_BIN"), "")),
             )
             .env("PI_TOKEN", TOKEN)
+            // The tests say yes for the user. `tests/hands.rs` is about who may.
+            .env("TIVE_HANDS", "any")
             .env("TIVE_TRUSTED", &self.dir)
             .env("SHELL", "/bin/bash")
             .env("PI_CWD", self.project("a"))

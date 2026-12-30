@@ -21,6 +21,7 @@ mod failure;
 mod files;
 mod git;
 pub mod guests;
+mod hands;
 mod held;
 mod holder;
 mod hub;

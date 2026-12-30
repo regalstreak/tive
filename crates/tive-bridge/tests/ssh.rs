@@ -47,7 +47,9 @@ fn is(kind: &'static str) -> impl Fn(&Event) -> bool {
 /// All in one, as it says by the environment which `ssh` it is.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_computer_is_reached_by_ssh() {
-    let bridge = Bridge::start();
+    // Judged as for the user, up to this program, which may be run by an agent.
+    let hands = format!("below={}", std::process::id());
+    let bridge = Bridge::start_with(vec![("TIVE_HANDS".into(), hands)]);
     let (home, empty) = (bridge.dir.join("home"), bridge.dir.join("empty"));
     let computers = [("box", &*home, ""), ("locked", &*home, "open sesame"), ("bare", &*empty, "")];
     let Some(sshd) = Sshd::start(&computers) else { return };

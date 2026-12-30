@@ -17,7 +17,8 @@ use tokio::net::TcpStream;
 use tokio::sync::mpsc;
 
 use crate::config::Config;
-use crate::connection::Frame;
+use crate::connection::{Frame, Peer};
+use crate::hands::Hands;
 use crate::hub::{Hub, Msg};
 use crate::remote::{exchange, first, next_connection, serve_stream};
 
@@ -27,11 +28,17 @@ pub const OWNER: &str = "reach";
 const STARTS: Duration = Duration::from_secs(20);
 
 /// The bridge's side of the pipes.
-pub async fn serve(stream: TcpStream, rest: Vec<u8>, hub: Hub, config: &Config) {
+pub async fn serve(stream: TcpStream, rest: Vec<u8>, hub: Hub, config: &Config, port: u16) {
+    let peer = Peer { port, ours: config.port, state: config.state_dir.clone() };
+    // Somebody at another computer, unless an agent of this one started it.
+    let hands = match peer.hands().await {
+        Hands::Person => Hands::App,
+        other => other,
+    };
     let (from, to) = stream.into_split();
     let (_mux, mut streams) = Mux::start(tokio::io::join(std::io::Cursor::new(rest).chain(from), to), Side::Server);
     while let Some(mut stream) = streams.recv().await {
-        let (hub, own_port, state) = (hub.clone(), config.port, config.state_dir.clone());
+        let (hub, own_port, state, hands) = (hub.clone(), config.port, config.state_dir.clone(), hands.clone());
         tokio::spawn(async move {
             let Ok(wanted) = first(&mut stream.0).await else { return };
             if wanted["hello"] != true {
@@ -43,6 +50,7 @@ pub async fn serve(stream: TcpStream, rest: Vec<u8>, hub: Hub, config: &Config) 
             // A command typed there is what `ssh HOST tive ..` would be. An app shows
             // another computer, and does not stand for this one.
             hub.send(Msg::Connected { id, sender, local: wanted["kind"] == "tive" });
+            hub.send(Msg::Hands { conn: id, hands });
             exchange(&hub, id, stream, frames, |_| {}).await;
             hub.send(Msg::Disconnected { conn: id });
         });

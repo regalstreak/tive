@@ -3,6 +3,7 @@
 use std::collections::HashMap;
 use std::io;
 use std::net::Ipv4Addr;
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
@@ -21,6 +22,7 @@ use tokio_tungstenite::tungstenite::{Message, Utf8Bytes};
 
 use crate::config::Config;
 use crate::guests::Guest;
+use crate::hands::Hands;
 use crate::hub::{Hub, Msg};
 
 const HEAD_LIMIT: usize = 64 * 1024;
@@ -134,7 +136,7 @@ pub async fn listen(config: Arc<Config>, hub: Hub, health: watch::Receiver<Healt
     );
     tokio::spawn(async move {
         loop {
-            let Ok((mut stream, _)) = listener.accept().await else { continue };
+            let Ok((mut stream, peer)) = listener.accept().await else { continue };
             stream.set_nodelay(true).ok();
             let (config, hub, health) = (config.clone(), hub.clone(), health.clone());
             tokio::spawn(async move {
@@ -154,7 +156,7 @@ pub async fn listen(config: Arc<Config>, hub: Hub, health: watch::Receiver<Healt
                 let state = health.borrow().clone();
                 let allowed = config.allows(request.token());
                 if let Some(guest) = guest.filter(|_| state.held && request.is_upgrade()) {
-                    upgrade(stream, request, hub, Some(guest)).await.ok();
+                    upgrade(stream, request, hub, Some(guest), None).await.ok();
                     return;
                 }
                 let upgrading = request.is_upgrade();
@@ -183,7 +185,7 @@ pub async fn listen(config: Arc<Config>, hub: Hub, health: watch::Receiver<Healt
                 if request.path == "/reach" && state.held {
                     let head = "HTTP/1.1 101 Switching Protocols\r\nupgrade: tive\r\nconnection: upgrade\r\n\r\n";
                     if stream.write_all(head.as_bytes()).await.is_ok() {
-                        crate::reach::serve(stream, request.rest, hub, &config).await;
+                        crate::reach::serve(stream, request.rest, hub, &config, peer.port()).await;
                     }
                     return;
                 }
@@ -199,7 +201,8 @@ pub async fn listen(config: Arc<Config>, hub: Hub, health: watch::Receiver<Healt
                 if !upgrading {
                     return respond(&mut stream, "404 Not Found", &json!({"error": "not found"})).await;
                 }
-                upgrade(stream, request, hub, None).await.ok();
+                let from = Peer { port: peer.port(), ours: config.port, state: config.state_dir.clone() };
+                upgrade(stream, request, hub, None, Some(from)).await.ok();
             });
         }
     });
@@ -267,7 +270,29 @@ async fn hooked<S: AsyncRead + AsyncWrite + Unpin>(mut stream: S, request: &Requ
     respond(&mut stream, status, &said).await;
 }
 
-async fn upgrade<S>(mut stream: S, request: Request, hub: Hub, guest: Option<Guest>) -> io::Result<()>
+/// Where a connection of a program on this computer comes from.
+#[derive(Clone)]
+pub struct Peer {
+    pub port: u16,
+    pub ours: u16,
+    pub state: PathBuf,
+}
+
+impl Peer {
+    /// Which program that is. It takes a moment, so it is only asked when it counts.
+    pub async fn hands(self) -> Hands {
+        let found = tokio::task::spawn_blocking(move || crate::hands::of(self.port, self.ours, &self.state)).await;
+        found.unwrap_or(Hands::Other)
+    }
+}
+
+async fn upgrade<S>(
+    mut stream: S,
+    request: Request,
+    hub: Hub,
+    guest: Option<Guest>,
+    peer: Option<Peer>,
+) -> io::Result<()>
 where
     S: AsyncRead + AsyncWrite + Unpin + Send + 'static,
 {
@@ -283,15 +308,24 @@ where
     stream.write_all(head.as_bytes()).await?;
     let limits = WebSocketConfig::default().max_message_size(Some(MESSAGE_LIMIT)).max_frame_size(Some(MESSAGE_LIMIT));
     let socket = WebSocketStream::from_partially_read(stream, request.rest, Role::Server, Some(limits)).await;
-    serve(socket, hub, guest).await;
+    serve(socket, hub, guest, peer).await;
     Ok(())
 }
 
-async fn serve<S: AsyncRead + AsyncWrite + Unpin>(mut socket: WebSocketStream<S>, hub: Hub, guest: Option<Guest>) {
+async fn serve<S: AsyncRead + AsyncWrite + Unpin>(
+    mut socket: WebSocketStream<S>,
+    hub: Hub,
+    guest: Option<Guest>,
+    mut peer: Option<Peer>,
+) {
     static NEXT: AtomicU64 = AtomicU64::new(1);
     let id = NEXT.fetch_add(1, Ordering::Relaxed);
     let (sender, mut frames) = mpsc::unbounded_channel::<Frame>();
     hub.send(Msg::Connected { id, sender, local: true });
+    if peer.is_some() {
+        // Until it is known.
+        hub.send(Msg::Hands { conn: id, hands: Hands::Other });
+    }
     if let Some(guest) = guest {
         hub.send(Msg::Guest { conn: id, guest });
     }
@@ -313,6 +347,9 @@ async fn serve<S: AsyncRead + AsyncWrite + Unpin>(mut socket: WebSocketStream<S>
                     Message::Close(_) => break,
                     Message::Text(_) | Message::Binary(_) => {
                         if let Ok(command) = serde_json::from_slice(&message.into_data()) {
+                            if crate::hands::needs(&command).is_some() && let Some(peer) = peer.take() {
+                                hub.send(Msg::Hands { conn: id, hands: peer.hands().await });
+                            }
                             hub.send(Msg::Command { conn: id, command });
                         }
                     }
