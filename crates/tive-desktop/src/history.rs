@@ -1,7 +1,16 @@
 //! What was committed and what was put aside, as a page of the Changes tool, and what to
 //! do about a merge that is not finished.
 
-use gpui::{AnyElement, Context, FontWeight, ListAlignment, ListState, div, list, prelude::*, px};
+use std::collections::HashMap;
+use std::sync::Arc;
+
+use base64::Engine as _;
+use base64::engine::general_purpose::STANDARD;
+use chrono::{DateTime, Datelike as _, Local};
+use gpui::{
+    AnimationExt as _, AnyElement, Context, FontWeight, ListAlignment, ListState, RenderImage, div, img, list,
+    prelude::*, px,
+};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use tive_core::replica::DEVICE;
@@ -20,6 +29,8 @@ struct Commit {
     short: String,
     title: String,
     by: String,
+    /// By which GitHub knows whose it is. Older bridges do not say.
+    email: String,
     at: f64,
     names: Vec<String>,
     /// None if there is nowhere to push to.
@@ -55,6 +66,8 @@ pub struct Past {
     asides: Vec<Aside>,
     has_more: bool,
     list: ListState,
+    /// By the address of whoever it is.
+    faces: Faces,
     pub open: Option<Opened>,
 }
 
@@ -63,6 +76,9 @@ impl Past {
         self.asides.len() + self.commits.len() + usize::from(self.has_more)
     }
 }
+
+/// The pictures of people, as far as GitHub has any.
+type Faces = HashMap<String, Arc<RenderImage>>;
 
 /// Asked to be sure about these. No file is called that.
 const GIVE_UP: &str = "\0give up";
@@ -76,7 +92,9 @@ impl Workspace {
     pub fn show_past(&mut self, cx: &mut Context<Self>) {
         let Some(changes) = self.changes_of() else { return };
         (changes.pulls, changes.confirming, changes.loading) = (false, None, false);
+        let faces = changes.past.take().map(|past| past.faces).unwrap_or_default();
         changes.past = Some(Past {
+            faces,
             is_loading: true,
             commits: Vec::new(),
             asides: Vec::new(),
@@ -96,6 +114,16 @@ impl Workspace {
     pub fn past_told(&mut self, frame: &Value, cx: &mut Context<Self>) {
         let Some(changes) = self.changes_of() else { return };
         let Some(past) = &mut changes.past else { return };
+        if frame["type"] == "faces" {
+            for one in frame["people"].as_array().into_iter().flatten() {
+                let picture = one["picture"].as_str().and_then(|data| STANDARD.decode(data).ok());
+                let picture = picture.and_then(|bytes| crate::transcript::picture_of(&bytes, (FACE, FACE)));
+                if let (Some(email), Some(picture)) = (one["email"].as_str(), picture) {
+                    past.faces.insert(email.to_owned(), picture);
+                }
+            }
+            return cx.notify();
+        }
         if frame["type"] == "git_log" {
             let commits: Vec<Commit> = Deserialize::deserialize(&frame["commits"]).unwrap_or_default();
             let skip = frame["skip"].as_u64().unwrap_or(0) as usize;
@@ -111,6 +139,10 @@ impl Workspace {
             past.list.reset(past.count());
             if at.item_ix < past.count() {
                 past.list.scroll_to(at);
+            }
+            let new = &past.commits[skip.min(past.commits.len())..];
+            if new.iter().any(|one| !one.email.is_empty() && !past.faces.contains_key(&one.email)) {
+                self.command("faces", json!({"skip": skip}), cx);
             }
             return cx.notify();
         }
@@ -216,7 +248,9 @@ impl Workspace {
             let one = past.asides[ix].clone();
             let title = if one.title.is_empty() { format!("Changes on {}", one.branch) } else { one.title.clone() };
             let about = format!("Put aside · {}", ago(one.at));
-            let row = row(ix, "archive", &title, &theme).child(faint(about.clone(), &theme));
+            let sign = ui::icon("archive", &theme).size(px(14.)).text_color(theme.muted);
+            let sign = div().flex_none().size(px(FACE)).flex().items_center().justify_center().child(sign);
+            let row = row(ix, sign, &title, Vec::new(), about.clone(), &theme);
             let open = Opened { id: one.id, title, about, is_aside: true, ..Opened::default() };
             let row = row.on_click(cx.listener(move |this, _, _, cx| this.open_past(open.clone(), cx)));
             return div().w_full().child(row).into_any_element();
@@ -227,8 +261,14 @@ impl Workspace {
                 .on_click(cx.listener(move |this, _, _, cx| this.ask_past(count, cx)));
             return div().py(px(8.)).flex().justify_center().child(more).into_any_element();
         };
-        let names = one.names.iter().take(3).map(|name| {
-            let name = name.trim_start_matches("HEAD -> ").trim_start_matches("tag: ").to_owned();
+        let plain = |name: &String| name.trim_start_matches("HEAD -> ").trim_start_matches("tag: ").to_owned();
+        let all: Vec<_> = one.names.iter().map(plain).collect();
+        // Where it was pushed to says nothing new if the branch is here as well.
+        let says_more = |name: &String| {
+            let twice = name.split_once('/').is_some_and(|(_, end)| all.iter().any(|other| other == end));
+            !twice && !name.ends_with("/HEAD")
+        };
+        let names = all.iter().filter(|name| says_more(name)).take(2).cloned().map(|name| {
             div()
                 .flex_none()
                 .max_w(px(130.))
@@ -241,15 +281,25 @@ impl Workspace {
                 .child(name)
         });
         let waits = one.pushed == Some(false);
-        let line = row(ix, "circle", &one.title, &theme)
-            .children(names)
-            .when(waits, |d| d.child(faint("not pushed", &theme)))
-            .child(faint(ago(one.at), &theme));
+        let names = names.map(IntoElement::into_any_element).collect();
+        let is_there = past.faces.get(&one.email).cloned();
+        let says = format!("{} · {}", one.by, one.short);
+        let line = row(ix, face(&one, is_there, &theme), &one.title, names, says, &theme)
+            .when(waits, |d| d.child(ui::icon("up", &theme).size(px(11.)).text_color(theme.accent)))
+            .when(waits, |d| d.hint("Not pushed yet"))
+            .child(faint(time(one.at), &theme));
+        // Each day has a heading.
+        let day = day(one.at);
+        let before = at.checked_sub(1).and_then(|before| past.commits.get(before));
+        let heads = before.is_none_or(|before| self::day(before.at) != day).then(|| {
+            let line = div().px(px(2. * crate::panel::EDGE)).pt(px(if ix == 0 { 6. } else { 16. })).pb(px(5.));
+            line.text_size(ui::words(12.)).font_weight(FontWeight::MEDIUM).text_color(theme.muted).child(day)
+        });
         let about = format!("{} · {} · {}", one.short, one.by, ago(one.at));
         let can_go = at == 0 && one.pushed != Some(true);
         let open = Opened { id: one.id, title: one.title, about, can_go, ..Opened::default() };
         let line = line.on_click(cx.listener(move |this, _, _, cx| this.open_past(open.clone(), cx)));
-        div().w_full().child(line).into_any_element()
+        div().w_full().children(heads).child(line).into_any_element()
     }
 
     /// Above the files of one: what it is, and what can be done with it.
@@ -414,30 +464,77 @@ fn faint(text: impl Into<gpui::SharedString>, theme: &Theme) -> gpui::Div {
     div().flex_none().text_size(ui::words(12.)).text_color(theme.faint).child(text.into())
 }
 
-fn row(ix: usize, icon: &'static str, title: &str, theme: &Theme) -> gpui::Stateful<gpui::Div> {
+/// How large a person is shown.
+const FACE: f32 = 26.;
+
+/// Whoever it was: a picture, or two letters in a color of their own.
+fn face(one: &Commit, picture: Option<Arc<RenderImage>>, theme: &Theme) -> gpui::Div {
+    let round = div().flex_none().size(px(FACE)).rounded_full().overflow_hidden();
+    if let Some(picture) = picture {
+        let picture = img(picture).size_full().rounded_full();
+        let appears = gpui::ElementId::Name(format!("face {}", one.id).into());
+        return round.child(picture.with_animation(appears, crate::motion::fade(), |d, t| d.opacity(t)));
+    }
+    let letters = crate::projects::initials(&one.by);
+    let color = one.by.bytes().fold(7usize, |sum, byte| sum.wrapping_mul(31).wrapping_add(byte.into()));
+    let ink = crate::projects::ink(color % 10, theme.dark);
+    let round = round.flex().items_center().justify_center().bg(ink.opacity(0.16)).text_color(ink);
+    round.text_size(px(10.5)).font_weight(FontWeight::SEMIBOLD).child(letters)
+}
+
+fn when(at: f64) -> DateTime<Local> {
+    DateTime::from_timestamp_millis(at as i64).unwrap_or_default().with_timezone(&Local)
+}
+
+fn time(at: f64) -> String {
+    when(at).format("%H:%M").to_string()
+}
+
+/// "Today", "Yesterday", "Monday, 28 December", with the year if it is another one.
+fn day(at: f64) -> String {
+    let (day, today) = (when(at).date_naive(), Local::now().date_naive());
+    match (today - day).num_days() {
+        0 => "Today".into(),
+        1 => "Yesterday".into(),
+        _ if day.year() == today.year() => day.format("%A, %-d %B").to_string(),
+        _ => day.format("%-d %B %Y").to_string(),
+    }
+}
+
+/// Two lines beside a sign: what it is, and whose.
+fn row(
+    ix: usize,
+    sign: impl IntoElement,
+    title: &str,
+    names: Vec<AnyElement>,
+    about: String,
+    theme: &Theme,
+) -> gpui::Stateful<gpui::Div> {
     let theme = *theme;
+    let title_line =
+        div().min_w_0().truncate().text_size(ui::words(13.)).text_color(theme.text).child(title.to_owned());
+    let words = div()
+        .flex_1()
+        .min_w_0()
+        .flex()
+        .flex_col()
+        .gap(px(1.))
+        .child(div().flex().items_center().gap(px(6.)).child(title_line).children(names))
+        .child(div().truncate().text_size(ui::words(11.5)).text_color(theme.faint).child(about));
     div()
         .id(("past", ix))
         .reachable(&theme)
         .aria_label(title.to_owned())
         .mx(px(crate::panel::EDGE))
-        .h(ui::row(30.))
+        .h(ui::row(46.))
         .px(px(crate::panel::EDGE))
         .flex()
         .items_center()
-        .gap(px(8.))
-        .rounded(px(8.))
+        .gap(px(10.))
+        .rounded(px(9.))
         .cursor_pointer()
         .hover(move |s| s.bg(theme.hover))
         .active(move |s| s.bg(theme.pressed))
-        .child(ui::icon(icon, &theme).size(px(13.)).text_color(theme.faint))
-        .child(
-            div()
-                .flex_1()
-                .min_w_0()
-                .truncate()
-                .text_size(ui::words(13.))
-                .text_color(theme.text)
-                .child(title.to_owned()),
-        )
+        .child(sign)
+        .child(words)
 }

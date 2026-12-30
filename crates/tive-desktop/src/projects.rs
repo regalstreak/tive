@@ -39,7 +39,7 @@ const COLORS: [(u32, u32); 12] = [
     (0x94949e, 0x565660),
 ];
 /// The color of a project as it is picked.
-fn ink(color: usize, dark: bool) -> gpui::Hsla {
+pub fn ink(color: usize, dark: bool) -> gpui::Hsla {
     let (light, deep) = COLORS[color.min(GREY)];
     rgb(if dark { light } else { deep }).into()
 }
@@ -153,7 +153,7 @@ pub fn key(path: &str) -> &str {
 }
 
 /// "refix-lp" is RL, "tivecode" is T.
-fn initials(name: &str) -> String {
+pub fn initials(name: &str) -> String {
     let words = name.split(|c: char| !c.is_alphanumeric()).filter_map(|word| word.chars().next());
     let letters: String = words.take(2).flat_map(char::to_uppercase).collect();
     if letters.is_empty() { "#".into() } else { letters }

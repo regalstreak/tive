@@ -120,6 +120,8 @@ class Store(val context: Context) {
     var standing by mutableStateOf<Standing?>(null)
     var turnOnly by mutableStateOf(false)
     val diffs = mutableStateMapOf<String, List<DiffLine>>()
+    /** The pictures of people who committed something, by their address. */
+    val faces = mutableStateMapOf<String, androidx.compose.ui.graphics.ImageBitmap>()
     var gitBusy by mutableStateOf(false)
     var past by mutableStateOf<Past?>(null)
 
@@ -628,7 +630,20 @@ class Store(val context: Context) {
         "git_log" -> {
             val next = json.decodeFromJsonElement<Past>(frame)
             val skip = frame.text("skip")?.toIntOrNull() ?: 0;
-            { if (skip <= (past?.commits?.size ?: 0)) past = next.copy(commits = past?.commits.orEmpty().take(skip) + next.commits) }
+            {
+                if (skip <= (past?.commits?.size ?: 0)) past = next.copy(commits = past?.commits.orEmpty().take(skip) + next.commits)
+                // Older bridges do not say whose address it is, and know no pictures.
+                if (next.commits.any { it.email.isNotEmpty() && it.email !in faces }) command("faces", "skip" to JsonPrimitive(skip))
+            }
+        }
+        "faces" -> {
+            val found = frame["people"]?.jsonArray.orEmpty().mapNotNull { one ->
+                val person = one.jsonObject
+                val bytes = person.text("picture")?.let { runCatching { android.util.Base64.decode(it, android.util.Base64.DEFAULT) }.getOrNull() }
+                val image = bytes?.let { android.graphics.BitmapFactory.decodeByteArray(it, 0, it.size)?.asImageBitmap() }
+                if (image == null) null else person.text("email").orEmpty() to image
+            };
+            { faces.putAll(found) }
         }
         "diff" -> {
             val path = frame.text("path").orEmpty()

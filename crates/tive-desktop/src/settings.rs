@@ -755,7 +755,7 @@ impl Workspace {
             .into_any_element(),
             #[cfg(mac)]
             ui::setting(
-                "Web pages nobody looks at give their memory back after",
+                "Web pages out of sight rest after",
                 Some("They are back where they were once you look. What plays, or where you typed, stays".into()),
                 Self::sleep_choice(theme, cx),
                 &theme,

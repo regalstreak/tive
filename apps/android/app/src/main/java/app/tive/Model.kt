@@ -377,8 +377,8 @@ data class Standing(
 @Immutable
 @Serializable
 data class Commit(
-    val id: String = "", val short: String = "", val title: String = "", val by: String = "", val at: Double = 0.0,
-    val pushed: Boolean? = null, val branch: String = "",
+    val id: String = "", val short: String = "", val title: String = "", val by: String = "", val email: String = "",
+    val at: Double = 0.0, val pushed: Boolean? = null, val branch: String = "",
 )
 
 /** What was committed, and what was put aside. */

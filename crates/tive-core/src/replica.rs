@@ -2193,7 +2193,10 @@ impl Replica {
             }],
             "matches" if ours => vec![Change::Matches { query: parse(&frame["query"]), at: parse(&frame["at"]) }],
             "files" if ours => vec![Change::Files { query: parse(&frame["query"]), files: parse(&frame["files"]) }],
-            "changes" | "diff" | "pull_request" | "pull" | "pulls" | "merged" | "git_log" | "commit_files" if ours => {
+            "changes" | "diff" | "pull_request" | "pull" | "pulls" | "merged" | "git_log" | "faces"
+            | "commit_files"
+                if ours =>
+            {
                 vec![Change::Git(frame)]
             }
             "agent_registry" => vec![Change::Registry(parse(&frame["agents"]), parse(&frame["problem"]))],

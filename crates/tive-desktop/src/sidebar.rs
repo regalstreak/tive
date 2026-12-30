@@ -401,7 +401,8 @@ impl Workspace {
         let Some((_, row, y)) = rows.iter().find(|(_, row, _)| is_wanted(row)) else { return };
         let room = f32::from(self.sidebar_scroll.bounds().size.height);
         let top = -f32::from(self.sidebar_scroll.offset().y);
-        if *y < top || y + row.height() > top + room {
+        // What is new above it may push it down a little right after.
+        if *y < top || y + row.height() > top + room - 40. {
             self.sidebar_scroll.set_offset(point(px(0.), px(-(y - room / 3.).max(0.))));
         }
     }

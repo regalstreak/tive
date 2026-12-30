@@ -15,8 +15,17 @@ struct PastPage: View {
                                     Pill("Bring back", enabled: !store.gitBusy, height: 34) { store.git("bring_out", ["commit": one.id]) }
                                 }
                             }
-                            ForEach(past.commits) { one in
-                                line(one.title, "\(one.short) · \(one.by) · \(ago(one.at))\(one.waits ? " · not pushed" : "")") { EmptyView() }
+                            ForEach(Array(past.commits.enumerated()), id: \.element.id) { at, one in
+                                let day = Self.day(one.at)
+                                if at == 0 || Self.day(past.commits[at - 1].at) != day {
+                                    Text(day).type(13, .muted, .medium).padding(.top, at == 0 ? 4 : 18).padding(.bottom, 4)
+                                }
+                                HStack(spacing: 10) {
+                                    Face(name: one.by, picture: store.faces[one.email])
+                                    line(one.title, "\(one.by) · \(one.short)\(one.waits ? " · not pushed" : "")") {
+                                        Text(Self.time.string(from: Date(timeIntervalSince1970: one.at / 1000))).type(12.5, .faint)
+                                    }
+                                }
                             }
                             if past.more { Pill("Earlier ones", height: 34) { store.askPast(past.commits.count) }.padding(.top, 8) }
                         }.padding(EdgeInsets(top: 0, leading: 20, bottom: 30, trailing: 12))
@@ -24,6 +33,22 @@ struct PastPage: View {
                 }
             } else { Working() }
         }.frame(maxWidth: .infinity, maxHeight: .infinity).onAppear { store.askPast() }
+    }
+
+    private static func form(_ pattern: String) -> DateFormatter {
+        let form = DateFormatter()
+        form.locale = Locale(identifier: "en_GB")
+        form.dateFormat = pattern
+        return form
+    }
+    private static let time = form("HH:mm"), thisYear = form("EEEE, d MMMM"), before = form("d MMMM yyyy")
+
+    /// "Today", "Yesterday", "Monday, 28 December", with the year if it is another one.
+    private static func day(_ at: Double) -> String {
+        let day = Date(timeIntervalSince1970: at / 1000), calendar = Calendar.current
+        if calendar.isDateInToday(day) { return "Today" }
+        if calendar.isDateInYesterday(day) { return "Yesterday" }
+        return (calendar.isDate(day, equalTo: .now, toGranularity: .year) ? thisYear : before).string(from: day)
     }
 
     private func line(_ title: String, _ about: String, @ViewBuilder end: () -> some View) -> some View {
@@ -70,5 +95,20 @@ struct Tick: View {
             .overlay { if let staged { Icon(staged == "all" ? "check" : "minimize", 13, .white) } else { RoundedRectangle(cornerRadius: 6).strokeBorder(Color.faint) } }
             .frame(width: 20, height: 20).padding(.leading, 10).padding(.vertical, 8).contentShape(Rectangle()).tap { onTap() }
             .accessibilityLabel(staged == nil ? "Not in the commit" : "In the commit")
+    }
+}
+
+/// Whoever it was: a picture, or two letters in a colour of their own until there is one.
+private struct Face: View {
+    let name: String, picture: UIImage?
+
+    var body: some View {
+        let ink = tileInk(Int(name.unicodeScalars.reduce(0) { ($0 + $1.value) % 10 }))
+        let letters = name.split { !$0.isLetter && !$0.isNumber }.prefix(2).compactMap(\.first).map { String($0).uppercased() }.joined()
+        ZStack {
+            Circle().fill(ink.opacity(0.16))
+            Text(letters.isEmpty ? "#" : letters).font(.system(size: 13, weight: .semibold)).foregroundStyle(ink)
+            if let picture { Image(uiImage: picture).resizable().transition(.opacity) }
+        }.frame(width: 34, height: 34).clipShape(Circle()).accessibilityHidden(true)
     }
 }

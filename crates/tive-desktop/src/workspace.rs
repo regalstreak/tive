@@ -193,6 +193,7 @@ pub struct Workspace {
     /// Chats, settings and the other pages, one after another, and those of the settings.
     page_turn: motion::Turn,
     settings_turn: motion::Turn,
+    chat_turn: motion::Turn,
     pub changes: Option<Changes>,
     pub files: Option<Files>,
     pub browser: Option<Browser>,
@@ -445,6 +446,7 @@ impl Workspace {
             page_at: (0., 0.),
             page_turn: Default::default(),
             settings_turn: Default::default(),
+            chat_turn: Default::default(),
             changes: None,
             files: None,
             browser: None,
@@ -2360,6 +2362,9 @@ impl Render for Workspace {
                 cx,
             )
         });
+        // Another chat fades in where the last one was.
+        let open = self.transcript.read(cx).replica.open.clone().unwrap_or_default();
+        let (chat_phase, _) = self.chat_turn.to(&open, 0, window, cx);
         let looked = div()
             .flex_1()
             .min_h_0()
@@ -2367,7 +2372,7 @@ impl Render for Workspace {
             .flex_col()
             .relative()
             .children(header)
-            .child(div().flex_1().min_h_0().child(page))
+            .child(div().flex_1().min_h_0().opacity(if is_chat { chat_phase } else { 1. }).child(page))
             .children(self.render_usage(theme, cx))
             .children(self.render_find(theme, cx))
             .into_any_element();

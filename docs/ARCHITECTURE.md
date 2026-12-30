@@ -686,7 +686,7 @@ turn as aborted and begins another by itself; `breaks_off` keeps the first from 
 
 ## 5r. Git beyond a commit (`git/parts.rs`, `git/past.rs`)
 
-Commands: `stage {path?, lines?, on}`, `git_log {skip}`, `commit_files {commit}`, `uncommit`, `put_aside {title?}`,
+Commands: `stage {path?, lines?, on}`, `git_log {skip}`, `faces {skip}`, `commit_files {commit}`, `uncommit`, `put_aside {title?}`,
 `bring_out` and `drop_aside {commit}`, `take_side {path, theirs}`, `git_finish {gives_up?}`, `bring_in {branch}`,
 `conflict_task`; `commit` takes `staged`, `diff` takes `commit`. All but the lists are answered with `changes`.
 
@@ -694,6 +694,9 @@ Commands: `stage {path?, lines?, on}`, `git_log {skip}`, `commit_files {commit}`
   named as the diff shows it (its number, and whether it was removed); from the last commit, the index and the file it
   is worked out which are chosen, and the index gets a blob with only those. The file is never touched.
 - **Nothing counts as solved** that still has the marks of a conflict in it, and nothing is committed before.
+- **Whose it is:** `faces` (`faces.rs`) tells who the people of that part of the history are at GitHub, by the address in
+  their commits, with a small picture each. It asks through `gh` and keeps the pictures in `faces` for a month. An app
+  asks only if the commits came with an `email`, which older bridges do not tell, and shows initials until then.
 - **Large:** at most 2,000 files are told (`more` says how many were left out), and 1,000 new ones read to count lines.
 
 ## 5q. Secrets (`secrets.rs`, `hub/secrets.rs`)

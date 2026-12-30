@@ -114,6 +114,8 @@ enum Mark: Int { case blocked, working, unseen }
     private(set) var pullAsked = false
     private(set) var pullProblem: String?
     private(set) var diffs: [String: [DiffLine]] = [:]
+    /// The pictures of people who committed something, by their address.
+    private(set) var faces: [String: UIImage] = [:]
     private(set) var gitBusy = false
     var past: Past?
 
@@ -482,7 +484,15 @@ enum Mark: Int { case blocked, working, unseen }
             return { [self] in
                 let before = past?.commits ?? []
                 if skip <= before.count { past = Past(commits: before.prefix(skip) + next.commits, stashes: next.stashes, more: next.more) }
+                // Older bridges do not say whose address it is, and know no pictures.
+                if next.commits.contains(where: { !$0.email.isEmpty && faces[$0.email] == nil }) { command("faces", ["skip": skip]) }
             }
+        case "faces":
+            var found: [String: UIImage] = [:]
+            for one in frame["people"].list {
+                if let bytes = Data(base64Encoded: one["picture"].str), let image = UIImage(data: bytes) { found[one["email"].str] = image }
+            }
+            return { [self] in withAnimation { faces.merge(found) { $1 } } }
         case "merged": return { [self] in gitBusy = false; toast = "Merged into \(frame["into"].str)"; refreshChanges() }
         default: return { [self] in gitBusy = false }
         }

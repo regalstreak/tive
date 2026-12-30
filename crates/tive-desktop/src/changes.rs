@@ -163,6 +163,8 @@ pub struct Changes {
     chosen: HashMap<String, Chosen>,
     /// What was committed is shown, or one commit of it.
     pub past: Option<Past>,
+    /// What of all this was shown last, so that the next comes from its side.
+    shows: crate::motion::Turn,
     /// Files whose diff takes so long that it has to be said.
     late: HashSet<String>,
     /// The diff that is opening or closing, and how much of it shows.
@@ -408,6 +410,7 @@ impl Workspace {
             pictures: HashMap::new(),
             chosen: HashMap::new(),
             past: None,
+            shows: Default::default(),
             late: HashSet::new(),
             unfolding: None,
             comments: Vec::new(),
@@ -542,7 +545,7 @@ impl Workspace {
                 changes.diffs.insert(path, Rc::new(lines.into_iter().map(Shown::new).collect()));
                 changes.rebuild();
             }
-            Some("git_log" | "commit_files") => return self.past_told(frame, cx),
+            Some("git_log" | "faces" | "commit_files") => return self.past_told(frame, cx),
             Some("pulls") => {
                 changes.pull_rows = Deserialize::deserialize(&frame["pulls"]).unwrap_or_default();
                 if let Some(how) = frame["how"].as_str() {
@@ -835,12 +838,20 @@ impl Workspace {
             changes.room = changes.list.viewport_bounds().size;
             changes.step(window, cx);
         }
+        let Some(changes) = &mut self.changes else { return div().into_any_element() };
+        let (key, rank) = match &changes.past {
+            _ if changes.pulls => ("pulls", 4),
+            Some(past) if past.open.is_some() => ("commit", 3),
+            Some(_) => ("past", 2),
+            None => ("now", usize::from(changes.turn)),
+        };
+        let (phase, off) = changes.shows.to(&format!("{key}{rank}"), rank, window, cx);
         let Some(changes) = &self.changes else { return div().into_any_element() };
         let turn = changes.turn;
 
         let standing = &changes.standing;
         let empty = match () {
-            () if !standing.is_repo => Some(("No git here", "Run `git init` in this folder to see and undo changes")),
+            () if !standing.is_repo => Some(("No git here", "Changes show here once this folder is a git repository")),
             () if standing.files.is_empty() && turn => Some(("Nothing", "The last turn changed no files")),
             () if standing.files.is_empty() => Some(("All committed", "Changes show up here as they are made")),
             () => None,
@@ -896,8 +907,9 @@ impl Workspace {
             () => body,
         };
         let comments = now.then(|| self.render_comment_bar(theme, cx)).flatten();
-        let page = div().size_full().flex().flex_col().children(summary).children(looks_at).child(body);
-        page.children(unfinished).children(comments).children(foot).into_any_element()
+        let shown = div().flex_1().min_h_0().relative().flex().flex_col().left(px(off)).opacity(phase);
+        let shown = shown.children(looks_at).child(body).children(unfinished).children(comments).children(foot);
+        div().size_full().flex().flex_col().overflow_hidden().children(summary).child(shown).into_any_element()
     }
 
     fn render_change_summary(&self, theme: Theme, window: &Window, cx: &Context<Self>) -> AnyElement {

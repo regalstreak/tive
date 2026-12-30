@@ -51,6 +51,7 @@ const DEVICE_LOOKS: &[&str] = &[
     "speech",
     "saved_tabs",
     "git_log",
+    "faces",
     "checks",
     "comments",
     "roster",

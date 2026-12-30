@@ -374,10 +374,10 @@ struct Standing {
 
 /// A commit, or changes that were put aside.
 struct Commit: Identifiable, Equatable {
-    let id: String, short: String, title: String, by: String, at: Double, waits: Bool, branch: String
+    let id: String, short: String, title: String, by: String, email: String, at: Double, waits: Bool, branch: String
 
     init(_ j: J) {
-        id = j["id"].str; short = j["short"].str; title = j["title"].str; by = j["by"].str; at = j["at"].number ?? 0
+        id = j["id"].str; short = j["short"].str; title = j["title"].str; by = j["by"].str; email = j["email"].str; at = j["at"].number ?? 0
         waits = j["pushed"].any as? Bool == false; branch = j["branch"].str
     }
 }

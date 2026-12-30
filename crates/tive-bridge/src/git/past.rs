@@ -22,18 +22,19 @@ impl Repo {
             return Ok(json!({"commits": [], "more": false}));
         }
         let (count, skip) = (format!("-n{}", PAGE + 1), format!("--skip={skip}"));
-        let format = "--format=%H%x1f%h%x1f%an%x1f%at%x1f%D%x1f%s";
+        let format = "--format=%H%x1f%h%x1f%an%x1f%ae%x1f%at%x1f%D%x1f%s";
         // A project could name a program that checks signatures.
         let mut args = vec!["log", "-z", "--no-show-signature", &count, &skip, format, "--"];
         args.extend(path.map(|path| self.inside(path)).transpose()?);
         let listed = self.git(&args)?;
         let ahead = self.git(&["rev-list", "@{upstream}..HEAD"]).ok();
         let commits = listed.split('\0').filter_map(|line| {
-            let mut fields = line.trim_start().splitn(6, '\x1f');
+            let mut fields = line.trim_start().splitn(7, '\x1f');
             let mut next = || fields.next();
-            let (id, short, by, at, names, title) = (next()?, next()?, next()?, next()?, next()?, next()?);
+            let (id, short, by, email) = (next()?, next()?, next()?, next()?);
+            let (at, names, title) = (next()?, next()?, next()?);
             let names: Vec<_> = names.split(", ").filter(|name| !name.is_empty()).collect();
-            Some(json!({"id": id, "short": short, "by": by, "at": at.parse::<i64>().ok()? * 1000, "names": names,
+            Some(json!({"id": id, "short": short, "by": by, "email": email, "at": at.parse::<i64>().ok()? * 1000, "names": names,
                 "title": title, "pushed": ahead.as_ref().map(|ahead| !ahead.contains(id))}))
         });
         let mut commits: Vec<_> = commits.collect();

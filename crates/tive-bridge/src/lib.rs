@@ -17,6 +17,7 @@ pub mod costs;
 mod cron;
 mod disk;
 mod ears;
+mod faces;
 mod failure;
 mod files;
 mod git;

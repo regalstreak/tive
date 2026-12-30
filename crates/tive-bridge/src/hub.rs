@@ -2807,7 +2807,7 @@ impl State {
             };
             return self.send(conn, &frame);
         }
-        let (hub, sid) = (self.hub.clone(), sid.to_owned());
+        let (hub, sid, state) = (self.hub.clone(), sid.to_owned(), self.config.state_dir.clone());
         tokio::task::spawn_blocking(move || {
             let kind = text_of(&command, "type").to_owned();
             let id = command["id"].clone();
@@ -2820,7 +2820,12 @@ impl State {
                 let frame = json!({"type": "pulls", "sid": sid, "pulls": all, "soon": true});
                 hub.send(Msg::Reply { conn, frame });
             }
-            let outcome = run_git(&cwd, &sid, &kind, &command);
+            let outcome = match (kind.as_str(), Repo::find(&cwd)) {
+                ("faces", Some(repo)) => {
+                    Ok(crate::faces::of_history(repo.root(), &state, command["skip"].as_u64().unwrap_or(0)))
+                }
+                _ => run_git(&cwd, &sid, &kind, &command),
+            };
             let frame = match outcome {
                 Ok(mut frame) => {
                     for (key, value) in [("id", id), ("sid", json!(sid)), ("scope", command["scope"].clone())] {
@@ -5073,11 +5078,12 @@ impl State {
 }
 
 /// Commands about git that came after the first ones; see `run_git`.
-const GIT_PARTS: [&str; 12] = [
+const GIT_PARTS: [&str; 13] = [
     "pulls",
     "pull_review",
     "stage",
     "git_log",
+    "faces",
     "commit_files",
     "uncommit",
     "put_aside",
