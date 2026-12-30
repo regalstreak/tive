@@ -408,7 +408,12 @@ mod tests {
     fn it_is_known_who_has_the_other_end() {
         let app = "/Applications/Tive.app/Contents/MacOS/Tive";
         let of_ours = Hands::Agent(Some("c1".into()));
-        assert_eq!(judged(&[(40, app)]), Hands::App, "an agent opened it, but the user has it in hand");
+        // Where programs are on this system.
+        let installed = match std::env::var("LOCALAPPDATA") {
+            Ok(local) if cfg!(windows) => format!(r"{local}\Programs\Tive\Tive.exe"),
+            _ => app.to_owned(),
+        };
+        assert_eq!(judged(&[(40, &installed)]), Hands::App, "an agent opened it, but the user has it in hand");
         assert_eq!(judged(&[(44, "/home/a/tive/tivecode")]), Hands::App);
         assert_eq!(judged(&[(42, app)]), Hands::Driven);
         assert_eq!(judged(&[(41, "/tmp/Tive")]), Hands::Agent(None), "of another bridge, and called like the app");
@@ -421,7 +426,7 @@ mod tests {
         assert_eq!(judged(&[(61, "/x/tive-bridge")]), of_ours, "below a shell that calls itself something of ours");
         assert_eq!(judged(&[(71, "/x/tive-bridge")]), Hands::Person, "somebody who came by ssh");
         // Given on from one to the other, and one that nobody finds.
-        assert_eq!(judged(&[(40, app), (22, "/usr/bin/python3")]), of_ours);
+        assert_eq!(judged(&[(40, &installed), (22, "/usr/bin/python3")]), of_ours);
         assert_eq!(judged(&[]), Hands::Other);
         assert_eq!(judged(&[(99, app)]), Hands::Other);
     }
