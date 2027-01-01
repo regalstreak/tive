@@ -6,7 +6,7 @@ use gpui::{
     point, prelude::*, px,
 };
 use serde_json::{Value, json};
-use tive_core::replica::{Block, BlockKind, BlockState, Queued, Usage, summary};
+use tive_core::replica::{Block, BlockKind, BlockState, Change, Queued, Replica, Usage, summary};
 
 use crate::glass::{Glass, Material as _};
 use crate::lang::tr;
@@ -15,7 +15,7 @@ use crate::palette::tidy_title;
 use crate::theme::Theme;
 use crate::transcript::Transcript;
 use crate::ui::{self, Hinted as _, Reachable as _};
-use crate::workspace::Workspace;
+use crate::workspace::{Page, Workspace};
 
 /// Height of one waiting message, with the gap below it.
 pub const ROW: f32 = 38.;
@@ -159,6 +159,24 @@ impl Workspace {
         }
     }
 
+    fn branched(&mut self, cx: &mut Context<Self>, branch: impl FnOnce(&mut Replica) -> Vec<Change>) {
+        self.stash_draft(cx);
+        self.replica(cx, branch);
+        self.flush(cx);
+        if let Some(composer) = &self.composer {
+            composer.set_text("");
+        }
+        self.show_toast("A branch: the original chat stays as it is".into(), cx);
+    }
+
+    /// Goes on with all of a chat of the list in a new one.
+    pub fn branch_chat(&mut self, sid: &str, window: &mut Window, cx: &mut Context<Self>) {
+        self.page = Page::Chat;
+        self.drop_attachments(cx);
+        self.branched(cx, |r| r.branch_chat(sid));
+        self.focus_main(window, cx);
+    }
+
     pub fn transcript_asked(&mut self, asked: &Asked, window: &mut Window, cx: &mut Context<Self>) {
         match asked {
             // Copying keeps the keyboard where it is, so that it can be done again.
@@ -166,13 +184,7 @@ impl Workspace {
             Asked::Copied => return self.show_toast("Copied".into(), cx),
             Asked::Continue => self.send("Continue", window, cx),
             Asked::Branch(message) => {
-                self.stash_draft(cx);
-                self.replica(cx, |r| r.branch(message, false));
-                self.flush(cx);
-                if let Some(composer) = &self.composer {
-                    composer.set_text("");
-                }
-                self.show_toast("A branch: the original chat stays as it is".into(), cx);
+                self.branched(cx, |r| r.branch(message, false));
             }
             Asked::Back(message) => {
                 self.replica(cx, |r| {

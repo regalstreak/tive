@@ -25,6 +25,17 @@ pub fn everything(replica: &Replica, live: Option<&Live>) -> Vec<Value> {
     all
 }
 
+/// The folders in a folder, each with its whole path as that computer writes it.
+fn listing(frame: &Value) -> Value {
+    let path = frame["path"].as_str().unwrap_or_default();
+    let between = if path.contains('\\') { '\\' } else { '/' };
+    let whole = |name: &str| format!("{}{between}{name}", path.trim_end_matches(between));
+    let folders = frame["entries"].as_array().into_iter().flatten().filter_map(|entry| entry["name"].as_str());
+    let folders: Vec<_> = folders.map(|name| json!({"name": name, "path": whole(name)})).collect();
+    let up = frame["parent"].as_str().filter(|up| *up != path);
+    json!({"t": "listing", "path": frame["path"], "up": up, "folders": folders, "problem": frame["problem"]})
+}
+
 pub fn changes(replica: &Replica, live: Option<&Live>, changes: Vec<Change>, out: &mut Vec<Value>) {
     for change in changes {
         let update = match change {
@@ -122,8 +133,7 @@ pub fn changes(replica: &Replica, live: Option<&Live>, changes: Vec<Change>, out
             Change::Transcribed(frame) => {
                 json!({"t": "transcribed", "id": frame["id"], "text": frame["text"], "problem": frame["problem"]})
             }
-            // Only asked for on a computer.
-            Change::Listing(_) => continue,
+            Change::Listing(frame) => listing(&frame),
             Change::Registry(agents, problem) => json!({"t": "registry", "agents": agents, "problem": problem}),
             Change::AgentAdded(name) => json!({"t": "toast", "text": format!("Added {name}. Asking what it offers…")}),
             Change::File(frame) => crate::tools::file(frame),

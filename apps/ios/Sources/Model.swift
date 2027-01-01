@@ -578,6 +578,12 @@ struct KeyBar {
     }
 }
 
+/// The folders in a folder of the computer, for one to work in to be found.
+struct Listing: Equatable {
+    struct Folder: Equatable { let name: String, path: String }
+    let path: String, up: String?, folders: [Folder]
+}
+
 struct Entry: Equatable { let name: String, isDir: Bool, ignored: Bool }
 
 /// A file to look at: text, a picture, or why there is neither.

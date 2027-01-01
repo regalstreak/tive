@@ -521,6 +521,15 @@ data class Lead(val shown: String = "", val to: String? = null, val file: String
 
 @Immutable
 @Serializable
+data class Folder(val name: String = "", val path: String = "")
+
+/** The folders in a folder of the computer, for one to work in to be found. */
+@Immutable
+@Serializable
+data class Listing(val path: String? = null, val up: String? = null, val folders: List<Folder> = emptyList(), val problem: String? = null)
+
+@Immutable
+@Serializable
 data class Entry(val name: String = "", val isDir: Boolean = false, val ignored: Boolean = false)
 
 /** A file to look at: text, a picture, or why there is neither. */

@@ -555,10 +555,57 @@ fn a_chat_branches_from_any_message() {
     assert_eq!(users, ["first"]);
     assert_eq!(branch(json!({"message": "b1"})).1, ["first"]);
     assert_eq!(branch(json!({"message": "b1", "edit": true})).1, Vec::<String>::new());
+    // A chat of the list, without a message: all of it.
+    assert_eq!(branch(json!({})).1, ["first", "second"]);
     app.open(&edited);
     app.turn(&edited, "another way", "b3");
     let ended = app.messages(&edited);
     assert_eq!(ended.iter().filter(|m| m["role"] == "user").count(), 2);
+}
+
+#[test]
+fn a_chat_that_works_branches_without_the_turn_that_goes_on() {
+    if !fake() {
+        return;
+    }
+    let bridge = Bridge::start();
+    let mut app = bridge.connect();
+    let (sid, _) = app.new_chat(&bridge.project("a"));
+    let from = app.mark();
+    app.send(json!({"type": "branch", "sid": sid}));
+    assert!(text(&app.wait_type(from, "error"), "message").contains("nothing in this chat"));
+    app.turn(&sid, "first", "w1");
+    let from = app.mark();
+    app.send(json!({"type": "prompt", "sid": sid, "text": "SLOW", "localId": "w2"}));
+    app.wait(from, "it to work", |f| f["type"] == "a" && f["sid"] == *sid);
+    let from = app.mark();
+    app.send(json!({"type": "branch", "sid": sid}));
+    let new = text(&app.wait_type(from, "created"), "sid").to_owned();
+    app.wait(from, "its messages", |f| f["type"] == "session" && f["sid"] == *new);
+    let said = app.messages(&new);
+    assert_eq!(said.iter().filter(|m| m["role"] == "user").count(), 1, "{said:?}");
+}
+
+#[test]
+fn a_folder_for_a_project_is_made_and_looked_into() {
+    let bridge = Bridge::start();
+    let mut app = bridge.connect();
+    let project = bridge.project("a");
+    let mut ask = |command: Value| {
+        let from = app.mark();
+        app.send(command);
+        app.wait_type(from, "dir_listing")
+    };
+    let made = ask(json!({"type": "make_dir", "path": project, "name": " new one "}));
+    assert!(made["made"] == true && text(&made, "path").ends_with("new one"), "{made}");
+    assert!(std::path::Path::new(text(&made, "path")).is_dir());
+    let all = ask(json!({"type": "list_dir", "path": project}));
+    assert!(all["entries"].as_array().unwrap().iter().any(|e| e["name"] == "new one") && all["problem"].is_null());
+    for name in ["new one", "", "..", ".hidden", "a/b", "a\\b"] {
+        let refused = ask(json!({"type": "make_dir", "path": project, "name": name}));
+        assert!(refused["problem"].is_string(), "{name}: {refused}");
+    }
+    assert!(ask(json!({"type": "list_dir", "path": made["path"].to_string()}))["problem"].is_string());
 }
 
 #[test]

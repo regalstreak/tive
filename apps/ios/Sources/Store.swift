@@ -88,6 +88,9 @@ enum Mark: Int { case blocked, working, unseen }
     var toast: String?
     /// Text of another app, for the message of the chat that was chosen for it.
     var handed: Handed?
+    /// The folder being looked into for a new chat. What went wrong leaves it as it was.
+    var listing: Listing?
+    var listingProblem: String?
     /// What can be undone, for as long as `toast` still says it.
     var undo: (text: String, act: () -> Void)?
     /// Nil until the computer was asked.
@@ -201,7 +204,7 @@ enum Mark: Int { case blocked, working, unseen }
         case "computers":
             let list = u["computers"].list.map(Computer.init), next = u["current"].text
             return { [self] in
-                if current != nil && current != next { saves.cancelAll(); speech = nil; trees = [:]; rows = [:]; held = [:]; plugins = []; views = [] }
+                if current != nil && current != next { saves.cancelAll(); speech = nil; listing = nil; listingProblem = nil; trees = [:]; rows = [:]; held = [:]; plugins = []; views = [] }
                 // The first list is of those from before.
                 if knowsComputers && list.count > computers.count { feel(.yes) }
                 knowsComputers = true
@@ -389,6 +392,13 @@ enum Mark: Int { case blocked, working, unseen }
         case "folder":
             let list = u["entries"].isThere ? u["entries"].list.map { Entry(name: $0["name"].str, isDir: $0["isDir"].flag, ignored: $0["ignored"].flag) } : nil
             return { [self] in folders[u["path"].str] = list }
+        case "listing":
+            let problem = u["problem"].text, up = u["up"].text
+            let next = u["path"].text.map { Listing(path: $0, up: up, folders: u["folders"].list.map { .init(name: $0["name"].str, path: $0["path"].str) }) }
+            return { [self] in
+                listingProblem = problem
+                if let next { listing = next }
+            }
         case "file":
             let next = Opened(u)
             return { [self] in if file?.path == next.path { file = next } }
@@ -607,7 +617,7 @@ enum Mark: Int { case blocked, working, unseen }
     func openFirst() {
         // Opening it is reading it, on all devices, and the app also starts to refresh the widget.
         if !visible { return }
-        if open != nil || loading || !messages.isEmpty { return }
+        if open != nil || loading || creating || !messages.isEmpty { return }
         let listed = sessions.filter { !$0.isDraft && !$0.archived }
         if let first = listed.first(where: { $0.sid == prefs.lastChat }) ?? listed.first { open(first.sid) }
     }
@@ -671,12 +681,30 @@ enum Mark: Int { case blocked, working, unseen }
 
     func newChat(_ folder: String? = nil) {
         newCalled += 1
+        Core.call("new", start(folder ?? (meta.folder.isEmpty ? defaultCwd : meta.folder)))
+    }
+
+    /// Goes to another computer and begins a chat there. What is typed comes along.
+    func newChatOn(_ computer: String) {
+        if computer == current { return }
+        let typed = messages.isEmpty && !draft.text.allSatisfy(\.isWhitespace) ? draft.text : handed?.text
+        if let typed {
+            handed = Handed(text: typed, to: nil, before: open)
+            draft.put("")
+        }
+        newCalled += 1
+        refused = nil
+        Core.call("select", ["id": computer, "new": start(nil).compactMapValues { $0 }])
+    }
+
+    /// The agent used last, set up as it was.
+    private func start(_ folder: String?) -> [String: Any?] {
         let agent = agents.first { $0.id == prefs.agent && $0.problem == nil }?.id ?? "pi"
         let choices = prefs.choices(agent)
-        Core.call("new", [
-            "cwd": folder ?? (meta.folder.isEmpty ? defaultCwd : meta.folder), "agent": agent, "model": choices["model"],
+        return [
+            "cwd": folder, "agent": agent, "model": choices["model"],
             "thinking": choices["thinking"], "access": choices["access"] ?? (agent == "pi" ? "full" : "edits"),
-        ])
+        ]
     }
 
     func send(_ message: String, _ outgoing: [Outgoing], whenDone: Bool? = nil) {
@@ -702,6 +730,15 @@ enum Mark: Int { case blocked, working, unseen }
         feel(.sent)
         Core.call("say_again", ["message": message, "text": text, "attachments": wire(outgoing), "files": files])
     }
+
+    /// Goes on with all of a chat in a new one.
+    func branchChat(_ sid: String) {
+        Core.call("branch_chat", ["sid": sid])
+        toast = "A branch: the original chat stays as it is"
+    }
+
+    func lookInto(_ folder: String) { listingProblem = nil; request("list_dir", ["path": folder]) }
+    func makeFolder(_ parent: String, _ name: String) { listingProblem = nil; request("make_dir", ["path": parent, "name": name]) }
 
     func branch(_ message: String, edit: Bool) { Core.call("branch", ["message": message, "edit": edit]) }
     func loadEarlier() { Core.call("earlier") }

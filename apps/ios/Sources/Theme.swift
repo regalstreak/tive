@@ -462,8 +462,8 @@ struct Search: View {
 struct Field: View {
     @Binding var value: String
     let hint: String
-    /// `bare`: part of a card, which is what can be seen of it.
-    var single = true, bare = false, secret = false
+    /// `bare`: part of a card, which is what can be seen of it. `ready`: with the keyboard at once.
+    var single = true, bare = false, secret = false, ready = false
     @FocusState private var typing: Bool
 
     @ViewBuilder private var field: some View {
@@ -477,6 +477,7 @@ struct Field: View {
         field
             .type(16).tint(.accent).lineLimit(single ? 1...1 : 3...12).accessibilityLabel(hint).focused($typing).padding(.horizontal, bare ? 8 : 14).padding(.vertical, bare ? 7 : 11)
             .background { if !bare { Pane(lit: typing ? .typing : .well, corner: 12) } }
+            .onAppear { if ready { typing = true } }
     }
 }
 

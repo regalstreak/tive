@@ -335,19 +335,42 @@ private struct Add: View {
     }
 }
 
+/// Where a chat works: on which computer, and in which folder there.
 private struct Folders: View {
     @Environment(Store.self) private var store
     @Environment(\.dismiss) private var dismiss
     @State private var query = ""
+    @State private var browses = false
 
     var body: some View {
-        let typed = query.trimmingCharacters(in: .whitespaces)
         VStack(alignment: .leading, spacing: 0) {
             SheetTitle("Work in")
+            if store.computers.count > 1 {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    Choices(names: store.computers.map(\.name), chosen: store.computers.firstIndex { $0.id == store.current } ?? -1) { store.newChatOn(store.computers[$0].id) }
+                        .padding(.horizontal, 8)
+                }.padding(.bottom, 8)
+            }
+            if browses {
+                Browse(onBack: { withAnimation(.glide) { browses = false } }, choose: choose).transition(.move(edge: .trailing).combined(with: .opacity))
+            } else {
+                known.transition(.move(edge: .leading).combined(with: .opacity))
+            }
+        }.padding(.horizontal, 8).padding(.top, 24).presentationDragIndicator(.visible).modifier(SheetBack())
+            .onChange(of: store.current) { browses = false }
+    }
+
+    /// The folders that have chats already.
+    private var known: some View {
+        let typed = query.trimmingCharacters(in: .whitespaces)
+        return VStack(alignment: .leading, spacing: 0) {
             Search(query: $query, hint: "Search folders, or type a path").padding(6)
             ScrollView {
                 LazyVStack(spacing: 0) {
-                    if typed.isEmpty { Option("No project", "An empty folder of its own", icon: "spark") { choose(noProject) } }
+                    if typed.isEmpty {
+                        Option("Browse or create a folder", "Anywhere on this computer", icon: "folder") { withAnimation(.glide) { browses = true } }
+                        Option("No project", "An empty folder of its own", icon: "spark") { choose(noProject) }
+                    }
                     if typed.hasPrefix("/") { Option(projectName(typed), typed, icon: "folder") { choose(typed) } }
                     ForEach(folders, id: \.self) { folder in
                         HStack(spacing: 13) {
@@ -361,7 +384,7 @@ private struct Folders: View {
                     }
                 }
             }.scrollDismissesKeyboard(.immediately)
-        }.padding(.horizontal, 8).padding(.top, 24).presentationDragIndicator(.visible).modifier(SheetBack())
+        }
     }
 
     private var folders: [String] {
@@ -381,6 +404,58 @@ private struct Folders: View {
 
     /// The folder to ask for if a chat is to have no project.
     private let noProject = "scratch:"
+}
+
+/// Any folder of the computer, and new ones.
+private struct Browse: View {
+    @Environment(Store.self) private var store
+    let onBack: () -> Void, choose: (String) -> Void
+    @State private var naming = false
+    @State private var name = ""
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(spacing: 4) {
+                RoundButton("back", "Folders with chats", onTap: onBack)
+                Text(shortPath(store.listing?.path ?? "")).type(14, .muted).lineLimit(1).truncationMode(.head).frame(maxWidth: .infinity, alignment: .leading)
+                if store.listing != nil { RoundButton("folder-plus", "New folder") { store.listingProblem = nil; name = ""; naming.toggle() } }
+            }.padding(.horizontal, 4)
+            if naming, let listing = store.listing {
+                HStack(spacing: 8) {
+                    Field(value: $name, hint: "Name of the new folder", ready: true)
+                    Pill("Create", primary: true, enabled: !name.allSatisfy(\.isWhitespace)) { store.makeFolder(listing.path, name.trimmingCharacters(in: .whitespaces)) }
+                }.padding(.horizontal, 8).padding(.vertical, 6)
+            }
+            if let problem = store.listingProblem { Text(problem).type(14, .working).padding(.horizontal, 14).padding(.vertical, 8) }
+            if let listing = store.listing {
+                ScrollView {
+                    LazyVStack(alignment: .leading, spacing: 0) {
+                        if let up = listing.up { Option("Up", shortPath(up), icon: "up") { store.lookInto(up) } }
+                        ForEach(listing.folders, id: \.path) { folder in Option(folder.name, icon: "folder") { store.lookInto(folder.path) } }
+                        if listing.folders.isEmpty { Text("No folders in here").type(14, .faint).padding(14) }
+                    }
+                }.id(listing.path).scrollDismissesKeyboard(.immediately)
+                let name = projectName(listing.path)
+                Pill("Work in \(name.isEmpty ? listing.path : name)", primary: true, wide: true) { choose(listing.path) }.padding(8)
+            } else {
+                VStack {
+                    if !store.connected {
+                        Text("Connecting to \(store.computers.first { $0.id == store.current }?.name ?? "your computer")…").type(15, .muted)
+                    } else if store.listingProblem == nil { Working() }
+                }.frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
+        }
+        .onChange(of: store.connected, initial: true) { begin() }
+        .onChange(of: store.listing?.path) { naming = false }
+    }
+
+    /// Beside the project of now, where the next one tends to be.
+    private func begin() {
+        if !store.connected || store.listing != nil { return }
+        let project = store.meta.folder
+        if project.isEmpty || project.contains("/scratch/20") || project == store.defaultCwd || !project.hasPrefix("/") { return store.lookInto(store.defaultCwd) }
+        store.lookInto((project as NSString).deletingLastPathComponent)
+    }
 }
 
 private struct UsageSheet: View {
@@ -464,6 +539,7 @@ private struct ChatMenu: View {
                 Option(session.muted ? "Unmute" : "Mute", session.muted ? "" : "No notifications from it", icon: session.muted ? "volume" : "mute") { mark("muted", !session.muted) }
                 Option(session.pinned ? "Unpin" : "Pin", icon: "pin") { mark("pinned", !session.pinned) }
                 Option("Rename", icon: "edit") { name = session.title; renaming = true }
+                Option("Branch into a new chat", "This one stays as it is", icon: "fork") { store.branchChat(session.sid); nav.showSidebar(false); dismiss() }
                 if session.sid == store.open {
                     Option("Find in chat", icon: "search") { nav.finding = true; dismiss() }
                     // With no answer yet there is nothing to copy, so it is not offered.

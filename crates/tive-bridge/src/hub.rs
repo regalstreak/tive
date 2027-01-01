@@ -2581,6 +2581,7 @@ impl State {
         }
         self.schedule_scan();
         self.publish_health();
+        self.go_on_waiting(sid);
     }
 
     fn queue_changed(&mut self, sid: &str) {
@@ -2612,11 +2613,26 @@ impl State {
     fn branch(&mut self, conn: u64, sid: &str, command: &Value) -> Result<(), String> {
         let Some(old) = self.sessions.get(sid) else { return Err("no such session".into()) };
         let messages = old.messages.all();
-        let at = messages.iter().position(|m| m.id == text_of(command, "message")).ok_or("no such message")?;
-        let prompts = messages[..at].iter().filter(|m| m.role == Role::User).count();
-        // An edited prompt is left out; otherwise the turn is kept to its end.
-        let edits = command["edit"] == true;
-        let keep = if edits || messages[at].role != Role::User { prompts } else { prompts + 1 };
+        let prompts_before = |at: usize| messages[..at].iter().filter(|m| m.role == Role::User).count();
+        let keep = match string(command, "message") {
+            Some(message) => {
+                let at = messages.iter().position(|m| m.id == message).ok_or("no such message")?;
+                // An edited prompt is left out; otherwise the turn is kept to its end.
+                let edits = command["edit"] == true;
+                prompts_before(at) + usize::from(!edits && messages[at].role == Role::User)
+            }
+            // All of it, but for a turn that still goes on.
+            None => {
+                let said = messages.iter().enumerate().filter(|(_, m)| m.role == Role::User && m.notice().is_none());
+                let goes_on = old.busy.then(|| said.map(|(at, _)| at).nth(old.began_at)).flatten();
+                match prompts_before(goes_on.unwrap_or(messages.len())) {
+                    0 if old.busy => return Err("wait for its first answer, then branch".into()),
+                    0 if !self.trusts(sid) => return Err("say first whether you trust its folder, then branch".into()),
+                    0 => return Err("there is nothing in this chat to go on from".into()),
+                    keep => keep,
+                }
+            }
+        };
         let end = messages.iter().enumerate().filter(|(_, m)| m.role == Role::User).nth(keep);
         let end = end.map_or(messages.len(), |(ix, _)| ix);
         let kept = messages[..end].to_vec();
@@ -2873,6 +2889,32 @@ impl State {
             session.note = None;
             self.emit_meta(sid);
             self.save_chat(sid);
+        }
+        self.go_on_waiting(sid);
+    }
+
+    /// Whether a command has to wait until the agent has told the chat, which it then does.
+    fn needs_fetch(&mut self, sid: &str) -> bool {
+        let listed = self.chats.get(sid).is_some_and(|head| head.is_listed_only);
+        let Some(session) = self.sessions.get(sid).filter(|s| listed && s.messages.all().is_empty()) else {
+            return false;
+        };
+        // One that runs is either at it, or had nothing to tell.
+        session.process.is_none() && self.trusts(sid) || session.process.is_some() && session.note.is_some()
+    }
+
+    /// The agent told the chat, or ended before it did.
+    fn go_on_waiting(&mut self, sid: &str) {
+        let Some(session) = self.sessions.get_mut(sid) else { return };
+        let (commands, others) = std::mem::take(&mut session.waiting)
+            .into_iter()
+            .partition::<Vec<_>, _>(|item| matches!(item, Waiting::Command { .. }));
+        session.waiting = others;
+        for item in commands {
+            if let Waiting::Command { conn, mut command } = item {
+                command["fetched"] = true.into();
+                self.command(conn, command, true);
+            }
         }
     }
 
@@ -4245,6 +4287,12 @@ impl State {
             }
             // Now, even in the middle of a turn.
             "send_queued" => self.send_queued(&sid, string(&command, "message")),
+            "branch" if command["fetched"] != true && self.needs_fetch(&sid) => {
+                if let Some(session) = self.sessions.get_mut(&sid) {
+                    session.waiting.push(Waiting::Command { conn, command });
+                }
+                self.fetch_chat(&sid);
+            }
             "branch" => {
                 if let Err(message) = self.branch(conn, &sid, &command) {
                     self.send(conn, &error(&message));
@@ -4888,7 +4936,23 @@ impl State {
             }
             "list_dir" => {
                 let base = self.sessions.get(&sid).map_or(&self.config.cwd, |s| &s.cwd);
-                self.send(conn, &list_dir(&base.join(text_of(&command, "path")), &id));
+                let (hub, folder) = (self.hub.clone(), base.join(text_of(&command, "path")));
+                // A Mac may ask its user first, and a far disk takes its time.
+                tokio::task::spawn_blocking(move || hub.send(Msg::Reply { conn, frame: list_dir(&folder, &id) }));
+            }
+            "make_dir" => {
+                let hub = self.hub.clone();
+                tokio::task::spawn_blocking(move || {
+                    let frame = match make_dir(Path::new(text_of(&command, "path")), text_of(&command, "name")) {
+                        Ok(made) => {
+                            let mut frame = list_dir(&made, &id);
+                            frame["made"] = true.into();
+                            frame
+                        }
+                        Err(why) => json!({"type": "dir_listing", "id": id, "problem": why}),
+                    };
+                    hub.send(Msg::Reply { conn, frame });
+                });
             }
             "speech" | "speech_set" | "speech_download" | "speech_stop" | "speech_remove" | "speech_warm" => {
                 tokio::spawn(self.speech.clone().command(conn, command));
@@ -5433,7 +5497,13 @@ fn read_range(path: &Path, image: &Attachment) -> Option<String> {
 
 fn list_dir(path: &Path, id: &Value) -> Value {
     let path = crate::config::real(&path).unwrap_or_else(|_| path.to_owned());
-    let entries = std::fs::read_dir(&path).into_iter().flatten().flatten();
+    let read = std::fs::read_dir(&path);
+    let problem = read.as_ref().err().map(|error| match error.kind() {
+        std::io::ErrorKind::PermissionDenied => "Tive may not look into this folder".to_owned(),
+        std::io::ErrorKind::NotFound => "This folder is not there any more".to_owned(),
+        _ => error.to_string(),
+    });
+    let entries = read.into_iter().flatten().flatten();
     let mut names: Vec<_> = entries
         .filter(|e| e.path().is_dir())
         .map(|e| e.file_name().to_string_lossy().into_owned())
@@ -5441,5 +5511,27 @@ fn list_dir(path: &Path, id: &Value) -> Value {
         .collect();
     names.sort_by_key(|name| name.to_lowercase());
     let entries: Vec<_> = names.into_iter().map(|name| json!({"name": name, "isDir": true})).collect();
-    json!({"type": "dir_listing", "id": id, "path": path, "parent": path.parent().unwrap_or(&path), "entries": entries})
+    json!({"type": "dir_listing", "id": id, "path": path, "parent": path.parent().unwrap_or(&path), "entries": entries,
+        "problem": problem})
+}
+
+/// Makes a folder for a new project, and nothing but one right there.
+fn make_dir(parent: &Path, name: &str) -> Result<PathBuf, String> {
+    let name = name.trim();
+    if !parent.is_absolute() || !parent.is_dir() {
+        return Err("This folder is not there any more".into());
+    }
+    if name.is_empty() || name.starts_with('.') || name.contains(['/', '\\', ':']) || name.chars().any(char::is_control)
+    {
+        return Err("A name cannot begin with a dot, or have / \\ : in it".into());
+    }
+    let folder = parent.join(name);
+    match std::fs::create_dir(&folder) {
+        Ok(()) => Ok(folder),
+        Err(error) => Err(match error.kind() {
+            std::io::ErrorKind::AlreadyExists => format!("There is already a “{name}” here"),
+            std::io::ErrorKind::PermissionDenied => "Tive may not make a folder here".into(),
+            _ => error.to_string(),
+        }),
+    }
 }

@@ -353,8 +353,17 @@ private fun Welcome(store: Store, nav: Navigator, below: Dp) = Column(
     ) {
         val folder = meta.folder.ifEmpty { store.defaultCwd }
         ProjectTile(folder, store.prefs, 28.dp)
-        Txt(projectName(folder), size = 25.sp, color = colors.muted, weight = FontWeight.Medium, lines = 1)
+        Txt(projectName(folder), Modifier.weight(1f, fill = false), size = 25.sp, color = colors.muted, weight = FontWeight.Medium, lines = 1)
         Icon("down", size = 16.dp)
+    }
+    if (store.computers.size > 1) {
+        Row(
+            Modifier.tap(label = "Choose a computer") { nav.sheet = Sheet.Folders }.heightIn(min = 34.dp).padding(horizontal = 14.dp),
+            Arrangement.spacedBy(7.dp), Alignment.CenterVertically,
+        ) {
+            Icon("laptop", size = 15.dp, color = colors.muted)
+            Txt("on ${store.computers.firstOrNull { it.id == store.current }?.name.orEmpty()}", size = 14.sp, color = colors.muted, lines = 1)
+        }
     }
     if (meta.changes != null) {
         val copy = meta.worktree != null

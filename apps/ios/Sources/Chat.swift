@@ -402,6 +402,12 @@ private struct Welcome: View {
                     Text(projectName(meta.folder.isEmpty ? store.defaultCwd : meta.folder)).type(25, .muted, .medium).lineLimit(1)
                     Icon("down", 16)
                 }.padding(8).tap("Choose a folder") { nav.sheet = .folders }
+                if store.computers.count > 1 {
+                    HStack(spacing: 7) {
+                        Icon("laptop", 15, .muted)
+                        Text("on \(store.computers.first { $0.id == store.current }?.name ?? "")").type(14, .muted).lineLimit(1)
+                    }.padding(.horizontal, 14).frame(height: 34).tap("Choose a computer") { nav.sheet = .folders }
+                }
                 if meta.changes != nil {
                     HStack(spacing: 7) {
                         Icon("branch", 15, meta.isCopy ? .ink : .muted)

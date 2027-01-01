@@ -1089,10 +1089,10 @@ impl Workspace {
         }
         let in_copy = row.is_some_and(|s| s.worktree.is_some()).then(|| menu.sid.clone());
         let is_pi = row.is_none_or(|s| matches!(&*s.agent, "" | "pi"));
-        let (window_sid, beside) = (menu.sid.clone(), menu.sid.clone());
+        let (window_sid, beside, branched) = (menu.sid.clone(), menu.sid.clone(), menu.sid.clone());
         let window_computer = self.computer.clone();
         // Keep it on screen, however low or far right the chat was clicked.
-        let items = 5 + kept.len() + usize::from(is_pi) + usize::from(in_copy.is_some());
+        let items = 6 + kept.len() + usize::from(is_pi) + usize::from(in_copy.is_some());
         let (height, width) = (items as f32 * 30. + 8., 236.);
         let size = window.viewport_size();
         let left = f32::from(menu.at.x).min(f32::from(size.width) - width - 8.).max(8.);
@@ -1139,6 +1139,10 @@ impl Workspace {
                     this.row_menu = None;
                     crate::open_window(Some(window_sid.clone()), window_computer.clone(), cx);
                     cx.notify();
+                })))
+                .child(item("branch", "Branch into a new chat").on_click(cx.listener(move |this, _, window, cx| {
+                    this.row_menu = None;
+                    this.branch_chat(&branched, window, cx);
                 })))
                 .children(in_copy.map(|sid| {
                     item("remove-copy", "Remove its copy of the project").on_click(cx.listener(

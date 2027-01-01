@@ -285,6 +285,10 @@ impl App {
 
     /// Connects to the chosen computer, leaving the one before.
     fn connect(self: &Arc<Self>) {
+        self.connect_to(None);
+    }
+
+    fn connect_to(self: &Arc<Self>, begins: Option<Start>) {
         let mut state = self.lock();
         state.round += 1;
         let round = state.round;
@@ -294,6 +298,15 @@ impl App {
         state.live = None;
         if let Some(kept) = state.stored.current.as_ref().and_then(|id| std::fs::read(self.kept(id)).ok()) {
             state.replica.restore(serde_json::from_slice(&kept).unwrap_or_default());
+        }
+        if let Some(mut start) = begins {
+            // What was used last may not be on that computer.
+            let agents = &state.replica.agents;
+            if !agents.is_empty() && !agents.iter().any(|a| a.id == start.agent && a.problem.is_none()) {
+                let other = agents.iter().find(|a| a.problem.is_none()).map_or("pi", |a| &*a.id).to_owned();
+                start = Start { agent: other, ..Start::default() };
+            }
+            state.replica.new_chat(start);
         }
         (state.commands, state.wake) = (None, None);
         (state.viewed, state.tunnels, state.gate) = (None, None, None);
@@ -512,7 +525,8 @@ impl App {
             "select" => {
                 self.lock().stored.current = optional("id");
                 self.save();
-                self.connect();
+                // With `new` a chat begins there, instead of the last one being shown again.
+                self.connect_to(call.get("new").map(start_of));
             }
             "forget" => {
                 let id = text("id");
@@ -780,7 +794,6 @@ impl App {
     fn act(&self, call: &Value) {
         let text = |key: &str| call[key].as_str().unwrap_or_default();
         let optional = |key: &str| call[key].as_str().filter(|text| !text.is_empty()).map(str::to_owned);
-        let model = Model::deserialize(&call["model"]).ok();
         let mut state = self.lock();
         state.gone &= text("do") != "open";
         // Then computers make no noise; see `attention.rs` in the bridge.
@@ -789,7 +802,7 @@ impl App {
             state.used = Some(std::time::Instant::now());
             state.replica.request(json!({"type": "used", "phone": true}));
         }
-        if matches!(text("do"), "open" | "new" | "branch") {
+        if matches!(text("do"), "open" | "new" | "branch" | "branch_chat") {
             self.keep_chat(&state);
         }
         let replica = &mut state.replica;
@@ -801,13 +814,8 @@ impl App {
                 }
                 changes
             }
-            "new" => replica.new_chat(Start {
-                cwd: optional("cwd"),
-                agent: optional("agent").unwrap_or_else(|| "pi".into()),
-                model,
-                thinking: optional("thinking"),
-                access: optional("access"),
-            }),
+            "new" => replica.new_chat(start_of(call)),
+            "branch_chat" => replica.branch_chat(text("sid")),
             "branch" => replica.branch(text("message"), call["edit"] == true),
             "ask_back" => {
                 replica.ask_back(text("message"));
@@ -894,6 +902,18 @@ impl App {
         Self::flush(&mut state);
         drop(state);
         self.tell(updates);
+    }
+}
+
+/// What the user starts a chat with.
+fn start_of(call: &Value) -> Start {
+    let optional = |key: &str| call[key].as_str().filter(|text| !text.is_empty()).map(str::to_owned);
+    Start {
+        cwd: optional("cwd"),
+        agent: optional("agent").unwrap_or_else(|| "pi".into()),
+        model: Model::deserialize(&call["model"]).ok(),
+        thinking: optional("thinking"),
+        access: optional("access"),
     }
 }
 

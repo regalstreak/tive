@@ -165,6 +165,10 @@ class Store(val context: Context) {
     /** What is in the folders of the project that were looked into, by path. */
     val folders = mutableStateMapOf<String, List<Entry>>()
     val openFolders = mutableStateMapOf<String, Boolean>()
+
+    /** The folder being looked into for a new chat. What went wrong leaves it as it was. */
+    var listing by mutableStateOf<Listing?>(null)
+    var listingProblem by mutableStateOf<String?>(null)
     var file by mutableStateOf<Opened?>(null)
 
     /** On all of the screen, over everything. */
@@ -256,6 +260,8 @@ class Store(val context: Context) {
                 if (current != null && current != update.text("current")) {
                     saves.cancelAll()
                     speech = null
+                    listing = null
+                    listingProblem = null
                     trees.clear()
                     rows.clear()
                     held.clear()
@@ -524,6 +530,13 @@ class Store(val context: Context) {
         "folder" -> {
             val list = update.read<List<Entry>>("entries");
             { if (list == null) folders.remove(update.text("path")) else folders[update.text("path").orEmpty()] = list }
+        }
+        "listing" -> {
+            val next = json.decodeFromJsonElement<Listing>(update);
+            {
+                listingProblem = next.problem
+                if (next.path != null) listing = next
+            }
         }
         "file" -> {
             val next = json.decodeFromJsonElement<Opened>(update);
@@ -864,7 +877,7 @@ class Store(val context: Context) {
     fun openFirst() {
         // Opening it is reading it, on all devices, and the app also starts to refresh the widget or for a push.
         if (!visible) return
-        if (open != null || loading || messages.isNotEmpty()) return
+        if (open != null || loading || creating || messages.isNotEmpty()) return
         val wanted = prefs.lastChat
         val listed = sessions.filter { !it.isDraft && !it.archived }
         (listed.firstOrNull { it.sid == wanted } ?: listed.firstOrNull())?.let { open(it.sid) }
@@ -942,11 +955,27 @@ class Store(val context: Context) {
 
     fun newChat(folder: String? = null) {
         newCalled++
+        tell("new", *start(folder ?: meta.folder.ifEmpty { defaultCwd }))
+    }
+
+    /** Goes to another computer and begins a chat there. What is typed comes along. */
+    fun newChatOn(computer: String) {
+        if (computer == current) return
+        val text = draft.text.takeIf { messages.isEmpty() && it.isNotBlank() } ?: handed?.text
+        if (text != null) {
+            handed = Handed(text, null, open)
+            draft.put("")
+        }
+        newCalled++
+        tell("select", "id" to text(computer), "new" to JsonObject(start(null).mapNotNull { (key, value) -> value?.let { key to it } }.toMap()))
+    }
+
+    /** The agent used last, set up as it was. */
+    private fun start(folder: String?): Array<Pair<String, JsonElement?>> {
         val agent = agents.firstOrNull { it.id == prefs.agent && it.problem == null }?.id ?: "pi"
         val choices = prefs.choices(agent)
-        tell(
-            "new",
-            "cwd" to text(folder ?: meta.folder.ifEmpty { defaultCwd }),
+        return arrayOf(
+            "cwd" to text(folder),
             "agent" to text(agent),
             "model" to choices.model?.let { json.encodeToJsonElement(Model.serializer(), it) },
             "thinking" to text(choices.thinking),
@@ -969,6 +998,23 @@ class Store(val context: Context) {
             put("isText", JsonPrimitive(it.isText))
         }
     })
+
+    /** Goes on with all of a chat in a new one. */
+    fun branchChat(sid: String) {
+        tell("branch_chat", "sid" to text(sid))
+        called++
+        toast = "A branch: the original chat stays as it is"
+    }
+
+    fun lookInto(folder: String) {
+        listingProblem = null
+        request("list_dir", "path" to text(folder))
+    }
+
+    fun makeFolder(parent: String, name: String) {
+        listingProblem = null
+        request("make_dir", "path" to text(parent), "name" to text(name))
+    }
 
     fun branch(message: String, edit: Boolean) = tell("branch", "message" to text(message), "edit" to JsonPrimitive(edit))
 

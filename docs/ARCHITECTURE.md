@@ -252,7 +252,7 @@ Transport: WS text frames, one JSON object each. Auth via `?token=`.
 | `set_access {sid, access}` | `ask`, `edits` (files freely, asks before commands; the default) or `full`. Not for pi, which never asks. |
 | `prompt {sid, text, attachments?, localId, whenDone?}` | Send a message; steering is decided by the bridge. With `whenDone` it waits until the agent is done, if it is busy. |
 | `unqueue {sid, message}` / `send_queued {sid, message}` | Drop a waiting message, or send it now. They are in `meta.queue`, survive a restart, and are held after a stop. |
-| `branch {sid, message, edit?}` | A new chat with everything up to the end of that message's turn, or with `edit` up to just before it. Replies `created`. |
+| `branch {sid, message?, edit?}` | A new chat with everything up to the end of that message's turn, or with `edit` up to just before it. Without `message` all of the chat, but for a turn that still goes on. Replies `created`. |
 | `files {sid, query}` | Files of the project that fit, best first. |
 | `list_files {sid, path}` / `read_file {sid, path}` / `write_file {sid, path, text, modified}` | Files of the project, and nothing outside of it. Answered with `folder`, `file` and `file_saved`, with a `problem` if it did not work. Saving needs the `modified` that reading gave, so that no other change is lost. |
 | `servers {sid}` | What listens on a port of this machine, that of the project first (`servers.rs`). |
@@ -272,7 +272,7 @@ Transport: WS text frames, one JSON object each. Auth via `?token=`.
 | `list_schedules` / `save_schedule {schedule}` / `delete_schedule {scheduleId}` / `run_schedule {scheduleId}` | Schedules. `save_schedule` answers `schedule_saved` or an `error` carrying a message meant for the user. |
 | `speech` / `speech_set {model?, tidy?, key?, told?}` / `speech_download`, `speech_stop`, `speech_remove {model}` / `speech_warm` | What writes down what is said. Answered with `speech`; see §5n. |
 | `transcribe {id, sid?, mime, data}` | A recording, WAV or M4A in base64. Answered with `transcribed {id, text \| problem}`. |
-| `list_dir {path}` | The folders in a folder, for an app on another computer: `dir_listing`. |
+| `list_dir {path}` / `make_dir {path, name}` | The folders in a folder, for an app on another computer or a phone: `dir_listing`, with a `problem` if it cannot be read. `make_dir` makes one in it and answers with the listing of the new one. |
 | `models {refresh?}` | The catalog again; with `refresh`, looks for installed agents and asks each what it offers. |
 | `ping` | Heartbeat; replies `pong`. |
 

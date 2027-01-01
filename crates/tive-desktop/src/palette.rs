@@ -1222,6 +1222,9 @@ impl Workspace {
 
     /// The folders in a folder of another computer.
     pub fn folders_listed(&mut self, frame: &Value, window: &mut Window, cx: &mut Context<Self>) {
+        if !frame["path"].is_string() {
+            return;
+        }
         self.browsing = Some(frame.clone());
         if self.palette.as_ref().is_some_and(|palette| palette.kind == Kind::Browse) {
             self.palette = None;

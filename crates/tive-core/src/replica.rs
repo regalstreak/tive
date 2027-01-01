@@ -1604,6 +1604,21 @@ impl Replica {
         changes
     }
 
+    /// The same with all of a chat, which does not have to be the open one.
+    pub fn branch_chat(&mut self, sid: &str) -> Vec<Change> {
+        let last = self.messages.last().filter(|_| !self.meta.busy).map(|message| message.id.clone());
+        if let Some(last) = last.filter(|_| self.open.as_deref() == Some(sid)) {
+            return self.branch(&last, false);
+        }
+        let Some(row) = self.sessions.iter().find(|row| row.sid == sid).cloned() else { return Vec::new() };
+        let start = Start { cwd: row.cwd, agent: row.agent, ..Start::default() };
+        let changes = self.create(json!({"type": "branch", "sid": sid}), start);
+        (self.meta.name, self.meta.preview) = (row.name, row.preview);
+        // What was said in it is on its way.
+        self.loading = true;
+        changes
+    }
+
     fn create(&mut self, mut command: Value, start: Start) -> Vec<Change> {
         let local = uuid::Uuid::new_v4().to_string();
         command["localId"] = json!(local);
@@ -2227,7 +2242,19 @@ impl Replica {
                             | "commit_files"
                     )
                 );
-                if is_git { vec![toast, Change::Git(frame)] } else { vec![toast] }
+                match frame["cmd"].as_str() {
+                    _ if is_git => vec![toast, Change::Git(frame)],
+                    Some("list_dir" | "make_dir") => vec![toast, Change::Listing(json!({"problem": frame["message"]}))],
+                    // There is no branch, so back to what it was to be one of.
+                    Some("branch")
+                        if self.creating.is_some() && frame["localId"].as_str() == self.creating.as_deref() =>
+                    {
+                        let mut changes = self.open(&parse::<String>(&frame["sid"]));
+                        changes.push(toast);
+                        changes
+                    }
+                    _ => vec![toast],
+                }
             }
             "answered" if frame["ok"] == false => {
                 vec![Change::Toast(format!("Not answered: {}", frame["why"].as_str().unwrap_or("it was refused")))]
@@ -2591,6 +2618,27 @@ mod tests {
         assert!(r.take_outbox().is_empty());
         r.apply(json!({"type": "created", "localId": sent[0]["localId"], "sid": "n"}));
         assert_eq!(r.take_outbox()[0]["text"], "2, better");
+    }
+
+    #[test]
+    fn any_chat_of_the_list_can_be_branched() {
+        let mut r = opened(json!([message("a", "1")]), 0);
+        let rows = json!([{"sid": "s"}, {"sid": "other", "cwd": "/w", "agent": "codex"}]);
+        r.apply(json!({"type": "sessions", "sessions": rows}));
+        r.take_outbox();
+        assert!(r.branch_chat("gone").is_empty());
+        r.branch_chat("other");
+        let sent = r.take_outbox();
+        assert_eq!(
+            (&sent[0]["type"], &sent[0]["sid"], sent[0].get("message")),
+            (&json!("branch"), &json!("other"), None)
+        );
+        assert!(r.is_loading() && r.messages.is_empty() && r.meta.cwd.as_deref() == Some("/w"));
+        // It could not be: back in the chat it is about.
+        r.apply(
+            json!({"type": "error", "cmd": "branch", "sid": "other", "localId": sent[0]["localId"], "message": "no"}),
+        );
+        assert_eq!((r.open.as_deref(), r.is_creating()), (Some("other"), false));
     }
 
     #[test]

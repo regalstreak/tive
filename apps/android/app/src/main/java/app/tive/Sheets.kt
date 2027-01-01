@@ -1,6 +1,7 @@
 package app.tive
 
 import android.content.ClipData
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.horizontalScroll
@@ -15,6 +16,8 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
@@ -266,11 +269,11 @@ private fun Add(store: Store, nav: Navigator, pickers: Pickers, close: () -> Uni
 /** The folder to ask for if a chat is to have no project. */
 const val NO_PROJECT = "scratch:"
 
+/** Where a chat works: on which computer, and in which folder there. */
 @Composable
 private fun Folders(store: Store, close: () -> Unit) {
     var query by remember { mutableStateOf("") }
-    val all = (listOf(store.defaultCwd) + store.sessions.map { it.folder }).distinct()
-    val folders = all.filter { it.isNotEmpty() && "/." !in it && query.lowercase() in it.lowercase() }
+    var browses by remember(store.current) { mutableStateOf(false) }
     // A chat stays where it started; another folder means another chat.
     fun choose(folder: String) {
         val fresh = store.messages.isEmpty() && store.open != null
@@ -281,29 +284,93 @@ private fun Folders(store: Store, close: () -> Unit) {
         else store.newChat(folder)
         close()
     }
-    Column(Modifier.fillMaxHeight(0.7f).padding(horizontal = 8.dp)) {
+    Column(Modifier.fillMaxHeight(0.8f).padding(horizontal = 8.dp)) {
         SheetTitle("Work in")
-        Search(query, Modifier.padding(6.dp), "Search folders, or type a path") { query = it }
-        val typed = query.trim().takeIf { it.startsWith("/") }
-        val list = rememberLazyListState()
-        LazyColumn(Modifier.dismissKeyboardOnScroll(list), list) {
-            if (query.isBlank()) item { Option("No project", "An empty folder of its own", "spark") { choose(NO_PROJECT) } }
-            if (typed != null) item { Option(projectName(typed), typed, "folder") { choose(typed) } }
-            items(folders, { it }) { folder ->
-                Row(
-                    Modifier.fillMaxWidth().press { choose(folder) }.padding(horizontal = 14.dp, vertical = 9.dp),
-                    Arrangement.spacedBy(13.dp), Alignment.CenterVertically,
-                ) {
-                    ProjectTile(folder, store.prefs, 30.dp)
-                    Column(Modifier.weight(1f)) {
-                        Txt(projectName(folder), size = 16.sp, lines = 1)
-                        Txt(shortPath(folder), size = 13.sp, color = colors.muted, lines = 1)
-                    }
-                    if (folder == store.meta.folder) Icon("check", size = 20.dp, color = colors.accent)
+        if (store.computers.size > 1) {
+            Box(Modifier.horizontalScroll(rememberScrollState()).padding(start = 8.dp, end = 8.dp, bottom = 8.dp)) {
+                Choices(store.computers.map { it.name }, store.computers.indexOfFirst { it.id == store.current }) { store.newChatOn(store.computers[it].id) }
+            }
+        }
+        Swap(browses, Modifier.weight(1f), at = { if (it) 1 else 0 }) { shown ->
+            if (shown) Browse(store, { browses = false }, ::choose) else Known(store, query, { query = it }, { browses = true }, ::choose)
+        }
+    }
+}
+
+/** The folders that have chats already. */
+@Composable
+private fun Known(store: Store, query: String, onQuery: (String) -> Unit, onBrowse: () -> Unit, choose: (String) -> Unit) = Column {
+    val all = (listOf(store.defaultCwd) + store.sessions.map { it.folder }).distinct()
+    val folders = all.filter { it.isNotEmpty() && "/." !in it && query.lowercase() in it.lowercase() }
+    Search(query, Modifier.padding(6.dp), "Search folders, or type a path", onChange = onQuery)
+    val typed = query.trim().takeIf { it.startsWith("/") }
+    val list = rememberLazyListState()
+    LazyColumn(Modifier.dismissKeyboardOnScroll(list), list) {
+        if (query.isBlank()) {
+            item { Option("Browse or create a folder", "Anywhere on this computer", "folder", onTap = onBrowse) }
+            item { Option("No project", "An empty folder of its own", "spark") { choose(NO_PROJECT) } }
+        }
+        if (typed != null) item { Option(projectName(typed), typed, "folder") { choose(typed) } }
+        items(folders, { it }) { folder ->
+            Row(
+                Modifier.fillMaxWidth().press { choose(folder) }.padding(horizontal = 14.dp, vertical = 9.dp),
+                Arrangement.spacedBy(13.dp), Alignment.CenterVertically,
+            ) {
+                ProjectTile(folder, store.prefs, 30.dp)
+                Column(Modifier.weight(1f)) {
+                    Txt(projectName(folder), size = 16.sp, lines = 1)
+                    Txt(shortPath(folder), size = 13.sp, color = colors.muted, lines = 1)
                 }
+                if (folder == store.meta.folder) Icon("check", size = 20.dp, color = colors.accent)
             }
         }
     }
+}
+
+/** Any folder of the computer, and new ones. */
+@Composable
+private fun Browse(store: Store, onBack: () -> Unit, choose: (String) -> Unit) = Column {
+    var naming by remember { mutableStateOf<String?>(null) }
+    val listing = store.listing
+    val path = listing?.path
+    LaunchedEffect(store.connected) {
+        if (!store.connected || store.listing != null) return@LaunchedEffect
+        // Beside the project of now, where the next one tends to be.
+        val project = store.meta.folder.takeIf { it.startsWith("/") && "/scratch/20" !in it && it != store.defaultCwd }
+        store.lookInto(project?.trimEnd('/')?.substringBeforeLast('/')?.ifEmpty { "/" } ?: store.defaultCwd)
+    }
+    LaunchedEffect(path) { naming = null }
+    BackHandler { if (naming != null) naming = null else if (listing?.up != null) store.lookInto(listing.up) else onBack() }
+    Row(Modifier.padding(horizontal = 4.dp), Arrangement.spacedBy(4.dp), Alignment.CenterVertically) {
+        RoundButton("back", "Folders with chats") { onBack() }
+        Txt(path?.let(::shortPath).orEmpty(), Modifier.weight(1f), size = 14.sp, color = colors.muted, lines = 1)
+        if (path != null) RoundButton("folder-plus", "New folder") { store.listingProblem = null; naming = if (naming == null) "" else null }
+    }
+    val name = naming
+    if (name != null && path != null) {
+        val focus = remember { FocusRequester() }
+        LaunchedEffect(Unit) { focus.requestFocus() }
+        val make = { if (name.isNotBlank()) store.makeFolder(path, name.trim()) }
+        Row(Modifier.padding(horizontal = 8.dp, vertical = 6.dp), Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
+            Field(name, "Name of the new folder", Modifier.weight(1f).focusRequester(focus), onDone = make) { naming = it }
+            Pill("Create", primary = true, enabled = name.isNotBlank(), onTap = make)
+        }
+    }
+    store.listingProblem?.let { Txt(it, Modifier.padding(horizontal = 14.dp, vertical = 8.dp), size = 14.sp, color = colors.working) }
+    if (listing == null || path == null) {
+        Box(Modifier.fillMaxWidth().weight(1f), Alignment.Center) {
+            val computer = store.computers.firstOrNull { it.id == store.current }?.name ?: "your computer"
+            if (!store.connected) Txt("Connecting to $computer…", color = colors.muted) else if (store.listingProblem == null) Working()
+        }
+        return@Column
+    }
+    val list = remember(path) { androidx.compose.foundation.lazy.LazyListState() }
+    LazyColumn(Modifier.weight(1f).dismissKeyboardOnScroll(list), list) {
+        listing.up?.let { up -> item { Option("Up", shortPath(up), "up") { store.lookInto(up) } } }
+        items(listing.folders, { it.path }) { folder -> Option(folder.name, icon = "folder") { store.lookInto(folder.path) } }
+        if (listing.folders.isEmpty()) item { Txt("No folders in here", Modifier.padding(14.dp), size = 14.sp, color = colors.faint) }
+    }
+    Pill("Work in ${projectName(path).ifEmpty { path }}", Modifier.fillMaxWidth().padding(8.dp), primary = true) { choose(path) }
 }
 
 private fun thousands(count: Long?) = when {
@@ -407,6 +474,7 @@ private fun ChatMenu(
     }
     Option(if (session.pinned) "Unpin" else "Pin", icon = "pin") { mark("pinned", !session.pinned) }
     Option("Rename", icon = "edit") { renaming = session.title }
+    Option("Branch into a new chat", "This one stays as it is", "fork") { close(); store.branchChat(session.sid) }
     if (session.sid == store.open) {
         Option("Find in chat", icon = "search") { onFind(); close() }
         Option("Copy the last answer", icon = "copy") {
@@ -464,5 +532,5 @@ private fun ProjectMenu(store: Store, folder: String, close: () -> Unit) = Colum
             }
         }
     }
-    Option("New chat here", icon = "compose") { store.newChat(folder); close() }
+    Option("New chat here", icon = "compose") { close(); store.newChat(folder); store.called++ }
 }
